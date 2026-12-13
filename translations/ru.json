@@ -1025,6 +1025,8 @@
   "Accept NC-SA": "Принять NC-SA",
   "Accept CC BY-NC-SA 4.0 and download %1": "Принять CC BY-NC-SA 4.0 и скачать %1",
   "No reliable Japanese boundaries. Showing the w2v-BERT preview.": "Не удалось надёжно уточнить границы японского вокала. Показан результат w2v-BERT.",
+  "TIFA unavailable. Check its model and runtime.": "TIFA недоступен. Проверьте модель и среду выполнения.",
+  "TIFA could not run. Check its model and runtime. Showing the w2v-BERT preview.": "Не удалось запустить TIFA. Проверьте модель и среду выполнения. Показан результат w2v-BERT.",
   "Manual selection only.": "Выбирается только вручную.",
   "Manual": "Вручную",
   "Automatic chooses a compatible model for each song from the ones already installed. It never downloads a model.": "В автоматическом режиме для каждой песни выбирается подходящая модель из уже установленных. Новые модели не скачиваются.",

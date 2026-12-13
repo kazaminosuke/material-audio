@@ -53,6 +53,15 @@ Row {
             root.accepting = false
         }
     }
+    IconButton {
+        anchors.verticalCenter: parent.verticalCenter
+        visible: root.accepting
+        size: 36
+        iconSize: 20
+        symbol: "info"
+        tooltip: "CC BY-NC-SA 4.0"
+        onClicked: App.openUrl("https://creativecommons.org/licenses/by-nc-sa/4.0/")
+    }
     StyledText {
         anchors.verticalCenter: parent.verticalCenter
         visible: root.busy

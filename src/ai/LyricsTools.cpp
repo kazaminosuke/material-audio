@@ -667,8 +667,13 @@ QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken t
                 if (!correcting && result.value("confidence"_L1).toDouble() < kSure) {
                     outcome = tr("The words were hard to make out, so this may not be right.");
                 }
-                if (!target.refiner.isEmpty() && result.value("tifa"_L1).toObject().value("accepted"_L1).toInt() == 0)
-                    outcome = tr("No reliable Japanese boundaries. Showing the w2v-BERT preview.");
+                if (!target.refiner.isEmpty()) {
+                    const auto detail = result.value("tifa"_L1).toObject();
+                    if (detail.isEmpty() || detail.value("state"_L1).toString() == "fallback"_L1)
+                        outcome = tr("TIFA could not run. Check its model and runtime. Showing the w2v-BERT preview.");
+                    else if (!detail.value("accepted"_L1).toInt())
+                        outcome = tr("No reliable Japanese boundaries. Showing the w2v-BERT preview.");
+                }
                 // the new times are the song's own, with nothing to make up for
                 m_delayBehindPreview = m_player->lyricsDelayMs();
                 m_player->previewLyrics(std::move(better->lyrics));

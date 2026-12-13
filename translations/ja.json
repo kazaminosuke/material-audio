@@ -1042,6 +1042,8 @@
   "Accept NC-SA": "規約に同意",
   "Accept CC BY-NC-SA 4.0 and download %1": "CC BY-NC-SA 4.0 に同意して %1 をダウンロード",
   "No reliable Japanese boundaries. Showing the w2v-BERT preview.": "日本語の歌声に合わせた補正を適用できなかったため、w2v-BERT の結果をプレビューしています。",
+  "TIFA unavailable. Check its model and runtime.": "TIFA を実行できません。モデルと実行環境を確認してください。",
+  "TIFA could not run. Check its model and runtime. Showing the w2v-BERT preview.": "TIFA を実行できないため、w2v-BERT の結果をプレビューしています。モデルと実行環境を確認してください。",
   "Manual selection only.": "手動でのみ選択できます。",
   "Manual": "手動",
   "Automatic chooses a compatible model for each song from the ones already installed. It never downloads a model.": "「自動」では、ダウンロード済みのモデルから曲ごとに適したものを選びます。新たにダウンロードすることはありません。",

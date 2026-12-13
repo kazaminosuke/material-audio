@@ -84,6 +84,8 @@ for line in sys.stdin.buffer:
         if job.get("known") and lines == ["right"]:
             timed = [dict(start=job["known"][0] + 10, end=9000, words=[])]
         result = dict(lines=timed, confidence=0.1 if "weak" in lines else 0.9, agreement=1)
+        if job.get("modelId") == "tifa-ja-st":
+            result["tifa"] = dict(state="fallback", accepted=0) if "失敗のうた" in lines else dict(accepted=len(lines))
         if job.get("known"):
             result.update(anchored="elsewhere" not in lines, offset=10 if lines == ["right"] else 1200)
         say(id=id, result=result)
@@ -579,6 +581,29 @@ private slots:
         restored.timing().first()->remove();
         QCOMPARE(restored.ear(), restored.timing().first());
         QVERIFY(restored.timing().last()->isReady());
+    }
+
+    void failedSingingStageCannotPoisonLookaheadOrReplaceOriginal()
+    {
+        Rig rig(false, true, true);
+        rig.models.chooseEar(rig.models.timing().last());
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        const auto first = rig.song(u"First"_s, "[00:01]失敗のうた");
+        rig.play(first);
+        const auto stage = [&] {
+            return rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(stage(), u"singingUnavailable"_s, 8000);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 2);
+        QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
+        QVERIFY(!rig.player.keptLyrics(first));
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QVERIFY(rig.tools.outcome().contains("w2v-BERT"_L1));
+        rig.tools.discard();
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+        QVERIFY(!rig.player.keptLyrics(first));
     }
 
     void singingPreviewUsesBothModelsAndTwoSongLookahead()
