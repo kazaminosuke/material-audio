@@ -524,16 +524,20 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
             });
         throwIfCancelled(token);
         const auto singing = result.value("tifa"_L1).toObject();
-        if (!target.refiner.isEmpty() && (singing.isEmpty() || singing.value("state"_L1).toString() == "fallback"_L1)) {
+        if (singing.value("state"_L1).toString() == "unreliable"_L1
+            || result.value("confidence"_L1).toDouble() < 0.5) {
+            state = u"weak"_s;
+        } else if (lyrics.synchronized && (!result.value("anchored"_L1).toBool()
+                   || result.value("agreement"_L1).toDouble() < 0.75)) {
+            // The helper intentionally omits TIFA when the recording does
+            // not match the source clock. This is not a failed worker.
+            state = u"mismatch"_s;
+        } else if (!target.refiner.isEmpty() && (singing.isEmpty() || singing.value("state"_L1).toString() == "fallback"_L1)) {
             // Never cache an unavailable backend as a successful refinement.
             // Keep the source and give interrupted helpers one delayed retry.
             state = u"singingUnavailable"_s;
             transient = true;
-        } else if (singing.value("state"_L1).toString() == "unreliable"_L1
-                   || result.value("confidence"_L1).toDouble() < 0.5) state = u"weak"_s;
-        else if (lyrics.synchronized && (!result.value("anchored"_L1).toBool()
-                 || result.value("agreement"_L1).toDouble() < 0.75)) state = u"mismatch"_s;
-        else if (plausible(lyrics, rows, result, song.durationMs)) {
+        } else if (plausible(lyrics, rows, result, song.durationMs)) {
             auto candidate = timed(lyrics, rows, result, quint32(song.durationMs), lyrics.synchronized);
             if (candidate && lyrics.synchronized && !candidate->isAnyBetter()) state = u"unchanged"_s;
             else if (candidate && fitsRecording(candidate->lyrics, song.durationMs))

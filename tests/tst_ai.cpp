@@ -90,6 +90,9 @@ for line in sys.stdin.buffer:
                 result["tifa"] = dict(state="unreliable",accepted=0)
         if job.get("known"):
             result.update(anchored="elsewhere" not in lines, offset=10 if lines == ["right"] else 1200)
+        if "別のうた" in lines:
+            result.pop("tifa", None)
+            result.update(anchored=False, agreement=0)
         say(id=id, result=result)
     elif name == "translate":
         if "bad" in lines:
@@ -583,6 +586,20 @@ private slots:
         restored.timing().first()->remove();
         QCOMPARE(restored.ear(), restored.timing().first());
         QVERIFY(restored.timing().last()->isReady());
+    }
+
+    void rejectedSourceClockIsNotARetryableSingingFailure()
+    {
+        Rig rig(false, true, true);
+        rig.models.chooseEar(rig.models.timing().last());
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        const auto song = rig.song(u"Other recording"_s, "[00:01]別のうた");
+        rig.play(song);
+        QTRY_COMPARE(rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"mismatch"_s);
+        QCOMPARE(rig.core.heard.size(), 1);
+        QVERIFY(!rig.tools.isPreviewing());
+        QVERIFY(!rig.player.keptLyrics(song));
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
     }
 
     void failedSingingStageCannotPoisonLookaheadOrReplaceOriginal()
