@@ -97,13 +97,17 @@ StyledDialog {
                 symbol: "timer"
 
                 SettingRow {
-                    available: Player.lyricsSynchronized
+                    // A manual delay takes precedence over an automatic overlay.
+                    // If the underlying lyrics have no timing, its reset must
+                    // still be reachable even after the overlay goes away.
+                    available: Player.lyricsSynchronized || Player.lyricsDelayMs !== 0
                     text: qsTr("Timing of this song")
 
                     control: [
                         IconButton {
                             anchors.verticalCenter: parent?.verticalCenter
                             size: 36
+                            visible: Player.lyricsSynchronized
                             symbol: "remove"
                             iconSize: 20
                             tooltip: qsTr("Show lyrics earlier")

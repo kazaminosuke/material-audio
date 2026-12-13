@@ -87,7 +87,9 @@ also need agreement with the source times. These are conservative rejection
 rules, not an accuracy guarantee. While the automatic task runs, or if it
 cannot safely apply a result, the source lyrics remain visible without a message.
 Accepted results appear automatically for playback; they do not overwrite lyrics
-on disk. Only an explicitly requested manual correction offers **Keep** and
+on disk. Changing the per-song delay manually restores the original lyrics
+and saves the delay; resetting it lets automatic timing reuse the cached
+result. Only an explicitly requested manual correction offers **Keep** and
 **Discard**.
 
 With **Also line timings** and a lookahead of **2**, there is no need to
