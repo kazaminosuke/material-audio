@@ -226,7 +226,8 @@ private:
     QTimer m_prepareLater;
     QString m_preparingUri;
     bool m_skipCurrent = false;
-    bool m_automaticPreview = false;
+    // Lowest Settings::TimingScope that permits the current automatic preview.
+    int m_automaticPreviewScope = 0;
     QCache<QByteArray, Lyrics> m_preparedTimings{12};
     TaskSlot m_hearing;
     TaskSlot m_readingTask;

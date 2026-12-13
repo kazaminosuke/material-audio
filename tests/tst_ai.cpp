@@ -59,6 +59,9 @@ for line in sys.stdin.buffer:
         if not heard:
             say(id=id, error="too-short")
             continue
+        if "device" in lines and job.get("device") == "gpu":
+            say(id=id, error="no-gpu")
+            continue
         say(id=id, progress=0.5)
         timed, at = [], 500
         for words in lines:
@@ -503,6 +506,19 @@ private slots:
         QCOMPARE(rig.core.heard.size(), 1);
     }
 
+    void changingTheDeviceRetriesAFailedPreparation()
+    {
+        Rig rig;
+        rig.models.setDevice(u"gpu"_s);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        rig.play(rig.song(u"Device"_s, "device"));
+        QTRY_VERIFY(rig.core.heard.size() == 1 && !rig.tools.isPreparing());
+        QVERIFY(!rig.tools.isPreviewing());
+        rig.models.setDevice(u"cpu"_s);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 2);
+    }
+
     void automaticCorrectionProtectsWordTimesAndEdits()
     {
         Rig rig;
@@ -526,6 +542,14 @@ private slots:
         rig.play(plain);
         QTRY_VERIFY(rig.tools.isPreviewing());
         QCOMPARE(rig.core.heard, QStringList{plain.localPath()});
+        rig.settings.setLyricsLookahead(2);
+        QVERIFY(rig.tools.isPreviewing());
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 1);
         rig.tools.discard();
         QTest::qWait(600);
         QVERIFY(!rig.tools.isPreviewing());

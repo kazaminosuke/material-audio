@@ -141,7 +141,9 @@ bool plausible(const Lyrics &lyrics, const QList<int> &rows, const QJsonObject &
 
 std::function<bool()> LyricsTools::preparationGuard() const
 {
-    return [gpu = m_models->device() != "cpu"_L1] { return hasHeadroom(gpu); };
+    // Only the music model uses the GPU. HuBERT and MMS use the CPU path.
+    const bool gpu = m_models->device() != "cpu"_L1 && ear()->modelId() == "w2v-bert-lyrics"_L1;
+    return [gpu] { return hasHeadroom(gpu); };
 }
 
 void LyricsTools::watchPreparation()
@@ -164,17 +166,28 @@ void LyricsTools::watchPreparation()
     });
     connect(m_settings, &Settings::lyricsPreparationChanged, this, [this] {
         stopPreparation();
-        if (m_automaticPreview && m_settings->automaticLyricsTiming() == Settings::NoTiming) discard();
+        if (m_automaticPreviewScope > m_settings->automaticLyricsTiming()) {
+            discard();
+            m_skipCurrent = false; // settings changed; not a manual rejection
+        }
         schedulePreparation();
     });
     connect(m_models, &AiModels::deviceChanged, this, [this] {
         stopPreparation();
+        // Failures such as an unavailable device need not apply on the new
+        // backend. Successful previews are still valid.
+        for (const auto &key : m_preparedTimings.keys()) {
+            if (m_preparedTimings.object(key)->lines.isEmpty()) m_preparedTimings.remove(key);
+        }
         schedulePreparation();
     });
     connect(m_models, &AiModels::earChanged, this, [this] {
         stopPreparation();
         if (m_job == Timing) cancel();
-        if (m_automaticPreview) discard();
+        if (m_automaticPreviewScope != Settings::NoTiming) {
+            discard();
+            m_skipCurrent = false;
+        }
         emit lyricsChanged();
         schedulePreparation();
     });
@@ -219,7 +232,7 @@ void LyricsTools::prepareNext()
         if (key.isEmpty()) return false;
         if (const Lyrics *known = m_preparedTimings.object(key)) {
             if (!current || known->lines.isEmpty()) return false;
-            m_automaticPreview = true;
+            m_automaticPreviewScope = lyrics.synchronized ? Settings::IncludeLineTiming : Settings::UntimedOnly;
             m_skipCurrent = true;
             m_delayBehindPreview = m_player->lyricsDelayMs();
             m_player->previewLyrics(*known);

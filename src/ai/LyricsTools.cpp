@@ -153,7 +153,7 @@ void LyricsTools::look()
         m_undo.reset();
         if (!m_error.isEmpty() || !m_outcome.isEmpty()) dismiss();
     }
-    if (!isPreviewing()) m_automaticPreview = false;
+    if (!isPreviewing()) m_automaticPreviewScope = Settings::NoTiming;
     m_song = song;
     const QStringList now = lines();
     if (now != m_lines) {
