@@ -2,6 +2,8 @@
 
 同じ音声と歌詞を各モデルに渡す。新規生成と既存時刻の補正を別々に試す。評価に使う開始時刻は推論に渡さない。絶対誤差を測るときは、評価後に正解との中央値を差し引かない。音声と歌詞を含む評価データ、重み、個人用プロファイルは Git に追加しない。
 
+[2026-12-13 の CPU 実測](history/lyrics-timing-cpu-2026-12-13.md)では、配布ラベル付きの日本語歌唱と、TTML との一致を見た 4 曲の短い実曲区間を別々に集計した。
+
 ## モデルと比較対象
 
 | 候補 | 判断根拠 |
@@ -12,6 +14,9 @@
 | [MusicBeatSP](https://github.com/Kdroidwin/MusicBeatSP/tree/cad0f8ce503b194fe64426c7b28bc84e91f1e8d7/app/src/main/java/com/music/bitchord/data/lyrics) | `CtcModelStore.kt` は MMS FP32（1.26 GB）を別途取得し SHA-256 を照合。`CtcForcedLyricsAligner.kt` は 20 秒窓に前後 2 秒の文脈。今回の Swiftify は旧版の Q8 と 12 秒窓・前後 1 秒、現行の補正処理を組み合わせる。コードの移植はない。 |
 | [Qwen3-ForcedAligner-0.6B](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B) | Apache-2.0、日本語を含む 11 言語で最長 5 分の音声。日本語歌唱の誤差は ASR の認識率からは判断できない。別のランタイム・モデル形式が必要で、今回の比較実行には含めない。 |
 | [SOFA](https://github.com/qiuqiao/SOFA)、[NextFire MMS Karaoke](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn) | 歌唱向け。SOFA のコードは MIT だが、日本語対応の辞書・重みは別の確認が必要。NextFire は日本語ローマ字向けで CC BY-NC-SA 4.0。性能と採用条件は未確定。 |
+| [Loom wav2vec2 JA](https://huggingface.co/LooNuH/loom-wav2vec2-ja-onnx) | Apache-2.0 の日本語 XLSR-53 を ONNX 化。出力は 2,341 ラベルの `log_probs`。公開値は合成発話に対する測定で、歌唱の同条件比較ではない。 |
+| [Echora Kara](https://huggingface.co/hcxlabs/echora-kara-300m) | 伴奏込みで学習され、言語別の発音正規化と専用のテキスト処理が必要。重みは CC BY-NC 4.0、コードは AGPL-3.0。日本語の公表検証は一部の聴感比較にとどまる。 |
+| [ytm-lyrics-aligner](https://huggingface.co/redbaty/ytm-lyrics-aligner) | MIT。現行の w2v-BERT と同じ学習済み重みの別形式・量子化であり、精度の独立した候補には数えない。 |
 | [WhisperX](https://github.com/m-bain/whisperX)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp) | ASR による文字列と既知歌詞の照合が別に必要。音声認識・歌唱向けモデルのその他の候補と過去の測定は[旧比較](history/lyrics-alignment-models-2026-11.md)に記載。 |
 
 モデルにより、同じ「信頼度」でも確率の意味が異なる。自動選択・再試行・一部区間の再処理・複数結果の統合・曲ごとの学習には、評価に使わなかった別の曲での確認が必要。人が選んだモデルの設定は保持するが、高い信頼度だけを理由に同期済みの歌詞を書き換えない。
