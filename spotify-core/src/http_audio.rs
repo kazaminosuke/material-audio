@@ -481,6 +481,35 @@ mod tests {
         }
     }
 
+    fn expect_range(listener: &TcpListener, path: &str, range: &str) -> TcpStream {
+        let end = std::time::Instant::now() + DEADLINE;
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && std::time::Instant::now() < end =>
+                    thread::sleep(Duration::from_millis(5)),
+                Err(e) => panic!("expected {path}: {e}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(DEADLINE)).unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut headers = String::new();
+        loop {
+            assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+            if headers.ends_with("\r\n\r\n") { break; }
+        }
+        assert!(headers.starts_with(&format!("GET {path} HTTP/1.1\r\n")));
+        let headers = headers.to_ascii_lowercase();
+        assert_eq!(headers.matches("\r\nrange:").count(), 1);
+        assert!(headers.contains(&format!("\r\nrange: bytes={range}\r\n")));
+        assert_eq!(headers.matches("\r\naccept-encoding: identity\r\n").count(), 1);
+        for marker in ["\r\ncookie:", "\r\nauthorization:", "\r\nreferer:"] {
+            assert!(!headers.contains(marker));
+        }
+        stream
+    }
+
     fn range_trace(responses: &[(&str, &str)]) -> io::Result<(StatusCode, String)> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -488,30 +517,7 @@ mod tests {
         let responses: Vec<_> = responses.iter().map(|(path, reply)| (path.to_string(), reply.to_string())).collect();
         let server = thread::spawn(move || {
             for (path, reply) in responses {
-                let end = std::time::Instant::now() + DEADLINE;
-                let mut stream = loop {
-                    match listener.accept() {
-                        Ok((stream, _)) => break stream,
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock && std::time::Instant::now() < end =>
-                            thread::sleep(Duration::from_millis(5)),
-                        Err(e) => panic!("expected {path}: {e}"),
-                    }
-                };
-                stream.set_nonblocking(false).unwrap();
-                stream.set_read_timeout(Some(DEADLINE)).unwrap();
-                let mut reader = BufReader::new(&mut stream);
-                let mut headers = String::new();
-                loop {
-                    assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
-                    if headers.ends_with("\r\n\r\n") { break; }
-                }
-                assert!(headers.starts_with(&format!("GET {path} HTTP/1.1\r\n")));
-                let headers = headers.to_ascii_lowercase();
-                assert_eq!(headers.matches("\r\nrange: bytes=0-7\r\n").count(), 1);
-                assert_eq!(headers.matches("\r\naccept-encoding: identity\r\n").count(), 1);
-                for marker in ["\r\ncookie:", "\r\nauthorization:", "\r\nreferer:"] {
-                    assert!(!headers.contains(marker));
-                }
+                let mut stream = expect_range(&listener, &path, "0-7");
                 stream.write_all(reply.as_bytes()).unwrap();
             }
             listener
@@ -599,27 +605,17 @@ mod tests {
     fn test_provider(
         respond: impl FnOnce(TcpStream) + Send + 'static,
     ) -> (tokio::runtime::Runtime, HttpAudio, thread::JoinHandle<()>) {
+        loopback_provider(8, move |listener| respond(expect_range(&listener, "/media", "0-7")))
+    }
+
+    fn loopback_provider(
+        len: u64,
+        serve: impl FnOnce(TcpListener) + Send + 'static,
+    ) -> (tokio::runtime::Runtime, HttpAudio, thread::JoinHandle<()>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
         let url = Url::parse(&format!("http://{}/media", listener.local_addr().unwrap())).unwrap();
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(DEADLINE)).unwrap();
-            let mut reader = BufReader::new(&mut stream);
-            let mut request = String::new();
-            loop {
-                let n = reader.read_line(&mut request).unwrap();
-                assert_ne!(n, 0);
-                if request.ends_with("\r\n\r\n") {
-                    break;
-                }
-            }
-            let request = request.to_ascii_lowercase();
-            assert!(request.contains("range: bytes=0-7\r\n"));
-            assert!(request.contains("accept-encoding: identity\r\n"));
-            assert!(!request.contains("\r\ncookie:"));
-            assert!(!request.contains("\r\nauthorization:"));
-            respond(stream);
-        });
+        let server = thread::spawn(move || serve(listener));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -635,16 +631,70 @@ mod tests {
                     .unwrap(),
                 url,
                 allow_url: |url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.path() == "/media",
-                len: 8,
+                len,
                 extension: "m4a",
                 handle: runtime.handle().clone(),
                 index_blocks: None,
-                cache: Mutex::new(BlockCache::new(8, None)),
+                cache: Mutex::new(BlockCache::new(len, None)),
                 miss: tokio::sync::Mutex::new(()),
                 denied: AtomicBool::new(false),
             }),
         };
         (runtime, source, server)
+    }
+
+    // Exercise the actual media reader, not just the redirect helper. Read a
+    // full first block, then follow a redirect for a short final range.
+    fn redirected_tail(denied: bool) -> (tokio::runtime::Runtime, HttpAudio, thread::JoinHandle<()>) {
+        let len = BLOCK_BYTES + 4;
+        loopback_provider(len, move |listener| {
+            let first = format!("0-{}", BLOCK_BYTES - 1);
+            let last = format!("{BLOCK_BYTES}-{}", len - 1);
+            {
+                let mut stream = expect_range(&listener, "/media", &first);
+                write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {first}/{len}\r\nContent-Length: {BLOCK_BYTES}\r\nConnection: close\r\n\r\n").unwrap();
+                stream.write_all(&vec![b'a'; BLOCK_BYTES as usize]).unwrap();
+            }
+            expect_range(&listener, "/media", &last)
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: ?tail\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut stream = expect_range(&listener, "/media?tail", &last);
+            if denied {
+                stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            } else {
+                write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {last}/{len}\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntail").unwrap();
+            }
+        })
+    }
+
+    #[test]
+    fn reader_preserves_nonzero_range_through_redirect_and_reuses_bytes() {
+        let (_runtime, source, server) = redirected_tail(false);
+        let mut reader = source.open().unwrap();
+        reader.seek(SeekFrom::End(-6)).unwrap();
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"aatail");
+        server.join().unwrap();
+        // The server is gone. Seeking a new reader must hit both cached blocks.
+        let mut reopened = source.open().unwrap();
+        reopened.seek(SeekFrom::End(-6)).unwrap();
+        bytes.clear();
+        reopened.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"aatail");
+    }
+
+    #[test]
+    fn redirected_refusal_stops_open_readers_and_reopen_even_for_cached_bytes() {
+        let (_runtime, source, server) = redirected_tail(true);
+        let mut active = source.open().unwrap();
+        let mut other = source.open().unwrap();
+        active.seek(SeekFrom::Start(BLOCK_BYTES)).unwrap();
+        let denied = io::ErrorKind::PermissionDenied;
+        assert_eq!(active.read(&mut [0; 1]).unwrap_err().kind(), denied);
+        server.join().unwrap();
+        assert_eq!(other.read(&mut [0; 1]).unwrap_err().kind(), denied);
+        assert_eq!(source.open().err().unwrap().kind(), denied);
     }
 
     #[test]
