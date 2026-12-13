@@ -251,6 +251,7 @@ Item {
                 onTapped: if (Player.hasSong) UiState.showCatchphrase("")
             }
             TapHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedButtons: Qt.RightButton
                 onTapped: artMenu.popupHere()
             }
@@ -378,7 +379,8 @@ Item {
                 iconSize: 18
                 tooltip: qsTr("More")
                 Accessible.name: tooltip
-                onClicked: SongMenus.open(Player.currentSong, false)
+                Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Space
+                onClicked: SongMenus.openAt(Player.currentSong, false, more)
             }
         }
 

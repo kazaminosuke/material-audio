@@ -21,16 +21,20 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Swiftify
 
-// opens the one song options menu the window keeps, from any row or card.
+// The window shares one menu. Only explicit buttons supply an anchor;
+// secondary clicks use the pointer instead.
 QtObject {
-    signal requested(song song, bool allowsPlaylistRemoval)
-    signal queueRequested(song song)
+    signal requested(song song, bool allowsPlaylistRemoval, bool fromQueue, Item anchor)
 
     function open(song: song, allowsPlaylistRemoval: bool) {
-        requested(song, allowsPlaylistRemoval)
+        requested(song, allowsPlaylistRemoval, false, null)
     }
 
-    function openQueue(song: song) {
-        queueRequested(song)
+    function openAt(song: song, allowsPlaylistRemoval: bool, anchor: Item) {
+        requested(song, allowsPlaylistRemoval, false, anchor)
+    }
+
+    function openQueue(song: song, anchor: Item) {
+        requested(song, false, true, anchor)
     }
 }

@@ -18,8 +18,11 @@
 
 #include "ViewRig.h"
 #include "app/Fonts.h"
-#include <QQmlComponent>
+#include "spotify/SpotifyTypes.h"
 #include <QLineF>
+#include <QPointingDevice>
+#include <QQmlComponent>
+#include <QSignalSpy>
 #include <QtQml/qqmlextensionplugin.h>
 Q_IMPORT_QML_PLUGIN(SwiftifyPlugin)
 using namespace swiftify;
@@ -71,6 +74,106 @@ private slots:
             QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier, QPoint(100, 200));
             QTRY_VERIFY(!menu->property("visible").toBool());
         }
+    }
+
+    // Adapted 2026-12-13 from Swiftify (GPL-3.0-or-later)
+    // https://github.com/swiftify-org/swiftify/commit/70e387d5c19d7c252660a2735d48f55fb9e148b6
+    void songMenuInput_data()
+    {
+        QTest::addColumn<QString>("row");
+        QTest::addColumn<qreal>("zoom");
+        QTest::newRow("playlist") << QStringLiteral("SongRow") << qreal(1);
+        QTest::newRow("queue-zoom-in") << QStringLiteral("QueueRow") << qreal(1.5);
+        QTest::newRow("immersive-zoom-out") << QStringLiteral("ImmersiveQueueRow") << qreal(0.7);
+    }
+
+    void songMenuInput()
+    {
+        QFETCH(QString, row);
+        QFETCH(qreal, zoom);
+        const bool queue = row != QStringLiteral("SongRow");
+        testing::ViewRig rig(false, true, testing::ViewRig::RenderMode::Window);
+        rig.settings.setZoom(zoom);
+        rig.settings.setPerformanceMode(true);
+        rig.playSomething();
+        QSignalSpy paused(&rig.player, &PlaybackController::pauseRequested);
+        QQmlComponent main(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        std::unique_ptr<QObject> app(main.create());
+        QVERIFY2(app, qPrintable(main.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(app.get());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *host = window->findChild<QQuickItem *>(QStringLiteral("mainViewport"));
+        auto *menu = window->findChild<QObject *>(QStringLiteral("songOptionsMenu"));
+        QVERIFY(host && menu);
+
+        // Mount the three real delegates in the window's zoomed viewport,
+        // above the page but below the overlay. No account or network required.
+        Song song;
+        song.name = QStringLiteral("Menu target");
+        song.uri = QStringLiteral("file:///music/target.flac");
+        QVariantMap props{{QStringLiteral("song"), QVariant::fromValue(song)}};
+        if (!queue) {
+            props.insert(QStringLiteral("index"), 0);
+            props.insert(QStringLiteral("allowsPlaylistRemoval"), true);
+        }
+        QQmlComponent component(&rig.engine);
+        component.loadFromModule("Swiftify", row);
+        std::unique_ptr<QObject> root(component.createWithInitialProperties(props));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *item = qobject_cast<QQuickItem *>(root.get());
+        QVERIFY(item);
+        item->setParentItem(host);
+        item->setPosition({32, 40});
+        item->setWidth(520);
+        item->setZ(100);
+        auto *more = root->findChild<QQuickItem *>(queue ? QStringLiteral("queueMoreButton") : QStringLiteral("songMoreButton"));
+        QVERIFY(more);
+        QTest::mouseMove(window, QPoint(8, 8));
+        testing::ViewRig::settle();
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen));
+        const QPoint point = more->mapToScene(QPointF(more->width() / 2, more->height() / 2)).toPoint();
+        const auto tap = [&] {
+            QTest::touchEvent(window, touch.get()).press(0, point);
+            testing::ViewRig::settle();
+            QTest::touchEvent(window, touch.get()).release(0, point);
+        };
+        const auto anchorCorner = [&] {
+            return more->parentItem()->mapToScene(more->position() + QPointF(0, more->height()));
+        };
+        const auto initial = anchorCorner();
+        tap();
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("queueActions").toBool(), queue);
+        QCOMPARE(menu->property("canRemove").toBool(), !queue);
+        QCOMPARE(menu->property("song").value<Song>().instanceId, song.instanceId);
+        auto *content = menu->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        const QPointF corner(-menu->property("leftPadding").toReal(), -menu->property("topPadding").toReal());
+        QVERIFY2(QLineF(initial, content->mapToScene(corner)).length() < 4, "Menu did not open below the button");
+        tap();
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        more->forceActiveFocus(Qt::TabFocusReason);
+        const auto expected = anchorCorner();
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(paused.count(), 0);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QVERIFY(QLineF(expected, content->mapToScene(corner)).length() < 4);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // A secondary click must not reuse the last button as popup parent.
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, host->mapToScene(QPointF(120, 61)).toPoint());
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("parent").value<QQuickItem *>(), host->parentItem());
+        QCOMPARE(menu->property("queueActions").toBool(), queue);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(window->width() - 3, window->height() - 3));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        host->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(paused.count(), 1);
     }
 };
 QTEST_MAIN(MenuTest)

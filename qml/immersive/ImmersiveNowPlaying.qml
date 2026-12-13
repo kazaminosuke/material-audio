@@ -290,7 +290,8 @@ Item {
                         colBackgroundHover: Qt.rgba(1, 1, 1, 0.1)
                         tooltip: qsTr("More")
                         Accessible.name: tooltip
-                        onClicked: SongMenus.open(Player.currentSong, false)
+                        Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Space
+                        onClicked: SongMenus.openAt(Player.currentSong, false, more)
                         opacity: root.controlsOpacity
                         enabled: root.controlsOpacity > 0
                     }

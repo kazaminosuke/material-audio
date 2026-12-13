@@ -18,10 +18,11 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Templates as T
 import Swiftify
 
 // SongOptionsContent: save, go to album or artist, queue, and add to
-// or remove from a playlist. one instance per window, opened at the pointer.
+// or remove from a playlist. one instance per window, opened by a button or right-click.
 // a file of the person's own is nothing spotify knows: it queues, shows
 // where it is kept, and goes in playlists made on this computer.
 StyledMenu {
@@ -37,22 +38,48 @@ StyledMenu {
     readonly property bool local: song.isLocalFile
     readonly property bool canRemove: allowsPlaylistRemoval && (!song.youtubeMusic || song.playlistOccurrenceKnown)
 
-    function openFor(target: song, allowsRemoval: bool) {
-        showFor(target, allowsRemoval, false)
-    }
+    property Item currentAnchor
+    readonly property Item popupAnchor: Item {}
+    onClosed: currentAnchor = null
 
-    function openForQueue(target: song) {
-        showFor(target, false, true)
-    }
-
-    function showFor(target: song, allowsRemoval: bool, fromQueue: bool) {
+    function openFor(target: song, allowsRemoval: bool, fromQueue: bool, anchor: Item) {
+        if (anchor && visible && currentAnchor === anchor) {
+            close()
+            return
+        }
         song = target
         allowsPlaylistRemoval = allowsRemoval
         queueActions = fromQueue
         canMoveQueueUp = fromQueue && Player.canMoveQueuedSong(target, -1)
         canMoveQueueDown = fromQueue && Player.canMoveQueuedSong(target, 1)
         editablePlaylists = target.isLocalFile ? LocalFiles.playlistChoices() : Library.editablePlaylists()
-        popup()
+        currentAnchor = anchor
+        const list = contentItem as ListView
+        if (list) {
+            list.forceLayout()
+        }
+        if (!anchor || !anchor.parent) {
+            // A previous button opening changed the menu's parent.
+            if (popupAnchor.parent) {
+                parent = popupAnchor.parent
+            }
+            closePolicy = T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
+            popup()
+            return
+        }
+
+        // Snapshot the full button rect, including viewport zoom but not the
+        // button's own spring. Its second tap toggles the menu rather than
+        // triggering outside-dismiss followed by another open.
+        const host = anchor.Window.window ? anchor.Window.window.contentItem : anchor.parent
+        const rect = anchor.parent.mapToItem(host, anchor.x, anchor.y, anchor.width, anchor.height)
+        popupAnchor.parent = host
+        popupAnchor.x = rect.x
+        popupAnchor.y = rect.y
+        popupAnchor.width = rect.width
+        popupAnchor.height = rect.height
+        closePolicy = T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
+        popup(popupAnchor, 0, rect.height)
     }
 
     StyledMenuItem {

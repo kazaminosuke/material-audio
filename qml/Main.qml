@@ -250,11 +250,8 @@ ApplicationWindow {
 
     Connections {
         target: SongMenus
-        function onRequested(song: song, allowsPlaylistRemoval: bool) {
-            songMenu.openFor(song, allowsPlaylistRemoval)
-        }
-        function onQueueRequested(song: song) {
-            songMenu.openForQueue(song)
+        function onRequested(song: song, allowsPlaylistRemoval: bool, fromQueue: bool, anchor: Item) {
+            songMenu.openFor(song, allowsPlaylistRemoval, fromQueue, anchor)
         }
     }
 
@@ -1068,6 +1065,7 @@ ApplicationWindow {
 
     SongOptionsMenu {
         id: songMenu
+        objectName: "songOptionsMenu"
     }
 
     Shortcut { sequence: "Space"; enabled: Player.hasSong; onActivated: Player.togglePlayback() }

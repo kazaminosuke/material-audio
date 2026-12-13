@@ -152,6 +152,7 @@ Flickable {
             border.color: Qt.alpha(Appearance.colors.onSurface, 0.09)
 
             TapHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedButtons: Qt.RightButton
                 onTapped: SongMenus.open(root.spotlightSong, false)
             }
@@ -330,10 +331,13 @@ Flickable {
                         }
                     }
                     IconButton {
+                        id: spotlightMore
                         anchors.verticalCenter: parent.verticalCenter
                         symbol: "more_horiz"
                         size: resume.width < 160 ? 28 : 36
-                        onClicked: SongMenus.open(root.spotlightSong, false)
+                        tooltip: qsTr("More")
+                        Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Space
+                        onClicked: SongMenus.openAt(root.spotlightSong, false, spotlightMore)
                     }
                 }
             }

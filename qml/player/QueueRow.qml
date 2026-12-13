@@ -82,6 +82,7 @@ T.AbstractButton {
 
         IconButton {
             id: options
+            objectName: "queueMoreButton"
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             visible: !root.current
@@ -90,14 +91,16 @@ T.AbstractButton {
             symbol: "more_horiz"
             scheme: root.scheme
             Accessible.name: qsTr("Queue options")
-            onClicked: SongMenus.openQueue(root.song)
+            Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Space
+            onClicked: SongMenus.openQueue(root.song, options)
         }
     }
 
     TapHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.RightButton
         enabled: !root.current
-        onTapped: SongMenus.openQueue(root.song)
+        onTapped: SongMenus.openQueue(root.song, null)
     }
 
     HoverHandler {
