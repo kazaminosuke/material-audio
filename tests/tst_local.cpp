@@ -629,13 +629,22 @@ private slots:
         }
     }
 
+    void youtubeRestorePreservesOpenSearchAndDropsGuestResults_data()
+    {
+        QTest::addColumn<bool>("leaveSearch");
+        QTest::newRow("search remains open") << false;
+        QTest::newRow("search deferred until returning") << true;
+    }
+
     void youtubeRestorePreservesOpenSearchAndDropsGuestResults()
     {
+        QFETCH(bool, leaveSearch);
         QTemporaryDir storage;
         Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
         ErrorCenter errors {nullptr};
         QNetworkAccessManager network;
         testing::FakeCore core;
+        QList<QString> visibleResults;
         SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
         LibraryStore store(&session, &settings, &errors, nullptr, true);
         auto takeOperation = [&core](QLatin1StringView operation) -> std::shared_ptr<testing::PendingCall> {
@@ -652,18 +661,27 @@ private slots:
         store.setSearchQuery(QStringLiteral("Quiet test"));
         auto guest = takeOperation(QLatin1StringView("search"));
         QTRY_VERIFY(guest || (guest = takeOperation(QLatin1StringView("search"))));
-        QCOMPARE(store.page(), LibraryStore::Page::Search);
+        if (leaveSearch) store.showLocalFiles();
+        const auto openPage = leaveSearch ? LibraryStore::Page::LocalFiles : LibraryStore::Page::Search;
+        QCOMPARE(store.page(), openPage);
         store.setYoutubeSignedIn(true, false);
         store.finishYoutubeSessionRestore();
-        QCOMPARE(store.page(), LibraryStore::Page::Search);
+        QCOMPARE(store.page(), openPage);
         QCOMPARE(store.searchQuery(), QStringLiteral("Quiet test"));
         QVERIFY(!takeOperation(QLatin1StringView("home")));
-        QList<QString> visibleResults;
         connect(store.searchSongs(), &SongListModel::countChanged, &store, [&] {
             if (store.searchSongs()->count() > 0) visibleResults.append(store.searchSongs()->at(0).name);
         });
         guest->succeed(QStringLiteral(R"({"items":[{"name":"Stale","uri":"youtube:track:dQw4w9WgXcQ"}]})"));
 
+        if (leaveSearch) {
+            // The debounce is shorter than this. An eager restart would already
+            // have sent the dormant query on the authenticated connection.
+            QTest::qWait(450);
+            QVERIFY(!takeOperation(QLatin1StringView("search")));
+            store.goBack();
+            QCOMPARE(store.page(), LibraryStore::Page::Search);
+        }
         auto current = takeOperation(QLatin1StringView("search"));
         QTRY_VERIFY(current || (current = takeOperation(QLatin1StringView("search"))));
         QCOMPARE(QJsonDocument::fromJson(current->argument.toUtf8()).object().value(QStringLiteral("query")).toString(),

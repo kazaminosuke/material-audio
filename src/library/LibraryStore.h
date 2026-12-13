@@ -611,6 +611,7 @@ private:
     const bool m_youtubeMusic;
     bool m_youtubeSignedIn = false;
     bool m_restoringYoutubeSession = false;
+    bool m_restartYoutubeSearchOnReturn = false;
     quint64 m_youtubeGeneration = 0;
     quint64 m_youtubePlaylistRevision = 0;
     bool m_youtubePlaylistMutating = false;

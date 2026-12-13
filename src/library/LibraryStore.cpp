@@ -909,6 +909,7 @@ void LibraryStore::showSearch()
 {
     cancelDetailLoads();
     navigate({Page::Search});
+    if (std::exchange(m_restartYoutubeSearchOnReturn, false)) restartYoutubeSearch();
 }
 
 void LibraryStore::showSavedSongs()
@@ -1589,6 +1590,7 @@ void LibraryStore::setSearchQuery(const QString &query)
         return;
     }
     m_searchQuery = query;
+    m_restartYoutubeSearchOnReturn = false;
     m_search.cancel();
 
     const QString trimmed = query.trimmed();
@@ -2019,6 +2021,7 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
         clearRecentSearches();
     }
     if (!preserveNavigation) m_searchQuery.clear();
+    m_restartYoutubeSearchOnReturn = false;
     clearYoutubeSearchState();
     setLoading(m_searching, false);
     setLoading(m_loadingPlaylists, false);
@@ -2069,7 +2072,8 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     if (preserveNavigation) {
         // Passive startup restoration changes the catalogue, not where the user went.
         // Cancel guest requests above, then reload account-dependent content in place.
-        restartYoutubeSearch();
+        if (destination.page == Page::Search) restartYoutubeSearch();
+        else m_restartYoutubeSearchOnReturn = !m_searchQuery.trimmed().isEmpty();
         switch (destination.page) {
         case Page::Songs:
         case Page::Albums:
