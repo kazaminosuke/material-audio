@@ -6,6 +6,8 @@ import Foundation
 struct LinkClock {
     private var samples = [(rtt: Int64, offset: Int64)]()
     private(set) var offset: Int64?
+    private(set) var roundTrip: Int64?
+    private var networkMargin: Int64 = 0
     private(set) var next: Int64?
 
     mutating func observe(sent: Int64, arrived: Int64, server: Int64) {
@@ -13,38 +15,121 @@ struct LinkClock {
         let delay = arrived - sent
         samples.append((delay, sent + delay / 2 - server))
         if samples.count > 8 { samples.removeFirst() }
-        offset = samples.min(by: { $0.rtt < $1.rtt })?.offset
+        roundTrip = delay
+        let sorted = samples.sorted { $0.rtt < $1.rtt }
+        offset = sorted.first?.offset
+        // A single stalled ping should not perturb a healthy media stream.
+        if sorted.count >= 3 {
+            networkMargin = min(30_000, sorted[sorted.count / 2].rtt - sorted[0].rtt)
+        }
     }
 
     // iPad output devices share a finite sender lead. A wireless route can
-    // report more latency than that entire lead. Advance by what fits instead
-    // of rejecting every packet, reserving 40 ms for network/render jitter.
+    // report more latency than that entire lead. Reserve enough time to
+    // enqueue safely rather than compensating beyond what we can schedule.
     private(set) var compensation: Int64?
     private var lateBlocks = 0
+    private var shortfall = 0
+    private var growing: (since: Int64, minimum: Int64)?
+    private var arrival: (now: Int64, due: Int64, duration: Int64)?
+    private var jitter: Int64 = 0
+    private(set) var reserve: Int64 = 40_000
+    private var pressureUntil: Int64 = 0
+    private var anchor: Int64 = 0
+    private var scheduled: Int64 = 0
+    private var sampleRate: Int64 = 0
+    private var render: (host: Int64, position: Int64, origin: Int64)?
+    private(set) var buffered: Int64?
+    private(set) var drift: Int64 = 0
+
+    private mutating func clearTimeline() {
+        scheduled = 0
+        sampleRate = 0
+        render = nil
+        buffered = nil
+        drift = 0
+    }
 
     mutating func flush() {
         next = nil
         compensation = nil
         lateBlocks = 0
+        shortfall = 0
+        growing = nil
+        arrival = nil
+        jitter = 0
+        reserve = 40_000
+        pressureUntil = 0
+        clearTimeline()
     }
 
-    /// These two Apple measurements overlap, so never add them. Ignore values
+    /// Derive deadlines from total frames, not the sum of rounded block times.
+    /// At 48 kHz the latter adds 112.5 ms/hour for 512-frame packets.
+    private func micros(_ count: Int64) -> Int64 {
+        let whole = count / sampleRate
+        return whole * 1_000_000 + ((count % sampleRate) * 1_000_000 + sampleRate / 2) / sampleRate
+    }
+
+    /// The node timestamp and player position must describe the same render
+    /// cycle. Never substitute callback arrival time for the audio clock.
+    mutating func observeRender(host: Int64, position: Int64, rate: Double, now: Int64) {
+        buffered = nil
+        guard next != nil, sampleRate > 0, rate == Double(sampleRate),
+              host >= anchor, host < Int64.max / 2, now >= 0, now < Int64.max / 2,
+              (-250_000...100_000).contains(host - now),
+              (0...scheduled).contains(position) else { return }
+        if let render, host <= render.host || position <= render.position { return }
+        let phase = host - anchor - micros(position)
+        guard abs(phase) <= 100_000 else { return }
+        // Relative phase rejects a constant offset in a device's timestamps.
+        // Filter noise instead of restarting a player for one late callback.
+        let origin = render?.origin ?? phase
+        drift += min(2_000, max(-2_000, (phase - origin - drift) / 4))
+        render = (host, position, origin)
+        let queued = max(0, micros(scheduled - position) + host - now)
+        buffered = queued
+        if queued < 12_000 { pressureUntil = now + 2_000_000 }
+    }
+
+    private mutating func updateReserve(now: Int64, due: Int64, duration: Int64, io: Int64) {
+        if let last = arrival, now >= last.now {
+            let interval = due - last.due
+            // Ignore discontinuities (including manual trim steps) rather
+            // than interpreting a new presentation deadline as Wi-Fi jitter.
+            if interval > 0, abs(interval - last.duration) < 4_000 {
+                let variation = min(80_000, abs((now - last.now) - interval))
+                jitter += (variation - jitter) / 16
+            } else if abs(interval - last.duration) >= 20_000 {
+                jitter = 0
+                shortfall = 0
+            }
+        }
+        arrival = (now, due, duration)
+        let quantum = io > 0 ? min(io, 40_000) : 20_000
+        let floor: Int64 = now < pressureUntil ? 60_000 : 24_000
+        reserve = min(96_000, max(floor, 2 * quantum + networkMargin + 3 * jitter))
+    }
+
+    /// These Apple measurements overlap, so never add them. Ignore values
     /// that can't be converted safely, even on a transiently invalid route.
-    static func latencyMicros(node: Double, session: Double) -> Int64 {
+    static func latencyMicros(node: Double, session: Double, pipeline: Double = 0) -> Int64 {
         func valid(_ seconds: Double) -> Double {
             seconds.isFinite && (0...10).contains(seconds) ? seconds : 0
         }
-        return Int64((max(valid(node), valid(session)) * 1_000_000).rounded())
+        return Int64((max(valid(node), valid(session), valid(pipeline)) * 1_000_000).rounded())
     }
 
     enum Action: Equatable {
         case discard, append, start(Int64)
+        // Preserve the player's already-scheduled audio on a small realignment.
+        case bridge(sampleTime: Int64, start: Int64)
+        case skip
     }
 
     /// Adjacent blocks are rendered sample-contiguously; after a gap/seek or
     /// enough clock drift, start from a newly measured presentation deadline.
     mutating func schedule(serverDue: Int64, now: Int64, outputLatency: Int64,
-                           frames: Int, rate: Int) -> Action {
+                           frames: Int, rate: Int, ioBuffer: Int64 = 0) -> Action {
         guard let offset, (8_000...384_000).contains(rate), (1...512).contains(frames),
               (0...10_000_000).contains(outputLatency), now >= 0, now < Int64.max / 2,
               serverDue >= 0, serverDue < Int64.max / 2,
@@ -55,9 +140,36 @@ struct LinkClock {
         // shortfall (e.g. the user reduced the desktop timing trim).
         guard presentation > now + 2_000, presentation - now <= 600_000 else { return .discard }
         let lead = presentation - now
-        let candidate = min(outputLatency, max(0, lead - 40_000))
-        var advance = min(outputLatency, compensation ?? candidate)
-        if candidate > advance + 20_000 { advance = candidate }
+        let duration = (Int64(frames) * 1_000_000 + Int64(rate) / 2) / Int64(rate)
+        updateReserve(now: now, due: serverDue, duration: duration, io: ioBuffer)
+        let candidate = min(outputLatency, max(0, lead - reserve))
+        // A reconnect or route restart may first see the *end* of a burst.
+        // Start with at most the desktop's nominal 160 ms, then learn any
+        // additional sustained lead (device buffer or positive manual trim).
+        let initial = min(candidate, 160_000 - reserve)
+        var advance = min(outputLatency, compensation ?? initial)
+        // One PC callback may enqueue many 512-frame packets together.
+        // The last packet in that burst has much more apparent lead than
+        // the next callback's first packet. Raise the advance only to a
+        // sustained minimum, never to a transient high-water mark.
+        if candidate > advance + 20_000 {
+            let since = growing?.since ?? now
+            let minimum = min(growing?.minimum ?? candidate, candidate)
+            growing = (since, minimum)
+            if now - since >= 300_000 {
+                advance = minimum
+                growing = nil
+            }
+        } else {
+            growing = nil
+        }
+        // Resist isolated arrivals in TCP bursts. After a sustained loss of
+        // usable lead make room for the route and its measured jitter.
+        shortfall = candidate + 20_000 < advance ? shortfall + 1 : 0
+        if shortfall >= 12 {
+            advance = candidate
+            shortfall = 0
+        }
         if lead <= advance + 2_000 {
             lateBlocks += 1
             guard lateBlocks >= 3 else { return .discard }
@@ -66,11 +178,45 @@ struct LinkClock {
         lateBlocks = 0
         compensation = advance
         let localDue = presentation - advance
-        let duration = (Int64(frames) * 1_000_000 + Int64(rate) / 2) / Int64(rate)
-        if let next, next > now, abs(localDue - next) <= 18_000 {
-            self.next = next + duration
-            return .append
+        // Re-anchor at sustained render drift using the same deadline as the
+        // PC and its lyrics. Do not resample, change pitch or stretch the PCM.
+        if let last = render, now - last.host > 350_000 {
+            render = nil
+            buffered = nil
+            drift = 0
         }
+        if let next, sampleRate == Int64(rate), next > now {
+            let delta = localDue - next - drift
+            if abs(delta) <= 18_000 {
+                scheduled += Int64(frames)
+                self.next = anchor + micros(scheduled)
+                return .append
+            }
+            // Stopping a player discards its *whole* queue. When we have a
+            // recent render position and time to adjust a live queue, keep
+            // it. Correct an early clock with a sample-timed boundary, or
+            // a late one by letting the queue run while skipping a packet.
+            // Fold phase into the current anchor, not the player frame count.
+            if render != nil, abs(delta) <= 96_000,
+               next + drift > now + min(40_000, max(4_000, ioBuffer)),
+               delta > 0 || duration <= -delta + 18_000 {
+                anchor += drift
+                drift = 0
+                if delta < 0 {
+                    self.next = anchor + micros(scheduled)
+                    return .skip
+                }
+                let frame = scheduled + (delta * sampleRate + 500_000) / 1_000_000
+                let start = anchor + micros(frame)
+                scheduled = frame + Int64(frames)
+                self.next = anchor + micros(scheduled)
+                return .bridge(sampleTime: frame, start: start)
+            }
+        }
+        clearTimeline()
+        anchor = localDue
+        sampleRate = Int64(rate)
+        scheduled = Int64(frames)
         next = localDue + duration
         return .start(localDue)
     }

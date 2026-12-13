@@ -68,9 +68,29 @@ The Rust tap is post-DSP, post-crossfade and post-master-volume. The PC
 callback adds a 160 ms presentation lead to the engine clock (also used by
 lyrics) and delays local PCM by that much. Per-output gains are relative to
 master volume. The iPad deadline is that same presentation timestamp plus
-a user trim (±80 ms). The native receiver uses a sliding minimum-RTT estimate,
-subtracts the reported output latency, and schedules adjacent blocks on a
-single AVAudioPlayerNode. It drops late blocks and reanchors on large gaps.
+a user trim (±80 ms). No new SS01 fields or telemetry are required.
+
+The native receiver uses the lowest RTT of eight authenticated samples for
+the clock offset. The median-to-minimum RTT spread, PCM interarrival variation,
+the current [I/O buffer duration](https://developer.apple.com/documentation/avfaudio/avaudiosession/iobufferduration)
+and a near-empty render queue inform a bounded 24–96 ms scheduling reserve.
+A reserve is a target, not extra time added to the media clock. A burst's
+last packet must not increase the advance for the next burst: improvements
+must persist for 300 ms. Audio route changes clear the playout estimator;
+a new connection also clears the network samples. The route estimate is
+the maximum, *not the sum*, of session, hardware and
+[downstream pipeline latency](https://developer.apple.com/documentation/avfaudio/avaudionode/outputpresentationlatency).
+
+The receiver samples the paired host time and [player frame position](https://developer.apple.com/documentation/avfaudio/avaudioplayernode/playertime%28fornodetime%3A%29)
+roughly every 120 ms. Stale, backwards, wrong-rate and invalid observations
+are ignored. Deadlines use total frames from the anchor rather than rounded
+packet durations. For small realignments beyond an 18 ms tolerance, a fresh
+playhead allows keeping the queue: schedule a frame-timed gap if early, or
+skip a block if late. This can still be audible. The receiver does not
+time-stretch or modify PCM. Large gaps and stale playheads may require a
+restart. Sufficient latency on a wireless route can exceed all available
+lead. The displayed residual is uncompensated reported latency, **not** a
+microphone measurement, hardware guarantee or measured PC-to-iPad skew.
 Hardware drift, asymmetric Wi-Fi delay and device latency remain possible.
 This is not sample-locked across devices. Changing routes can cause a gap;
 non-crossfaded tracks incur a fresh lead. Explicit stop/seek discards stale
@@ -130,7 +150,8 @@ python3 -B receiver/test_package_ipa.py
 The 48 kHz transport check compares two consecutive 12,000-frame stereo tones
 against the original PCM on both routes. It uses synthetic callback times,
 real render queues and a real encrypted loopback connection. The clock test
-covers 1,000 jittered deadlines, expiry, gap and flush. Neither test exercises
-iPad hardware. A separate Apple SDK simulator build can check the Xcode
+covers jitter, stalls, batch arrivals, route resets, expiry, frame rounding,
+render drift and flush. See [the timing experiments](history/receiver-clock-2026-12-14.md).
+Neither test exercises iPad hardware. A separate Apple SDK simulator build can check the Xcode
 target's API usage; it cannot validate signing, Playgrounds import, Wi-Fi,
 lock/background playback or acoustic synchronization.

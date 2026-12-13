@@ -41,7 +41,18 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
     @Published private(set) var outputName = ""
     @Published private(set) var hold: OutputPolicy.Hold?
     @Published private(set) var outputFailed = false
-    @Published private(set) var residualMS = 0
+    struct Timing: Equatable {
+        let rttMS: Int64
+        let queuedMS: Int64?
+        let reserveMS: Int64
+        let outputMS: Int64
+        let driftMS: Int64?
+        let residualMS: Int64
+    }
+    @Published private(set) var timing: Timing?
+    private var refreshAfter: Int64 = 0
+    private var outputLatency: Int64 = 0
+    private var quantum: Int64 = 0
     private var invite: Invitation?
     private var link: NWConnection?
     private var serial: UInt64 = 0
@@ -367,13 +378,24 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         clock.flush()
         activity = PlaybackActivity()
         if watch.phase == .streaming { state = .waiting }
-        if residualMS != 0 { residualMS = 0 }
+        if timing != nil { timing = nil }
+        refreshAfter = 0
     }
 
     private func resetAudio() {
         flush()
         engine.stop()
         audioFormat = nil
+        outputLatency = 0
+        quantum = 0
+    }
+
+    private func measureRoute() {
+        let session = AVAudioSession.sharedInstance()
+        outputLatency = LinkClock.latencyMicros(node: engine.outputNode.presentationLatency,
+                                                session: session.outputLatency,
+                                                pipeline: player.outputPresentationLatency)
+        quantum = LinkClock.latencyMicros(node: 0, session: session.ioBufferDuration)
     }
 
     // Check actual render progress at UI cadence, not for every PCM packet.
@@ -381,12 +403,35 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         let ticket = attempt
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
             guard let self, self.attempt == ticket, self.watch.phase == .streaming else { return }
+            let instant = self.now
             var rendering = false
+            var observed = false
             if self.engine.isRunning, self.player.isPlaying, let time = self.player.lastRenderTime,
-               let position = self.player.playerTime(forNodeTime: time) {
-                rendering = position.sampleTime >= 0
+               let position = self.player.playerTime(forNodeTime: time), position.isSampleTimeValid,
+               position.sampleTime >= 0 {
+                rendering = true
+                if time.isHostTimeValid,
+                   let host = Int64(exactly: (AVAudioTime.seconds(forHostTime: time.hostTime) * 1_000_000).rounded()) {
+                    self.clock.observeRender(host: host, position: position.sampleTime,
+                                             rate: position.sampleRate, now: instant)
+                    observed = self.clock.buffered != nil
+                }
             }
-            let next = self.activity.state(at: self.now, rendering: rendering)
+            if self.engine.isRunning, self.audioFormat != nil {
+                self.measureRoute()
+                if instant >= self.refreshAfter, let rtt = self.clock.roundTrip,
+                   let advance = self.clock.compensation {
+                    let snapshot = Timing(rttMS: rtt / 1000,
+                                          queuedMS: observed ? self.clock.buffered.map { $0 / 1000 } : nil,
+                                          reserveMS: self.clock.reserve / 1000,
+                                          outputMS: self.outputLatency / 1000,
+                                          driftMS: observed ? self.clock.drift / 1000 : nil,
+                                          residualMS: max(0, self.outputLatency - advance) / 1000)
+                    if snapshot != self.timing { self.timing = snapshot }
+                    self.refreshAfter = instant + 1_000_000
+                }
+            }
+            let next = self.activity.state(at: instant, rendering: rendering)
             if self.state != next { self.state = next }
             self.checkActivity()
         }
@@ -415,6 +460,7 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         engine.connect(player, to: engine.mainMixerNode, format: format)
         try engine.start()
         audioFormat = format
+        measureRoute()
         if outputFailed { outputFailed = false }
         return true
     }
@@ -455,19 +501,22 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
             }
         }
         guard engine.isRunning else { return }
-        let latency = LinkClock.latencyMicros(node: engine.outputNode.presentationLatency,
-                                              session: AVAudioSession.sharedInstance().outputLatency)
+        let latency = outputLatency
         let current = now
         let previous = clock.next
         let action = clock.schedule(serverDue: Int64(stamp), now: current, outputLatency: latency,
-                                    frames: frames, rate: rate)
-        guard action != .discard, let end = clock.next else { return }
+                                    frames: frames, rate: rate, ioBuffer: quantum)
+        guard action != .discard, action != .skip, let end = clock.next else { return }
         // Route notifications and engine configuration can race a network read.
         refreshOutput()
         guard hold == nil, engine.isRunning, audioFormat != nil else { return }
         let start: Int64
         switch action {
-        case .discard: return
+        case .discard, .skip: return
+        case .bridge(let frame, let micros):
+            start = micros
+            let when = AVAudioTime(sampleTime: frame, atRate: Double(rate))
+            player.scheduleBuffer(buffer, at: when, options: [], completionHandler: nil)
         case .append:
             guard let previous else { return }
             start = previous
@@ -482,8 +531,6 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         }
         if signal {
             activity.scheduled(from: start + latency, to: end + latency)
-            let residual = Int((latency - (clock.compensation ?? 0)) / 1000)
-            if residualMS != residual { residualMS = residual }
         }
     }
 }
@@ -556,11 +603,23 @@ private struct ReceiverStatusView: View {
                 case nil:
                     if receiver.outputFailed {
                         Text("Audio output unavailable. Retrying…")
-                    } else if receiver.residualMS > 0 {
-                        LabeledContent("Estimated delay after correction") {
-                            Text(verbatim: "\(receiver.residualMS) ms").monospacedDigit()
+                    } else if let timing = receiver.timing, receiver.state == .playing {
+                        if timing.residualMS > 0 {
+                            LabeledContent("Estimated delay after correction") {
+                                Text(verbatim: "\(timing.residualMS) ms").monospacedDigit()
+                            }
+                            .font(.footnote).foregroundStyle(.secondary)
                         }
-                        .font(.footnote).foregroundStyle(.secondary)
+                        DisclosureGroup("Playback timing") {
+                            LabeledContent("Network round trip") { Text(verbatim: "\(timing.rttMS) ms") }
+                            LabeledContent("Output latency estimate") { Text(verbatim: "\(timing.outputMS) ms") }
+                            LabeledContent("Jitter reserve") { Text(verbatim: "\(timing.reserveMS) ms") }
+                            if let queued = timing.queuedMS, let drift = timing.driftMS {
+                                LabeledContent("Queued audio") { Text(verbatim: "\(queued) ms") }
+                                LabeledContent("Render clock drift") { Text(verbatim: "\(drift) ms") }
+                            }
+                        }
+                        .font(.footnote).monospacedDigit()
                     }
                 }
             }

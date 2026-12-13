@@ -71,6 +71,11 @@ import Foundation
         precondition(act(11_610_000, 12_460_000) == .start(12_600_000))
         precondition(act(15_000_000, 12_500_000) == .discard)
         checkBluetooth()
+        checkAdaptiveReserve()
+        checkBatchedPCM()
+        checkNetworkMargin()
+        checkLongPlayout()
+        checkRenderDrift()
         checkOutputSafety()
         checkPlaybackActivity()
         print("PASS: permission wait, handshake deadlines, invitation validation, endian roundtrip, clock outliers, 1000 jittered frames, delay, expiry, gap and flush")
@@ -104,6 +109,177 @@ import Foundation
         precondition(act(10_050_000, output: 7_000) == .start(12_203_000))
         precondition(act(10_060_000, output: 10_000_001) == .discard)
         print("PASS: 1000 Bluetooth blocks, bounded latency, trim recovery, stale PCM, wired reroute")
+    }
+
+    static func checkAdaptiveReserve() {
+        var clock = LinkClock()
+        func connect() {
+            clock.observe(sent: 1_999_000, arrived: 2_001_000, server: 1_000_000)
+        }
+        func block(_ i: Int, jitter: Int64 = 0, latency: Int64 = 240_000,
+                   quantum: Int64 = 8_000) -> LinkClock.Action {
+            let tick = Int64(i) * 10_000
+            return clock.schedule(serverDue: 1_160_000 + tick, now: 2_000_000 + tick + jitter,
+                                  outputLatency: latency, frames: 480, rate: 48_000, ioBuffer: quantum)
+        }
+        connect()
+        precondition(clock.roundTrip == 2_000)
+        clock.observe(sent: 2_000_000, arrived: 2_300_000, server: 1_000_000)
+        precondition(clock.roundTrip == 2_000) // rejected stall
+        precondition(LinkClock.latencyMicros(node: 0.090, session: 0.075, pipeline: 0.110) == 110_000)
+        precondition(block(0) == .start(2_024_000))
+        precondition(clock.reserve == 24_000 && clock.compensation == 136_000)
+        for i in 1...4 { precondition(block(i) == .append) }
+        clock.observeRender(host: 2_039_000, position: 720, rate: 48_000, now: 2_040_000)
+        precondition(clock.buffered == 34_000 && clock.drift == 0)
+        // A stale, non-monotonic or mismatched graph callback is not a measurement.
+        clock.observeRender(host: 2_039_000, position: 720, rate: 48_000, now: 2_040_000)
+        precondition(clock.buffered == nil)
+        clock.observeRender(host: 2_041_000, position: 816, rate: 44_100, now: 2_041_000)
+        precondition(clock.buffered == nil)
+        clock.observeRender(host: 2_041_000, position: .max, rate: 48_000, now: 2_041_000)
+        precondition(clock.buffered == nil)
+        clock.observeRender(host: 2_041_000, position: 816, rate: 48_000, now: 3_041_000)
+        precondition(clock.buffered == nil)
+        clock.observeRender(host: 2_065_000, position: 1968, rate: 48_000, now: 2_066_000)
+        precondition(clock.buffered == 8_000)
+        precondition(block(5, jitter: 16_000) == .append)
+        precondition(clock.reserve == 60_000)
+        var changes = 0
+        for i in 6...499 {
+            // TCP bunches pairs of 10 ms blocks. A sustained larger output
+            // quantum should increase safety margin, not restart each pair.
+            let jitter: Int64 = i == 6 ? 9_000 : (i % 2 == 0 ? 0 : 9_000)
+            let action = block(i, jitter: jitter, quantum: 24_000)
+            precondition(action != .discard)
+            if action != .append { changes += 1 }
+            precondition((24_000...96_000).contains(clock.reserve))
+        }
+        precondition((1...3).contains(changes))
+        let congested = clock.reserve
+        precondition(congested > 70_000)
+        for i in 500...699 { precondition(block(i) != .discard) }
+        precondition(clock.reserve == 24_000 && (clock.compensation ?? 0) >= 116_000)
+        clock.flush()
+        precondition(clock.buffered == nil && clock.drift == 0 && clock.compensation == nil)
+        precondition(clock.offset == 1_000_000) // route change, same transport
+        precondition(block(700, latency: 7_000) == .start(9_153_000))
+        clock = LinkClock() // reconnect: no former clock, buffer or compensation
+        precondition(block(701) == .discard && clock.roundTrip == nil && clock.buffered == nil)
+        connect()
+        precondition(block(702, latency: 11_000) == .start(9_169_000))
+        print("PASS: route and render pressure, jitter guard 24 → \(congested / 1000) → 24 ms, \(changes) congestion adjustment(s), reconnect")
+    }
+
+    static func checkBatchedPCM() {
+        // A single desktop audio callback can deliver many consecutive
+        // packets together. Never tune to the extra lead of its final block.
+        for group in [1, 2, 4, 8, 16] {
+            for latency: Int64 in [15_000, 100_000, 180_000, 250_000] {
+                var clock = LinkClock()
+                clock.observe(sent: 0, arrived: 8_000, server: 4_000)
+                for i in 0..<3_000 {
+                    let due = 1_160_000 + Int64(i) * 512_000_000 / 48_000
+                    let now = 1_004_000 + Int64(i / group * group) * 512_000_000 / 48_000
+                    let action = clock.schedule(serverDue: due, now: now, outputLatency: latency,
+                                                frames: 512, rate: 48_000, ioBuffer: 5_333)
+                    if i == 0 {
+                        guard case .start = action else { preconditionFailure("missing start") }
+                    } else {
+                        precondition(action == .append)
+                    }
+                }
+            }
+        }
+        // A reroute may start on the last packet of a burst. Never use
+        // its inflated apparent lead as the next callback's deadline.
+        var partial = LinkClock()
+        partial.observe(sent: 0, arrived: 8_000, server: 4_000)
+        _ = partial.schedule(serverDue: 1_234_666, now: 1_004_000, outputLatency: 250_000,
+                             frames: 512, rate: 48_000, ioBuffer: 5_333)
+        let first = partial.schedule(serverDue: 1_245_333, now: 1_089_333, outputLatency: 250_000,
+                                     frames: 512, rate: 48_000, ioBuffer: 5_333)
+        precondition(first == .append)
+        print("PASS: 20 packet batch / output latency combinations, 60,000 blocks with no losses; mid-burst restart")
+    }
+
+    static func checkNetworkMargin() {
+        var clock = LinkClock()
+        for rtt: Int64 in [2_000, 90_000, 2_000] {
+            clock.observe(sent: 2_000_000 - rtt / 2, arrived: 2_000_000 + rtt / 2, server: 1_000_000)
+        }
+        let first = clock.schedule(serverDue: 1_160_000, now: 2_000_000, outputLatency: 12_000,
+                                   frames: 480, rate: 48_000, ioBuffer: 8_000)
+        precondition(first == .start(2_148_000) && clock.reserve == 24_000)
+        for i in 1...3 {
+            let tick = Int64(i) * 1_000_000
+            clock.observe(sent: 1_978_000 + tick, arrived: 2_022_000 + tick, server: 1_000_000 + tick)
+        }
+        let second = clock.schedule(serverDue: 1_170_000, now: 2_010_000, outputLatency: 12_000,
+                                    frames: 480, rate: 48_000, ioBuffer: 8_000)
+        precondition(second == .append && clock.reserve == 46_000)
+        precondition(clock.roundTrip == 44_000 && clock.offset == 1_000_000)
+        print("PASS: isolated RTT stall rejected, sustained RTT variation adds bounded jitter protection")
+    }
+
+    static func checkLongPlayout() {
+        // A full simulated hour, no sleeps and no retained PCM.
+        var clock = LinkClock()
+        clock.observe(sent: 1_999_000, arrived: 2_001_000, server: 1_000_000)
+        let count: Int64 = 48_000 * 3600 / 512
+        for i in 0..<count {
+            let tick = i * 512 * 1_000_000 / 48_000
+            let action = clock.schedule(serverDue: 1_160_000 + tick, now: 2_000_000 + tick,
+                                        outputLatency: 10_000, frames: 512, rate: 48_000, ioBuffer: 6_000)
+            precondition(action == (i == 0 ? .start(2_150_000) : .append))
+        }
+        precondition(clock.next == 2_150_000 + 3_600_000_000)
+        print("PASS: 1 h at 48 kHz, \(count) blocks: 0 µs accumulated frame-rounding error")
+    }
+
+    static func checkRenderDrift() {
+        for ppm in [-180, 180] {
+            var clock = LinkClock()
+            clock.observe(sent: 1_999_000, arrived: 2_001_000, server: 1_000_000)
+            var anchor: Int64 = 0
+            var frame: Int64 = 0
+            var bridges = 0
+            var skips = 0
+            var peak: Int64 = 0
+            let scale = 1_000_000 + Int64(ppm)
+            for i in 0..<30_000 {
+                let tick = Int64(i) * 10_000
+                let now = 2_000_000 + tick
+                if anchor > 0 && now > anchor && i % 12 == 0 {
+                    let position = (now - anchor) * 48_000 / scale
+                    clock.observeRender(host: now, position: position, rate: 48_000, now: now)
+                }
+                let action = clock.schedule(serverDue: 1_160_000 + tick, now: now,
+                                            outputLatency: 10_000, frames: 480, rate: 48_000)
+                switch action {
+                case .discard: preconditionFailure("valid packet dropped")
+                case .start(let target):
+                    precondition(i == 0, "drift must not clear an active queue")
+                    anchor = target
+                case .append: break
+                case .bridge(let target, let start):
+                    precondition(target > frame && start > now)
+                    frame = target
+                    bridges += 1
+                case .skip:
+                    skips += 1
+                    continue
+                }
+                // Physical test clock is independent of the estimator. Measure
+                // against the same ideal presentation time as the PC and lyrics.
+                let actual = anchor + frame * scale / 48_000
+                peak = max(peak, abs(actual - (2_150_000 + tick)))
+                frame += 480
+            }
+            precondition(peak < 19_000)
+            precondition(ppm < 0 ? (bridges == 2 && skips == 0) : (skips == 4 && bridges == 0))
+            print("PASS: simulated 300 s, \(ppm) ppm, \(bridges) timed gaps, \(skips) skipped blocks, peak offset \(peak) µs")
+        }
     }
 
     static func checkOutputSafety() {

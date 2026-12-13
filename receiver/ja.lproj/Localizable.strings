@@ -44,3 +44,9 @@
 "Resume audio" = "音声を再開";
 "Audio output unavailable. Retrying…" = "音声を出力できません。再試行しています…";
 "Estimated delay after correction" = "補正後の推定遅延";
+"Playback timing" = "再生タイミングの詳細";
+"Network round trip" = "通信の往復時間";
+"Output latency estimate" = "出力経路の推定遅延";
+"Jitter reserve" = "通信の揺らぎに備える時間";
+"Queued audio" = "再生待ちの音声";
+"Render clock drift" = "再生時計のずれ";
