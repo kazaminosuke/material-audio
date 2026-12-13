@@ -7,10 +7,10 @@ PCで再生している**Swiftifyの音だけ**を、同じLANにあるiPad 1台
 
 Swift Playgroundが `Prewarm failed` で落ちる場合は、この手順ならPlaygroundを使いません。
 
-1. GitHubの [iPad受信アプリのActions](https://github.com/kazaminosuke/swiftify/actions/workflows/ipad-receiver.yml) を開き、対象コミットの**成功した `main` の実行**を選びます。GitHubにログインし、下部の **Artifacts → `SwiftifyReceiver-ipad-arm64-unsigned`** をダウンロードします。外側のZIPを「ファイル」で展開し、中の **`SwiftifyReceiver.ipa`** を保存します。IPA自体は展開しません。任意で、Linuxから同じフォルダーで `sha256sum -c SwiftifyReceiver.ipa.sha256` を実行できます。成果物が期限切れなら再ビルドが必要です。
+1. GitHubの [iPad受信アプリのActions](https://github.com/kazaminosuke/swiftify/actions/workflows/ipad-receiver.yml) を開き、対象コミットの**成功した `main` の実行**を選びます。GitHubにログインし、下部の **Artifacts → `SwiftifyReceiver-ipad-arm64-unsigned`** をダウンロードします。外側のZIPを「ファイル」で展開し、中の **`SwiftifyReceiver.ipa`** を保存します。IPA自体は展開しません。ZIP内の `LICENSE` と `SOURCE.txt` でライセンスとビルド元を確認できます。任意で、Linuxから同じフォルダーで `sha256sum -c SwiftifyReceiver.ipa.sha256` を実行できます。成果物が期限切れなら再ビルドが必要です。
 2. SideStoreをまだ入れていない場合は、[公式の準備](https://docs.sidestore.io/docs/installation/prerequisites)と[初回導入手順](https://docs.sidestore.io/docs/installation/install)に従います。Linuxでも公式のiloaderから初回セットアップできます。iPadのデベロッパモード、信頼設定、SideStoreが指定するLocalDevVPNを使います。
 3. iPadでLocalDevVPNを接続し、**SideStore → My Apps → ＋** から、保存した `SwiftifyReceiver.ipa` を開きます。ここでSideStoreがあなたのApple Accountを使って署名します。GitHub Actionsでは署名せず、有料のApple Developer Program加入、JIT、Apple ID・証明書・ペアリングファイルのリポジトリ登録は不要です。Apple AccountやSideStoreの端末ペアリングファイルは誰にも送らないでください。
-4. ホーム画面から **SwiftifyReceiver** を開き、下の「PCとつなぐ」に進みます。初回の「ローカルネットワーク」は許可してください。SideStore用のVPNはインストール・更新時に使うもので、SwiftifyReceiverがPCと接続するためのVPNではありません。PCに接続できないときは、インストール終了後にLocalDevVPNを切ってから再確認してください。
+4. ホーム画面から **Swiftify Receiver** を開き、下の「PCとつなぐ」に進みます。初回の「ローカルネットワーク」は許可してください。SideStore用のVPNはインストール・更新時に使うもので、SwiftifyReceiverがPCと接続するためのVPNではありません。PCに接続できないときは、インストール終了後にLocalDevVPNを切ってから再確認してください。
 5. 無料アカウントでは通常7日ごとにSideStoreから更新が必要です。SideStore自身を含むインストール枠は3つです。詳しくは [SideStore FAQ](https://docs.sidestore.io/docs/faq.html)。
 
 ### iPad実機でまず確認すること
