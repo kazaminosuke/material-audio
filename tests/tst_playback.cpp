@@ -3637,6 +3637,61 @@ private slots:
         QCOMPARE(mpris.playbackStatus(), QStringLiteral("Playing"));
     }
 
+    void mprisSeeksOnlyTheRequestedQueueOccurrence()
+    {
+        Rig rig;
+        Mpris mpris(&rig.player);
+        auto *controls = mpris.findChild<MprisPlayerAdaptor *>();
+        QVERIFY(controls);
+        const auto track = [&] {
+            return mpris.metadata().value(u"mpris:trackid"_s).value<QDBusObjectPath>();
+        };
+        QSignalSpy seeks(&rig.player, &PlaybackController::seeked);
+        const auto absent = track();
+        QCOMPARE(absent.path(), u"/org/mpris/MediaPlayer2/TrackList/NoTrack"_s);
+        controls->SetPosition(absent, 1'000'000);
+        QCOMPARE(mpris.positionMicroseconds(), 0);
+        QVERIFY(seeks.isEmpty());
+
+        const auto list = makeQueue(2);
+        rig.player.play(list.first(), list);
+        rig.finishLoading();
+        rig.player.addToQueue(list.last());
+        controls->Next();
+        rig.finishLoading();
+        const auto request = track();
+        QVERIFY(!request.path().isEmpty() && request != absent);
+        QVERIFY(controls->canGoNext());
+        QCOMPARE(rig.player.currentSong().uri, list.last().uri);
+        controls->Next();
+        rig.finishLoading();
+        const auto playlist = track();
+        QVERIFY(!playlist.path().isEmpty() && playlist != absent && playlist != request);
+        QCOMPARE(rig.player.currentSong(), list.last());
+        QVERIFY(!controls->canGoNext());
+        controls->SetPosition(request, 5'000'000);
+        Rig::settle();
+        QVERIFY(seeks.isEmpty());
+        QCOMPARE(mpris.positionMicroseconds(), 0);
+        controls->SetPosition(playlist, 1'250'000);
+        QTRY_COMPARE(seeks.count(), 1);
+        QCOMPARE(mpris.positionMicroseconds(), 1'250'000);
+        QCOMPARE(track().path(), playlist.path());
+        controls->Previous();
+        rig.finishLoading();
+        QCOMPARE(track().path(), request.path());
+
+        auto unknown = makeSong(u"unidentified"_s);
+        unknown.instanceId = 0;
+        rig.player.playSong(unknown);
+        rig.finishLoading();
+        QCOMPARE(track().path(), absent.path());
+        controls->SetPosition(absent, 2'000'000);
+        controls->SetPosition(playlist, 2'000'000);
+        Rig::settle();
+        QCOMPARE(seeks.count(), 1);
+    }
+
     void mprisSeeksStayWithinTheTrack()
     {
         Rig rig;

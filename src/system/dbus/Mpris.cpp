@@ -38,14 +38,19 @@ namespace {
 const QString kObjectPath = QStringLiteral("/org/mpris/MediaPlayer2");
 const QString kPlayerInterface = QStringLiteral("org.mpris.MediaPlayer2.Player");
 constexpr qint64 kConnectionPlayGraceMs = 3000;
+const QDBusObjectPath kNoTrack(QStringLiteral("/org/mpris/MediaPlayer2/TrackList/NoTrack"));
 
 QDBusObjectPath trackPath(const Song &song)
 {
+    if (!song.instanceId) return kNoTrack;
     // D-Bus paths exclude hyphens. Hash the URI for sources whose IDs allow them.
     const QString id = song.isLocalFile() ? QStringLiteral("local_") + QString::number(qHash(song.uri), 16)
         : song.isYoutubeMusic() ? QStringLiteral("youtube_") + QString::number(qHash(song.uri), 16)
                                 : song.spotifyId();
-    return QDBusObjectPath(QStringLiteral("/dev/addenator/swiftify/track/") + id);
+    // A request and the following playlist row can be the same recording.
+    // SetPosition must address one occurrence, not both, even after reordering.
+    return QDBusObjectPath(QStringLiteral("/dev/addenator/swiftify/track/") + id + u'_'
+                           + QString::number(song.instanceId));
 }
 
 } // namespace
@@ -151,7 +156,7 @@ void Mpris::setPlaybackRate(double rate)
 QVariantMap Mpris::metadata() const
 {
     if (!m_player->hasSong()) {
-        return {{QStringLiteral("mpris:trackid"), QVariant::fromValue(QDBusObjectPath(QStringLiteral("/org/mpris/MediaPlayer2/TrackList/NoTrack")))}};
+        return {{QStringLiteral("mpris:trackid"), QVariant::fromValue(kNoTrack)}};
     }
     const Song song = m_player->currentSong();
     const qlonglong durationMs = std::max<qlonglong>(m_player->durationMs(), song.durationMs);
@@ -365,7 +370,7 @@ void MprisPlayerAdaptor::Seek(qlonglong offset)
 void MprisPlayerAdaptor::SetPosition(const QDBusObjectPath &trackId, qlonglong position)
 {
     // a position for a track that has since changed is dropped, as the spec asks.
-    if (!m_mpris->player()->hasSong() || trackId != trackPath(m_mpris->player()->currentSong())) {
+    if (trackId == kNoTrack || !m_mpris->player()->hasSong() || trackId != trackPath(m_mpris->player()->currentSong())) {
         return;
     }
     // as is a position before the start or past the end
