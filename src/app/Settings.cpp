@@ -201,6 +201,9 @@ void Settings::load()
     m_artistInfoAsked = stored<bool>(m_store, "artistInfoAsked", m_artistInfoAsked);
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
     m_smoothLyrics = stored<bool>(m_store, "smoothLyrics", m_smoothLyrics);
+    m_lyricsLookahead = std::clamp(stored<int>(m_store, "lyricsLookahead", m_lyricsLookahead), 0, 3);
+    const int timing = stored<int>(m_store, "automaticLyricsTiming", NoTiming);
+    m_automaticLyricsTiming = timing >= NoTiming && timing <= IncludeLineTiming ? timing : NoTiming;
     m_lyricsTextScale = bounded(stored<double>(m_store, "lyricsTextScale", m_lyricsTextScale), 0.7, 1.6, 1);
     m_wordLyrics = stored<bool>(m_store, "wordLyrics", m_wordLyrics);
     m_externalLyricsForFiles = stored<bool>(m_store, "externalLyricsForFiles", m_externalLyricsForFiles);
@@ -527,6 +530,23 @@ QStringList Settings::defaultExternalLyricsProviders()
         QStringLiteral("qqmusic"),
         QStringLiteral("vocadb"),
     };
+}
+
+void Settings::setLyricsLookahead(int count)
+{
+    count = std::clamp(count, 0, 3);
+    if (m_lyricsLookahead == count) return;
+    m_lyricsLookahead = count;
+    m_store.setValue(QStringLiteral("lyricsLookahead"), count);
+    emit lyricsPreparationChanged();
+}
+
+void Settings::setAutomaticLyricsTiming(int scope)
+{
+    if (scope < NoTiming || scope > IncludeLineTiming || scope == m_automaticLyricsTiming) return;
+    m_automaticLyricsTiming = scope;
+    m_store.setValue(QStringLiteral("automaticLyricsTiming"), scope);
+    emit lyricsPreparationChanged();
 }
 
 void Settings::setLyricsTextScale(qreal raw)

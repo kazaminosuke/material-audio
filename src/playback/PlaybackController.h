@@ -188,6 +188,12 @@ public:
     bool hasLyrics() const { return m_lyrics.has_value(); }
     bool lyricsSynchronized() const { return m_lyrics && m_lyrics->synchronized; }
     QString lyricsProvider() const { return m_lyrics ? m_lyrics->provider : QString(); }
+    struct PreparedLyrics {
+        Song song;
+        Lyrics lyrics;
+    };
+    const QList<PreparedLyrics> &preparedLyrics() const { return m_preparedLyrics; }
+    bool lyricsPending() const { return m_lyricsRequest.isRunning() || m_loadingLyrics; }
     bool isLoadingLyrics() const { return m_loadingLyrics; }
     bool lyricsAwaitPlay() const { return m_currentSong && !m_lyrics && !m_loadingLyrics && m_lyricsMessage.isEmpty(); }
     QString lyricsMessage() const { return m_lyricsMessage; }
@@ -361,6 +367,7 @@ signals:
     void shuffleChanged();
     void repeatModeChanged();
     void queueChanged();
+    void preparedLyricsChanged();
     void lyricsChanged();
     void activeLyricIndexChanged();
     void sungLyricsChanged();
@@ -405,7 +412,7 @@ private:
                                                   CancelToken token, bool useCurrentDuration,
                                                   std::function<void(const YoutubeLyrics &)> early = {});
     void showLyrics(YoutubeLyrics found, int durationMs);
-    QCoro::Task<> runPrefetchYoutubeLyrics(Song song, QString key, QStringList providers, CancelToken token);
+    QCoro::Task<> runPrefetchLyrics(QList<Song> window, CancelToken token);
     void rememberYoutubeLyrics(const QString &key, const Song &song, const YoutubeLyrics &found);
     /// the lyrics kept under a key, from memory or the disk
     std::optional<YoutubeLyrics> rememberedLyrics(const QString &key, int durationMs);
@@ -555,7 +562,8 @@ private:
     std::optional<Lyrics> m_lyricsBehindPreview;
     TaskSlot m_lyricsRequest;
     TaskSlot m_lyricsPrefetchRequest;
-    QString m_lyricsPrefetchKey;
+    QStringList m_lyricsPrefetchKeys;
+    QList<PreparedLyrics> m_preparedLyrics;
     bool m_loadingLyrics = false;
     QString m_lyricsMessage;
     int m_activeLyricIndex = -1;

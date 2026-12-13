@@ -95,6 +95,38 @@ SettingsPage {
     }
 
     ContentSection {
+        available: LyricsTools.available || (Library.youtubeMusic && Settings.externalLyricsEnabled)
+        title: qsTr("Prepare lyrics")
+        symbol: "schedule"
+
+        ConfigSelection {
+            objectName: "automaticLyricsTiming"
+            available: LyricsTools.available
+            text: qsTr("Automatic timing")
+            note: qsTr("Uses an installed model and reads the audio again, including from YouTube Music. Results are previews. Saved edits and word timings are left alone.")
+            currentIndex: Settings.automaticLyricsTiming
+            segments: [
+                Segment { text: qsTr("Off") },
+                Segment { text: qsTr("Untimed only") },
+                Segment { text: qsTr("Also line timings") }
+            ]
+            onActivated: (index) => Settings.automaticLyricsTiming = index
+        }
+        ConfigSlider {
+            objectName: "lyricsLookahead"
+            available: Settings.automaticLyricsTiming > 0 || (Library.youtubeMusic && Settings.externalLyricsEnabled)
+            text: qsTr("Songs to prepare ahead")
+            note: qsTr("The current song comes first. At zero, only its lyrics are requested. External sources follow the settings below.")
+            from: 0
+            to: 3
+            stepSize: 1
+            value: Settings.lyricsLookahead
+            valueText: String(Settings.lyricsLookahead)
+            onMoved: (value) => Settings.lyricsLookahead = Math.round(value)
+        }
+    }
+
+    ContentSection {
         available: Library.youtubeMusic
         title: qsTr("Sources")
         symbol: "travel_explore"

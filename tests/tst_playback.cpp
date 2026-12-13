@@ -2209,6 +2209,65 @@ private slots:
         QCOMPARE(rig.player.lyricPlayheadMs(), 1500.);
     }
 
+    void lyricsLookaheadIsBoundedSerialAndCancellable()
+    {
+        RadioRig rig;
+        QCOMPARE(rig.settings.automaticLyricsTiming(), 0);
+        QCOMPARE(rig.settings.lyricsLookahead(), 1);
+        rig.settings.setLyricsLookahead(99);
+        QCOMPARE(rig.settings.lyricsLookahead(), 3);
+        rig.settings.setLyricsLookahead(2);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        // Native lyrics only: the automatic option must not opt into external services.
+        QVERIFY(!rig.settings.externalLyricsEnabled());
+        const Song current = youtubeSong(71);
+        Song skipped = youtubeSong(72);
+        skipped.isPlayable = false;
+        const Song next = youtubeSong(73);
+        const Song later = youtubeSong(74);
+        const Song beyond = youtubeSong(75);
+        rig.player.play(current, {current, skipped, next, next, later, beyond});
+        const auto play = rig.core.take(QStringLiteral("playTrack"));
+        const auto active = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(play && active);
+        play->succeed();
+        Rig::settle();
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+        const QString words = QStringLiteral(R"({"lines":[{"text":"plain"}],"timed":false})");
+        active->succeed(words);
+        Rig::settle();
+        const auto one = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(one);
+        QVERIFY(one->argument.contains(next.spotifyId()));
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+        one->succeed(words);
+        Rig::settle();
+        QCOMPARE(rig.player.preparedLyrics().size(), 1);
+        const auto two = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(two);
+        QVERIFY(two->argument.contains(later.spotifyId()));
+        two->succeed(words);
+        Rig::settle();
+        QCOMPARE(rig.player.preparedLyrics().size(), 2);
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+
+        rig.settings.setLyricsLookahead(3);
+        Rig::settle();
+        const auto stale = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(stale);
+        QVERIFY(stale->argument.contains(beyond.spotifyId()));
+        rig.player.removeQueuedSong(rig.player.upNextSongs().last());
+        Rig::settle();
+        stale->succeed(words);
+        Rig::settle();
+        QCOMPARE(rig.player.preparedLyrics().size(), 2);
+        QCOMPARE(rig.player.preparedLyrics().last().song.uri, later.uri);
+        rig.settings.setLyricsLookahead(-1);
+        QCOMPARE(rig.settings.lyricsLookahead(), 0);
+        QVERIFY(rig.player.preparedLyrics().isEmpty());
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+    }
+
     void prefetchReusesTheNextSongsLyricsFromMemory()
     {
         RadioRig rig;
