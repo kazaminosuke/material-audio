@@ -372,8 +372,16 @@ pub fn apply(
                 .ok_or(std::io::ErrorKind::NotFound)?
                 .infer(clip, phones)
         };
-        refine(&mut timed.lines, &readings, audio, details, infer, progress)
-            .unwrap_or_else(|_| json!({"accepted":0, "windows":0, "lines":[], "state":"fallback"}))
+        match refine(&mut timed.lines, &readings, audio, details, infer, progress) {
+            Ok(mut result) => {
+                // Silent windows and rejected anchors do not call the worker.
+                if worker.is_some() {
+                    result["backend"] = json!("ort-cpu");
+                }
+                result
+            }
+            Err(_) => json!({"accepted":0, "windows":0, "lines":[], "state":"fallback"}),
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {

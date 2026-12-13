@@ -66,7 +66,7 @@ SettingsPage {
         ConfigSelection {
             objectName: "aiDevice"
             text: qsTr("Run on")
-            note: qsTr("Automatic takes the graphics card while it has room for the model.")
+            note: qsTr("Automatic prefers a discrete GPU with enough free memory. GPU mode never substitutes CPU for w2v-BERT. HuBERT, MMS and the TIFA second pass use CPU only.")
             currentIndex: ["auto", "gpu", "cpu"].indexOf(AiModels.device)
             segments: [
                 Segment { text: qsTr("Automatic") },

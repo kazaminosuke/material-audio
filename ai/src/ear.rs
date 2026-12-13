@@ -11,7 +11,7 @@
 //! the first normalization, and the weights that tell if anything is sung.
 
 use std::{
-    ffi::{c_int, c_void},
+    ffi::{CStr, c_int, c_void},
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -20,6 +20,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
+    time::{Duration, Instant},
 };
 
 use llama_cpp_sys_2 as sys;
@@ -385,23 +386,59 @@ pub struct Ear {
     _context: Context,
     backend: Backend,
     pub card: Option<String>,
+    pub fallback: Option<&'static str>,
+    checked: Instant,
     path: PathBuf,
     device: Device,
 }
 
 impl Ear {
-    pub fn is(&self, path: &Path, device: Device) -> bool {
-        self.path == path && self.device == device
+    /// Recheck a temporary Auto fallback only on a later job, never while idle.
+    /// If there still is no room, keep the same CPU weights and back off again.
+    pub fn reuse(&mut self, path: &Path, device: Device, threads: usize) -> bool {
+        if self.path != path || self.device != device {
+            return false;
+        }
+        if self.fallback.is_some() && self.checked.elapsed() >= Duration::from_secs(60) {
+            self.checked = Instant::now();
+            if let Ok(place) = cards::placement(device, ROOM) {
+                if place.card.is_some() {
+                    return false;
+                }
+                self.fallback = place.fallback;
+            }
+        }
+        if self.card.is_none() {
+            // SAFETY: this is a CPU backend, between graphs. Background jobs
+            // must not inherit the larger thread limit of a previous manual job.
+            unsafe { sys::ggml_backend_cpu_set_n_threads(self.backend.0, threads as c_int) }
+        }
+        true
     }
 
     pub fn load(path: &Path, device: Device, threads: usize) -> Result<Self, String> {
-        let card = cards::place(device, ROOM)?;
-        match Self::load_on(path, device, card.as_ref(), threads) {
-            // a card that is busier than it said
-            Err(_) if card.is_some() && device == Device::Auto => {
-                Self::load_on(path, device, None, threads)
+        let place = cards::placement(device, ROOM)?;
+        match Self::load_on(path, device, place.card.as_ref(), threads) {
+            Ok(mut ear) => {
+                ear.fallback = place.fallback;
+                Ok(ear)
             }
-            loaded => loaded,
+            // Do not retry corrupt / inaccessible model files on another device.
+            Err(error)
+                if place.card.is_some()
+                    && matches!(
+                        error.as_str(),
+                        "model: nothing to run it on" | "model: no memory"
+                    ) =>
+            {
+                if device != Device::Auto {
+                    return Err("gpu-load".into());
+                }
+                let mut ear = Self::load_on(path, device, None, threads)?;
+                ear.fallback = Some("gpu-load");
+                Ok(ear)
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -561,13 +598,50 @@ impl Ear {
             _context: context,
             backend,
             card: card.map(|card| card.name.clone()),
+            fallback: None,
+            checked: Instant::now(),
             path: path.to_owned(),
             device,
         })
     }
 
+    /// Name the active graph backend, not the Cargo features compiled in.
+    pub fn backend_name(&self) -> &'static str {
+        if self.card.is_none() {
+            return "ggml-cpu";
+        }
+        // SAFETY: ggml owns the static or backend-owned NUL-terminated name.
+        // The backend remains alive for the entire comparison.
+        let vulkan = unsafe {
+            let name = sys::ggml_backend_name(self.backend.0);
+            !name.is_null() && CStr::from_ptr(name).to_bytes().starts_with(b"Vulkan")
+        };
+        if vulkan { "ggml-vulkan" } else { "ggml-gpu" }
+    }
+
+    /// The final graph reservation can fail even after the weights fit.
+    /// Retry only before any graph is executed and only on automatic placement.
+    pub fn listen(
+        mut self,
+        pcm: &[i16],
+        threads: usize,
+        mut progress: impl FnMut(f32),
+    ) -> Result<(Self, Scores), String> {
+        let scores = match self.hear(pcm, &mut progress) {
+            Err(error) if self.device == Device::Auto && error == "gpu-load" => {
+                let path = self.path.clone();
+                drop(self);
+                self = Self::load_on(&path, Device::Auto, None, threads)?;
+                self.fallback = Some("gpu-load");
+                self.hear(pcm, progress)?
+            }
+            other => other?,
+        };
+        Ok((self, scores))
+    }
+
     /// what is sung in the song, which is as long as `sound::RATE` says
-    pub fn hear(&self, pcm: &[i16], mut progress: impl FnMut(f32)) -> Result<Scores, String> {
+    fn hear(&self, pcm: &[i16], mut progress: impl FnMut(f32)) -> Result<Scores, String> {
         let bands = sound::features(pcm);
         // two steps of 10 ms to a frame
         let total = bands.len() / BANDS / 2;
@@ -609,7 +683,12 @@ impl Ear {
         };
         // SAFETY: both are alive
         if allocator.0.is_null() || !unsafe { sys::ggml_gallocr_alloc_graph(allocator.0, plan) } {
-            return Err("model: no memory".into());
+            return Err(if self.card.is_some() {
+                "gpu-load"
+            } else {
+                "model: no memory"
+            }
+            .into());
         }
 
         let mut scores = Scores::new(total);

@@ -141,20 +141,46 @@ impl Helper {
                     Some("mms-300m") => Some(speech::Voice::Mms),
                     Some(_) => return Err("model: unknown timing model".into()),
                 };
-                let scores = if let Some(voice) = speech {
-                    // Release the music model before opening another model.
+                let (scores, backend, fallback) = if let Some(voice) = speech {
+                    // A direct GPU request is not permission to use a CPU-only
+                    // engine. The app identifies these models explicitly as CPU.
+                    if device == cards::Device::Gpu {
+                        return Err("no-gpu".into());
+                    }
                     self.ear = None;
                     say(&json!({"id": id, "progress": 0.1, "device": null}));
-                    speech::listen(&model, voice, &pcm, threads, progress)?
+                    (
+                        speech::listen(&model, voice, &pcm, threads, progress)?,
+                        "rten-cpu",
+                        None,
+                    )
                 } else {
-                    let ear = match self.ear.take().filter(|ear| ear.is(&model, device)) {
+                    let retained = self
+                        .ear
+                        .take()
+                        .and_then(|mut ear| ear.reuse(&model, device, threads).then_some(ear));
+                    let ear = match retained {
                         Some(ear) => ear,
                         None => ear::Ear::load(&model, device, threads)?,
                     };
-                    say(&json!({"id": id, "progress": 0.1, "device": ear.card}));
-                    let scores = ear.hear(&pcm, progress)?;
+                    say(
+                        &json!({"id": id, "progress": 0.1, "device": ear.card, "fallback": ear.fallback}),
+                    );
+                    let (ear, scores) = ear.listen(&pcm, threads, progress)?;
+                    let backend = ear.backend_name();
+                    let fallback = match ear.fallback {
+                        Some("no-gpu")
+                            if cfg!(all(target_os = "linux", not(feature = "vulkan"))) =>
+                        {
+                            Some("no-vulkan")
+                        }
+                        reason => reason,
+                    };
+                    say(
+                        &json!({"id": id, "progress": 0.1 + share, "device": ear.card, "fallback": fallback}),
+                    );
                     self.ear = Some(ear);
-                    scores
+                    (scores, backend, fallback)
                 };
                 let mut timed = timing::lay(self.reader()?, &scores, &lines, known.as_deref())?;
                 drop(scores);
@@ -179,6 +205,11 @@ impl Helper {
                     ));
                 }
                 let mut result = serde_json::to_value(timed).map_err(|error| error.to_string())?;
+                // Report only an engine that actually processed the audio.
+                result["backend"] = json!(backend);
+                if let Some(reason) = fallback {
+                    result["fallback"] = json!(reason);
+                }
                 if let Some(info) = diagnostics {
                     result["tifa"] = info;
                 }
@@ -218,7 +249,7 @@ impl Helper {
 
     fn about(&self) -> Result<Value, String> {
         cards::hush();
-        Ok(json!({ "gpus": cards::cards() }))
+        Ok(json!({ "gpus": cards::cards(), "vulkan": cfg!(feature = "vulkan") }))
     }
 }
 

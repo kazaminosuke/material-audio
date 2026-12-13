@@ -261,6 +261,25 @@ QJsonObject LyricsTools::TimingTarget::request() const
     return job;
 }
 
+void LyricsTools::recordBackend(const TimingTarget &target, const QString &mode, const QJsonObject &result)
+{
+    // A stale or incompatible helper must not turn GPU-only into CPU timing.
+    const auto backend = result.value("backend"_L1).toString();
+    const bool onGpu = backend == "ggml-vulkan"_L1 || backend == "ggml-gpu"_L1;
+    if (target.device == "gpu"_L1 && !onGpu) throw AiError(u"no-gpu"_s);
+    if (!onGpu && backend != "ggml-cpu"_L1 && backend != "rten-cpu"_L1) return;
+    const auto reason = result.value("fallback"_L1).toString();
+    QVariantMap report{{u"model"_s, target.modelId}, {u"mode"_s, mode}, {u"backend"_s, backend},
+                       {u"refined"_s, result.value("tifa"_L1).toObject().value("backend"_L1).toString() == "ort-cpu"_L1}};
+    // No song titles, paths, arbitrary device descriptions or helper errors.
+    if (backend == "ggml-cpu"_L1 && target.device == "auto"_L1
+        && (reason == "no-gpu"_L1 || reason == "integrated-only"_L1 || reason == "low-vram"_L1
+            || reason == "gpu-load"_L1 || reason == "no-vulkan"_L1)) report.insert(u"fallback"_s, reason);
+    if (m_timingBackend == report) return;
+    m_timingBackend = std::move(report);
+    emit timingBackendChanged();
+}
+
 bool LyricsTools::isPreviewing() const
 {
     return m_player->isPreviewingLyrics();
@@ -575,6 +594,8 @@ void LyricsTools::end(const QString &error, const QString &outcome)
         m_error = tr("The lyrics do not fit this song.");
     } else if (error == "other-times"_L1) {
         m_error = tr("The times of these lyrics do not fit this song. Try timing them from scratch.");
+    } else if (error == "gpu-load"_L1) {
+        m_error = tr("The GPU could not start the model. Check the driver and available graphics memory.");
     } else if (error == "no-gpu"_L1) {
         m_error = tr("No graphics card that can run the model was found.");
     } else if (error.startsWith("model"_L1)) {
@@ -656,6 +677,8 @@ QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken t
             co_await m_helper->run(request, std::move(heard), token, [this, token](const QJsonObject &said) {
                 if (!isCancelled(token)) advance(0.15 + 0.85 * said.value("progress"_L1).toDouble());
             });
+        throwIfCancelled(token);
+        recordBackend(target, u"manual"_s, result);
         throwIfCancelled(token);
         if (!target.refiner.isEmpty() && result.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1) {
             error = u"no-path"_s;

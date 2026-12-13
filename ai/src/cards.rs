@@ -64,16 +64,97 @@ pub fn cards() -> Vec<Card> {
 /// where a model that needs `room` bytes would run: a card, or none for the
 /// processor
 pub fn place(device: Device, room: usize) -> Result<Option<Card>, String> {
-    let cards = cards();
+    placement(device, room).map(|p| p.card)
+}
+
+#[derive(Debug)]
+pub struct Placement {
+    pub card: Option<Card>,
+    /// Only an automatic decision to use the CPU has a fallback reason.
+    pub fallback: Option<&'static str>,
+}
+
+pub fn placement(device: Device, room: usize) -> Result<Placement, String> {
+    // CPU-only requests must not initialize a device just to ignore it.
+    choose(
+        device,
+        room,
+        if device == Device::Cpu {
+            vec![]
+        } else {
+            cards()
+        },
+    )
+}
+
+fn choose(device: Device, room: usize, cards: Vec<Card>) -> Result<Placement, String> {
+    let cpu = |fallback| Placement {
+        card: None,
+        fallback,
+    };
+    let gpu = |card| Placement {
+        card: Some(card),
+        fallback: None,
+    };
     match device {
-        Device::Cpu => Ok(None),
-        Device::Auto => Ok(cards
-            .into_iter()
-            .find(|card| !card.integrated && card.free > room)),
+        Device::Cpu => Ok(cpu(None)),
         Device::Gpu => cards
             .into_iter()
             .next()
-            .map(Some)
+            .map(gpu)
             .ok_or_else(|| "no-gpu".to_owned()),
+        Device::Auto => {
+            let reason = if cards.is_empty() {
+                "no-gpu"
+            } else if cards.iter().all(|card| card.integrated) {
+                "integrated-only"
+            } else {
+                "low-vram"
+            };
+            Ok(cards
+                .into_iter()
+                .find(|card| !card.integrated && card.free > room)
+                .map(gpu)
+                .unwrap_or_else(|| cpu(Some(reason))))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(free: usize, integrated: bool) -> Card {
+        Card {
+            name: String::new(),
+            memory: 4096,
+            free,
+            integrated,
+            index: 1,
+        }
+    }
+
+    #[test]
+    fn forced_gpu_never_silently_uses_cpu() {
+        assert_eq!(choose(Device::Gpu, 1024, vec![]).unwrap_err(), "no-gpu");
+        let gpu = choose(Device::Gpu, 1024, vec![card(2048, true)]).unwrap();
+        assert!(gpu.card.is_some() && gpu.fallback.is_none());
+        let cpu = choose(Device::Cpu, 1024, vec![card(2048, false)]).unwrap();
+        assert!(cpu.card.is_none() && cpu.fallback.is_none());
+    }
+
+    #[test]
+    fn automatic_cpu_explains_only_its_actual_reason() {
+        for (cards, reason) in [
+            (vec![], "no-gpu"),
+            (vec![card(2048, true)], "integrated-only"),
+            (vec![card(1024, false), card(2048, true)], "low-vram"),
+        ] {
+            let place = choose(Device::Auto, 1024, cards).unwrap();
+            assert!(place.card.is_none());
+            assert_eq!(place.fallback, Some(reason));
+        }
+        let gpu = choose(Device::Auto, 1024, vec![card(1025, false)]).unwrap();
+        assert!(gpu.card.is_some() && gpu.fallback.is_none());
     }
 }

@@ -508,6 +508,7 @@ void LyricsTools::prepareNext()
 
 QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget target, QByteArray key, CancelToken token)
 {
+    const auto mode = song.uri == m_song.uri ? u"current"_s : u"ahead"_s;
     Lyrics prepared;
     QString state = u"unsafe"_s;
     bool transient = false;
@@ -553,6 +554,8 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
                 if (!isCancelled(token)) m_prepareWatchdog.start(120'000);
             });
         throwIfCancelled(token);
+        recordBackend(target, mode, result);
+        throwIfCancelled(token);
         const auto singing = result.value("tifa"_L1).toObject();
         if (singing.value("state"_L1).toString() == "unreliable"_L1
             || result.value("confidence"_L1).toDouble() < 0.5) {
@@ -579,6 +582,7 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
     } catch (const AiError &error) {
         transient = error.reason() == "helper"_L1;
         if (error.reason() == "no-gpu"_L1) state = u"gpu"_s;
+        else if (error.reason() == "gpu-load"_L1) state = u"gpuLoad"_s;
         else if (error.reason() == "too-short"_L1) state = u"audioFailed"_s;
         else if (error.reason() == "no-words"_L1 || error.reason() == "too-many-words"_L1) state = u"unsupported"_s;
         else state = u"aiFailed"_s;

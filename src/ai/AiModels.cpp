@@ -283,8 +283,9 @@ void AiModels::refreshEar(AiModel *changed)
             next = model;
             break;
         }
-        // Never switch to a restricted or experimental model implicitly.
-        if (!next->isReady() && model->modelId() == "hubert-ja"_L1) next = model;
+        // Never switch to a restricted/experimental model implicitly, or
+        // silently substitute a CPU-only model when the user pinned the GPU.
+        if (!next->isReady() && model->modelId() == "hubert-ja"_L1 && device() != "gpu"_L1) next = model;
     }
     // A second local model becoming available can affect a queued song even
     // when the user's preferred manual selection has not changed.
@@ -328,6 +329,7 @@ void AiModels::setDevice(const QString &device)
 {
     if (device == this->device()) return;
     m_settings->setValue(kDeviceKey, device);
+    refreshEar();
     emit deviceChanged();
 }
 

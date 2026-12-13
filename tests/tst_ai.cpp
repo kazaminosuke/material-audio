@@ -76,6 +76,9 @@ for line in sys.stdin.buffer:
         if "device" in lines and job.get("device") == "gpu":
             say(id=id, error="no-gpu")
             continue
+        if "allocation" in lines and job.get("device") == "gpu":
+            say(id=id, error="gpu-load")
+            continue
         say(id=id, progress=0.5)
         timed, at = [], 500
         for words in lines:
@@ -84,9 +87,18 @@ for line in sys.stdin.buffer:
         if job.get("known") and lines == ["right"]:
             timed = [dict(start=job["known"][0] + 10, end=9000, words=[])]
         result = dict(lines=timed, confidence=0.1 if "weak" in lines else 0.9, agreement=1)
+        if job.get("modelId") in ("hubert-ja", "mms-300m"):
+            result["backend"] = "rten-cpu"
+        elif "old-helper" not in lines:
+            if job.get("device") == "gpu" and "wrong-device" not in lines:
+                result["backend"] = "ggml-vulkan"
+            else:
+                result["backend"] = "ggml-cpu"
+                if job.get("device") == "auto":
+                    result["fallback"] = "low-vram" if "low" in lines else "no-gpu"
         if job.get("modelId") == "tifa-ja-st":
             unavailable = "失敗のうた" in lines and not os.path.isfile(sys.argv[0] + ".fixed")
-            result["tifa"] = dict(state="fallback", accepted=0) if unavailable else dict(accepted=len(lines))
+            result["tifa"] = dict(state="fallback", accepted=0) if unavailable else dict(accepted=len(lines), backend="ort-cpu")
             if "時計のうた" in lines:
                 result["tifa"] = dict(state="unreliable",accepted=0)
         if job.get("known"):
@@ -1070,6 +1082,62 @@ private slots:
         QCOMPARE(rig.core.heard.size(), 1);
     }
 
+    void automaticBackendDiagnosticsUseActualJobsNotCacheHits()
+    {
+        Rig rig(false, true);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto current = rig.song(u"Current"_s, "low");
+        const auto next = rig.song(u"Next"_s, "new");
+        rig.player.play(current, {current, next});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        const auto info = [&] (QString key) { return rig.tools.timingBackend().value(key).toString(); };
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(info(u"mode"_s), u"current"_s);
+        QCOMPARE(info(u"backend"_s), u"ggml-cpu"_s);
+        QCOMPARE(info(u"fallback"_s), u"low-vram"_s);
+        QTRY_COMPARE(info(u"mode"_s), u"ahead"_s);
+        QCOMPARE(info(u"fallback"_s), u"no-gpu"_s);
+        rig.play(next);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(info(u"mode"_s), u"ahead"_s);
+        QCOMPARE(rig.timingTargets().size(), 2);
+        rig.settings.setLyricsTimingMode(Settings::TimingOff);
+        rig.models.setDevice(u"gpu"_s);
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(rig.tools.isManualPreview());
+        QCOMPARE(info(u"mode"_s), u"manual"_s);
+        QCOMPARE(info(u"backend"_s), u"ggml-vulkan"_s);
+        QVERIFY(!rig.tools.timingBackend().contains(u"fallback"_s));
+    }
+
+    void gpuSelectionRejectsImplicitCpuAndUnverifiedHelpers()
+    {
+        Rig rig(false, true);
+        rig.models.setDevice(u"gpu"_s);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto stage = [&] { return rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(); };
+        for (const QByteArray &text : {QByteArray("old-helper"), QByteArray("wrong-device"), QByteArray("allocation")}) {
+            rig.play(rig.song(QString::fromUtf8(text), text));
+            QTRY_COMPARE(stage(), text == "allocation" ? u"gpuLoad"_s : u"gpu"_s);
+            QVERIFY(!rig.tools.isPreviewing());
+            QVERIFY(rig.tools.error().isEmpty());
+            QVERIFY(rig.tools.timingBackend().isEmpty());
+        }
+        QCOMPARE(rig.timingTargets().size(), 3);
+        rig.models.timing().first()->remove();
+        QTRY_COMPARE(stage(), u"model"_s);
+        QCOMPARE(rig.models.ear(), rig.models.timing().first());
+        rig.models.setDevice(u"auto"_s);
+        QCOMPARE(rig.models.ear()->modelId(), u"hubert-ja"_s);
+        rig.models.chooseEar(rig.models.ear());
+        rig.models.setDevice(u"gpu"_s); // explicit CPU-only selection is not fallback
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.tools.timingBackend().value(u"backend"_s).toString(), u"rten-cpu"_s);
+        QVERIFY(!rig.tools.timingBackend().contains(u"fallback"_s));
+    }
+
     void changingTheDeviceRetriesAFailedPreparation()
     {
         Rig rig;
@@ -1171,6 +1239,12 @@ private slots:
         QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
         QVERIFY(!rig.player.keptLyrics(source));
         QCOMPARE(rig.timingTargets(), QStringList{modelId + u" cpu"_s});
+        const auto report = rig.tools.timingBackend();
+        QCOMPARE(report.value(u"model"_s).toString(), modelId);
+        QCOMPARE(report.value(u"refined"_s).toBool(), modelId == "tifa-ja-st"_L1);
+        const bool speech = modelId == "hubert-ja"_L1 || modelId == "mms-300m"_L1;
+        QCOMPARE(report.value(u"backend"_s).toString(), speech ? u"rten-cpu"_s : u"ggml-cpu"_s);
+        QVERIFY(!report.contains(u"fallback"_s));
         rig.tools.keep();
         QVERIFY(!rig.player.keptLyrics(source));
         QVERIFY(rig.tools.isPreviewing());

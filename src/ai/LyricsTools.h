@@ -64,6 +64,8 @@ class LyricsTools : public QObject {
 
     /// Local, in-memory status for the current song and the active queue window.
     Q_PROPERTY(QVariantList preparationStatus READ preparationStatus NOTIFY preparationChanged FINAL)
+    /// Last completed inference, not the user's requested device or a cache hit.
+    Q_PROPERTY(QVariantMap timingBackend READ timingBackend NOTIFY timingBackendChanged FINAL)
     Q_PROPERTY(Job job READ job NOTIFY jobChanged FINAL)
     Q_PROPERTY(qreal progress READ progress NOTIFY jobChanged FINAL)
     /// why the last job came to nothing, to be shown
@@ -105,6 +107,7 @@ public:
     bool isAvailable() const;
     bool isPreparing() const { return m_preparing.isRunning(); }
     QVariantList preparationStatus() const;
+    QVariantMap timingBackend() const { return m_timingBackend; }
     bool hasLyrics() const;
     bool isJapanese() const { return m_language == QLatin1StringView("ja"); }
     bool isAlreadyTranslated() const { return m_language == translationLanguage(); }
@@ -174,6 +177,7 @@ signals:
     void lyricsChanged();
     void jobChanged();
     void preparationChanged();
+    void timingBackendChanged();
     void displayChanged();
 
 protected:
@@ -201,6 +205,7 @@ private:
     AiModel *timingModelFor(const Lyrics &lyrics, int durationMs) const;
     AiModel *selectedTimingModel() const;
     TimingTarget timingTarget(const AiModel *model) const;
+    void recordBackend(const TimingTarget &target, const QString &mode, const QJsonObject &result);
     struct Plan {
         QString state;
         QByteArray key;
@@ -273,6 +278,7 @@ private:
     QHash<QString, Attempt> m_attempts;
     QString m_preparingUri;
     // A preview on the current song can coexist with work for a different song.
+    QVariantMap m_timingBackend;
     TimingTarget m_currentTarget;
     TimingTarget m_preparingTarget;
     // Explicit user actions only; an automatic overlay is not a rejection.

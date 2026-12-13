@@ -74,5 +74,30 @@ ContentSection {
         }
     }
 
+    SettingRow {
+        objectName: "lastTimingBackend"
+        readonly property var run: LyricsTools.timingBackend
+        available: !!run.backend
+        text: qsTr("Last completed timing inference")
+        searchableNote: ""
+        note: {
+            if (!run.backend) return ""
+            const mode = run.mode === "ahead" ? qsTr("Lookahead")
+                : run.mode === "current" ? qsTr("Current song") : qsTr("Manual")
+            const engine = run.backend === "rten-cpu" ? qsTr("RTen (CPU only)")
+                : run.backend === "ggml-vulkan" ? "ggml (Vulkan)"
+                : run.backend === "ggml-gpu" ? "ggml (GPU)" : "ggml (CPU)"
+            let description = mode + " · " + run.model + " · " + engine
+            if (run.refined) description += " + TIFA (ONNX Runtime, CPU)"
+            switch (run.fallback) {
+            case "no-vulkan": return description + "\n" + qsTr("This helper was built without Vulkan.")
+            case "no-gpu": return description + "\n" + qsTr("No compatible GPU was detected.")
+            case "integrated-only": return description + "\n" + qsTr("Only integrated graphics were detected.")
+            case "low-vram": return description + "\n" + qsTr("Not enough free graphics memory.")
+            case "gpu-load": return description + "\n" + qsTr("The GPU could not start the model.")
+            default: return description
+            }
+        }
+    }
     LyricsPreparationStatus { objectName: "aiLyricsPreparationStatus" }
 }
