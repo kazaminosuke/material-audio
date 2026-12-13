@@ -6,7 +6,7 @@ name: prebuilt
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'dot/ipa-ux-*']
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -34,7 +34,7 @@ permissions:
 
 jobs:
   windows:
-    if: github.ref != 'refs/heads/main'
+    if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/dot/ipa-ux-')
     # windows-2025 and windows-latest come with visual studio 2026, which
     # build-windows.ps1 does not take
     runs-on: windows-2022
@@ -126,7 +126,8 @@ jobs:
   linux:
     strategy:
       matrix:
-        spotify: [enabled, disabled]
+        # Receiver integration needs the Linux sender, not a full release matrix.
+        spotify: ${{ fromJSON(startsWith(github.ref, 'refs/heads/dot/ipa-ux-') && '["disabled"]' || '["enabled","disabled"]') }}
       fail-fast: false
     # the oldest supported runner, so the tarball runs on older distros too
     runs-on: ubuntu-22.04
@@ -177,6 +178,16 @@ jobs:
           modules: qtshadertools qttasktree ${{ matrix.spotify == 'enabled' && 'qtwebsockets' || '' }}
           cache: true
 
+      # On main the native audio workflow already runs these in both configurations.
+      - name: Test LAN pairing, encrypted playback and reconnection
+        if: startsWith(github.ref, 'refs/heads/dot/ipa-ux-')
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          cargo test --locked --jobs 4 --manifest-path spotify-core/Cargo.toml \
+            --no-default-features --features capi --lib lan_speaker::tests -- --test-threads=1
+
       # clang held to gcc 12's standard library, so it still runs on older
       # distros. gcc 12 miscompiles some coroutines, and the tarball it built
       # corrupted its heap on linux
@@ -188,6 +199,11 @@ jobs:
           CXXFLAGS: --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/12
         run: |
           flags=()
+          if [[ "$GITHUB_REF" == refs/heads/dot/ipa-ux-* ]]; then
+            # One nested build per outer Ninja slot (Cargo, Qt autogen and CMake).
+            export CARGO_BUILD_JOBS=1 CMAKE_BUILD_PARALLEL_LEVEL=1
+            flags+=(--jobs 4)
+          fi
           if [[ "${{ matrix.spotify }}" == disabled ]]; then flags+=(--without-spotify); fi
           ./tools/build-linux-tarball.sh --qt "$QT_ROOT_DIR" --out dist --test "${flags[@]}"
 
@@ -220,7 +236,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/dot/ipa-ux-')
     # apple silicon with xcode 27. the icon uses icon composer features xcode
     # 26's actool can't open. the image is still a preview
     runs-on: xcode-27
