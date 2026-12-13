@@ -50,7 +50,7 @@ fn bands() -> Vec<(usize, Vec<f32>)> {
 }
 
 /// a Fourier transform in place, of a power of two of them
-fn transform(re: &mut [f32; FFT], im: &mut [f32; FFT], turns: &[(f32, f32)]) {
+pub(crate) fn transform(re: &mut [f32; FFT], im: &mut [f32; FFT], turns: &[(f32, f32)]) {
     let mut swap = 0;
     for at in 1..FFT {
         let mut bit = FFT >> 1;
