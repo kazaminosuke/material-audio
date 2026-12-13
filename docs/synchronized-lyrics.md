@@ -84,16 +84,19 @@ backing vocals, duets, lyrics of a different recording, saved edits or a
 manually offset song. A candidate needs plausible time bounds, distinct
 starts and acoustic support for at least three quarters of the lines; corrections
 also need agreement with the source times. These are conservative rejection
-rules, not an accuracy guarantee. The result is only a preview: **Keep** saves
-it; **Discard** restores the source and does not reapply it in this play.
+rules, not an accuracy guarantee. While the automatic task runs, or if it
+cannot safely apply a result, the source lyrics remain visible without a message.
+Accepted results appear automatically for playback; they do not overwrite lyrics
+on disk. Only an explicitly requested manual correction offers **Keep** and
+**Discard**.
 
 With **Also line timings** and a lookahead of **2**, there is no need to
-press the manual timing button. **Automatic timing status** in the same
-settings group lists the current song and the next two eligible songs. It
+press the manual timing button. **Automatic timing status** in Settings → Lyrics
+or Settings → AI lists the current song and the next two eligible songs. It
 distinguishes waiting, fetching lyrics or audio, AI alignment, ready, shown,
-and the reason for a skip or failure. A prepared preview is displayed when
-playback and the matching source are ready, without another model request.
-Completed previews survive song changes. A running inference that remains
+and the reason for a skip or failure. A prepared result is used as soon as playback and the matching source are
+ready, without another model request. Completed results survive song changes
+in the running app. A running inference that remains
 ahead can bridge the brief player transition (at most one second without a
 confirmed window); source, model, device and duration are checked again.
 Other unfinished work is cancelled.

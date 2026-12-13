@@ -4871,6 +4871,55 @@ private slots:
                  qPrintable(QStringLiteral("closeLeft=%1 labelRight=%2").arg(closeLeft).arg(labelRight)));
     }
 
+    void lyricsDockIsSilentDuringAutomaticTiming()
+    {
+        Rig rig(false, false, Rig::RenderMode::OffscreenRhi, false, true);
+        rig.aiModels.setDevice(QStringLiteral("cpu"));
+        QVERIFY(rig.lyricsTools.isAvailable());
+        QVERIFY(rig.aiModels.ear() && rig.aiModels.ear()->isReady());
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        QFile source(rig.directory.filePath(QStringLiteral("song.lrc")));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        source.write("[00:01]first words\n[00:02]second words\n");
+        source.close();
+        Song song;
+        song.name = QStringLiteral("Song under test");
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("song.flac"))).toString();
+        song.durationMs = 8000;
+        rig.player.play(song, {song});
+        const auto play = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.player.hasLyrics());
+        const auto dock = rig.show(QStringLiteral("LyricsDock"));
+        QVERIFY(dock);
+        QVERIFY(dock->findChild<QQuickItem *>(QStringLiteral("lyricsKeep")));
+        QVERIFY(dock->findChild<QQuickItem *>(QStringLiteral("lyricsDiscard")));
+        const auto state = [&] {
+            return rig.lyricsTools.preparationStatus().value(0).toMap().value(QStringLiteral("state")).toString();
+        };
+        QTRY_COMPARE(state(), QStringLiteral("inference"));
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+        QVERIFY(!dock->property("working").toBool());
+        QVERIFY(!dock->property("open").toBool());
+        QFile release(rig.directory.filePath(QStringLiteral("view-timing-helper.release")));
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_COMPARE(state(), QStringLiteral("applied"));
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+        QVERIFY(!dock->property("asking").toBool());
+        QVERIFY(!dock->property("open").toBool());
+        QVERIFY(dock->property("message").toString().isEmpty());
+
+        rig.lyricsTools.timeAnew();
+        QVERIFY(dock->property("working").toBool());
+        QVERIFY(dock->property("open").toBool());
+        QTRY_VERIFY(dock->property("asking").toBool());
+        QVERIFY(dock->property("open").toBool());
+        rig.lyricsTools.discard();
+        QVERIFY(!dock->property("asking").toBool());
+    }
+
     void lyricViewsShareTheSavedHighlightingMode()
     {
         Rig rig(false, true);

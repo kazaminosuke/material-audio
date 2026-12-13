@@ -104,8 +104,11 @@ int main(int argc, char **argv)
     int attempts = 0;
     bool delayed = false;
     bool failed = false;
+    bool interactive = false;
     QObject observer;
     const auto sample = [&] {
+        interactive |= tools.job() != LyricsTools::None || !tools.error().isEmpty()
+                       || !tools.outcome().isEmpty() || tools.property("manualPreview").toBool();
         if (!player.hasSong()) return;
         const int current = player.currentSong().name.toInt();
         for (const auto &row : tools.preparationStatus()) {
@@ -131,6 +134,8 @@ int main(int argc, char **argv)
         }
     };
     QObject::connect(&tools, &LyricsTools::preparationChanged, &observer, sample);
+    QObject::connect(&tools, &LyricsTools::jobChanged, &observer, sample);
+    QObject::connect(&tools, &LyricsTools::lyricsChanged, &observer, sample);
     QTimer monitor;
     QObject::connect(&monitor, &QTimer::timeout, &observer, [&] {
         sample();
@@ -156,9 +161,11 @@ int main(int argc, char **argv)
             if (current > 1 && !tools.isPreviewing()) delayed = true;
         }
         if (started.size() != 3 || player.isPlaying() || player.isLoading()) return;
-        const bool ok = ready.size() == 2 && shown.size() == 3 && timed.size() == 3 && attempts == 3 && !delayed && !failed;
+        const bool ok = ready.size() == 2 && shown.size() == 3 && timed.size() == 3 && attempts == 3 && !delayed && !failed
+            && tools.property("manualPreview").isValid() && !interactive;
         std::fprintf(stderr, "played=%d ready_ahead=%d previews=%d inferences=%d delayed=%d\n",
                      int(started.size()), int(ready.size()), int(shown.size()), attempts, int(delayed));
+        std::fprintf(stderr, "automatic_interactive_ui=%d\n", int(interactive));
         app.exit(ok ? 0 : 1);
     });
     monitor.start(100);

@@ -1007,6 +1007,78 @@ private slots:
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
     }
 
+    void automaticTimingNeverStartsAnInteractiveFlow_data()
+    {
+        QTest::addColumn<QString>("modelId");
+        for (const auto &id : {"w2v-bert-lyrics", "hubert-ja", "mms-300m", "tifa-ja-st"})
+            QTest::newRow(id) << QString::fromLatin1(id);
+    }
+
+    void automaticTimingNeverStartsAnInteractiveFlow()
+    {
+        QFETCH(QString, modelId);
+        Rig rig(false, true, true);
+        rig.models.setDevice(u"cpu"_s);
+        rig.models.setAutomaticTimingModel(false);
+        for (auto *model : rig.models.timing())
+            if (model->modelId() == modelId) rig.models.chooseEar(model);
+        QCOMPARE(rig.models.ear()->modelId(), modelId);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        const auto state = [&] { return rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(); };
+        bool interactive = false;
+        QObject observer;
+        const auto examine = [&] {
+            interactive |= rig.tools.job() != LyricsTools::None || rig.tools.property("manualPreview").toBool()
+                           || !rig.tools.error().isEmpty() || !rig.tools.outcome().isEmpty();
+        };
+        connect(&rig.tools, &LyricsTools::jobChanged, &observer, examine);
+        connect(&rig.tools, &LyricsTools::lyricsChanged, &observer, examine);
+        const auto source = rig.song(u"Background timing"_s, "[00:01]きみのうた\n[00:02]hold-queue");
+        rig.play(source);
+        QTRY_COMPARE(state(), u"inference"_s);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+        QVERIFY(!rig.tools.isPreviewing());
+        QFile release(rig.directory.filePath(u"helper.release"_s));
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_COMPARE(state(), u"applied"_s);
+        QVERIFY(rig.tools.isPreviewing());
+        QVERIFY(rig.tools.property("manualPreview").isValid());
+        QVERIFY(!rig.tools.property("manualPreview").toBool());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+        QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
+        QVERIFY(!rig.player.keptLyrics(source));
+        QCOMPARE(rig.timingTargets(), QStringList{modelId + u" cpu"_s});
+        rig.tools.keep();
+        QVERIFY(!rig.player.keptLyrics(source));
+        QVERIFY(rig.tools.isPreviewing());
+        rig.play(source);
+        QTRY_COMPARE(state(), u"applied"_s);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+        QCOMPARE(rig.timingTargets().size(), 1);
+
+        const auto weak = rig.song(u"Low confidence"_s, "[00:01]よわいうた\n[00:02]weak");
+        rig.play(weak);
+        QTRY_COMPARE(state(), u"weak"_s);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.timingTargets().size(), 2);
+        rig.play(source);
+        QTRY_COMPARE(state(), u"applied"_s);
+        QCOMPARE(rig.timingTargets().size(), 2);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+        QVERIFY(!interactive);
+
+        // An explicit request still opens the reversible, interactive flow.
+        rig.tools.timeAnew();
+        QCOMPARE(rig.tools.job(), LyricsTools::Timing);
+        QTRY_VERIFY(rig.tools.property("manualPreview").toBool() && rig.tools.job() == LyricsTools::None);
+        QVERIFY(interactive);
+        rig.tools.discard();
+        QVERIFY(!rig.tools.property("manualPreview").toBool());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+    }
+
     void automaticLineTimingSurvivesLookaheadFailuresAndAdvancesTwice_data()
     {
         QTest::addColumn<bool>("manual");

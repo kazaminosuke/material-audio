@@ -48,6 +48,8 @@
 #include "system/DiscordPresence.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QNetworkAccessManager>
 #include <QQmlComponent>
@@ -75,7 +77,16 @@ struct ViewRig {
     ErrorCenter errors {nullptr};
     MemoryCredentialStore credentials;
     QNetworkAccessManager network;
-    FakeCore core;
+    class TimingCore : public FakeCore {
+    public:
+        bool timingFixture = false;
+        QCoro::Task<QByteArray> hear(QString, CancelToken token) override
+        {
+            throwIfCancelled(token);
+            co_return timingFixture ? QByteArray(32'000, '\0') : QByteArray{};
+        }
+    };
+    TimingCore core;
     SpotifySession session;
     PlaybackController player;
     DiscordPresence discord {&player, &settings};
@@ -87,7 +98,7 @@ struct ViewRig {
     HistoryPause historyPause {&settings};
     SongAnalysis songAnalysis {&player, &core, &settings, directory.filePath(QStringLiteral("waveforms"))};
     AiModels aiModels {&settings, directory.filePath(QStringLiteral("models"))};
-    AiHelper aiHelper {QString()};
+    AiHelper aiHelper;
     LyricsTools lyricsTools {&player, &core, &settings, &aiModels, &aiHelper,
                              directory.filePath(QStringLiteral("translations"))};
     LyricsEditor lyricsEditor {&player, &lyricsTools};
@@ -118,13 +129,58 @@ struct ViewRig {
 
     enum class RenderMode { OffscreenRhi, Window };
 
+    static QString viewTimingModels(const QTemporaryDir &temp, Settings &settings, bool timingFixture)
+    {
+        const auto directory = temp.filePath(QStringLiteral("models"));
+        if (!timingFixture || !QDir().mkpath(directory)) return directory;
+        const AiModels absent(&settings, directory);
+        const auto *model = absent.ear();
+        QFile placeholder(model->path());
+        if (placeholder.open(QIODevice::WriteOnly)) placeholder.resize(qint64(model->size()));
+        return directory;
+    }
+
+    static QString viewTimingHelper(const QTemporaryDir &temp, bool timingFixture)
+    {
+        if (!timingFixture) return {};
+        const auto path = temp.filePath(QStringLiteral("view-timing-helper"));
+        QFile script(path);
+        if (!script.open(QIODevice::WriteOnly)) return {};
+        script.write(R"(#!/usr/bin/env python3
+import json, os, sys, time
+for line in sys.stdin.buffer:
+    job = json.loads(line)
+    id = job["id"]
+    if job["job"] != "timing":
+        print(json.dumps(dict(id=id, result={})), flush=True)
+        continue
+    sys.stdin.buffer.read(job["samples"] * 2)
+    for _ in range(500):
+        if os.path.isfile(sys.argv[0] + ".release"):
+            break
+        time.sleep(0.01)
+    def boundary(i, words):
+        at = 500 + 1000 * i
+        return dict(start=at, end=at+400, heard=True,
+                    words=[dict(at=0, length=len(words), start=at, end=at+400)])
+    lines = [boundary(i, words) for i, words in enumerate(job["lines"])]
+    print(json.dumps(dict(id=id, result=dict(lines=lines, confidence=0.9, agreement=1,
+                                          anchored=True, offset=1200))), flush=True)
+)");
+        script.close();
+        if (!script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)) return {};
+        return path;
+    }
+
     explicit ViewRig(bool spotifyEnabled = true, bool youtubeMusic = false,
-                     RenderMode mode = RenderMode::OffscreenRhi, bool singingWorker = false)
+                     RenderMode mode = RenderMode::OffscreenRhi, bool singingWorker = false, bool timingFixture = false)
         : session(&core, &credentials, &network, &errors, nullptr, spotifyEnabled)
         , player(&core, &session, &settings, &errors, nullptr, youtubeMusic)
         , library(&session, &settings, &errors, nullptr, youtubeMusic)
-        , aiModels(&settings, directory.filePath(QStringLiteral("models")), nullptr, singingWorker)
+        , aiModels(&settings, viewTimingModels(directory, settings, timingFixture), nullptr, singingWorker)
+        , aiHelper(viewTimingHelper(directory, timingFixture))
     {
+        core.timingFixture = timingFixture;
         // the tray's menu is native, and the platform tests run on has none
         settings.setTrayIcon(false);
         // Fallback sleeves use the same image provider as ordinary covers.
