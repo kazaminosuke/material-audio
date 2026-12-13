@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Evaluate Japanese v2 on the PJS manual-label corpus. No downloads/uploads.
 
-This is conditional on the known *sequence* of phonemes (including pauses).
-It is not an automatic pronunciation test or a substitute for real lyrics.
+Default: condition on the known sequence of phones, including pauses.
+--kana: supply only score text and line breaks, not reference phones or times.
+Neither case is a test of reading ordinary kanji or identifying a recording.
 """
 
 import argparse
@@ -15,8 +16,12 @@ import statistics
 import subprocess
 import time
 import wave
+import xml.etree.ElementTree as ET
 import zipfile
 
+# Preselected in the shared benchmark by agreement of score and manual text,
+# never by the aligner's error. One score item per mora on this subset.
+KANA_SUBSET = (6, 14, 18, 24, 34, 36, 45, 49, 51, 63)
 PJS_SHA = "683c00253ee35a62d50de0375bb9d8e003a74338d4ce3495ac3f7ad096abc1ca"
 LAB_SHA = "26ae51878467e444049b690dbd41181a10fb48d2152efe18f168ff60f909ea80"
 MODEL_SHA = "f85cb3106ae7a380ecd22de7bcdd67aaa0d31c1fd35c3884bb95b68efce55a3f"
@@ -54,20 +59,91 @@ def resample(archive, key):
     ).stdout
 
 
-def run(args, phones, audio):
-    data = (" ".join(phones) + "\n").encode("ascii") + audio
+def decode(args, text, audio):
+    data = (text + "\n").encode() + audio
+    mode = ["--kana"] if args.kana else []
     t0 = time.perf_counter()
     proc = subprocess.run(
-        ["/usr/bin/time", "-f", "%M", str(args.exe.resolve()), str(args.model.resolve())],
+        ["/usr/bin/time", "-f", "%M", str(args.exe.resolve()), *mode, str(args.model.resolve())],
         input=data, capture_output=True, timeout=30, check=True,
     )
     elapsed = time.perf_counter() - t0
     rss = int(proc.stderr.decode("ascii").strip())
-    ends = [int(t) for t in proc.stdout.splitlines()]
+    return proc.stdout.splitlines(), elapsed, rss
+
+
+def run(args, phones, audio):
+    rows, elapsed, rss = decode(args, " ".join(phones), audio)
+    ends = [int(t) for t in rows]
     if (len(ends) != len(phones) or ends[-1] != len(audio) // 160 * 5
             or any(b <= a for a, b in zip([0] + ends, ends))):
         raise ValueError("invalid native decoder output")
     return ends, elapsed, rss
+
+
+def kana_case(archive, key, phones, times):
+    """Use pauses *only* as line breaks. Keep the reference for scoring."""
+    score = ET.fromstring(archive.read(f"PJS_corpus_ver1.1/{key}/{key}.musicxml"))
+    parts = [item.text for item in score.findall(".//lyric/text")]
+    lines, reference = [], []
+    at, start, label = 0, None, ""
+    for i, phone in enumerate(phones):
+        if phone == "pau":
+            if start is not None:
+                raise ValueError("incomplete reference mora")
+            if label:
+                lines.append(label)
+                label, at = "", 0
+            continue
+        if start is None:
+            start = times[i - 1] if i else 0
+        if phone in ("N", "a", "i", "u", "e", "o", "A", "I", "U", "E", "O"):
+            if len(reference) >= len(parts):
+                raise ValueError("score has too few notes")
+            part = parts[len(reference)]
+            width = len(part.encode("utf-16-le")) // 2
+            # Round HTK to the same whole milliseconds as the app comparison.
+            reference.append((len(lines), at, width, int(start + .5), int(times[i] + .5)))
+            label += part
+            at += width
+            start = None
+    if len(reference) != len(parts) or label or start is not None or not lines:
+        raise ValueError("reference does not match selected score")
+    return "|".join(lines), reference
+
+
+def kana_deviations(reference, rows, max_ms):
+    # The score sometimes ties a long vowel to the preceding syllable; the
+    # decoder emits a distinct piece for ー. Join only complete UTF-16 spans.
+    result = {"onsets_ms": [], "ends_ms": [], "line_starts_ms": [], "line_ends_ms": []}
+    cursor = previous = 0
+    ends = []
+    for i, (line, at, width, start_ms, end_ms) in enumerate(reference):
+        first = None
+        covered = 0
+        while covered < width:
+            if cursor >= len(rows):
+                raise ValueError("incomplete native kana output")
+            row, offset, length, left, right = map(int, rows[cursor].split())
+            if (row != line or offset != at + covered or not 0 < length <= width - covered
+                    or not previous <= left < right <= max_ms):
+                raise ValueError("invalid native kana output")
+            if first is None:
+                first = left
+            previous = right
+            covered += length
+            cursor += 1
+        ends.append(previous)
+        a, b = abs(start_ms - first), abs(end_ms - previous)
+        result["onsets_ms"].append(a)
+        result["ends_ms"].append(b)
+        if at == 0:
+            result["line_starts_ms"].append(a)
+        if i + 1 == len(reference) or reference[i + 1][0] != line:
+            result["line_ends_ms"].append(b)
+    if cursor != len(rows):
+        raise ValueError("trailing native kana output")
+    return result, ends
 
 
 def metrics(values):
@@ -122,6 +198,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("exe", "model", "audio", "labels"):
         parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--kana", action="store_true", help="Measure mora and line boundaries on ten scores")
     parser.add_argument("--clips", default=100, type=int, choices=range(1, 101), metavar="N")
     parser.add_argument("--local-details", type=Path,
                         help="Optional private output for paired analysis; never distribute.")
@@ -131,15 +208,22 @@ def main():
     check(args.model, MODEL_SHA)
     rows = []
     with zipfile.ZipFile(args.audio) as audio, zipfile.ZipFile(args.labels) as labels:
-        for number in range(1, args.clips + 1):
+        subset = KANA_SUBSET[:args.clips] if args.kana else range(1, args.clips + 1)
+        for number in subset:
             key = f"pjs{number:03}"
             phones, target = annotation(labels, key)
             samples = resample(audio, key)
             seconds = len(samples) / 32000
             row = {"clip": number, "duration_s": seconds}
             try:
-                ends, elapsed, rss = run(args, phones, samples)
-                row.update(errors=deviations(phones, target, ends), ends=ends,
+                if args.kana:
+                    text, reference = kana_case(audio, key, phones, target)
+                    output, elapsed, rss = decode(args, text, samples)
+                    offsets, ends = kana_deviations(reference, output, len(samples) // 32)
+                else:
+                    ends, elapsed, rss = run(args, phones, samples)
+                    offsets = deviations(phones, target, ends)
+                row.update(errors=offsets, ends=ends,
                            elapsed_s=elapsed, rtf=elapsed / seconds, maxrss_kib=rss)
             except (ValueError, subprocess.SubprocessError) as exc:
                 row["error"] = type(exc).__name__
@@ -148,6 +232,7 @@ def main():
         with args.local_details.open("x", encoding="utf-8") as out:
             json.dump(rows, out)
     print(json.dumps({
+        "unit": "mora" if args.kana else "phone",
         "all": summarize(rows),
         "up_to_20_s": summarize([r for r in rows if r["duration_s"] <= 20]),
         "longer": summarize([r for r in rows if r["duration_s"] > 20]),
@@ -158,4 +243,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
