@@ -158,6 +158,32 @@ impl Reader {
         Ok(())
     }
 
+    /// Other whole-token readings for a short Japanese word. Keep the
+    /// contextual one from words() first; a split through it is not a synonym.
+    pub fn other_sounds(&self, word: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        if word.chars().count() <= 16
+            && word.chars().any(is_kanji)
+            && let Ok(paths) = self
+                .segmenter
+                .segment_nbest(Cow::Borrowed(word), 8, false, None)
+        {
+            for (mut tokens, _) in paths {
+                if let [token] = tokens.as_mut_slice()
+                    && let Some(sound) = token.get_detail(PRONUNCIATION)
+                    && !sound.is_empty()
+                    && sound.chars().all(is_kana)
+                {
+                    let kana = to_hiragana(sound);
+                    if !found.contains(&kana) {
+                        found.push(kana);
+                    }
+                }
+            }
+        }
+        found
+    }
+
     /// how little like Japanese a line is: how many of its words are unknown,
     /// how many there are, and how unlikely they are to follow one another
     pub fn strangeness(&self, line: &str) -> Result<(usize, usize, i64), String> {
