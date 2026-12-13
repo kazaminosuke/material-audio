@@ -810,6 +810,14 @@ void PlaybackController::refreshSongDetails(const QList<Song> &fresh)
     }
 }
 
+void PlaybackController::finishQueueEdit()
+{
+    m_resumeQueueAtTail = false;
+    emit queueEdited();
+    queueDidChange();
+    syncMediaSession();
+}
+
 void PlaybackController::queueDidChange()
 {
     m_upNext->setSongs(upNextSongs());
@@ -894,7 +902,7 @@ void PlaybackController::playFromModel(SongListModel *model, int index, bool fro
     if (!model || index < 0 || index >= model->count()) {
         return;
     }
-    beginPlayback(model->songs().at(index), model->songs(), fromSearch, 0, false, fromSearch ? nullptr : model);
+    beginPlayback(model->songs().at(index), model->songs(), fromSearch, 0, QueueMode::Keep, fromSearch ? nullptr : model);
 }
 
 void PlaybackController::shufflePlay(SongListModel *model)
@@ -902,12 +910,8 @@ void PlaybackController::shufflePlay(SongListModel *model)
     if (!model || model->count() == 0) {
         return;
     }
-    if (!m_shuffle) {
-        m_shuffle = true;
-        emit shuffleChanged();
-    }
     const int index = int(QRandomGenerator::global()->bounded(model->count()));
-    beginPlayback(model->songs().at(index), model->songs(), false, 0, false, model);
+    beginPlayback(model->songs().at(index), model->songs(), false, 0, QueueMode::Shuffle, model);
 }
 
 void PlaybackController::playInOrder(SongListModel *model)
@@ -915,11 +919,7 @@ void PlaybackController::playInOrder(SongListModel *model)
     if (!model || model->count() == 0) {
         return;
     }
-    if (m_shuffle) {
-        m_shuffle = false;
-        emit shuffleChanged();
-    }
-    beginPlayback(model->songs().at(0), model->songs(), false, 0, false, model);
+    beginPlayback(model->songs().at(0), model->songs(), false, 0, QueueMode::InOrder, model);
 }
 
 void PlaybackController::playSong(const Song &song)
@@ -951,18 +951,19 @@ void PlaybackController::playFrom(const Song &song, int positionMs)
 void PlaybackController::playRadio(const QList<Song> &tracks)
 {
     if (tracks.isEmpty()) return;
-    beginPlayback(tracks.first(), tracks, false, 0, true);
+    beginPlayback(tracks.first(), tracks, false, 0, QueueMode::Radio);
 }
 
 void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch,
-                                       quint32 initialPositionMs, bool radio, const SongListModel *collection)
+                                       quint32 initialPositionMs, QueueMode mode, const SongListModel *collection)
 {
+    const bool shuffle = mode == QueueMode::Shuffle || (mode != QueueMode::InOrder && m_shuffle);
     const auto selected = std::find(queue.cbegin(), queue.cend(), song);
     const bool inQueue = selected != queue.cend();
     if (song.isYoutubeMusic() && !song.isPlayable) {
         // A live station may still be visible in a playlist or a direct link.
         // With no playable successor, do not replace an already playing queue.
-        const auto first = m_shuffle || m_repeatMode == RepeatMode::All ? queue.cbegin() : selected;
+        const auto first = shuffle || m_repeatMode == RepeatMode::All ? queue.cbegin() : selected;
         if (!inQueue || std::none_of(first, queue.cend(), [](const Song &item) { return item.isPlayable; })) {
             m_errors->show(tr("This song cannot be played."));
             return;
@@ -971,7 +972,9 @@ void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queu
     setPlayingCollection(collection);
     ++m_queueRevision;
     m_suggestions.clear();
-    m_radioQueue = radio;
+    m_radioQueue = mode == QueueMode::Radio;
+    const bool orderChanged = m_shuffle != shuffle;
+    m_shuffle = shuffle;
     m_queue = inQueue ? queue : QList<Song> {song};
     m_history.clear();
     if (m_shuffle) {
@@ -979,6 +982,7 @@ void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queu
     } else {
         m_shuffledQueue.clear();
     }
+    if (orderChanged) emit shuffleChanged();
     if (!song.isPlayable) {
         const QList<Song> &active = activeQueue();
         const auto at = std::find_if(active.begin(), active.end(),
@@ -1004,7 +1008,6 @@ void PlaybackController::removeOtherOccurrences(const Song &song)
 
 void PlaybackController::playNext(const Song &song)
 {
-    m_resumeQueueAtTail = false;
     if (!m_currentSong || currentQueueIndex() < 0) {
         beginPlayback(song, {song}, false);
         return;
@@ -1030,13 +1033,11 @@ void PlaybackController::playNext(const Song &song)
             rebuildShuffledQueue(current);
         }
     }
-    queueDidChange();
-    syncMediaSession();
+    finishQueueEdit();
 }
 
 void PlaybackController::playLast(const Song &song)
 {
-    m_resumeQueueAtTail = false;
     if (!m_currentSong) {
         beginPlayback(song, {song}, false);
         return;
@@ -1056,8 +1057,7 @@ void PlaybackController::playLast(const Song &song)
     };
     insert(m_queue);
     if (m_shuffle) insert(m_shuffledQueue);
-    queueDidChange();
-    syncMediaSession();
+    finishQueueEdit();
 }
 
 qsizetype PlaybackController::upcomingQueueIndex(const Song &song) const
@@ -1088,9 +1088,7 @@ void PlaybackController::moveQueuedSong(const Song &song, int direction)
     auto &queue = m_shuffle && !m_shuffledQueue.isEmpty() ? m_shuffledQueue : m_queue;
     m_suggestions.remove(song.instanceId);
     queue.move(at, at + direction);
-    m_resumeQueueAtTail = false;
-    queueDidChange();
-    syncMediaSession();
+    finishQueueEdit();
 }
 
 bool PlaybackController::canMoveQueuedSongTo(const Song &song, int upcomingIndex) const
@@ -1115,9 +1113,7 @@ void PlaybackController::moveQueuedSongTo(const Song &song, int upcomingIndex)
     if (target == at) return;
     m_suggestions.remove(song.instanceId);
     queue.move(at, target);
-    m_resumeQueueAtTail = false;
-    queueDidChange();
-    syncMediaSession();
+    finishQueueEdit();
 }
 
 void PlaybackController::removeQueuedSong(const Song &song)
@@ -1128,9 +1124,7 @@ void PlaybackController::removeQueuedSong(const Song &song)
     m_suggestions.remove(instanceId);
     m_queue.removeIf(remove);
     m_shuffledQueue.removeIf(remove);
-    m_resumeQueueAtTail = false;
-    queueDidChange();
-    syncMediaSession();
+    finishQueueEdit();
 }
 
 void PlaybackController::removeSuggestions(const QSet<quint64> &ids)
@@ -1851,8 +1845,7 @@ void PlaybackController::toggleShuffle()
         m_shuffledQueue.clear();
     }
     emit shuffleChanged();
-    queueDidChange();
-    syncMediaSession();
+    finishQueueEdit();
 }
 
 void PlaybackController::reshuffle() {
@@ -1865,8 +1858,7 @@ void PlaybackController::reshuffle() {
     }
     m_history.clear();
     rebuildShuffledQueue(m_currentSong);
-    queueDidChange();
-    syncMediaSession();
+    finishQueueEdit();
 }
 
 void PlaybackController::cycleRepeatMode()
@@ -2148,6 +2140,7 @@ void PlaybackController::handleEndOfTrack()
     } catch (const SpotifyError &) {
     }
     // An outstanding page must not undo a sleep timer at the end of the queue.
+    if (stoppingForSleep) emit pauseRequested();
     m_resumeQueueAtTail = m_playing && !stoppingForSleep;
     m_playbackNeedsLoad = true;
     setPlaying(false);

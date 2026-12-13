@@ -371,6 +371,8 @@ signals:
     void shuffleChanged();
     void repeatModeChanged();
     void queueChanged();
+    /// An explicit edit supersedes a pending request to replace this queue.
+    void queueEdited();
     void preparedLyricsChanged();
     void lyricsChanged();
     void activeLyricIndexChanged();
@@ -389,9 +391,10 @@ signals:
     void mediaStateChanged();
 
 private:
+    enum class QueueMode { Keep, Shuffle, InOrder, Radio };
     qsizetype upcomingQueueIndex(const Song &song) const;
     void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch,
-                       quint32 initialPositionMs = 0, bool radio = false,
+                       quint32 initialPositionMs = 0, QueueMode mode = QueueMode::Keep,
                        const SongListModel *collection = nullptr);
     void removeOtherOccurrences(const Song &song);
     void removeSuggestions(const QSet<quint64> &ids);
@@ -458,6 +461,7 @@ private:
     /// when nothing is left that way. false when nothing playable is left, or
     /// so many in a row would not load that the rest seems no better
     bool skipUnavailable(const Song &song, bool steppingBack, quint32 crossfadeDurationMs);
+    void finishQueueEdit();
     void queueDidChange();
     void preloadNextTrack();
     void syncMediaSession();

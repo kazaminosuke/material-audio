@@ -336,6 +336,11 @@ void LibraryStore::attachPlayer(PlaybackController *player)
                 detach(loadPlayHistory(m_youtubeGeneration));
             }
         });
+        connect(player, &PlaybackController::queueEdited, this, [this] {
+            // A continuation only appends, but an initial response would
+            // replace the queue, losing edits made while it was in flight.
+            if (!m_youtubeRadio && m_radioLoad.isRunning()) stopYoutubeRadio();
+        });
         connect(player, &PlaybackController::pauseRequested, this, [this] {
             if (!m_youtubeRadio) stopYoutubeRadio();
             if (m_autoplayLoad.isRunning()) {
@@ -2406,6 +2411,7 @@ QCoro::Task<> LibraryStore::runYoutubeRadio(YoutubeRadio radio, quint64 currentS
             if (radio.usedCursors.contains(radio.cursor)) radio.cursor.clear();
             if (!tracks.isEmpty() || radio.cursor.isEmpty()) break;
         }
+        throwIfCancelled(token);
         if (!tracks.isEmpty()) {
             if (starting) {
                 player->playRadio(tracks);
