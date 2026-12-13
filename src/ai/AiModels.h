@@ -33,6 +33,7 @@ namespace swiftify {
 
 class AiModels;
 class Settings;
+struct Lyrics;
 
 /// a model the person can have on this computer, fetched from where its makers
 /// put it when they ask for it
@@ -118,6 +119,8 @@ class AiModels : public QObject {
     Q_PROPERTY(QList<swiftify::AiModel *> translation READ translation CONSTANT FINAL)
     Q_PROPERTY(QList<swiftify::AiModel *> timing READ timing CONSTANT FINAL)
     Q_PROPERTY(swiftify::AiModel *ear READ ear NOTIFY earChanged FINAL)
+    /// Independent of whether lyrics are prepared in advance.
+    Q_PROPERTY(bool automaticTimingModel READ automaticTimingModel WRITE setAutomaticTimingModel NOTIFY earChanged FINAL)
     /// the one lyrics are translated with; none if there is none here
     Q_PROPERTY(swiftify::AiModel *translator READ translator NOTIFY translatorChanged FINAL)
     /// "auto", "gpu" or "cpu"
@@ -133,6 +136,11 @@ public:
     /// Always present. Without a suitable download, offers the music model.
     AiModel *ear() const { return m_ear; }
     Q_INVOKABLE void chooseEar(swiftify::AiModel *model);
+    bool automaticTimingModel() const;
+    void setAutomaticTimingModel(bool automatic);
+    /// Manual: ear(), possibly not installed. Automatic: ready local model or nullptr.
+    AiModel *timingFor(const Lyrics &lyrics, int durationMs) const;
+    QString timingDevice(const AiModel *model) const;
     AiModel *translator() const;
     Q_INVOKABLE void choose(swiftify::AiModel *translator);
     QString device() const;

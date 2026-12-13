@@ -274,7 +274,9 @@ void AiModels::refreshEar(AiModel *changed)
         // Never switch to a non-commercial model without explicit selection.
         if (!next->isReady() && model->modelId() != "mms-300m"_L1) next = model;
     }
-    if (std::exchange(m_ear, next) != next || changed == next) emit earChanged();
+    // A second local model becoming available can affect a queued song even
+    // when the user's preferred manual selection has not changed.
+    if (std::exchange(m_ear, next) != next || changed == next || (changed && automaticTimingModel())) emit earChanged();
 }
 
 void AiModels::chooseEar(AiModel *model)
