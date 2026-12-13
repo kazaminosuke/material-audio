@@ -61,6 +61,9 @@ ContentSection {
                     return qsTr("Latin letters and romanized Japanese. CPU only. For non-commercial use only.")
                         + " " + qsTr("Manual selection only.")
                 case "wav2vec2-en-960h": return qsTr("English lyrics only. This compact CPU model was trained on speech, not singing. Select it manually.")
+                case "wav2vec2-ja-xlsr":
+                    return qsTr("Experimental alignment of existing Japanese lyrics for songs up to 9 minutes. CPU only. Supports a limited set of kana and kanji, not Latin letters or digits.")
+                        + " " + qsTr("Manual selection only.")
                 default: return ""
                 }
             }

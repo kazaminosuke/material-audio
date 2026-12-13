@@ -1018,6 +1018,7 @@
   "Manual": "手動",
   "Automatic chooses a compatible model for each song from the ones already installed. It never downloads a model.": "「自動」では、ダウンロード済みのモデルから曲ごとに適したものを選びます。新たにダウンロードすることはありません。",
   "English lyrics only. This compact CPU model was trained on speech, not singing. Select it manually.": "英語の歌詞専用です。歌声ではなく話し声で学習した軽量モデルで、CPU で動作します。手動で選択してください。",
+  "Experimental alignment of existing Japanese lyrics for songs up to 9 minutes. CPU only. Supports a limited set of kana and kanji, not Latin letters or digits.": "日本語の歌詞がある曲で、歌声に合わせて表示タイミングを調整する実験用モデルです。CPU 専用で、9分以内の曲が対象です。対応する仮名と漢字には限りがあり、英字や数字を含む歌詞には使えません。",
   "No model could be selected for this song": "この曲に使えるモデルを自動で選べませんでした",
   "In AI Settings, download a compatible model or switch to Manual.": "「AIの設定」で対応するモデルをダウンロードするか、「手動」に切り替えてください。",
   "Model for this song: %1": "この曲に使うモデル：%1",
