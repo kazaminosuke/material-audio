@@ -4409,6 +4409,50 @@ private slots:
 
     /// the settings' search finds a setting by its name, what it does or the
     /// page it is on, whichever kana it is typed in, and goes to it
+    void timingModelModeKeepsManualChoice()
+    {
+        Rig rig(false, true);
+        rig.settings.setPerformanceMode(true);
+        // The fixture deliberately has neither a helper nor model files. Load
+        // the section itself so its normal availability gate stays intact.
+        const auto panel = rig.show(QStringLiteral("TimingModelsSection"));
+        QVERIFY(panel);
+        auto *mode = panel->findChild<QQuickItem *>(QStringLiteral("timingModelMode"));
+        QVERIFY(mode);
+        auto *indicator = mode->findChild<QQuickItem *>(QStringLiteral("selectionIndicator"));
+        QVERIFY(indicator);
+        auto *manual = indicator->property("target").value<QQuickItem *>();
+        QVERIFY(manual);
+        QCOMPARE(mode->property("currentIndex").toInt(), 0);
+        auto *choice = rig.aiModels.ear();
+        QVERIFY(choice);
+        QList<QQuickItem *> rows;
+        QList<QQuickItem *> items {panel.get()};
+        while (!items.isEmpty()) {
+            auto *item = items.takeLast();
+            if (item->property("selectable").isValid() && item->property("settingRow").toBool()) rows.append(item);
+            items.append(item->childItems());
+        }
+        QCOMPARE(rows.size(), rig.aiModels.timing().size());
+        manual->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(rig.window.get(), Qt::Key_Tab);
+        QTest::keyClick(rig.window.get(), Qt::Key_Space);
+        QTRY_COMPARE(mode->property("currentIndex").toInt(), 1);
+        QVERIFY(rig.aiModels.automaticTimingModel());
+        QCOMPARE(rig.aiModels.ear(), choice);
+        for (auto *row : rows) {
+            QVERIFY(!row->property("selectable").toBool());
+            QVERIFY(row->isEnabled()); // downloads and removal are still available
+        }
+        QTest::keyClick(rig.window.get(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTest::keyClick(rig.window.get(), Qt::Key_Space);
+        QTRY_COMPARE(mode->property("currentIndex").toInt(), 0);
+        QVERIFY(!rig.aiModels.automaticTimingModel());
+        QCOMPARE(rig.aiModels.ear(), choice);
+        for (auto *row : rows) QVERIFY(row->property("selectable").toBool());
+        for (auto *model : rig.aiModels.timing()) QCOMPARE(model->state(), AiModel::Absent);
+    }
+
     void theSettingsAreSearched()
     {
         Rig rig;

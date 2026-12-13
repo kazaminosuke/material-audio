@@ -139,12 +139,28 @@ StyledDialog {
                     ]
                 }
                 SettingRow {
+                    objectName: "timingModelUnavailable"
+                    available: LyricsTools.timingAbstained
+                    text: qsTr("No model could be selected for this song")
+                    note: qsTr("In AI Settings, download a compatible model or switch to Manual.")
+                    interactive: true
+                    onClicked: {
+                        root.accept()
+                        UiState.openSettings("ai")
+                    }
+                }
+                SettingRow {
                     available: LyricsTools.canTime
                     text: Player.lyricsSynchronized ? qsTr("Correct the timing by AI") : qsTr("Time the lyrics by AI")
-                    note: LyricsTools.ear.state !== AiModel.Ready ? root.needs(LyricsTools.ear)
-                        : Player.lyricsSynchronized
-                          ? qsTr("Listens to the song, and moves lines that come early or late. What it cannot make out stays as it is.")
-                          : qsTr("Listens to the song, and sets each word to where it is sung.")
+                    note: {
+                        if (!LyricsTools.canTime) return ""
+                        if (LyricsTools.ear.state !== AiModel.Ready) return root.needs(LyricsTools.ear)
+                        const help = Player.lyricsSynchronized
+                            ? qsTr("Listens to the song, and moves lines that come early or late. What it cannot make out stays as it is.")
+                            : qsTr("Listens to the song, and sets each word to where it is sung.")
+                        return AiModels.automaticTimingModel
+                            ? qsTr("Model for this song: %1").arg(LyricsTools.ear.name) + "\n" + help : help
+                    }
 
                     control: [
                         ModelAction {
