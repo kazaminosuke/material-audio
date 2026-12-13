@@ -217,6 +217,7 @@ private:
     void watchPreparation();
     void schedulePreparation();
     void stopPreparation();
+    void endSpeechBatch();
     void prepareNext();
     QCoro::Task<> prepareTiming(Song song, Lyrics lyrics, TimingTarget target, QByteArray key, CancelToken token);
     void look();
@@ -263,6 +264,7 @@ private:
     TaskSlot m_preparing;
     QTimer m_prepareLater;
     QTimer m_prepareWatchdog;
+    QTimer m_speechLease;
     QTimer m_handoff;
     QString m_preparingState;
     bool m_underLoad = false;

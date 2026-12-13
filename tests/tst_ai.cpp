@@ -68,6 +68,9 @@ for line in sys.stdin.buffer:
             continue
         with open(sys.argv[0] + ".targets", "a", encoding="utf-8") as log:
             print(job.get("modelId"), job.get("device"), file=log)
+        if job.get("retainModel"):
+            with open(sys.argv[0] + ".lease", "a") as log:
+                print(job.get("modelId"), file=log)
         if "hold-queue" in lines:
             for _ in range(500):
                 if os.path.isfile(sys.argv[0] + ".release"):
@@ -106,7 +109,13 @@ for line in sys.stdin.buffer:
         if "別のうた" in lines:
             result.pop("tifa", None)
             result.update(anchored=False, agreement=0)
+        if job.get("retainModel"):
+            result["retainedModel"] = True
         say(id=id, result=result)
+    elif name == "release":
+        with open(sys.argv[0] + ".lease", "a") as log:
+            print("released", file=log)
+        say(id=id, result={})
     elif name == "translate":
         if "bad" in lines:
             say(id=id, error="model: no such file")
@@ -841,6 +850,42 @@ private slots:
         QCOMPARE(rig.tools.job(), LyricsTools::None);
         QVERIFY(!rig.tools.isPreviewing());
         QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
+    }
+
+    void hubertWeightsAreKeptOnlyAcrossEligibleLookaheadJobs()
+    {
+        for (bool hide : {false, true}) {
+            Rig rig(false, true);
+            rig.models.chooseEar(rig.models.timing().at(1));
+            rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+            rig.settings.setLyricsTimingMode(Settings::TimingVisible);
+            rig.settings.setLyricsLookahead(2);
+            const auto a = rig.song(u"First"_s, "hold-queue");
+            const auto b = rig.song(u"Second"_s, "そら");
+            const auto c = rig.song(u"Third"_s, "うみ");
+            const auto leases = [&] {
+                QFile log(rig.directory.filePath(u"helper.lease"_s));
+                return log.open(QIODevice::ReadOnly) ? log.readAll() : QByteArray{};
+            };
+            rig.player.play(a, {a, b, c});
+            const auto play = rig.core.take(u"playFile"_s);
+            QVERIFY(play);
+            play->succeed();
+            QTRY_COMPARE(leases(), QByteArray("hubert-ja\n"));
+            if (hide) rig.tools.setViewed(&rig.view, false);
+            QFile gate(rig.directory.filePath(u"helper.release"_s));
+            QVERIFY(gate.open(QIODevice::WriteOnly));
+            gate.close();
+            if (hide) {
+                QTRY_COMPARE_WITH_TIMEOUT(leases(), QByteArray("hubert-ja\nreleased\n"), 2000);
+                QCOMPARE(rig.timingTargets().size(), 1);
+                rig.tools.setViewed(&rig.view, true);
+            }
+            QTRY_VERIFY(rig.timingTargets().size() == 3 && !rig.tools.isPreparing());
+            QCOMPARE(leases(), hide ? QByteArray("hubert-ja\nreleased\nhubert-ja\n")
+                                    : QByteArray("hubert-ja\nhubert-ja\n"));
+            QVERIFY(rig.tools.isPreviewing());
+        }
     }
 
     void timingDispatchUsesEachSongsModelAndEffectiveDevice()

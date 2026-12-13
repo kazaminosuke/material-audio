@@ -178,6 +178,9 @@ std::function<bool()> LyricsTools::preparationGuard(bool useGpu) const
 
 void LyricsTools::watchPreparation()
 {
+    // Bound the wait even when the next song stalls while fetching audio.
+    m_speechLease.setSingleShot(true);
+    connect(&m_speechLease, &QTimer::timeout, m_helper, &AiHelper::releaseIdleSpeech);
     m_prepareLater.setSingleShot(true);
     connect(&m_prepareLater, &QTimer::timeout, this, &LyricsTools::prepareNext);
     connect(m_player, &PlaybackController::lyricsLookupsChanged, this, &LyricsTools::preparationChanged);
@@ -224,6 +227,7 @@ void LyricsTools::watchPreparation()
         }
     });
     connect(m_settings, &Settings::lyricsPreparationChanged, this, [this] {
+        endSpeechBatch();
         // Do not kill an inference merely for a visibility or lookahead change.
         if (m_settings->automaticLyricsTiming() == Settings::NoTiming) stopPreparation();
         if (m_automaticPreviewScope > m_settings->automaticLyricsTiming()) {
@@ -305,8 +309,16 @@ void LyricsTools::watchPreparation()
     for (auto *model : m_models->timing()) connect(model, &AiModel::changed, this, &LyricsTools::schedulePreparation);
 }
 
+void LyricsTools::endSpeechBatch()
+{
+    if (!m_speechLease.isActive()) return;
+    m_speechLease.stop();
+    m_helper->releaseIdleSpeech();
+}
+
 void LyricsTools::stopPreparation()
 {
+    endSpeechBatch();
     m_prepareLater.stop();
     m_handoff.stop();
     m_prepareWatchdog.stop();
@@ -486,6 +498,7 @@ void LyricsTools::prepareNext()
     const auto trySong = [this](const Song &song, const Lyrics &lyrics, bool current) {
         const auto route = plan(song, lyrics, current);
         if (route.state != "waiting"_L1) return false;
+        if (route.target.modelId != "hubert-ja"_L1) endSpeechBatch();
         m_preparingUri = song.uri;
         m_preparingTarget = route.target;
         m_preparingKey = route.key;
@@ -504,6 +517,7 @@ void LyricsTools::prepareNext()
     for (const auto &entry : m_player->preparedLyrics()) {
         if (trySong(entry.song, entry.lyrics, false)) return;
     }
+    endSpeechBatch();
 }
 
 QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget target, QByteArray key, CancelToken token)
@@ -516,6 +530,7 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
         const bool ready = co_await QtConcurrent::run(preparationGuard(target.device != "cpu"_L1));
         throwIfCancelled(token);
         if (!ready) {
+            endSpeechBatch();
             m_preparing.finish(token);
             m_preparingUri.clear();
             m_underLoad = true;
@@ -539,6 +554,17 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
             known.append(qint64(line.startTimeMs));
         }
         auto request = target.request();
+        // Retain only the small HuBERT weights, and only when the next
+        // eligible item is actually queued with the same routing decision.
+        if (target.modelId == "hubert-ja"_L1) {
+            for (const auto &entry : m_player->preparedLyrics()) {
+                if (entry.song.uri == song.uri) continue;
+                const auto next = plan(entry.song, entry.lyrics, false);
+                if (next.state != "waiting"_L1) continue;
+                if (next.target == target) request.insert(u"retainModel"_s, true);
+                break;
+            }
+        }
         // Leave headroom for the actual player even on large hosts.
         request.insert(u"threads"_s, std::clamp(QThread::idealThreadCount() / 2, 1, 3));
         request.insert(u"lines"_s, words);
@@ -554,6 +580,8 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
                 if (!isCancelled(token)) m_prepareWatchdog.start(120'000);
             });
         throwIfCancelled(token);
+        m_speechLease.stop();
+        if (result.value("retainedModel"_L1).toBool()) m_speechLease.start(5'000);
         recordBackend(target, mode, result);
         throwIfCancelled(token);
         const auto singing = result.value("tifa"_L1).toObject();

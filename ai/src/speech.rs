@@ -6,7 +6,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use rten::{ModelOptions, RunOptions, ThreadPool};
+use rten::{RunOptions, ThreadPool};
 use rten_tensor::NdTensor;
 use rten_tensor::prelude::*;
 use unicode_normalization::UnicodeNormalization;
@@ -234,6 +234,7 @@ fn score_capacity(samples: usize, voice: Voice) -> Result<usize, String> {
 
 /// what the song holds, frame by frame
 pub fn listen(
+    cache: &mut crate::speech_cache::Cache,
     model: &Path,
     voice: Voice,
     pcm: &[i16],
@@ -244,12 +245,7 @@ pub fn listen(
     if pcm.len() < RATE {
         return Err("too-short".into());
     }
-    // The models are self-contained. Load from bytes: no unsafe mapping or
-    // external model data files, even if a file was changed after download.
-    let bytes = std::fs::read(model).map_err(|error| format!("model: {error}"))?;
-    let model = ModelOptions::with_all_ops()
-        .load(bytes)
-        .map_err(|error| format!("model: {error}"))?;
+    let model = cache.model(model)?;
     let input = model
         .node_id("input_values")
         .map_err(|error| format!("model: {error}"))?;
@@ -334,7 +330,14 @@ mod tests {
                 row[0] = bad;
                 assert!(Scores::speech(voice, row).is_err());
             }
-            let result = listen(Path::new("missing"), voice, &[], 1, |_| {});
+            let result = listen(
+                &mut crate::speech_cache::Cache::default(),
+                Path::new("missing"),
+                voice,
+                &[],
+                1,
+                |_| {},
+            );
             assert_eq!(result.err().as_deref(), Some("too-short"));
         }
     }

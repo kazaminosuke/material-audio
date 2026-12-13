@@ -18,6 +18,7 @@ mod reading;
 mod scores;
 mod sound;
 mod speech;
+mod speech_cache;
 mod spelling;
 mod tifa;
 mod tifa_reading;
@@ -48,12 +49,17 @@ struct Request {
 enum Job {
     /// what this helper can do here
     About,
+    /// The controller abandoned the remainder of a lookahead batch.
+    Release,
     /// when each word of `lines` is sung in the song that follows
     Timing {
         model: PathBuf,
         // Older clients only send the w2v-BERT data file.
         #[serde(rename = "modelId")]
         model_id: Option<String>,
+        /// Only for a prepared, adjacent HuBERT lookahead job.
+        #[serde(default, rename = "retainModel")]
+        retain_model: bool,
         /// Optional second-pass Japanese singing model, explicitly selected.
         refiner: Option<PathBuf>,
         #[serde(default)]
@@ -82,6 +88,7 @@ struct Helper {
     reader: Option<Reader>,
     engine: Option<language::Engine>,
     ear: Option<ear::Ear>,
+    speech: speech_cache::Cache,
 }
 
 impl Helper {
@@ -106,11 +113,19 @@ impl Helper {
                 .map_or(2, |count| (count.get() / 2).clamp(1, 6)),
             count => count.min(64),
         };
+        // Every other job, including Release, drops the previous speech
+        // model before allocating anything. Errors also end the batch.
+        let mut warm = std::mem::take(&mut self.speech);
+        if !matches!(&request.job, Job::Timing { model_id: Some(id), .. } if id == "hubert-ja") {
+            warm = speech_cache::Cache::default();
+        }
         match request.job {
             Job::About => self.about(),
+            Job::Release => Ok(json!({})),
             Job::Timing {
                 model,
                 model_id,
+                retain_model,
                 refiner,
                 details,
                 device,
@@ -149,11 +164,11 @@ impl Helper {
                     }
                     self.ear = None;
                     say(&json!({"id": id, "progress": 0.1, "device": null}));
-                    (
-                        speech::listen(&model, voice, &pcm, threads, progress)?,
-                        "rten-cpu",
-                        None,
-                    )
+                    let scores = speech::listen(&mut warm, &model, voice, &pcm, threads, progress)?;
+                    if !retain_model || voice != speech::Voice::Hubert || !warm.can_retain() {
+                        warm = speech_cache::Cache::default();
+                    }
+                    (scores, "rten-cpu", None)
                 } else {
                     let retained = self
                         .ear
@@ -205,6 +220,10 @@ impl Helper {
                     ));
                 }
                 let mut result = serde_json::to_value(timed).map_err(|error| error.to_string())?;
+                if warm.can_retain() {
+                    self.speech = warm;
+                    result["retainedModel"] = json!(true);
+                }
                 // Report only an engine that actually processed the audio.
                 result["backend"] = json!(backend);
                 if let Some(reason) = fallback {
@@ -282,6 +301,7 @@ fn main() {
         reader: None,
         engine: None,
         ear: None,
+        speech: speech_cache::Cache::default(),
     };
     let mut input = io::stdin().lock();
     let mut line = String::new();

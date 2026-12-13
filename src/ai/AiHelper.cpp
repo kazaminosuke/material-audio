@@ -123,6 +123,13 @@ bool AiHelper::hasSingingWorker() const
     return false;
 }
 
+void AiHelper::releaseIdleSpeech()
+{
+    // ID zero is reserved: its acknowledgement cannot finish a real job.
+    if (!m_job && !m_stopping && isRunning())
+        m_process.write("{\"id\":0,\"job\":\"release\"}\n");
+}
+
 QCoro::Task<QJsonObject> AiHelper::run(QJsonObject request, QByteArray payload, CancelToken token,
                                        std::function<void(const QJsonObject &)> said)
 {

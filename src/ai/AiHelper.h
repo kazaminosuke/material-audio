@@ -74,6 +74,10 @@ public:
     bool isAvailable() const { return !m_program.isEmpty(); }
     bool isRunning() const { return m_process.state() != QProcess::NotRunning; }
 
+    /// Forget the optional speech-model cache without starting a helper
+    /// or cancelling useful work. Any subsequent job consumes it anyway.
+    void releaseIdleSpeech();
+
     /// the result of `job`, given `payload` after it; `said` hears how it is
     /// coming along. throws AiError, or Cancelled
     QCoro::Task<QJsonObject> run(QJsonObject job, QByteArray payload, CancelToken token,
