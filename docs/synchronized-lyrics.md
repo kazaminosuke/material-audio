@@ -61,9 +61,11 @@ it still requires external sources to be enabled. The optional automatic timing
 mode can prepare native YouTube Music and local lyrics without enabling external
 sources. The local-file option and external provider list still apply. The
 window follows shuffle and queue changes and stops on pause, single-track repeat,
-an A–B loop or the configured last song of a sleep timer. Lookups run one at a
-time after the current source has settled. Provider replies use the normal
-lyrics cache. Changing the queue cancels obsolete work.
+an A–B loop or the configured last song of a sleep timer. Queued lookups
+run one at a time. With automatic timing enabled, if playback has started
+but the current lookup is still pending after 1.5 s, the queued songs may
+proceed. The provisional current source is not aligned until it settles.
+Provider replies use the normal lyrics cache. Changing the queue cancels obsolete work.
 
 Automatic **model selection** is separate from automatic **preparation**.
 When enabled it considers each song independently, including queued songs
@@ -79,20 +81,65 @@ fetch **additional audio** from YouTube Music. Inference runs locally and no
 audio is saved. “Untimed only” leaves existing timings alone. “Also line timings”
 allows anchored corrections to line-synced text, but not existing word cues,
 backing vocals, duets, lyrics of a different recording, saved edits or a
-manually offset current song. A candidate needs plausible time bounds, distinct
+manually offset song. A candidate needs plausible time bounds, distinct
 starts and acoustic support for at least three quarters of the lines; corrections
 also need agreement with the source times. These are conservative rejection
 rules, not an accuracy guarantee. The result is only a preview: **Keep** saves
 it; **Discard** restores the source and does not reapply it in this play.
 
-One background job runs at a time. The current song and interactive requests
-come first. Up to twelve results, including rejected attempts, are reused in
-memory by song, source content and selected model. There is no persistent
-automatic edit. On Linux, high one-minute load or less than 4 GiB of available
+With **Also line timings** and a lookahead of **2**, there is no need to
+press the manual timing button. **Automatic timing status** in the same
+settings group lists the current song and the next two eligible songs. It
+distinguishes waiting, fetching lyrics or audio, AI alignment, ready, shown,
+and the reason for a skip or failure. A prepared preview is displayed when
+playback and the matching source are ready, without another model request.
+Completed previews survive song changes. A running inference that remains
+ahead can bridge the brief player transition (at most one second without a
+confirmed window); source, model, device and duration are checked again.
+Other unfinished work is cancelled.
+
+One background alignment runs at a time. The current song and interactive
+requests come first. Up to twelve **successful** results are reused in memory
+by song, source content, selected model and device, subject to checks against
+the actual playback duration. Rejections and failures are tracked separately
+for the active window. A recognizable temporary YouTube Music network or 5xx
+failure fetching lyrics or audio, or an unexpectedly stopped helper,
+allows one delayed retry. Other eligible songs can proceed first. A refusal,
+rate limit or low-confidence result does not trigger an automatic retry.
+An unresponsive audio request (90 s) or model (120 s without progress)
+yields the slot and shares the same one-retry budget. No automatic edit is persisted.
+
+On Linux, high one-minute load or less than 4 GiB of available
 RAM delays inference. On GPUs exposing DRM utilization or VRAM counters,
 75% utilization or less than 2 GiB free VRAM does the same. Drivers without
 these counters use the host limits and single-job cap only. Admission is checked
 before reading audio, not continuously during inference.
+
+#### Offline end-to-end check (Linux)
+
+Build the optional `bench_lyricsqueue` target with tests enabled. Supply a
+private directory of three licensed clips (`1.wav`, `2.wav`, `3.wav`, mono
+16 kHz PCM16 WAV with a 44-byte header) with matching line-only `.lrc` files.
+Use clips longer than two seconds, with non-silent interiors. Allow the first
+clip enough time for three inferences. Use known lyrics with a small deliberate
+line offset, e.g. +350 ms, so that a correction is expected. Do not commit
+the fixtures. Use the matching w2v-BERT lyrics weights and helper:
+
+```sh
+bash tests/check_lyricsqueue.sh BUILD/tests/bench_lyricsqueue /path/to/swiftify-ai \
+    /path/to/fixtures /path/to/w2v-bert-lyrics.data
+```
+
+The runner needs Bubblewrap, Python, D-Bus, PipeWire, WirePlumber (policy
+profile), pw-record and the ALSA PipeWire plugin. It uses a private home,
+network namespace, sound server and null sink. It requires two previews
+prepared ahead, three previews shown over unmodified line-only sources, three
+inferences total, and non-silent output in each playback window. It fails if
+either queued preview is absent at the first sample past 100 ms of playback.
+This checks the native playback, helper and preview path, not live services,
+audio device fidelity, or alignment accuracy. The companion AI tests cover
+streaming responses, transient failures and a switch during audio retrieval
+using test doubles.
 
 See [AI features](ai-features.md).
 

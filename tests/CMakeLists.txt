@@ -74,6 +74,9 @@ target_link_libraries(bench_frames PRIVATE swiftify_app swiftify_appplugin Qt6::
 
 # Repeated playlist browsing and memory sampling use Linux /proc. Run manually.
 if(SWIFTIFY_IS_LINUX)
+    # Local fixtures, an installed CPU model and an isolated sink, not a CI test.
+    qt_add_executable(bench_lyricsqueue EXCLUDE_FROM_ALL bench_lyricsqueue.cpp)
+    target_link_libraries(bench_lyricsqueue PRIVATE swiftify_app)
     qt_add_executable(bench_playlists bench_playlists.cpp FakeCore.h ViewRig.h)
     target_link_libraries(bench_playlists PRIVATE swiftify_app swiftify_appplugin Qt6::Test Qt6::GuiPrivate)
 endif()
