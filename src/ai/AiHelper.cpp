@@ -107,6 +107,7 @@ bool AiHelper::hasSingingWorker() const
         QProcess probe;
         QProcessEnvironment environment;
         environment.insert(QStringLiteral("LANG"), QStringLiteral("C"));
+        environment.insert(QStringLiteral("ORT_DISABLE_TELEMETRY"), QStringLiteral("1"));
         probe.setProcessEnvironment(environment);
         probe.setWorkingDirectory(QStringLiteral("/"));
         probe.setStandardInputFile(QProcess::nullDevice());

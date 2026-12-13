@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -141,9 +142,16 @@ void listen(const QJsonObject &symbols, tifa::Inference &inference, int length)
 
 int main(int argc, char **argv)
 {
+    // Direct invocations must be as private as those from the player. The
+    // official ORT Linux SDK enables 1DS by default. Disable it before
+    // initializing any API, not just after creating the first session.
+    if (::setenv("ORT_DISABLE_TELEMETRY", "1", 1) != 0) return 1;
+    const auto *runtime = OrtGetApiBase();
+    if (!runtime || !runtime->GetApi(ORT_API_VERSION)) return 1;
+#ifdef ORT_API_MANUAL_INIT
+    Ort::InitApi();
+#endif
     if (argc == 2 && std::string_view(argv[1]) == "--capabilities") {
-        const auto *runtime = OrtGetApiBase();
-        if (!runtime || !runtime->GetApi(ORT_API_VERSION)) return 1;
         std::puts("swiftify-tifa/1 cpu");
         return 0;
     }

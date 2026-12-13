@@ -70,6 +70,8 @@ impl Worker {
         channel.set_write_timeout(Some(DEADLINE))?;
         let mut cmd = Command::new(command);
         cmd.env_clear()
+            // Set before exec: disabling ORT events after initialization is too late.
+            .env("ORT_DISABLE_TELEMETRY", "1")
             .current_dir("/")
             .stdin(Stdio::from(OwnedFd::from(peer.try_clone()?)))
             .stdout(Stdio::from(OwnedFd::from(peer)))

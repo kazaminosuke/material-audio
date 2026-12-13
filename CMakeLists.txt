@@ -645,6 +645,8 @@ if(SWIFTIFY_WITH_AI)
                 libonnxruntime libarchive libswresample>=4.7 libavutil>=57.28)
             if(TIFA_RUNTIME_FOUND)
                 add_executable(swiftify-tifa ai/tifa/worker.cpp ai/tifa/inference.cpp)
+                # No C++ API initialization before the telemetry opt-out in main.
+                target_compile_definitions(swiftify-tifa PRIVATE ORT_API_MANUAL_INIT)
                 target_link_libraries(swiftify-tifa PRIVATE Qt6::Core PkgConfig::TIFA_RUNTIME)
                 add_dependencies(swiftify_ai swiftify-tifa)
                 install(TARGETS swiftify-tifa RUNTIME DESTINATION lib/swiftify)

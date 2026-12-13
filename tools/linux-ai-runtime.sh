@@ -32,7 +32,7 @@ bundle() {
     local runtime="$bin/tifa-runtime" name source owner copyright deps
     mkdir -p "$runtime" "$licenses/tifa-runtime"
     chmod 755 "$bin" "$bin/swiftify-ai" "$bin/swiftify-tifa"
-    for name in LICENSE ThirdPartyNotices.txt; do
+    for name in LICENSE ThirdPartyNotices.txt Privacy.md; do
         install -m644 "$sdk/$name" "$licenses/tifa-runtime/onnxruntime.$name"
     done
     printf '\nLinux release: ggml Vulkan + CPU, TIFA CPU\n%s\nSHA-256 %s\n' "$url" "$sha" > "$licenses/ai-runtime.txt"
@@ -85,7 +85,7 @@ verify() {
         [[ ! -L $lib && -x $lib && -O $lib ]] || fail "invalid helper path $lib"
         [[ -z $(find "$lib" -maxdepth 0 -perm /6022 -print) ]] || fail "unsafe permission: $lib"
     done
-    for license in LICENSE ThirdPartyNotices.txt; do
+    for license in LICENSE ThirdPartyNotices.txt Privacy.md; do
         [[ -s "$root/share/licenses/swiftify/tifa-runtime/onnxruntime.$license" ]] || fail "missing $license"
     done
     [[ -z $(find "$root" \( -iname '*.onnx' -o -iname '*.pt' -o -iname '*.safetensors' -o -iname '*tifa*.zip' -o -size 146909691c \) -print) ]] || fail "model files in release"
@@ -95,8 +95,8 @@ verify() {
         [[ $deps == *"$lib.so."*" => $bin/tifa-runtime/$lib.so."* ]] || fail "$lib missing or resolved outside private runtime: $deps"
     done
     [[ $deps == *"libQt6Core.so.6 => $bin/../libQt6Core.so.6"* ]] || fail "Qt not loaded from package: $deps"
-    [[ $(env -i "$worker" --capabilities) == "swiftify-tifa/1 cpu" ]] || fail "TIFA protocol"
-    [[ $(env -i "$worker" --self-test) == "swiftify-tifa/1 cpu onnxruntime=$version ok" ]] || fail "TIFA compute"
+    [[ $(env -i ORT_DISABLE_TELEMETRY=1 "$worker" --capabilities) == "swiftify-tifa/1 cpu" ]] || fail "TIFA protocol"
+    [[ $(env -i ORT_DISABLE_TELEMETRY=1 "$worker" --self-test) == "swiftify-tifa/1 cpu onnxruntime=$version ok" ]] || fail "TIFA compute"
     echo "TIFA CPU: ONNX Runtime $version and resampler OK"
     [[ $(readelf -d "$ai") == *'Shared library: [libvulkan.so.1]'* ]] || fail "AI helper was built without Vulkan"
     env -i VK_ICD_FILENAMES=/dev/null "$ai" --probe-cpu
