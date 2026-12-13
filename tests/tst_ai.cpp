@@ -803,8 +803,16 @@ private slots:
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
     }
 
+    void automaticLineTimingSurvivesLookaheadFailuresAndAdvancesTwice_data()
+    {
+        QTest::addColumn<bool>("manual");
+        QTest::newRow("playlist") << false;
+        QTest::newRow("priority request then playlist") << true;
+    }
+
     void automaticLineTimingSurvivesLookaheadFailuresAndAdvancesTwice()
     {
+        QFETCH(bool, manual);
         Rig rig(true);
         rig.player.setLyricsDirectory(rig.directory.filePath(u"lyrics"_s));
         rig.settings.setLyricsLookahead(2);
@@ -830,7 +838,15 @@ private slots:
         // Fail the first audio read for the current song. A failure in the
         // first queued lyrics lookup must not block the second queued song.
         rig.core.unavailableOnce = queue.at(0).uri;
-        rig.player.play(queue.first(), queue);
+        if (manual) {
+            // The user's request arrives while the first track is still
+            // loading. The original playlist must resume immediately after it.
+            rig.player.play(queue.first(), {queue.first(), queue.last()});
+            rig.player.addToQueue(queue.at(1));
+            QCOMPARE(rig.player.manualQueueCount(), 1);
+        } else {
+            rig.player.play(queue.first(), queue);
+        }
         const auto play = rig.core.take(u"playTrack"_s);
         const auto active = rig.core.take(u"youtubeRequest"_s);
         QVERIFY(play && active);
@@ -857,6 +873,8 @@ private slots:
             rig.core.endOfTrack = true;
             QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"playTrack"_s)) != nullptr; }));
             QCOMPARE(rig.player.currentSong().uri, queue.at(i).uri);
+            QCOMPARE(rig.player.isManuallyQueued(rig.player.currentSong()), manual && i == 1);
+            QCOMPARE(rig.player.manualQueueCount(), 0);
             request->succeed();
             QTRY_VERIFY(rig.player.isPlaying());
             QCOMPARE(stage(0), u"applied"_s);
