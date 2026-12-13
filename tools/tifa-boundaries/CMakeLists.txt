@@ -1,0 +1,16 @@
+# Standalone opt-in project. Do not add_subdirectory from Swiftify.
+cmake_minimum_required(VERSION 3.20)
+project(tifa_boundaries LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Core)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ORT REQUIRED IMPORTED_TARGET libonnxruntime)
+pkg_check_modules(SWR REQUIRED IMPORTED_TARGET libswresample libavutil)
+
+add_executable(tifa-boundaries main.cpp lyrics.cpp)
+target_compile_features(tifa-boundaries PRIVATE cxx_std_20)
+set_target_properties(tifa-boundaries PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(tifa-boundaries PRIVATE Qt6::Core PkgConfig::ORT PkgConfig::SWR)
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME offline-tifa COMMAND tifa-boundaries --self-test)
+endif()

@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import compare
+import pjs
 
 
 class PhoneSpans(unittest.TestCase):
@@ -33,6 +34,22 @@ class PhoneSpans(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     compare.infer(Path("."), Path("probe"), bytes(size), [{"text": "ね"}], (self.ja, self.en))
             run.assert_not_called()
+
+    def test_fixed_phones_without_times_in_request(self):
+        from types import SimpleNamespace
+        result = SimpleNamespace(stdout=b'{"peak_kib":20,"spans":[[20,90]]}')
+        with patch("compare.subprocess.run", return_value=result) as run:
+            spans, _, rss = pjs.infer(["probe"], bytes(9600), ["ja/a"])
+        self.assertEqual((spans, rss), ([[20, 90]], 20))
+        self.assertEqual(run.call_args.kwargs["input"].split(b"\n")[0],
+                         b'{"samples": 4800, "phones": ["ja/a"]}')
+
+    def test_ordered_percentiles_and_inclusive_thresholds(self):
+        report = pjs.describe([0, -100, 250, -500, 1000])
+        self.assertEqual(report["median"], 250)
+        self.assertEqual(report["p90"], 1000)
+        self.assertEqual(report["ge_100_ms"], 4)
+        self.assertEqual(report["ge_1000_ms"], 1)
 
     def test_unknown_english_word_never_deleted(self):
         with self.assertRaisesRegex(ValueError, "unknown-english-word"):

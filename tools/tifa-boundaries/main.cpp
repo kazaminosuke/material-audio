@@ -2,7 +2,9 @@
 // Offline research probe for the documented TIFA fixed-phone interface:
 // https://github.com/openvpi/TIFA/blob/v1.0.1/ONNX.md
 // Independent implementation. No model weights, dictionaries or per-song data.
+#include "lyrics.h"
 #include <QCryptographicHash>
+#include <QFileInfo>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -21,11 +23,10 @@
 #include <vector>
 #include <sys/resource.h>
 
-namespace {
-constexpr int maxSeconds = 30;
+namespace tifa {
+constexpr auto graphSha = "c6184e27a183a520e1d9511bbb11382350546119e4a85f9f302652683814f8b6";
 constexpr int rate = 48'000;
 constexpr int frame = 480;
-constexpr int maxPhones = 512;
 
 void require(bool ok, const char *message)
 {
@@ -36,11 +37,16 @@ void require(bool ok, const char *message)
 QByteArray verified(const QString &path, qint64 size, const char *digest)
 {
     QFile file(path);
-    require(file.open(QIODevice::ReadOnly) && file.size() == size, "model-size");
+    const auto asset = QFileInfo(file).fileName().toLatin1();
+    auto fail = [&](const char *why) { throw std::runtime_error((why + asset).constData()); };
+    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
+        fail("missing-file:");
+    if (file.size() != size)
+        fail("bad-size:");
     const auto bytes = file.read(size);
-    require(bytes.size() == size &&
-            QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == digest,
-            "model-checksum");
+    if (bytes.size() != size ||
+            QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != digest)
+        fail("checksum-failed:");
     return bytes;
 }
 
@@ -113,28 +119,50 @@ void selfTest()
     require(rejected, "nan-check");
 }
 
-QJsonArray measure(const QString &dir)
+QByteArray graph(const QString &dir)
+{
+    return verified(dir + "/model.onnx", 159793944, graphSha);
+}
+
+QByteArray spectrogram(const QString &dir)
+{
+    return verified(dir + "/spectrogram.onnx", 339494,
+        "d700a2dd14eae66015baeac0a038e11620a81633d73c32411bfaa14c5a0d5f3c");
+}
+
+QJsonObject vocabulary(const QString &dir)
+{
+    return QJsonDocument::fromJson(verified(dir + "/vocabulary.json", 4115,
+        "644c85ac28cfe4f26fcf60de5a6d1fe192c11a6a837746119ef2dbc6dac9246c"))
+        .object().value("symbols").toObject();
+}
+
+QJsonObject measure(const QString &dir, bool lyrics)
 {
     QFile input;
     require(input.open(stdin, QIODevice::ReadOnly), "stdin");
     const auto header = input.readLine(16385);
     require(header.endsWith('\n'), "bad-header");
     const auto request = QJsonDocument::fromJson(header).object();
-    const auto names = request.value("phones").toArray();
+    require(request.size() == 2 && request.contains("samples") &&
+            request.contains(lyrics ? "lines" : "phones"), "bad-request");
+    const auto parsed = lyrics ? loadDictionaries(dir).parse(request.value("lines").toArray()) : Text{};
+    const auto names = lyrics ? parsed.phones : request.value("phones").toArray();
     require(!names.empty() && names.size() <= maxPhones, "phone-count");
-    const auto vocabulary = QJsonDocument::fromJson(verified(dir + "/vocabulary.json", 4115,
-        "644c85ac28cfe4f26fcf60de5a6d1fe192c11a6a837746119ef2dbc6dac9246c"))
-        .object().value("symbols").toObject();
+    const auto symbols = vocabulary(dir);
     std::vector<int64_t> phones;
     for (const auto name : names) {
         const auto symbol = name.toString();
-        const int code = vocabulary.value(symbol).toInt();
+        const int code = symbols.value(symbol).toInt();
         require((symbol.startsWith("ja/") || symbol.startsWith("en/")) && code >= 6 && code < 256,
                 "unsupported-phone");
         phones.push_back(code);
     }
     QByteArray pcm;
-    constexpr int maxBytes = maxSeconds * rate * 2;
+    const int samplesIn = request.value("samples").toInt(-1);
+    const int sampleRate = lyrics ? 16000 : rate;
+    require(samplesIn >= sampleRate / 10 && samplesIn <= sampleRate * maxSeconds, "bad-audio-length");
+    const int maxBytes = samplesIn * 2;
     while (pcm.size() <= maxBytes) {
         const auto block = input.read(std::min<qsizetype>(maxBytes + 1 - pcm.size(), 65536));
         if (block.isEmpty()) {
@@ -143,9 +171,11 @@ QJsonArray measure(const QString &dir)
         }
         pcm.append(block);
     }
+    require(pcm.size() == maxBytes, "bad-audio-length");
+    if (lyrics)
+        pcm = upsample(pcm);
     const int samples = static_cast<int>(pcm.size() / 2);
-    require((pcm.size() % 2) == 0 && samples == request.value("samples").toInt(-1) && samples >= rate / 10 && samples <= rate * maxSeconds,
-            "bad-audio-length");
+    require(size_t(samples) >= phones.size() * frame, "insufficient-frames");
     std::vector<float> audio((samples + frame - 1) / frame * frame);
     float energy = 0;
     for (int t = 0; t < samples; ++t) {
@@ -163,10 +193,8 @@ QJsonArray measure(const QString &dir)
         // Load checked bytes directly; the session cannot load external tensor paths.
         return Ort::Session(env, bytes.constData(), bytes.size(), options);
     };
-    auto spec = load(verified(dir + "/spectrogram.onnx", 339494,
-        "d700a2dd14eae66015baeac0a038e11620a81633d73c32411bfaa14c5a0d5f3c"));
-    auto model = load(verified(dir + "/model.onnx", 159793944,
-        "c6184e27a183a520e1d9511bbb11382350546119e4a85f9f302652683814f8b6"));
+    auto spec = load(spectrogram(dir));
+    auto model = load(graph(dir));
     auto mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     float seconds = float(samples) / rate;
     int64_t shape[]{1, static_cast<int64_t>(audio.size())};
@@ -195,24 +223,51 @@ QJsonArray measure(const QString &dir)
     const int frames = static_cast<int>(std::count(mask, mask + capacity, true));
     const auto spans = align(result[0].GetTensorData<float>(), frames, static_cast<int>(phones.size()));
     QJsonArray boundaries;
-    for (const auto &span : spans)
-        boundaries.append(QJsonArray{10 * span.begin, std::min(samples / 48, 10 * span.end)});
-    return boundaries;
+    int previous = 0;
+    for (const auto &span : spans) {
+        const int begin = 10 * span.begin, end = std::min(samples / 48, 10 * span.end);
+        require(previous <= begin && begin < end, "invalid-boundary");
+        boundaries.append(QJsonArray{begin, end});
+        previous = end;
+    }
+    struct rusage resources{};
+    require(getrusage(RUSAGE_SELF, &resources) == 0, "memory-measurement");
+    QJsonObject report{{"peak_kib", qint64(resources.ru_maxrss)}, {"spans", boundaries}};
+    if (lyrics)
+        report.insert("lines", parsed.project(boundaries));
+    return report;
 }
-} // namespace
+} // namespace tifa
 
 int main(int argc, char **argv)
 {
+    using namespace tifa;
     try {
-        require(argc == 2, "usage: tifa-boundaries MODEL_DIRECTORY");
-        if (QString::fromLocal8Bit(argv[1]) == "--self-test") {
+        const auto flag = argc >= 2 ? QString::fromLocal8Bit(argv[1]) : QString();
+        if (argc == 2 && flag == "--self-test") {
             selfTest();
+            testLyrics();
             return 0;
         }
-        const auto spans = measure(QString::fromLocal8Bit(argv[1]));
-        struct rusage resources{};
-        require(getrusage(RUSAGE_SELF, &resources) == 0, "memory-measurement");
-        const QJsonObject obj{{"spans", spans}, {"peak_kib", qint64(resources.ru_maxrss)}};
+        const bool check = flag == "--check", lyrics = flag == "--lyrics";
+        require((check || lyrics) ? argc == 3 : argc == 2 && !flag.startsWith("-"),
+                "usage: tifa-boundaries [--check|--lyrics] MODEL_DIRECTORY");
+        const auto dir = QString::fromLocal8Bit(argv[argc - 1]);
+        QJsonObject obj;
+        if (check) {
+            loadDictionaries(dir);
+            vocabulary(dir);
+            spectrogram(dir);
+            graph(dir);
+            obj.insert("assets", "verified");
+        } else {
+            obj = measure(dir, lyrics);
+        }
+        obj.insert("model", "openvpi/TIFA-1.0-ST");
+        obj.insert("license", "CC-BY-NC-SA-4.0");
+        obj.insert("export", "TextGrid2oto-v0.1.1");
+        obj.insert("graph_sha256", graphSha);
+        obj.insert("device", "cpu");
         const auto result = QJsonDocument(obj).toJson(QJsonDocument::Compact);
         std::puts(result.constData());
         return 0;

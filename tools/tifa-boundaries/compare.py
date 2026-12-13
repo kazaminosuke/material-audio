@@ -86,7 +86,7 @@ def project(spans, groups):
             for first, last, words, morae in groups]
 
 
-def command(directory, probe):
+def command(directory, probe, lyrics=False):
     # The child sees no network, session, actual sound card, user HOME or GPU.
     argv = ["bwrap", "--unshare-all", "--new-session", "--die-with-parent",
             "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib",
@@ -95,7 +95,21 @@ def command(directory, probe):
             "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp"]
     for name in ("spectrogram.onnx", "vocabulary.json", "model.onnx"):
         argv.extend(["--ro-bind", str(directory / name), "/model/" + name])
-    return argv + ["--ro-bind", str(probe.resolve()), "/probe", "--", "/probe", "/model"]
+    if lyrics:
+        for name in ("ja.tsv", "en.tsv"):
+            argv.extend(["--ro-bind", str(directory / name), "/model/" + name])
+    argv.extend(["--ro-bind", str(probe.resolve()), "/probe", "--", "/probe"])
+    return argv + (["--lyrics"] if lyrics else []) + ["/model"]
+
+
+def native(directory, probe, pcm, lines):
+    if len(pcm) % 2 or not 3200 <= len(pcm) <= 960000:
+        raise ValueError("duration")
+    request = dict(lines=[line["text"] for line in lines], samples=len(pcm) // 2)
+    proc = subprocess.run(command(directory, probe, lyrics=True),
+                          input=json.dumps(request, ensure_ascii=False).encode() + b"\n" + pcm,
+                          capture_output=True, timeout=45, check=True)
+    return json.loads(proc.stdout)["lines"]
 
 
 def infer(directory, probe, pcm, lines, dictionaries):
@@ -126,24 +140,33 @@ def main():
     parser.add_argument("directory", type=Path, help="Pinned ONNX files and both source archives")
     parser.add_argument("probe", type=Path)
     parser.add_argument("manifest", type=Path, help="Short 16 kHz mono S16LE files beside this manifest")
+    parser.add_argument("--check-native", action="store_true", help="Compare the independent C++ text path")
     args = parser.parse_args()
     dictionaries = load_dictionaries(args.directory)
+    failed = False
     for index, case in enumerate(json.loads(args.manifest.read_text())):
         path = args.manifest.parent / case["pcm"]
         if path.is_symlink() or path.resolve().parent != args.manifest.resolve().parent:
             raise ValueError("clip-outside-manifest")
         if path.stat().st_size > 960000:
+            failed = True
             print(json.dumps(dict(index=index, status="duration")))
             continue
         pcm = path.read_bytes()
         try:
             predicted, seconds, rss = infer(args.directory, args.probe, pcm, case["lines"], dictionaries)
+            if args.check_native and native(args.directory, args.probe, pcm, case["lines"]) != predicted:
+                failed = True
+                print(json.dumps(dict(index=index, status="native-mismatch")))
+                continue
         except (ValueError, subprocess.SubprocessError):
+            failed = True
             print(json.dumps(dict(index=index, status="not-aligned")))
             continue
         print(json.dumps(dict(index=index, status="ok", predicted=predicted, seconds=seconds,
                               rtf=seconds * 32000 / len(pcm), peak_kib=rss)))
+    return int(failed)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
