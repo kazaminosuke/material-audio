@@ -764,3 +764,51 @@ fn read(
     }
     Ok(packed)
 }
+
+/// Explicit release verification: run a tiny graph without model weights.
+/// Never fall back, nor treat an explicitly selected software ICD as a GPU
+/// available to actual song requests.
+pub(crate) fn probe_backend(vulkan: bool) -> Result<(), String> {
+    cards::hush();
+    // SAFETY: fixed NUL-terminated device name, default backend parameters.
+    let raw = unsafe {
+        if vulkan {
+            if !cfg!(feature = "vulkan") {
+                return Err("built without Vulkan".into());
+            }
+            sys::ggml_backend_init_by_name(c"Vulkan0".as_ptr(), null())
+        } else {
+            sys::ggml_backend_cpu_init()
+        }
+    };
+    if raw.is_null() {
+        return Err("backend unavailable".into());
+    }
+    let backend = Backend(raw);
+    let context = Context::new(4, 16)?;
+    let x = context.tensor(sys::GGML_TYPE_F32, &[32]);
+    // SAFETY: context and backend outlive all tensors, graph and buffer.
+    // Both arrays exactly match the 32 f32 elements transferred.
+    unsafe {
+        let y = sys::ggml_add(context.get(), x, x);
+        let graph = sys::ggml_new_graph_custom(context.get(), 16, false);
+        sys::ggml_build_forward_expand(graph, y);
+        let raw = sys::ggml_backend_alloc_ctx_tensors(context.get(), backend.0);
+        if raw.is_null() {
+            return Err("allocation failed".into());
+        }
+        let _buffer = Buffer(raw);
+        let input = [1.25f32; 32];
+        let mut output = [0.0f32; 32];
+        let bytes = std::mem::size_of_val(&input);
+        sys::ggml_backend_tensor_set(x, input.as_ptr().cast(), 0, bytes);
+        if sys::ggml_backend_graph_compute(backend.0, graph) != sys::GGML_STATUS_SUCCESS {
+            return Err("compute failed".into());
+        }
+        sys::ggml_backend_tensor_get(y, output.as_mut_ptr().cast(), 0, bytes);
+        if output != [2.5; 32] {
+            return Err("unexpected result".into());
+        }
+    }
+    Ok(())
+}

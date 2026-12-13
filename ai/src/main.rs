@@ -234,6 +234,14 @@ fn say(value: &Value) {
 }
 
 fn main() {
+    if let Some(mode @ ("--probe-vulkan" | "--probe-cpu")) = std::env::args().nth(1).as_deref() {
+        if let Err(error) = ear::probe_backend(mode == "--probe-vulkan") {
+            eprintln!("{mode}: {error}");
+            std::process::exit(1);
+        }
+        println!("{mode} ok");
+        return;
+    }
     // the music comes first
     #[cfg(unix)]
     unsafe {

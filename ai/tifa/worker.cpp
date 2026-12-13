@@ -10,7 +10,7 @@
 #include <QtEndian>
 #include <archive.h>
 #include <archive_entry.h>
-#include <onnxruntime_c_api.h>
+#include <onnxruntime_cxx_api.h>
 
 #include <algorithm>
 #include <bit>
@@ -91,6 +91,29 @@ Assets readModel()
     throw std::runtime_error("incomplete-archive");
 }
 
+// A hand-encoded, weightless opset 13 Neg(float[1]) graph. This checks
+// session construction and execution, not just whether the loader found ORT.
+void selfTest()
+{
+    const auto graph = QByteArray::fromHex(
+        "08083a350a0b0a017812017922034e65671204746573745a0f0a0178120a0a08"
+        "080112040a020801620f0a0179120a0a08080112040a0208014202100d");
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "tifa-probe");
+    Ort::SessionOptions options;
+    options.SetIntraOpNumThreads(1);
+    options.SetInterOpNumThreads(1);
+    Ort::Session session(env, graph.constData(), graph.size(), options);
+    auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    float sample = 3.0f;
+    const int64_t size = 1;
+    auto x = Ort::Value::CreateTensor<float>(memory, &sample, 1, &size, 1);
+    const char *in = "x", *out = "y";
+    auto result = session.Run(Ort::RunOptions{nullptr}, &in, &x, 1, &out, 1);
+    require(result[0].GetTensorData<float>()[0] == -3.0f, "onnx");
+    require(tifa::upsample(QByteArray(3200, 0)).size() == 9600, "resample");
+    std::printf("swiftify-tifa/1 cpu onnxruntime=%s ok\n", OrtGetApiBase()->GetVersionString());
+}
+
 void listen(const QJsonObject &symbols, tifa::Inference &inference, int length)
 {
     require(length > 0 && length <= 16384, "header");
@@ -124,9 +147,13 @@ int main(int argc, char **argv)
         std::puts("swiftify-tifa/1 cpu");
         return 0;
     }
-    if (argc != 1) return 1;
     try {
         alarm(60);
+        if (argc == 2 && std::string_view(argv[1]) == "--self-test") {
+            selfTest();
+            return 0;
+        }
+        if (argc != 1) return 1;
         require(number() == 0x54494601, "version");
         const auto threads = number();
         require(threads >= 1 && threads <= 3, "threads");
