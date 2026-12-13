@@ -122,6 +122,24 @@ fn gap(text: &str) -> Result<(), String> {
     }
 }
 
+// Only a standalone counter: preserve compound nouns, larger numbers
+// and surrounding characters even when a user override splits the line.
+fn isolated_people(line: &str, start: usize, end: usize) -> Option<&'static str> {
+    if !line[..start]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace)
+        || !line[end..].chars().next().is_none_or(char::is_whitespace)
+    {
+        return None;
+    }
+    match &line[start..end] {
+        "一人" | "1人" | "１人" => Some("ひとり"),
+        "二人" | "2人" | "２人" => Some("ふたり"),
+        _ => None,
+    }
+}
+
 impl Prepared {
     fn append(&mut self, at: usize, source: &str, phones: Vec<String>) {
         let first = self.phones.len();
@@ -137,18 +155,28 @@ impl Prepared {
     fn natural(
         &mut self,
         reader: &Reader,
-        text: &str,
-        base: usize,
+        line: &str,
+        fragment: std::ops::Range<usize>,
         english: &impl Fn(&str) -> Option<Vec<String>>,
     ) -> Result<(), String> {
         let mut cursor = 0;
-        let mut at = base;
-        // IPADIC sometimes isolates small kana and a final prolonged mark.
-        // Reunite the written mora before phonemization, but never across
-        // whitespace, punctuation or an override.
+        let mut at = utf16(&line[..fragment.start]);
+        let text = &line[fragment.clone()];
+        // Reunite adjacent tokens, never across a gap or an override.
         let mut tokens: Vec<crate::reading::Word> = Vec::new();
         for word in reader.words(text)? {
             if let Some(prev) = tokens.last_mut()
+                && prev.end == word.start
+                && &text[word.start..word.end] == "人"
+                && let Some(counter) =
+                    isolated_people(line, fragment.start + prev.start, fragment.start + word.end)
+            {
+                // IPADIC splits 一/人 as いち/にん. Retain its actual
+                // pronunciation as a competing, whole-word reading.
+                prev.end = word.end;
+                prev.reading = std::mem::replace(&mut prev.sound, counter.into());
+                prev.reading.push_str(&word.sound);
+            } else if let Some(prev) = tokens.last_mut()
                 && prev.end == word.start
                 && !prev.sound.is_empty()
                 && word
@@ -291,12 +319,18 @@ pub fn prepare_with_english(
         if source.trim().is_empty() {
             return Err("tifa-empty-source".into());
         }
-        result.natural(reader, &remaining[..left], at, &english)?;
+        let start = line.len() - remaining.len();
+        result.natural(reader, line, start..start + left, &english)?;
         result.append(edit.at, source, pronounce(&edit.kana)?.0);
         at = after;
         remaining = &remaining[right..];
     }
-    result.natural(reader, remaining, at, &english)?;
+    result.natural(
+        reader,
+        line,
+        line.len() - remaining.len()..line.len(),
+        &english,
+    )?;
     if result.phones.is_empty() || result.phones.len() > 4096 {
         return Err("tifa-phone-count".into());
     }
@@ -333,6 +367,79 @@ mod tests {
                 .ends_with(&["ja/e".into(), "ja/a".into(), "ja/i".into()])
         );
         assert!(digits.alternatives.iter().any(|x| x.word == 0));
+    }
+
+    #[test]
+    fn isolated_people_keep_previous_reading_and_exact_utf16_range() {
+        let reader = Reader::new().unwrap();
+        for (source, primary, fallback) in [
+            ("一人", "ひとり", "いちにん"),
+            ("二人", "ふたり", "ににん"),
+            ("1人", "ひとり", "いちひと"),
+            ("2人", "ふたり", "にひと"),
+            ("１人", "ひとり", "いちひと"),
+            ("２人", "ふたり", "にひと"),
+        ] {
+            let edit = Override {
+                at: 0,
+                length: 2,
+                kana: "ほし".into(),
+            };
+            let result = prepare(&reader, &format!("🌠 {source} 歩く"), &[edit]).unwrap();
+            assert_eq!(
+                result.words[1],
+                Range {
+                    at: 3,
+                    length: 2,
+                    first: 4,
+                    after: 10
+                }
+            );
+            assert_eq!(result.words[2].at, 6);
+            assert_eq!(result.phones[4..10], pronounce(primary).unwrap().0);
+            assert_eq!(result.alternatives[0].word, 1);
+            assert_eq!(
+                result.alternatives[0].phones,
+                pronounce(fallback).unwrap().0
+            );
+            assert_eq!(
+                prepare(&reader, source, &[]).unwrap().phones,
+                result.phones[4..10]
+            );
+        }
+    }
+
+    #[test]
+    fn people_counters_do_not_rewrite_compounds_or_cross_override_edges() {
+        let reader = Reader::new().unwrap();
+        for line in [
+            "一人称",
+            "二人称",
+            "二人三脚",
+            "一人前",
+            "十一人",
+            "11人",
+            "2人前",
+        ] {
+            let expected: Vec<_> = reader
+                .words(line)
+                .unwrap()
+                .into_iter()
+                .flat_map(|word| pronounce(&word.sound).unwrap().0)
+                .collect();
+            assert_eq!(
+                prepare(&reader, line, &[]).unwrap().phones,
+                expected,
+                "{line}"
+            );
+        }
+        let edit = Override {
+            at: 2,
+            length: 1,
+            kana: "しょう".into(),
+        };
+        let result = prepare(&reader, "一人称", &[edit]).unwrap();
+        assert!(result.phones.starts_with(&pronounce("いちにん").unwrap().0));
     }
 
     #[test]
