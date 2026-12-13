@@ -31,6 +31,8 @@ Item {
     /// the button to the tools, there while the pointer is over the lyrics
     property bool toolsShown: true
 
+    // Background timing changes only the displayed lyrics. Its state belongs
+    // in settings, never in the dock or its accessibility announcement.
     readonly property bool working: LyricsTools.job !== LyricsTools.None
     readonly property string message: {
         if (LyricsTools.error.length > 0) {
@@ -42,19 +44,19 @@ Item {
         case LyricsTools.Translating:
             return qsTr("Translating…")
         }
-        if (LyricsTools.previewing) {
+        if (LyricsTools.manualPreview) {
             return LyricsTools.outcome.length > 0 ? LyricsTools.outcome : qsTr("This is the new timing. Keep it?")
         }
         return LyricsTools.outcome
     }
     readonly property bool open: message.length > 0
     /// whether to keep the timing being tried out
-    readonly property bool asking: LyricsTools.previewing && !working && LyricsTools.error.length === 0
+    readonly property bool asking: LyricsTools.manualPreview && !working && LyricsTools.error.length === 0
 
     implicitHeight: bar.height + 20
 
     Timer {
-        running: LyricsTools.outcome.length > 0 && !LyricsTools.previewing && !root.working
+        running: LyricsTools.outcome.length > 0 && !LyricsTools.manualPreview && !root.working
         interval: 8000
         onTriggered: LyricsTools.dismiss()
     }

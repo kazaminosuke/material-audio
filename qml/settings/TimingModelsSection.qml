@@ -73,4 +73,6 @@ ContentSection {
             onPicked: AiModels.chooseEar(modelData)
         }
     }
+
+    LyricsPreparationStatus { objectName: "aiLyricsPreparationStatus" }
 }
