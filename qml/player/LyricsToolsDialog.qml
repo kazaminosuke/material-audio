@@ -125,6 +125,7 @@ StyledDialog {
                         IconButton {
                             anchors.verticalCenter: parent?.verticalCenter
                             size: 36
+                            visible: Player.lyricsSynchronized
                             iconSize: 20
                             symbol: "add"
                             tooltip: qsTr("Show lyrics later")
