@@ -25,6 +25,7 @@ class PackageTests(unittest.TestCase):
         self.ipa = self.app.with_suffix(".ipa")
         (self.app / "ja.lproj").mkdir(parents=True)
         (self.app / "ja.lproj/Localizable.strings").write_bytes(b"test")
+        (self.app / "ja.lproj/InfoPlist.strings").write_bytes(b"test")
         (self.app / EXECUTABLE).write_bytes(macho())
         self.info = plistlib.loads(Path(__file__).with_name("Info.plist").read_bytes())
         self.info.update(CFBundleExecutable=EXECUTABLE, CFBundleIdentifier="org.swiftify.receiver",
@@ -60,6 +61,10 @@ class PackageTests(unittest.TestCase):
             self.write_info()
             self.reject()
             self.info[key] = value
+
+    def test_requires_the_localized_permission_usage_description_resource(self):
+        (self.app / "ja.lproj/InfoPlist.strings").unlink()
+        self.reject()
 
     def test_excludes_signing_material_and_symlinks(self):
         profile = self.app / "embedded.mobileprovision"

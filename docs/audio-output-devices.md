@@ -116,6 +116,7 @@ Apple-only framework.
 swiftc -j 1 receiver/Clock.swift receiver/ClockTests.swift -o /tmp/swiftify-clock-tests
 /tmp/swiftify-clock-tests
 python3 receiver/package-source.py /tmp/Swiftify-iPad-source.zip
+python3 -B receiver/test_package_ipa.py
 ```
 
 The 48 kHz transport check compares two consecutive 12,000-frame stereo tones

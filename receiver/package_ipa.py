@@ -10,8 +10,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 EXECUTABLE = "SwiftifyReceiver"
 PREFIX = f"Payload/{EXECUTABLE}.app/"
 # This target has no embedded dependencies, extensions or signing resources.
-REQUIRED = {EXECUTABLE, "Info.plist", "ja.lproj/Localizable.strings"}
-ALLOWED = REQUIRED | {"PkgInfo", "ja.lproj/InfoPlist.strings"}
+REQUIRED = {EXECUTABLE, "Info.plist", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings"}
+ALLOWED = REQUIRED | {"PkgInfo"}
 
 
 def check_executable(binary):
