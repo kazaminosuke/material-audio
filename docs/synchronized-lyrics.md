@@ -53,6 +53,38 @@ least-recently used lyrics within an 8 MiB estimated storage budget.
 
 Lyrics Tools, in the song's menu and beside the lyrics, can time lyrics to the
 recording, translate them, show how they are read and correct their spelling.
+### Preparing lyrics ahead
+
+**Settings → Lyrics → Prepare lyrics** controls a lookahead of zero to three
+distinct playable songs. The existing one-song external lookup is the default;
+it still requires external sources to be enabled. The optional automatic timing
+mode can prepare native YouTube Music and local lyrics without enabling external
+sources. The local-file option and external provider list still apply. The
+window follows shuffle and queue changes and stops on pause, single-track repeat,
+an A–B loop or the configured last song of a sleep timer. Lookups run one at a
+time after the current source has settled. Provider replies use the normal
+lyrics cache. Changing the queue cancels obsolete work.
+
+Automatic timing is off by default. It needs an installed timing model and may
+fetch **additional audio** from YouTube Music. Inference runs locally and no
+audio is saved. “Untimed only” leaves existing timings alone. “Also line timings”
+allows anchored corrections to line-synced text, but not existing word cues,
+backing vocals, duets, lyrics of a different recording, saved edits or a
+manually offset current song. A candidate needs plausible time bounds, distinct
+starts and acoustic support for at least three quarters of the lines; corrections
+also need agreement with the source times. These are conservative rejection
+rules, not an accuracy guarantee. The result is only a preview: **Keep** saves
+it; **Discard** restores the source and does not reapply it in this play.
+
+One background job runs at a time. The current song and interactive requests
+come first. Up to twelve results, including rejected attempts, are reused in
+memory by song, source content and selected model. There is no persistent
+automatic edit. On Linux, high one-minute load or less than 4 GiB of available
+RAM delays inference. On GPUs exposing DRM utilization or VRAM counters,
+75% utilization or less than 2 GiB free VRAM does the same. Drivers without
+these counters use the host limits and single-job cap only. Admission is checked
+before reading audio, not continuously during inference.
+
 See [AI features](ai-features.md).
 
 The search page also looks through the lyrics kept on the computer, and plays

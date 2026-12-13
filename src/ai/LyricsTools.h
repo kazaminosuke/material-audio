@@ -27,6 +27,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QSet>
+#include <QTimer>
 #include <QVariantList>
 
 #include <functional>
@@ -95,6 +96,7 @@ public:
     static LyricsTools *create(QQmlEngine *, QJSEngine *);
 
     bool isAvailable() const;
+    bool isPreparing() const { return m_preparing.isRunning(); }
     bool hasLyrics() const;
     bool isJapanese() const { return m_language == QLatin1StringView("ja"); }
     bool isAlreadyTranslated() const { return m_language == translationLanguage(); }
@@ -163,6 +165,10 @@ signals:
     void jobChanged();
     void displayChanged();
 
+protected:
+    /// Optional admission policy, replaceable for deterministic offline tests.
+    virtual std::function<bool()> preparationGuard() const;
+
 private:
     struct Undo {
         Song song;
@@ -170,6 +176,11 @@ private:
         int delayMs = 0;
     };
 
+    void watchPreparation();
+    void schedulePreparation();
+    void stopPreparation();
+    void prepareNext();
+    QCoro::Task<> prepareTiming(Song song, Lyrics lyrics, QByteArray key, CancelToken token);
     void look();
     void refresh();
     void showReadings();
@@ -210,6 +221,13 @@ private:
     QVariantList m_corrections;
     QList<QPair<int, QString>> m_corrected;
 
+    // Automatic timing is transient. Only the explicit Keep action ever writes a sidecar.
+    TaskSlot m_preparing;
+    QTimer m_prepareLater;
+    QString m_preparingUri;
+    bool m_skipCurrent = false;
+    bool m_automaticPreview = false;
+    QCache<QByteArray, Lyrics> m_preparedTimings{12};
     TaskSlot m_hearing;
     TaskSlot m_readingTask;
     TaskSlot m_translating;

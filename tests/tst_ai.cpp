@@ -62,11 +62,11 @@ for line in sys.stdin.buffer:
         say(id=id, progress=0.5)
         timed, at = [], 500
         for words in lines:
-            timed.append(dict(start=at, end=at + 400, words=[dict(at=0, length=len(words), start=at, end=at + 400)]))
+            timed.append(dict(start=at, end=at + 400, heard=True, words=[dict(at=0, length=len(words), start=at, end=at + 400)]))
             at += 1000
         if job.get("known") and lines == ["right"]:
             timed = [dict(start=job["known"][0] + 10, end=9000, words=[])]
-        result = dict(lines=timed, confidence=0.9)
+        result = dict(lines=timed, confidence=0.1 if "weak" in lines else 0.9, agreement=1)
         if job.get("known"):
             result.update(anchored="elsewhere" not in lines, offset=10 if lines == ["right"] else 1200)
         say(id=id, result=result)
@@ -104,6 +104,20 @@ public:
     }
 };
 
+class TestTools : public LyricsTools {
+public:
+    using LyricsTools::LyricsTools;
+    bool ready = true;
+    mutable int checks = 0;
+
+protected:
+    std::function<bool()> preparationGuard() const override
+    {
+        ++checks;
+        return [available = ready] { return available; };
+    }
+};
+
 struct Rig {
     QTemporaryDir directory;
     Settings settings{directory.filePath(u"swiftify.conf"_s)};
@@ -115,7 +129,7 @@ struct Rig {
     PlaybackController player{&core, &session, &settings, &errors};
     AiHelper helper;
     AiModels models;
-    LyricsTools tools;
+    TestTools tools;
     QObject view;
 
     Rig()
@@ -411,6 +425,80 @@ private slots:
         QTRY_COMPARE(died, u"helper"_s);
         detach(run(u"readings"_s, std::make_shared<Cancellation>(), &after));
         QTRY_COMPARE(after, u"done"_s);
+    }
+
+    void automaticTimingPreviewsCurrentFirstAndReusesTheNextSong()
+    {
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto first = rig.song(u"First"_s, "first\nsecond");
+        const auto next = rig.song(u"Next"_s, "next\nagain");
+        rig.player.play(first, {first, next});
+        std::shared_ptr<PendingCall> play;
+        QVERIFY(QTest::qWaitFor([&] { return (play = rig.core.take(u"playFile"_s)) != nullptr; }));
+        play->succeed();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QTRY_COMPARE(rig.core.heard.size(), 2);
+        QTRY_VERIFY(!rig.tools.isPreparing());
+        QCOMPARE(rig.core.heard, (QStringList{first.localPath(), next.localPath()}));
+        QVERIFY(!rig.player.keptLyrics(first));
+        QVERIFY(!rig.player.keptLyrics(next));
+        rig.tools.discard();
+        QVERIFY(!rig.player.lyricsSynchronized());
+        rig.play(next);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 2);
+        rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
+        QVERIFY(!rig.tools.isPreviewing());
+        QVERIFY(!rig.player.lyricsSynchronized());
+        QVERIFY(!rig.player.keptLyrics(next));
+    }
+
+    void preparationDefersUnderLoadAndRejectsWeakTiming()
+    {
+        Rig rig;
+        rig.tools.ready = false;
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        rig.play(rig.song(u"Under load"_s, "wait"));
+        QTRY_VERIFY(rig.tools.checks > 0 && !rig.tools.isPreparing());
+        QVERIFY(rig.core.heard.isEmpty());
+        rig.tools.ready = true;
+        rig.play(rig.song(u"Uncertain"_s, "weak"));
+        QTRY_COMPARE(rig.core.heard.size(), 1);
+        QTRY_VERIFY(!rig.tools.isPreparing());
+        rig.settings.setLyricsLookahead(2);
+        QTest::qWait(600);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 1);
+    }
+
+    void automaticCorrectionProtectsWordTimesAndEdits()
+    {
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        const auto worded = rig.song(u"Word timed"_s, "[00:01]<00:01>one <00:01.50>two<00:02>");
+        rig.play(worded);
+        QVERIFY(!rig.player.shownLyrics()->lines.first().timings.isEmpty());
+        QTest::qWait(600);
+        QVERIFY(rig.core.heard.isEmpty());
+
+        const auto edited = rig.song(u"Edited"_s, "[00:01]edited");
+        rig.play(edited);
+        QVERIFY(rig.tools.keepEdited(edited, *rig.player.shownLyrics()));
+        const auto saved = rig.player.keptLyrics(edited);
+        QVERIFY(saved);
+        QTest::qWait(600);
+        QVERIFY(rig.core.heard.isEmpty());
+        QVERIFY(rig.player.keptLyrics(edited) == saved);
+
+        const auto plain = rig.song(u"Line timed"_s, "[00:01]one\n[00:02]two");
+        rig.play(plain);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard, QStringList{plain.localPath()});
+        rig.tools.discard();
+        QTest::qWait(600);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
     }
 
     void lyricsAreTranslatedOnceAndRemembered()

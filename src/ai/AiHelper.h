@@ -87,6 +87,7 @@ private:
 
     QString m_program;
     QProcess m_process;
+    bool m_stopping = false;
     QTimer m_idle;
     QByteArray m_read;
     std::deque<std::shared_ptr<AiJob>> m_waiting;

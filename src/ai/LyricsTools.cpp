@@ -113,12 +113,14 @@ LyricsTools::LyricsTools(PlaybackController *player, PlaybackCore *core, Setting
         refresh();
         emit lyricsChanged();
     });
+    watchPreparation();
     look();
     s_instance = this;
 }
 
 LyricsTools::~LyricsTools()
 {
+    stopPreparation();
     for (auto *slot : {&m_hearing, &m_readingTask, &m_translating, &m_spelling}) slot->cancel();
     if (s_instance == this) s_instance = nullptr;
 }
@@ -145,10 +147,13 @@ void LyricsTools::look()
 {
     const Song song = m_player->hasSong() ? m_player->currentSong() : Song();
     if (song.uri != m_song.uri) {
+        stopPreparation();
+        m_skipCurrent = false;
         m_hearing.cancel();
         m_undo.reset();
         if (!m_error.isEmpty() || !m_outcome.isEmpty()) dismiss();
     }
+    if (!isPreviewing()) m_automaticPreview = false;
     m_song = song;
     const QStringList now = lines();
     if (now != m_lines) {
@@ -159,6 +164,7 @@ void LyricsTools::look()
         m_corrected.clear();
     }
     refresh();
+    schedulePreparation();
     emit lyricsChanged();
 }
 
@@ -347,6 +353,7 @@ void LyricsTools::showReadings()
         return;
     }
     if (m_views.isEmpty() || (m_readingTask.isRunning() && m_readingsFor == key)) return;
+    stopPreparation();
     m_readingsFor = key;
     detach(runReadings(key, m_lines, m_readingTask.renew()));
 }
@@ -378,6 +385,7 @@ QCoro::Task<> LyricsTools::runReadings(QString key, QStringList lines, CancelTok
         // the lyrics are there all the same
     }
     m_readingTask.finish(token);
+    schedulePreparation();
 }
 
 QString LyricsTools::translationKey(const QStringList &lines) const
@@ -538,6 +546,7 @@ void LyricsTools::timeAnew()
 void LyricsTools::hear(bool anew)
 {
     if (!canTime() || !ear()->isReady()) return;
+    m_skipCurrent = true;
     discard();
     begin(Timing);
     detach(runHear(anew, m_hearing.renew()));
@@ -738,6 +747,7 @@ bool LyricsTools::keepEdited(const Song &song, const Lyrics &lyrics)
 void LyricsTools::discard()
 {
     if (!isPreviewing()) return;
+    m_skipCurrent = true;
     m_player->endLyricsPreview();
     dismiss();
 }
@@ -745,6 +755,7 @@ void LyricsTools::discard()
 void LyricsTools::undo()
 {
     if (!canUndo()) return;
+    m_skipCurrent = true;
     const Undo before = *std::exchange(m_undo, std::nullopt);
     m_player->setLyricsDelayMs(before.delayMs);
     m_player->keepLyrics(before.song, before.kept);
@@ -757,6 +768,7 @@ void LyricsTools::undo()
 void LyricsTools::checkSpelling()
 {
     if (!isJapanese() || !isAvailable() || isPreviewing() || m_spelling.isRunning()) return;
+    stopPreparation();
     detach(runSpelling(m_lines, m_spelling.renew()));
 }
 
@@ -782,6 +794,7 @@ QCoro::Task<> LyricsTools::runSpelling(QStringList lines, CancelToken token)
     } catch (const AiError &) {
     }
     m_spelling.finish(token);
+    schedulePreparation();
     emit lyricsChanged();
 }
 

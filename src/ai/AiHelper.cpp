@@ -106,7 +106,7 @@ QCoro::Task<QJsonObject> AiHelper::run(QJsonObject request, QByteArray payload, 
 
 void AiHelper::next()
 {
-    if (m_job || m_waiting.empty()) return;
+    if (m_stopping || m_job || m_waiting.empty()) return;
     m_idle.stop();
     if (m_process.state() == QProcess::NotRunning) {
         m_read.clear();
@@ -139,6 +139,11 @@ void AiHelper::read()
 
 void AiHelper::ended()
 {
+    if (std::exchange(m_stopping, false)) {
+        m_read.clear();
+        QMetaObject::invokeMethod(this, &AiHelper::next, Qt::QueuedConnection);
+        return;
+    }
     if (m_job) finish(false, {{QStringLiteral("error"), QStringLiteral("helper")}});
 }
 
@@ -153,10 +158,13 @@ void AiHelper::finish(bool ok, const QJsonObject &result)
 void AiHelper::withdraw(quint64 id)
 {
     if (m_job && m_job->id == id) {
-        // it can't be told to leave a job, but it starts quickly
-        m_process.kill();
-        m_process.waitForFinished(1000);
-        if (m_job && m_job->id == id) finish(false, {});
+        // Ignore trailing replies and let ended() start the next job. Waiting
+        // here used to block the UI for up to a second on each queue change.
+        const auto stopped = std::exchange(m_job, {});
+        m_stopping = m_process.state() != QProcess::NotRunning;
+        if (m_stopping) m_process.kill();
+        else QMetaObject::invokeMethod(this, &AiHelper::next, Qt::QueuedConnection);
+        emit stopped->finished(false, {});
         return;
     }
     const auto job = std::find_if(m_waiting.begin(), m_waiting.end(), [id](const auto &each) { return each->id == id; });
