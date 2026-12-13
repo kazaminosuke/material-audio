@@ -82,6 +82,18 @@ impl Speaker {
         if !(ip.is_private() || ip.is_loopback()) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        let mut active = self
+            .route
+            .lock()
+            .map_err(|_| io::Error::other("speaker unavailable"))?;
+        // A second UI / FFI call must not replace an invitation, unmute an
+        // iPad-only route, or even create a transient second listener.
+        if active
+            .as_ref()
+            .is_some_and(|route| !route.state.stop.load(Ordering::Acquire))
+        {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
         let listener = TcpListener::bind((ip, 0))?;
         listener.set_nonblocking(true)?;
         let endpoint = listener.local_addr()?;
@@ -115,10 +127,6 @@ impl Speaker {
             retiring: 0,
             last_remote_end: 0,
         };
-        let mut active = self
-            .route
-            .lock()
-            .map_err(|_| io::Error::other("speaker unavailable"))?;
         route.reset_rate(self.rate.load(Ordering::Acquire));
         *active = Some(route);
         self.enabled.store(true, Ordering::Release);
@@ -555,6 +563,33 @@ mod tests {
     }
 
     #[test]
+    fn reentry_requires_explicit_stop_and_cannot_unmute_an_ipad_only_route() {
+        let speaker = Speaker::default();
+        speaker.set_rate(48_000);
+        let first = speaker.start(Ipv4Addr::LOCALHOST, true).unwrap();
+        assert_eq!(
+            speaker
+                .start(Ipv4Addr::LOCALHOST, false)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        let mut out = [0.0; SAMPLES];
+        for _ in 0..20 {
+            speaker.render(&mut out, Instant::now(), None, |buf, _| buf.fill(0.4));
+            assert_eq!(out, [0.0; SAMPLES]);
+        }
+        let (_socket, _cipher, _) = authenticate(&first);
+        wait_for(&speaker, 2);
+        speaker.stop(false);
+        let next = speaker.start(Ipv4Addr::LOCALHOST, false).unwrap();
+        assert!(next.split_once('/').unwrap().1 != first.split_once('/').unwrap().1);
+        speaker.stop(true);
+        speaker.render(&mut out, Instant::now(), None, |_, _| panic!("muted"));
+        assert_eq!(out, [0.0; SAMPLES]);
+    }
+
+    #[test]
     fn playout_delay_follows_rate_seek_drops_old_samples_and_pause_holds() {
         for rate in [44_100, 48_000, 96_000] {
             let speaker = Speaker::default();
@@ -654,7 +689,9 @@ mod tests {
         wait_for(&speaker, 2);
         let mut seq = 1;
         let origin = speaker.route.lock().unwrap().as_ref().unwrap().start;
-        let mut start = Instant::now();
+        // These are virtual callback timestamps, not hardware measurements.
+        // Leave slack for hosts with coarse TCP timeout granularity.
+        let mut start = Instant::now() + Duration::from_secs(2);
         for hz in [440.0, 831.0] {
             speaker.reset(false);
             assert_eq!(record(&mut socket, &cipher, seq), b"F");
@@ -717,6 +754,32 @@ mod tests {
             assert!(remote[samples.len()..].iter().all(|x| *x == 0.0));
             start += Duration::from_millis(460);
         }
+        speaker.stop(false);
+    }
+
+    #[test]
+    fn a_stalled_consumer_cannot_expand_the_queue_or_block_pc_playout() {
+        let speaker = Speaker::default();
+        speaker.set_rate(48_000);
+        let _offer = speaker.start(Ipv4Addr::LOCALHOST, false).unwrap();
+        // No socket is accepted: simulate a receiver that has stopped reading.
+        let state = speaker
+            .route
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .state
+            .clone();
+        state.connected.store(true, Ordering::Release);
+        for i in 0..(CAPACITY + 32) {
+            let mut out = [0.0; SAMPLES];
+            speaker.render(&mut out, Instant::now(), None, |buf, _| buf.fill(0.5));
+            if i >= 15 {
+                assert_eq!(out, [0.5; SAMPLES]);
+            }
+        }
+        assert_eq!(state.dropped.load(Ordering::Relaxed), 32);
         speaker.stop(false);
     }
 

@@ -761,6 +761,97 @@ mod tests {
         OutputSource { queue, worker: None, cancellation: MediaCancellation::default() }
     }
 
+    // Drive the real output controls and callback mix without opening a
+    // hardware device. Two source installs, EOF, stop and silent iPad mode.
+    #[cfg(feature = "capi")]
+    #[test]
+    fn lan_speaker_source_handoff_and_explicit_stop_discard_only_stale_audio() {
+        use super::{Control, LocalOutput, LocalShared};
+        use std::sync::{Mutex, atomic::{AtomicBool, AtomicU32}, mpsc};
+        let speaker = Arc::new(crate::lan_speaker::Speaker::default());
+        speaker.set_rate(48_000);
+        let (commands, device) = mpsc::channel();
+        let output = LocalOutput {
+            shared: Arc::new(LocalShared {
+                speaker: speaker.clone(),
+                control: Mutex::new(Control { queue: None, paused_at: None, reported_end: false }),
+                slot: Mutex::new(Slot { source: None, mixing: vec![], fade: None, paused: false }),
+                faded: AtomicBool::new(false),
+                volume: AtomicU32::new(1f32.to_bits()),
+                lost: AtomicBool::new(false),
+            }),
+            commands,
+            rate: 48_000,
+        };
+        let source = |level: f32| {
+            let queue = Arc::new(RenderQueue::new(48_000, 1_920, Duration::ZERO));
+            let mut made = 0;
+            queue.produce(|out| {
+                let count = out.len().min(480 - made);
+                for frame in &mut out[..count] {
+                    made += 1;
+                    *frame = PcmFrame { stereo: [level; 2], media_end: frame_time(made as u64, 48_000) };
+                }
+                count
+            }, || None);
+            OutputSource { queue, worker: None, cancellation: MediaCancellation::default() }
+        };
+        let render = |at: Instant| {
+            let mut slot = output.shared.slot();
+            let mut buf = [0.0; 960];
+            if !slot.paused {
+                speaker.render(&mut buf, at, Some(Duration::ZERO), |buf, latency| {
+                    slot.render(buf, 1.0, at, latency);
+                });
+            }
+            buf
+        };
+        // The ordinary PC route must not carry a network delay.
+        drop(output.install(source(0.2)));
+        assert_eq!(render(Instant::now()), [0.2; 960]);
+        output.stop();
+        assert!(!device.try_recv().unwrap());
+        let _offer = speaker.start(std::net::Ipv4Addr::LOCALHOST, false).unwrap();
+        for level in [0.25, -0.75] {
+            let track = source(level);
+            let queue = track.queue.clone();
+            drop(output.install(track));
+            output.play();
+            assert!(device.try_recv().unwrap());
+            let start = Instant::now() - Duration::from_millis(200);
+            for i in 0..16 {
+                assert_eq!(render(start + Duration::from_millis(10 * i)), [0.0; 960]);
+            }
+            assert_eq!(render(start + Duration::from_millis(160)), [level; 960]);
+            assert!(!queue.position(Some(start + Duration::from_millis(169))).drained);
+            assert!(output.take_drained(&queue));
+            assert!(!device.try_recv().unwrap());
+            assert!(!output.take_drained(&queue));
+        }
+        drop(output.install(source(0.9)));
+        output.play();
+        assert!(device.try_recv().unwrap());
+        assert_eq!(render(Instant::now()), [0.0; 960]);
+        output.stop();
+        assert!(!device.try_recv().unwrap());
+        drop(output.install(source(-0.6)));
+        output.play();
+        assert!(device.try_recv().unwrap());
+        let start = Instant::now();
+        for i in 0..16 {
+            assert_eq!(render(start + Duration::from_millis(10 * i)), [0.0; 960]);
+        }
+        assert_eq!(render(start + Duration::from_millis(160)), [-0.6; 960]);
+        speaker.adjust(0, 100, 0);
+        drop(output.install(source(0.7)));
+        for i in 0..20 {
+            assert_eq!(render(start + Duration::from_millis(200 + 10 * i)), [0.0; 960]);
+        }
+        speaker.stop(false);
+        drop(output.install(source(0.1)));
+        assert_eq!(render(Instant::now()), [0.1; 960]);
+    }
+
     #[test]
     fn a_crossfade_keeps_the_power_and_hands_over_to_the_new_song() {
         let mut slot = Slot { source: Some(steady(1.0, 2_048)), mixing: Vec::new(), fade: None, paused: false };
