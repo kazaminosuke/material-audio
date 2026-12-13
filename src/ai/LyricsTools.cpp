@@ -244,12 +244,16 @@ bool LyricsTools::timingAbstained() const
 
 LyricsTools::TimingTarget LyricsTools::timingTarget(const AiModel *model) const
 {
-    return {model->modelId(), model->path(), m_models->timingDevice(model)};
+    if (model->modelId() == "tifa-ja-st"_L1)
+        return {model->modelId(), m_models->timing().first()->path(), m_models->timingDevice(model), model->path()};
+    return {model->modelId(), model->path(), m_models->timingDevice(model), {}};
 }
 
 QJsonObject LyricsTools::TimingTarget::request() const
 {
-    return {{u"job"_s, u"timing"_s}, {u"model"_s, path}, {u"modelId"_s, modelId}, {u"device"_s, device}};
+    QJsonObject job{{u"job"_s, u"timing"_s}, {u"model"_s, path}, {u"modelId"_s, modelId}, {u"device"_s, device}};
+    if (!refiner.isEmpty()) job.insert(u"refiner"_s, refiner);
+    return job;
 }
 
 bool LyricsTools::isPreviewing() const
@@ -663,6 +667,8 @@ QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken t
                 if (!correcting && result.value("confidence"_L1).toDouble() < kSure) {
                     outcome = tr("The words were hard to make out, so this may not be right.");
                 }
+                if (!target.refiner.isEmpty() && result.value("tifa"_L1).toObject().value("accepted"_L1).toInt() == 0)
+                    outcome = tr("No reliable Japanese boundaries. Showing the w2v-BERT preview.");
                 // the new times are the song's own, with nothing to make up for
                 m_delayBehindPreview = m_player->lyricsDelayMs();
                 m_player->previewLyrics(std::move(better->lyrics));

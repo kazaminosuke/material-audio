@@ -57,6 +57,10 @@ ContentSection {
                 switch (modelData.modelId) {
                 case "w2v-bert-lyrics": return qsTr("For songs in any language. A graphics card makes it many times faster.")
                 case "hubert-ja": return qsTr("Compact model for Japanese phonemes. Runs on the CPU.")
+                case "tifa-ja-st":
+                    return qsTr("Experimental Japanese singing boundaries on CPU. Requires w2v-BERT. Other songs use w2v-BERT alone.")
+                        + " " + qsTr("TextGrid2oto export of openvpi/TIFA. Non-commercial use only. Share adaptations under the same terms.")
+                        + " " + qsTr("Manual selection only.")
                 case "mms-300m":
                     return qsTr("Latin letters and romanized Japanese. CPU only. For non-commercial use only.")
                         + " " + qsTr("Manual selection only.")
@@ -64,6 +68,7 @@ ContentSection {
                 }
             }
             selectable: !AiModels.automaticTimingModel
+                && (modelData.modelId !== "tifa-ja-st" || AiModels.timing[0].state === AiModel.Ready)
             selected: selectable && AiModels.ear === modelData
             onPicked: AiModels.chooseEar(modelData)
         }

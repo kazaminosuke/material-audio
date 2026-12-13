@@ -119,10 +119,11 @@ struct ViewRig {
     enum class RenderMode { OffscreenRhi, Window };
 
     explicit ViewRig(bool spotifyEnabled = true, bool youtubeMusic = false,
-                     RenderMode mode = RenderMode::OffscreenRhi)
+                     RenderMode mode = RenderMode::OffscreenRhi, bool singingWorker = false)
         : session(&core, &credentials, &network, &errors, nullptr, spotifyEnabled)
         , player(&core, &session, &settings, &errors, nullptr, youtubeMusic)
         , library(&session, &settings, &errors, nullptr, youtubeMusic)
+        , aiModels(&settings, directory.filePath(QStringLiteral("models")), nullptr, singingWorker)
     {
         // the tray's menu is native, and the platform tests run on has none
         settings.setTrayIcon(false);

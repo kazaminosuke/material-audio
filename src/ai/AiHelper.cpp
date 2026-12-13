@@ -80,6 +80,22 @@ QString AiHelper::find()
     return {};
 }
 
+bool AiHelper::hasSingingWorker() const
+{
+#ifdef Q_OS_LINUX
+    if (!m_program.isEmpty() && qEnvironmentVariableIsEmpty("SWIFTIFY_AI_HELPER")) {
+        const QFileInfo helper(m_program);
+        const QFileInfo dir(helper.canonicalPath());
+        const QFileInfo worker(QDir(helper.canonicalPath()).filePath(QStringLiteral("swiftify-tifa")));
+        const auto writable = QFile::WriteGroup | QFile::WriteOther;
+        return worker.isFile() && worker.isExecutable() && !worker.isSymLink()
+            && helper.ownerId() == worker.ownerId() && helper.ownerId() == dir.ownerId()
+            && !(worker.permissions() & writable) && !(dir.permissions() & writable);
+    }
+#endif
+    return false;
+}
+
 QCoro::Task<QJsonObject> AiHelper::run(QJsonObject request, QByteArray payload, CancelToken token,
                                        std::function<void(const QJsonObject &)> said)
 {

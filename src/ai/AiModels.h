@@ -84,7 +84,7 @@ public:
     /// where it is, or will be
     QString path() const;
 
-    Q_INVOKABLE void download();
+    Q_INVOKABLE void download(bool acceptTerms = false);
     /// what has come so far is kept, to go on from
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void remove();
@@ -127,7 +127,7 @@ class AiModels : public QObject {
     Q_PROPERTY(QString device READ device WRITE setDevice NOTIFY deviceChanged FINAL)
 
 public:
-    AiModels(Settings *settings, QString directory, QObject *parent = nullptr);
+    AiModels(Settings *settings, QString directory, QObject *parent = nullptr, bool singingWorker = false);
     ~AiModels() override;
     static AiModels *create(QQmlEngine *, QJSEngine *);
 

@@ -438,8 +438,8 @@ int main(int argc, char *argv[])
     LyricsSearch lyricsSearch(&player, &localFiles, &listeningHistory,
                               paths::cacheDirectory() + QStringLiteral("/lyrics"));
     // what models run on this computer do for the lyrics, when asked to
-    AiModels aiModels(&settings, paths::dataDirectory() + QStringLiteral("/models"));
     AiHelper aiHelper(AiHelper::find());
+    AiModels aiModels(&settings, paths::dataDirectory() + QStringLiteral("/models"), nullptr, aiHelper.hasSingingWorker());
     LyricsTools lyricsTools(&player, &core, &settings, &aiModels, &aiHelper,
                             paths::cacheDirectory() + QStringLiteral("/translations"));
     LyricsEditor lyricsEditor(&player, &lyricsTools);

@@ -75,6 +75,7 @@ AiModel::~AiModel()
 
 QString AiModel::page() const
 {
+    if (modelId() == "tifa-ja-st"_L1) return u"https://github.com/openvpi/TIFA/releases/tag/v1.0.0"_s;
     return u"https://huggingface.co/"_s + m_source.repository;
 }
 
@@ -83,9 +84,9 @@ QString AiModel::path() const
     return m_models->directory() + u'/' + m_source.id + u'.' + QFileInfo(m_source.file).suffix();
 }
 
-void AiModel::download()
+void AiModel::download(bool acceptTerms)
 {
-    if (m_state != Absent) return;
+    if (m_state != Absent || (modelId() == "tifa-ja-st"_L1 && !acceptTerms)) return;
     if (!QDir().mkpath(m_models->directory())) return fail(u"space"_s);
     m_part.setFileName(path() + u".part"_s);
     if (!m_part.open(QIODevice::ReadWrite | QIODevice::Append)) return fail(u"space"_s);
@@ -102,7 +103,10 @@ void AiModel::start()
 {
     set(Downloading, qreal(m_part.size()) / qreal(m_source.size));
     if (m_part.size() == m_source.size) return check();
-    QNetworkRequest request(QUrl(page() + u"/resolve/"_s + m_source.revision + u'/' + m_source.file));
+    const QString base = modelId() == "tifa-ja-st"_L1
+        ? u"https://github.com/"_s + m_source.repository + u"/releases/download/"_s
+        : page() + u"/resolve/"_s;
+    QNetworkRequest request(QUrl(base + m_source.revision + u'/' + m_source.file));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
@@ -212,7 +216,7 @@ void AiModel::set(State state, qreal progress, const QString &error)
 
 // --- all of them -------------------------------------------------------------------
 
-AiModels::AiModels(Settings *settings, QString directory, QObject *parent)
+AiModels::AiModels(Settings *settings, QString directory, QObject *parent, bool singingWorker)
     : QObject(parent)
     , m_settings(settings)
     , m_directory(std::move(directory))
@@ -246,6 +250,12 @@ AiModels::AiModels(Settings *settings, QString directory, QObject *parent)
     add(m_timing, {u"mms-300m"_s, u"MMS 300M"_s, u"CC BY-NC 4.0"_s, u"romara-labs/mms-300m-1130-forced-aligner-ONNX"_s,
                    u"f515b917cf1f4f14d12a4768940cd8b4eb3e2119"_s, u"model.q8.onnx"_s, 356'289'622,
                    "bef3271b8f4496fd173da1d2392c4bc7d496e0245cf1e8700481f812795b4abe"});
+    if (singingWorker) {
+        // External NC-SA assets: never bundled or selected by Auto.
+        add(m_timing, {u"tifa-ja-st"_s, u"w2v-BERT + TIFA 1.0-ST"_s, u"CC BY-NC-SA 4.0"_s,
+                       u"xiaobaijunya/TextGrid2oto"_s, u"v0.1.1"_s, u"TIFA_model.zip"_s, 146'909'691,
+                       "0081418f92cf4229bb77e3dcba36ea593c721c05f769701811d56a33e763ef15"});
+    }
     refreshEar();
     s_instance = this;
 }
@@ -267,6 +277,7 @@ void AiModels::refreshEar(AiModel *changed)
     auto *next = m_timing.first();
     for (auto *model : m_timing) {
         if (!model->isReady()) continue;
+        if (model->modelId() == "tifa-ja-st"_L1 && !m_timing.first()->isReady()) continue;
         if (model->modelId() == chosen) {
             next = model;
             break;
@@ -282,6 +293,7 @@ void AiModels::refreshEar(AiModel *changed)
 void AiModels::chooseEar(AiModel *model)
 {
     if (!m_timing.contains(model) || !model->isReady()) return;
+    if (model->modelId() == "tifa-ja-st"_L1 && !m_timing.first()->isReady()) return;
     m_settings->setValue(kTimingKey, model->modelId());
     refreshEar();
 }

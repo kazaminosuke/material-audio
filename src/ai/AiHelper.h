@@ -70,6 +70,7 @@ public:
     /// where the program is, beside the app or where it was installed; empty
     /// if it wasn't built
     static QString find();
+    bool hasSingingWorker() const;
     bool isAvailable() const { return !m_program.isEmpty(); }
     bool isRunning() const { return m_process.state() != QProcess::NotRunning; }
 

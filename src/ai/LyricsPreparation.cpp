@@ -87,7 +87,7 @@ bool sungLine(const LyricLine &line)
 /// Never infer from another recording, a manually kept edit, an annotated
 /// duet, or word timings. Bound the input even for an unusually large file.
 QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, const QString &path, const QString &device,
-                  int scope, quint64 generation)
+                  const QString &refiner, int scope, quint64 generation)
 {
     if ((!song.isLocalFile() && !song.isYoutubeMusic()) || song.durationMs <= 0 || song.durationMs > 900'000
         || lyrics.originalVersion || lyrics.lines.isEmpty() || lyrics.lines.size() > 512
@@ -95,7 +95,7 @@ QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, 
 
     QByteArray source;
     QDataStream stream(&source, QIODevice::WriteOnly);
-    stream << song.uri << model << path << device << lyrics.provider << lyrics.language << lyrics.synchronized;
+    stream << song.uri << model << path << device << refiner << lyrics.provider << lyrics.language << lyrics.synchronized;
     if (song.isLocalFile()) {
         const QFileInfo file(song.localPath());
         if (QFileInfo::exists(Lyrics::editedPath(song.localPath()))) return {};
@@ -275,7 +275,7 @@ void LyricsTools::watchPreparation()
             QByteArray key;
             if (model && model->isReady()) {
                 const auto target = timingTarget(model);
-                key = keyFor(current, source, target.modelId, target.path, target.device,
+                key = keyFor(current, source, target.modelId, target.path, target.device, target.refiner,
                              m_settings->automaticLyricsTiming(), m_player->youtubeSessionGeneration());
             }
             if (preparingHere && (key != m_preparingKey || !closeDuration(m_preparingDuration, current.durationMs)))
@@ -330,7 +330,7 @@ LyricsTools::Plan LyricsTools::plan(const Song &song, const Lyrics &lyrics, bool
     const auto *model = timingModelFor(lyrics, song.durationMs);
     if (!model || !model->isReady()) return {u"model"_s};
     const auto target = timingTarget(model);
-    const auto key = keyFor(song, lyrics, target.modelId, target.path, target.device, scope,
+    const auto key = keyFor(song, lyrics, target.modelId, target.path, target.device, target.refiner, scope,
                             m_player->youtubeSessionGeneration());
     if (key.isEmpty()) return {u"size"_s};
     if (const auto *known = m_preparedTimings.object(key); known

@@ -59,6 +59,13 @@ for line in sys.stdin.buffer:
         if not heard:
             say(id=id, error="too-short")
             continue
+        if job.get("modelId") == "tifa-ja-st":
+            if not job["model"].endswith("/w2v-bert-lyrics.data") or not job.get("refiner","").endswith("/tifa-ja-st.zip"):
+                say(id=id, error="bad-pair")
+                continue
+        elif "refiner" in job:
+            say(id=id, error="unexpected-refiner")
+            continue
         with open(sys.argv[0] + ".targets", "a", encoding="utf-8") as log:
             print(job.get("modelId"), job.get("device"), file=log)
         if "hold-queue" in lines:
@@ -157,7 +164,7 @@ struct Rig {
         : session(&core, &credentials, &network, &errors, nullptr, !youtube)
         , player(&core, &session, &settings, &errors, nullptr, youtube)
         , helper(writeHelper())
-        , models(&settings, withModels(includeJapanese, includeManualOnly))
+        , models(&settings, withModels(includeJapanese, includeManualOnly), nullptr, includeManualOnly)
         , tools(&player, &core, &settings, &models, &helper, directory.filePath(u"translations"_s))
     {
         tools.setAppLanguage(u"en"_s);
@@ -188,11 +195,12 @@ struct Rig {
         const QString path = directory.filePath(u"models"_s);
         QDir().mkpath(path);
         Settings none(directory.filePath(u"none.conf"_s));
-        const AiModels absent(&none, path);
+        const AiModels absent(&none, path, nullptr, includeManualOnly);
         auto fixtures = absent.translation() + QList{absent.ear()};
         for (auto *model : absent.timing()) {
             if ((includeJapanese && model->modelId() == "hubert-ja"_L1)
-                || (includeManualOnly && model->modelId() == "mms-300m"_L1)) fixtures.append(model);
+                || (includeManualOnly && (model->modelId() == "mms-300m"_L1
+                                          || model->modelId() == "tifa-ja-st"_L1))) fixtures.append(model);
         }
         for (auto *model : fixtures) {
             QFile file(model->path());
@@ -514,6 +522,100 @@ private slots:
         QVERIFY(!rig.player.keptLyrics(next));
     }
 
+    void singingModelIsAnExplicitPairAndSurvivesUnavailableRuntime()
+    {
+        QTemporaryDir dir;
+        Settings settings(dir.filePath(u"timing.conf"_s));
+        {
+            AiModels models(&settings, dir.path(), nullptr, true);
+            auto *tifa = models.timing().last();
+            QCOMPARE(tifa->modelId(), u"tifa-ja-st"_s);
+            QCOMPARE(tifa->license(), u"CC BY-NC-SA 4.0"_s);
+            tifa->download(); // no consent: not even a .part file
+            QCOMPARE(tifa->state(), AiModel::Absent);
+            QVERIFY(!QFileInfo::exists(tifa->path() + u".part"_s));
+            QFile zip(tifa->path());
+            QVERIFY(zip.open(QIODevice::WriteOnly));
+            QVERIFY(zip.resize(qint64(tifa->size())));
+        }
+        {
+            AiModels models(&settings, dir.path(), nullptr, true);
+            models.chooseEar(models.timing().last());
+            QCOMPARE(models.ear(), models.timing().first()); // no anchor model yet
+            QFile music(models.ear()->path());
+            QVERIFY(music.open(QIODevice::WriteOnly));
+            QVERIFY(music.resize(qint64(models.ear()->size())));
+        }
+        {
+            AiModels models(&settings, dir.path(), nullptr, true);
+            auto *tifa = models.timing().last();
+            auto *music = models.timing().first();
+            QCOMPARE(models.ear(), music);
+            models.chooseEar(tifa);
+            Lyrics source;
+            LyricLine row;
+            row.words = u"君の歌"_s;
+            source.lines.append(row);
+            QCOMPARE(models.timingFor(source, 5000), tifa);
+            source.language = u"zh-CN"_s;
+            QCOMPARE(models.timingFor(source, 5000), music);
+            source.language.clear();
+            source.lines.first().words = u"君の歌 사랑"_s;
+            QCOMPARE(models.timingFor(source, 5000), music);
+            source.lines.first().words = u"未来"_s;
+            QCOMPARE(models.timingFor(source, 5000), music);
+            source.lines.first().words = u"きみ"_s;
+            models.setAutomaticTimingModel(true);
+            QCOMPARE(models.timingFor(source, 5000), music);
+            models.setAutomaticTimingModel(false);
+            QCOMPARE(models.timingFor(source, 5000), tifa);
+        }
+        {
+            AiModels missing(&settings, dir.path());
+            QCOMPARE(missing.ear()->modelId(), u"w2v-bert-lyrics"_s);
+        }
+        AiModels restored(&settings, dir.path(), nullptr, true);
+        QCOMPARE(restored.ear()->modelId(), u"tifa-ja-st"_s);
+        restored.timing().first()->remove();
+        QCOMPARE(restored.ear(), restored.timing().first());
+        QVERIFY(restored.timing().last()->isReady());
+    }
+
+    void singingPreviewUsesBothModelsAndTwoSongLookahead()
+    {
+        Rig rig(false, true, true);
+        auto *tifa = rig.models.timing().last();
+        rig.models.chooseEar(tifa);
+        rig.models.setDevice(u"cpu"_s);
+        rig.settings.setLyricsLookahead(2);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        const auto first = rig.song(u"First"_s, "[00:01]きみのうた");
+        const auto second = rig.song(u"Second"_s, "[00:01]English");
+        const auto third = rig.song(u"Third"_s, "[00:01]波の音");
+        rig.player.play(first, {first, second, third});
+        auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QTRY_VERIFY(rig.core.heard.size() == 3 && !rig.tools.isPreparing());
+        QCOMPARE(rig.timingTargets(), (QStringList{u"tifa-ja-st cpu"_s, u"w2v-bert-lyrics cpu"_s, u"tifa-ja-st cpu"_s}));
+        rig.play(third);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 3);
+        QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
+        QVERIFY(!rig.player.keptLyrics(third));
+        rig.models.setAutomaticTimingModel(true);
+        QVERIFY(!rig.tools.isPreviewing());
+        rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
+        rig.models.setAutomaticTimingModel(false);
+        rig.tools.timeLyrics();
+        QCOMPARE(rig.tools.job(), LyricsTools::Timing);
+        tifa->remove();
+        QCOMPARE(rig.tools.job(), LyricsTools::None);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
+    }
+
     void timingDispatchUsesEachSongsModelAndEffectiveDevice()
     {
         Rig rig(false, true);
@@ -766,17 +868,26 @@ private slots:
         QCOMPARE(rig.core.heard.size(), 2);
     }
 
+    void automaticCorrectionProtectsWordTimesAndEdits_data()
+    {
+        QTest::addColumn<bool>("singing");
+        QTest::newRow("music") << false;
+        QTest::newRow("Japanese singing") << true;
+    }
+
     void automaticCorrectionProtectsWordTimesAndEdits()
     {
-        Rig rig;
+        QFETCH(bool, singing);
+        Rig rig(false, false, singing);
+        if (singing) rig.models.chooseEar(rig.models.timing().last());
         rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
-        const auto worded = rig.song(u"Word timed"_s, "[00:01]<00:01>one <00:01.50>two<00:02>");
+        const auto worded = rig.song(u"Word timed"_s, "[00:01]<00:01>きみ <00:01.50>うた<00:02>");
         rig.play(worded);
         QVERIFY(!rig.player.shownLyrics()->lines.first().timings.isEmpty());
         QTest::qWait(600);
         QVERIFY(rig.core.heard.isEmpty());
 
-        const auto edited = rig.song(u"Edited"_s, "[00:01]edited");
+        const auto edited = rig.song(u"Edited"_s, "[00:01]うた");
         rig.play(edited);
         QVERIFY(rig.tools.keepEdited(edited, *rig.player.shownLyrics()));
         const auto saved = rig.player.keptLyrics(edited);
@@ -785,7 +896,7 @@ private slots:
         QVERIFY(rig.core.heard.isEmpty());
         QVERIFY(rig.player.keptLyrics(edited) == saved);
 
-        const auto plain = rig.song(u"Line timed"_s, "[00:01]one\n[00:02]two");
+        const auto plain = rig.song(u"Line timed"_s, "[00:01]うた\n[00:02]そら");
         rig.play(plain);
         QTRY_VERIFY(rig.tools.isPreviewing());
         QCOMPARE(rig.core.heard, QStringList{plain.localPath()});

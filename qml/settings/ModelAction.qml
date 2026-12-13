@@ -29,18 +29,29 @@ Row {
     property bool removable: false
     /// a press on the bin asks first: these take long to fetch again
     property bool asking: false
+    property bool accepting: false
+    readonly property bool restricted: model.modelId === "tifa-ja-st"
     readonly property bool busy: model.state === AiModel.Downloading || model.state === AiModel.Checking
 
     spacing: 4
 
     TextButton {
         anchors.verticalCenter: parent.verticalCenter
+        objectName: root.restricted ? "singingDownload" : ""
         visible: root.model.state === AiModel.Absent
         variant: TextButton.Tonal
         symbol: "download"
-        text: qsTr("Download")
-        Accessible.name: qsTr("Download %1").arg(root.model.name)
-        onClicked: root.model.download()
+        text: root.accepting ? qsTr("Accept NC-SA") : qsTr("Download")
+        Accessible.name: root.accepting ? qsTr("Accept CC BY-NC-SA 4.0 and download %1").arg(root.model.name)
+            : qsTr("Download %1").arg(root.model.name)
+        onClicked: {
+            if (root.restricted && !root.accepting) {
+                root.accepting = true
+                return
+            }
+            root.model.download(root.accepting)
+            root.accepting = false
+        }
     }
     StyledText {
         anchors.verticalCenter: parent.verticalCenter
@@ -80,6 +91,11 @@ Row {
         onClicked: root.asking = true
     }
 
+    Timer {
+        running: root.accepting
+        interval: 10000
+        onTriggered: root.accepting = false
+    }
     Timer {
         running: root.asking
         interval: 5000

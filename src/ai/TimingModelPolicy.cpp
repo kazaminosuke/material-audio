@@ -84,7 +84,26 @@ void AiModels::setAutomaticTimingModel(bool automatic)
 
 AiModel *AiModels::timingFor(const Lyrics &lyrics, int durationMs) const
 {
-    if (!automaticTimingModel()) return ear();
+    if (!automaticTimingModel()) {
+        if (ear()->modelId() != "tifa-ja-st"_L1) return ear();
+        // This opt-in combination always needs the music model. A wrong
+        // language tag, unsupported script or non-Japanese song gets just
+        // that first pass. Do not interpret Chinese-only Han as Japanese.
+        const auto tag = lyrics.language.trimmed().toLower().replace(u'_', u'-').section(u'-', 0, 0);
+        bool kana = false;
+        if (tag.isEmpty() || tag == "ja"_L1 || tag == "und"_L1) {
+            for (const auto &line : lyrics.lines) {
+                if (line.rest) continue;
+                for (const auto c : line.words) {
+                    if (!c.isLetter() || c == u'ー') continue;
+                    if (c.script() == QChar::Script_Hiragana || c.script() == QChar::Script_Katakana) kana = true;
+                    else if (c.script() != QChar::Script_Han && c.script() != QChar::Script_Latin)
+                        return m_timing.first();
+                }
+            }
+        }
+        return kana ? ear() : m_timing.first();
+    }
     AiModel *music = nullptr;
     AiModel *japanese = nullptr;
     // Explicit allowlist: optional restricted or experimental models are
@@ -100,7 +119,8 @@ AiModel *AiModels::timingFor(const Lyrics &lyrics, int durationMs) const
 QString AiModels::timingDevice(const AiModel *model) const
 {
     // Only the music backend can delegate placement to the GPU-aware helper.
-    return model && model->modelId() == kMusicModel ? device() : u"cpu"_s;
+    // For TIFA this device setting applies to the coarse pass only.
+    return model && (model->modelId() == kMusicModel || model->modelId() == "tifa-ja-st"_L1) ? device() : u"cpu"_s;
 }
 
 } // namespace swiftify

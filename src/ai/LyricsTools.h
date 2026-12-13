@@ -189,6 +189,7 @@ private:
         QString modelId;
         QString path;
         QString device;
+        QString refiner;
         QJsonObject request() const;
         bool operator==(const TimingTarget &) const = default;
     };

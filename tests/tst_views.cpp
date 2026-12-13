@@ -4619,6 +4619,29 @@ private slots:
         for (auto *model : rig.aiModels.timing()) QCOMPARE(model->state(), AiModel::Absent);
     }
 
+    void singingRequiresASecondActionAndBothModels()
+    {
+        Rig rig(false, true, Rig::RenderMode::OffscreenRhi, true);
+        const auto panel = rig.show(QStringLiteral("TimingModelsSection"));
+        QVERIFY(panel);
+        QQuickItem *button = nullptr;
+        QList<QQuickItem *> items{panel.get()};
+        while (!items.isEmpty()) {
+            auto *item = items.takeLast();
+            if (item->objectName() == QStringLiteral("singingDownload")) button = item;
+            items.append(item->childItems());
+        }
+        QVERIFY(button);
+        const auto initial = button->property("text").toString();
+        QVERIFY(!initial.isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        QVERIFY(button->property("text").toString() != initial);
+        QCOMPARE(rig.aiModels.timing().last()->state(), AiModel::Absent);
+        QCOMPARE(rig.aiModels.ear(), rig.aiModels.timing().first());
+        rig.aiModels.setAutomaticTimingModel(true);
+        QCOMPARE(rig.aiModels.ear(), rig.aiModels.timing().first());
+    }
+
     void theSettingsAreSearched()
     {
         Rig rig;
