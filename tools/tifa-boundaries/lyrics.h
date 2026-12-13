@@ -5,10 +5,9 @@
 #include <QJsonArray>
 #include <QString>
 
+#include "../../ai/tifa/inference.h"
+
 namespace tifa {
-constexpr int maxSeconds = 30;
-constexpr int maxPhones = 512;
-void require(bool ok, const char *message);
 QByteArray verified(const QString &path, qint64 size, const char *digest);
 
 struct Range {
@@ -27,6 +26,5 @@ struct Dictionaries {
     Text parse(const QJsonArray &lines) const;
 };
 Dictionaries loadDictionaries(const QString &dir);
-QByteArray upsample(const QByteArray &pcm);
 void testLyrics();
 } // namespace tifa

@@ -3,13 +3,7 @@
 
 #include <QJsonObject>
 #include <QRegularExpression>
-#include <QtEndian>
-#include <memory>
 #include <stdexcept>
-
-extern "C" {
-#include <libswresample/swresample.h>
-}
 
 namespace tifa {
 
@@ -102,32 +96,6 @@ QJsonArray Text::project(const QJsonArray &spans) const
                                  {"heard", true}, {"words", words}, {"morae", projectRanges(line.morae)}});
     }
     return result;
-}
-
-// Match ffmpeg's 16 -> 48 kHz mono S16 conversion, including filter tail.
-QByteArray upsample(const QByteArray &pcm)
-{
-    static_assert(Q_BYTE_ORDER == Q_LITTLE_ENDIAN, "S16LE only");
-    require(pcm.size() >= 3200 && pcm.size() <= maxSeconds * 32000 && pcm.size() % 2 == 0,
-            "bad-audio-length");
-    AVChannelLayout mono = AV_CHANNEL_LAYOUT_MONO;
-    SwrContext *raw = nullptr;
-    auto status = swr_alloc_set_opts2(&raw, &mono, AV_SAMPLE_FMT_S16, 48000,
-                                     &mono, AV_SAMPLE_FMT_S16, 16000, 0, nullptr);
-    auto release = [](SwrContext *s) { swr_free(&s); };
-    std::unique_ptr<SwrContext, decltype(release)> state(raw, release);
-    require(status >= 0 && raw && swr_init(raw) >= 0, "resample-init");
-    const auto count = static_cast<int>(pcm.size() / 2);
-    QByteArray audio(2 * (3 * count + 128), Qt::Uninitialized);
-    const auto *src = reinterpret_cast<const uint8_t *>(pcm.constData());
-    auto *dest = reinterpret_cast<uint8_t *>(audio.data());
-    const int got = swr_convert(raw, &dest, 3 * count + 128, &src, count);
-    require(got >= 0 && got <= 3 * count, "resample");
-    dest += 2 * got;
-    const int tail = swr_convert(raw, &dest, 3 * count + 128 - got, nullptr, 0);
-    require(tail >= 0 && got + tail == 3 * count, "resample-length");
-    audio.truncate(6 * count);
-    return audio;
 }
 
 void testLyrics()

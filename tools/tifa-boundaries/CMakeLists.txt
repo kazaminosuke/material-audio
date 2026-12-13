@@ -6,7 +6,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(ORT REQUIRED IMPORTED_TARGET libonnxruntime)
 pkg_check_modules(SWR REQUIRED IMPORTED_TARGET libswresample libavutil)
 
-add_executable(tifa-boundaries main.cpp lyrics.cpp)
+add_executable(tifa-boundaries main.cpp lyrics.cpp ../../ai/tifa/inference.cpp)
 target_compile_features(tifa-boundaries PRIVATE cxx_std_20)
 set_target_properties(tifa-boundaries PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(tifa-boundaries PRIVATE Qt6::Core PkgConfig::ORT PkgConfig::SWR)
