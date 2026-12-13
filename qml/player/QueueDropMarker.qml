@@ -24,6 +24,8 @@ import Swiftify
 // occurrence: the index of a reused delegate can change during the drag.
 Rectangle {
     required property ListView view
+    // mapToItem(view, ...) already accounts for contentY and overscroll.
+    parent: view
     property int from: -1
     property song fromSong
     property int to: -1

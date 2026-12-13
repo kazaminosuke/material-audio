@@ -757,6 +757,8 @@
   "Move Up": "上へ移動",
   "Move Down": "下へ移動",
   "Remove from Queue": "キューから削除",
+  "Added by you": "手動で追加した曲",
+  "Clear manually added songs": "手動で追加した曲だけをキューから削除",
   "Queue options": "キューの操作",
   "Could not confirm playlist creation. Check your library before trying again.": "プレイリストの作成を確認できませんでした。再試行する前にライブラリを確認してください。",
   "Reconnecting to YouTube Music…": "YouTube Music に再接続しています…",

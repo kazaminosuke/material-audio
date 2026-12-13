@@ -5137,6 +5137,50 @@ private slots:
         QCOMPARE(brightColumns(1500).second, brightColumns(0).second);
     }
 
+    void manualQueueIsVisibleAndKeyboardClearOnlyRemovesRequests_data()
+    {
+        QTest::addColumn<QString>("panelName");
+        QTest::addColumn<QString>("listName");
+        QTest::newRow("normal") << QStringLiteral("QueuePanel") << QStringLiteral("queueList");
+        QTest::newRow("immersive") << QStringLiteral("ImmersiveQueue") << QStringLiteral("immersiveQueueList");
+    }
+
+    void manualQueueIsVisibleAndKeyboardClearOnlyRemovesRequests()
+    {
+        QFETCH(QString, panelName);
+        QFETCH(QString, listName);
+        Rig rig(false, true);
+        rig.settings.setPerformanceMode(true);
+        rig.playSomething();
+        const auto original = rig.player.activeQueue();
+        rig.player.addToQueue(original.last());
+        const auto panel = rig.show(panelName);
+        QVERIFY(panel);
+        auto *list = panel->findChild<QQuickItem *>(listName);
+        auto *clear = panel->findChild<QQuickItem *>(QStringLiteral("clearManualQueue"));
+        QVERIFY(list && clear);
+        QTRY_VERIFY(clear->isVisible());
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY(QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 0))
+                    && row && row->property("manual").toBool());
+        const auto manual = row->property("song").value<Song>();
+        QCOMPARE(manual.uri, original.last().uri);
+        QVERIFY(!manual.isSameInstance(original.last()));
+        auto update = original.last();
+        update.name = QStringLiteral("Updated title");
+        rig.player.refreshSongDetails({update});
+        QTRY_COMPARE(row->property("song").value<Song>().name, update.name);
+        QCOMPARE(row->property("song").value<Song>(), manual);
+        clear->forceActiveFocus();
+        QTest::keyClick(rig.window.get(), Qt::Key_Space);
+        QTRY_COMPARE(rig.player.manualQueueCount(), 0);
+        QTRY_VERIFY(!clear->isVisible());
+        QCOMPARE(rig.player.activeQueue(), original);
+        QCOMPARE(rig.player.upNext()->songs().last().name, update.name);
+        QCOMPARE(rig.player.currentSong(), original.first());
+        QVERIFY(rig.player.isPlaying());
+    }
+
     void queueDropSlots_data()
     {
         QTest::addColumn<QString>("panelName");
@@ -5181,6 +5225,8 @@ private slots:
         QTest::mouseMove(rig.window.get(), start + QPoint(0, 10));
         QTest::mouseMove(rig.window.get(), end);
         const int slot = marker->property("to").toInt();
+        QCOMPARE(marker->parentItem(), list);
+        QVERIFY(std::abs(marker->mapToScene({0, 0}).y() - target->mapToScene({0, target->height()}).y()) < 2);
         QTest::mouseRelease(rig.window.get(), Qt::LeftButton, Qt::NoModifier, end);
         Rig::settle();
         QCOMPARE(slot, targetIndex + 1);

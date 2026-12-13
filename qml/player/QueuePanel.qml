@@ -118,6 +118,10 @@ Item {
                     color: root.scheme.onSurfaceVariant
                 }
             }
+            ManualQueueBar {
+                width: parent.width
+                scheme: root.scheme
+            }
         }
 
         delegate: QueueRow {
@@ -125,12 +129,26 @@ Item {
             required property int index
             objectName: "queueRow_" + index
             width: list.width - list.leftMargin - list.rightMargin
-            song: Player.upNext.at(index)
+            required song
+            readonly property bool manual: Player.isManuallyQueued(song)
+            Accessible.description: manual ? qsTr("Added by you") : ""
             scheme: root.scheme
             opacity: dropMarker.from === index ? 0.55 : 1.0
             onClicked: Player.playFromQueue(song)
 
+            Rectangle {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: 3
+                height: row.height * 0.56
+                radius: 1.5
+                color: root.scheme.primary
+                visible: row.manual
+            }
+
             DragHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                grabPermissions: PointerHandler.CanTakeOverFromItems
                 enabled: Player.upNext.count > 1
                 target: null
                 yAxis.enabled: true

@@ -732,6 +732,8 @@
   "Move Up": "Переместить вверх",
   "Move Down": "Переместить вниз",
   "Remove from Queue": "Удалить из очереди",
+  "Added by you": "Добавлено вами",
+  "Clear manually added songs": "Убрать добавленные вручную треки",
   "Queue options": "Действия с очередью",
   "Could not confirm playlist creation. Check your library before trying again.": "Не удалось подтвердить создание плейлиста. Проверьте медиатеку перед повторной попыткой.",
   "Reconnecting to YouTube Music…": "Повторное подключение к YouTube Music…",
