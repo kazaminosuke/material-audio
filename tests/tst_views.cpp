@@ -4871,6 +4871,44 @@ private slots:
                  qPrintable(QStringLiteral("closeLeft=%1 labelRight=%2").arg(closeLeft).arg(labelRight)));
     }
 
+    void timingFollowsTheWindowAndEveryVisibleLyricSurface()
+    {
+        Rig rig(false, false, Rig::RenderMode::Window, false, true);
+        rig.settings.setLyricsTimingMode(Settings::TimingVisible);
+        QFile source(rig.directory.filePath(QStringLiteral("visible.lrc")));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        source.write("[00:01]line with timing\n");
+        source.close();
+        Song song;
+        song.name = QStringLiteral("Visibility");
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("visible.flac"))).toString();
+        song.durationMs = 8000;
+        rig.player.play(song, {song});
+        const auto play = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.player.hasLyrics());
+        QVERIFY(rig.player.lyricsPreparationSuspended());
+        const auto side = rig.show(QStringLiteral("LyricsPanel"));
+        QVERIFY(side);
+        QTRY_VERIFY(!rig.player.lyricsPreparationSuspended());
+        QVERIFY(side->setProperty("suspended", true));
+        QTRY_VERIFY(rig.player.lyricsPreparationSuspended());
+        const auto immersive = rig.show(QStringLiteral("ImmersiveLyrics"));
+        QVERIFY(immersive);
+        QTRY_VERIFY(!rig.player.lyricsPreparationSuspended());
+        rig.window->hide();
+        QTRY_VERIFY(rig.player.lyricsPreparationSuspended());
+        rig.window->show();
+        QTRY_VERIFY(!rig.player.lyricsPreparationSuspended());
+        immersive->setVisible(false);
+        QTRY_VERIFY(rig.player.lyricsPreparationSuspended());
+        QVERIFY(side->setProperty("suspended", false));
+        QTRY_VERIFY(!rig.player.lyricsPreparationSuspended());
+        side->setVisible(false);
+        QTRY_VERIFY(rig.player.lyricsPreparationSuspended());
+    }
+
     void lyricsDockIsSilentDuringAutomaticTiming()
     {
         Rig rig(false, false, Rig::RenderMode::OffscreenRhi, false, true);

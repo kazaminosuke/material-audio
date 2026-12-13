@@ -530,6 +530,128 @@ private slots:
         QVERIFY(!rig.player.keptLyrics(next));
     }
 
+    void visibleOnlyPausesLookaheadAndKeepsInFlightWork()
+    {
+        Rig rig;
+        rig.settings.setLyricsLookahead(2);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.settings.setLyricsTimingMode(Settings::TimingVisible);
+        rig.tools.setViewed(&rig.view, false);
+        const auto current = rig.song(u"Current"_s, "[00:01]hold-queue");
+        const auto next = rig.song(u"Next"_s, "[00:01]second");
+        const auto last = rig.song(u"Last"_s, "[00:01]third");
+        const auto state = [&](int index) {
+            return rig.tools.preparationStatus().value(index).toMap().value(u"state"_s).toString();
+        };
+        rig.player.play(current, {current, next, last});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_COMPARE(state(0), u"hidden"_s);
+        QTest::qWait(550);
+        QVERIFY(rig.player.lyricsLookups().isEmpty());
+        QCOMPARE(rig.tools.checks, 0);
+        QVERIFY(!rig.helper.isRunning());
+        {
+            QObject other;
+            rig.tools.setViewed(&rig.view, true);
+            rig.tools.setViewed(&other, true);
+            rig.tools.setViewed(&rig.view, false);
+            QTRY_COMPARE(rig.timingTargets().size(), 1);
+            QCOMPARE(state(0), u"inference"_s);
+            QCOMPARE(rig.core.heard, QStringList{current.localPath()});
+            QCOMPARE(rig.player.lyricsLookups().size(), 2);
+        } // The last view was destroyed, not explicitly hidden.
+        QVERIFY(rig.player.lyricsLookups().isEmpty());
+        QVERIFY(rig.tools.isPreparing());
+        QFile release(rig.directory.filePath(u"helper.release"_s));
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_VERIFY(!rig.tools.isPreparing());
+        QTest::qWait(550);
+        QCOMPARE(rig.core.heard.size(), 1);
+        QVERIFY(!rig.tools.isPreviewing());
+        rig.tools.setViewed(&rig.view, true);
+        QTRY_COMPARE(state(0), u"applied"_s);
+        QTRY_COMPARE(state(2), u"ready"_s);
+        QCOMPARE(state(1), u"ready"_s);
+        QCOMPARE(rig.core.heard, (QStringList{current.localPath(), next.localPath(), last.localPath()}));
+        rig.tools.setViewed(&rig.view, false);
+        rig.settings.setLyricsTimingMode(Settings::TimingOff);
+        QVERIFY(!rig.tools.isPreviewing());
+        rig.settings.setLyricsTimingMode(Settings::TimingAlways);
+        QTRY_COMPARE(state(0), u"applied"_s);
+        QTRY_COMPARE(state(2), u"ready"_s);
+        QCOMPARE(rig.timingTargets().size(), 3);
+        QVERIFY(!rig.tools.isManualPreview());
+    }
+
+    void inFlightLookaheadCanBecomeCurrentWithoutReloading()
+    {
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        rig.settings.setLyricsTimingMode(Settings::TimingVisible);
+        const auto a = rig.song(u"Lead"_s, "[00:01]already timed");
+        const auto b = rig.song(u"Next"_s, "hold-queue");
+        rig.player.play(a, {a, b});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_COMPARE(rig.timingTargets().size(), 1);
+        QCOMPARE(rig.core.heard, QStringList{b.localPath()});
+        rig.tools.setViewed(&rig.view, false);
+        QVERIFY(rig.tools.isPreparing());
+        rig.tools.setViewed(&rig.view, true);
+        QTRY_COMPARE(rig.player.preparedLyrics().size(), 1);
+        QVERIFY(rig.tools.isPreparing());
+        rig.core.endOfTrack = true;
+        std::shared_ptr<PendingCall> next;
+        QVERIFY(QTest::qWaitFor([&] { return (next = rig.core.take(u"playFile"_s)) != nullptr; }));
+        next->succeed();
+        QTRY_VERIFY(rig.player.isPlaying() && rig.player.hasLyrics());
+        QCOMPARE(rig.player.currentSong().uri, b.uri);
+        QVERIFY(rig.tools.isPreparing());
+        QFile release(rig.directory.filePath(u"helper.release"_s));
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard, QStringList{b.localPath()});
+        QCOMPARE(rig.timingTargets().size(), 1);
+    }
+
+    void hiddenLyricsNeverBlockManualTiming()
+    {
+        Rig rig;
+        rig.settings.setLyricsTimingMode(Settings::TimingVisible);
+        rig.tools.setViewed(&rig.view, false);
+        rig.play(rig.song(u"Hidden"_s, "first"));
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(rig.tools.isManualPreview());
+        rig.settings.setLyricsTimingMode(Settings::TimingOff);
+        QVERIFY(rig.tools.isManualPreview());
+        rig.tools.discard();
+        rig.tools.timeAnew();
+        QTRY_VERIFY(rig.tools.isManualPreview());
+        QCOMPARE(rig.timingTargets().size(), 2);
+        QCOMPARE(rig.tools.checks, 0);
+    }
+
+    void hidingDuringAudioRetrievalPreventsInference()
+    {
+        Rig rig;
+        rig.settings.setLyricsTimingMode(Settings::TimingVisible);
+        rig.core.onHear = [&] { rig.tools.setViewed(&rig.view, false); };
+        rig.play(rig.song(u"Switch"_s, "first"));
+        QTRY_COMPARE(rig.core.heard.size(), 1);
+        QTRY_VERIFY(!rig.tools.isPreparing());
+        QVERIFY(!rig.helper.isRunning());
+        QVERIFY(rig.timingTargets().isEmpty());
+        rig.core.onHear = {};
+        rig.tools.setViewed(&rig.view, true);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.timingTargets().size(), 1);
+    }
+
     void singingModelIsAnExplicitPairAndSurvivesUnavailableRuntime()
     {
         QTemporaryDir dir;

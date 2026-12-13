@@ -173,14 +173,19 @@ void LyricsTools::look()
 
 void LyricsTools::setViewed(QObject *view, bool viewed)
 {
+    if (!view || m_views.contains(view) == viewed) return;
     if (viewed) {
-        if (m_views.contains(view)) return;
         m_views.insert(view);
-        connect(view, &QObject::destroyed, this, [this, view] { m_views.remove(view); });
-        refresh();
-    } else if (m_views.remove(view)) {
+        connect(view, &QObject::destroyed, this, [this, view] { setViewed(view, false); });
+        if (m_views.size() > 1) return;
+    } else {
+        m_views.remove(view);
         disconnect(view, &QObject::destroyed, this, nullptr);
+        if (!m_views.isEmpty()) return;
     }
+    m_player->setLyricsViewed(viewed);
+    if (viewed) refresh();
+    if (m_settings->lyricsTimingMode() == Settings::TimingVisible) schedulePreparation();
 }
 
 void LyricsTools::refresh()

@@ -60,9 +60,10 @@ class Settings : public QObject {
     Q_PROPERTY(bool artistInfo READ artistInfo WRITE setArtistInfo NOTIFY artistInfoChanged FINAL)
     Q_PROPERTY(bool artistInfoAsked READ artistInfoAsked WRITE setArtistInfoAsked NOTIFY artistInfoAskedChanged FINAL)
     Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
-    /// how large lyrics are, beside their usual size
     Q_PROPERTY(int lyricsLookahead READ lyricsLookahead WRITE setLyricsLookahead NOTIFY lyricsPreparationChanged FINAL)
     Q_PROPERTY(int automaticLyricsTiming READ automaticLyricsTiming WRITE setAutomaticLyricsTiming NOTIFY lyricsPreparationChanged FINAL)
+    Q_PROPERTY(int lyricsTimingMode READ lyricsTimingMode WRITE setLyricsTimingMode NOTIFY lyricsPreparationChanged FINAL)
+    /// how large lyrics are, beside their usual size
     Q_PROPERTY(qreal lyricsTextScale READ lyricsTextScale WRITE setLyricsTextScale NOTIFY lyricsTextScaleChanged FINAL)
     Q_PROPERTY(bool smoothLyrics READ smoothLyrics WRITE setSmoothLyrics NOTIFY smoothLyricsChanged FINAL)
     /// compatibility toggle for legacy callers/tests
@@ -219,6 +220,12 @@ public:
     enum TimingScope { NoTiming, UntimedOnly, IncludeLineTiming };
     int automaticLyricsTiming() const { return m_automaticLyricsTiming; }
     void setAutomaticLyricsTiming(int scope);
+    enum TimingMode { TimingOff, TimingVisible, TimingAlways };
+    int lyricsTimingMode() const
+    {
+        return m_automaticLyricsTiming == NoTiming ? TimingOff : (m_timingVisibleOnly ? TimingVisible : TimingAlways);
+    }
+    void setLyricsTimingMode(int mode);
     qreal lyricsTextScale() const { return m_lyricsTextScale; }
     void setLyricsTextScale(qreal value);
     bool smoothLyrics() const { return m_smoothLyrics; }
@@ -460,6 +467,7 @@ private:
     bool m_externalLyricsEnabled = false;
     int m_lyricsLookahead = 1;
     int m_automaticLyricsTiming = NoTiming;
+    bool m_timingVisibleOnly = false;
     qreal m_lyricsTextScale = 1;
     bool m_smoothLyrics = true;
     bool m_wordLyrics = true;

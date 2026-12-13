@@ -104,13 +104,24 @@ SettingsPage {
             available: LyricsTools.available
             text: qsTr("Automatic timing")
             note: qsTr("An installed model reads the audio again, including from YouTube Music. Reliable results apply automatically during playback. Saved edits and word timings stay intact.")
-            currentIndex: Settings.automaticLyricsTiming
+            currentIndex: Settings.lyricsTimingMode
             segments: [
                 Segment { text: qsTr("Off") },
+                Segment { text: qsTr("While visible") },
+                Segment { text: qsTr("Always") }
+            ]
+            onActivated: (index) => Settings.lyricsTimingMode = index
+        }
+        ConfigSelection {
+            objectName: "lyricsTimingScope"
+            available: LyricsTools.available && Settings.lyricsTimingMode > 0
+            text: qsTr("Lyrics to time")
+            currentIndex: Math.max(0, Settings.automaticLyricsTiming - 1)
+            segments: [
                 Segment { text: qsTr("Untimed only") },
                 Segment { text: qsTr("Also line timings") }
             ]
-            onActivated: (index) => Settings.automaticLyricsTiming = index
+            onActivated: (index) => Settings.automaticLyricsTiming = index + 1
         }
         ConfigSlider {
             objectName: "lyricsLookahead"

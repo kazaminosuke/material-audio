@@ -189,7 +189,8 @@ void LyricsTools::watchPreparation()
         // an advance. Carry only an already-running inference for a song
         // still ahead. No audio read is started or retained in this gap.
         if (m_preparing.isRunning() && m_preparingState == "inference"_L1) {
-            const auto next = m_player->lyricsWindow();
+            auto next = m_player->lyricsWindow();
+            if (m_player->hasSong()) next.prepend(m_player->currentSong());
             for (const auto &song : next) {
                 if (song.uri != m_preparingUri || !closeDuration(song.durationMs, m_preparingDuration)) continue;
                 for (const auto &entry : m_player->preparedLyrics()) {
@@ -223,7 +224,8 @@ void LyricsTools::watchPreparation()
         }
     });
     connect(m_settings, &Settings::lyricsPreparationChanged, this, [this] {
-        stopPreparation();
+        // Do not kill an inference merely for a visibility or lookahead change.
+        if (m_settings->automaticLyricsTiming() == Settings::NoTiming) stopPreparation();
         if (m_automaticPreviewScope > m_settings->automaticLyricsTiming()) {
             discard();
             m_skipCurrent = false; // settings changed; not a manual rejection
@@ -353,7 +355,8 @@ QVariantList LyricsTools::preparationStatus() const
     if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !m_player->hasSong()) return list;
     const auto add = [&](const Song &song, QString state) {
         if (state == "waiting"_L1) {
-            if (!m_player->isPlaying()) state = u"paused"_s;
+            if (m_player->lyricsPreparationSuspended()) state = u"hidden"_s;
+            else if (!m_player->isPlaying()) state = u"paused"_s;
             else if (m_underLoad) state = u"busy"_s;
             else if (m_job != None || m_readingTask.isRunning() || m_spelling.isRunning()) state = u"foreground"_s;
         }
@@ -413,6 +416,12 @@ bool LyricsTools::previewPrepared()
 void LyricsTools::schedulePreparation()
 {
     const auto notify = qScopeGuard([this] { emit preparationChanged(); });
+    if (m_player->lyricsPreparationSuspended() && m_job == None && m_player->isPlaying() && !m_player->isLoading()) {
+        // Keep useful work already inside the helper. Its result still has
+        // to match the current recording and source before it can be shown.
+        if (!m_preparing.isRunning() || m_preparingState != "inference"_L1) stopPreparation();
+        return;
+    }
     const auto &window = m_player->preparedLyrics();
     m_attempts.removeIf([this, &window](auto it) {
         return it.key() != m_song.uri && std::none_of(window.cbegin(), window.cend(), [&](const auto &entry) {
@@ -434,7 +443,13 @@ void LyricsTools::schedulePreparation()
     }
     if (m_preparing.isRunning()) {
         if (m_preparingUri == m_song.uri && !m_player->lyricsPending()
-            && !isPreviewing() && !m_skipCurrent && !m_player->lyricsDelayMs()) return;
+            && m_player->shownLyrics() && !isPreviewing() && !m_skipCurrent && !m_player->lyricsDelayMs()) {
+            Song current = m_song;
+            current.durationMs = timingDuration();
+            m_handoff.stop();
+            if (closeDuration(current.durationMs, m_preparingDuration)
+                && plan(current, *m_player->shownLyrics(), true).key == m_preparingKey) return;
+        }
         for (const auto &entry : window) {
             if (entry.song.uri != m_preparingUri) continue;
             m_handoff.stop();
@@ -445,6 +460,15 @@ void LyricsTools::schedulePreparation()
             break;
         }
         if (m_handoff.isActive()) return;
+        // A hidden queue was dropped. Let the in-flight song finish while
+        // its source is being looked up again, never start it a second time.
+        if (m_preparingState == "inference"_L1) {
+            for (const auto &lookup : m_player->lyricsLookups()) {
+                if (lookup.song.uri == m_preparingUri && closeDuration(lookup.song.durationMs, m_preparingDuration)
+                    && (lookup.state == PlaybackController::LyricsLookup::Waiting
+                        || lookup.state == PlaybackController::LyricsLookup::Fetching)) return;
+            }
+        }
         stopPreparation();
     }
     // Preserve both the short debounce and the 15 s resource backoff.
@@ -453,7 +477,8 @@ void LyricsTools::schedulePreparation()
 
 void LyricsTools::prepareNext()
 {
-    if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !isAvailable() || !m_player->isPlaying()
+    if (m_player->lyricsPreparationSuspended() || m_settings->automaticLyricsTiming() == Settings::NoTiming
+        || !isAvailable() || !m_player->isPlaying()
         || m_player->isLoading() || m_job != None || m_preparing.isRunning()
         || m_readingTask.isRunning() || m_spelling.isRunning()) return;
     m_underLoad = false;

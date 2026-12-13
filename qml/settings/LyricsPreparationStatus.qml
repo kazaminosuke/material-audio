@@ -35,6 +35,7 @@ SettingRow {
     function describe(state: string): string {
         switch (state) {
             case "waiting": return qsTr("Waiting")
+            case "hidden": return qsTr("Waiting for lyrics to be visible")
             case "paused": return qsTr("Waiting for playback")
             case "foreground": return qsTr("Waiting for another lyrics task")
             case "busy": return qsTr("Waiting for more memory or less load")

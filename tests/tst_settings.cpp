@@ -30,6 +30,45 @@ class SettingsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void lyricsTimingModePreservesScopeAndLegacyOptIn()
+    {
+        QTemporaryDir directory;
+        const auto path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            Settings settings(path);
+            QCOMPARE(settings.lyricsTimingMode(), Settings::TimingOff);
+            settings.setLyricsTimingMode(Settings::TimingVisible);
+            QCOMPARE(settings.automaticLyricsTiming(), Settings::UntimedOnly);
+            settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+            settings.setLyricsTimingMode(Settings::TimingOff);
+            QCOMPARE(settings.automaticLyricsTiming(), Settings::NoTiming);
+        }
+        {
+            Settings settings(path);
+            QCOMPARE(settings.lyricsTimingMode(), Settings::TimingOff);
+            QSignalSpy changed(&settings, &Settings::lyricsPreparationChanged);
+            settings.setLyricsTimingMode(Settings::TimingVisible);
+            settings.setLyricsTimingMode(Settings::TimingVisible);
+            settings.setLyricsTimingMode(-1);
+            settings.setLyricsTimingMode(3);
+            QCOMPARE(changed.count(), 1);
+            QCOMPARE(settings.automaticLyricsTiming(), Settings::IncludeLineTiming);
+        }
+        {
+            Settings settings(path);
+            QCOMPARE(settings.lyricsTimingMode(), Settings::TimingVisible);
+            QCOMPARE(settings.automaticLyricsTiming(), Settings::IncludeLineTiming);
+        }
+        {
+            QSettings legacy(path, QSettings::IniFormat);
+            legacy.clear();
+            legacy.setValue(QStringLiteral("automaticLyricsTiming"), Settings::IncludeLineTiming);
+        }
+        Settings legacy(path);
+        QCOMPARE(legacy.lyricsTimingMode(), Settings::TimingAlways);
+        QCOMPARE(legacy.automaticLyricsTiming(), Settings::IncludeLineTiming);
+    }
+
     void lyricsFallbackOptInPersists()
     {
         QTemporaryDir directory;

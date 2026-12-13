@@ -216,10 +216,7 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(m_settings, &Settings::playerBarVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::trackListVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::immersiveVisualizerChanged, this, updateVisualizers);
-    connect(m_settings, &Settings::lyricsPreparationChanged, this, [this] {
-        cancelLyricsPrefetch();
-        prefetchNextLyrics();
-    });
+    connect(m_settings, &Settings::lyricsPreparationChanged, this, &PlaybackController::prefetchNextLyrics);
     for (const auto signal : {&PlaybackController::repeatModeChanged, &PlaybackController::loopChanged,
                               &PlaybackController::sleepTimerChanged, &PlaybackController::queueChanged,
                               &PlaybackController::playingChanged}) {
@@ -2405,6 +2402,17 @@ void PlaybackController::cancelLyricsPrefetch()
     if (hadLookups) emit lyricsLookupsChanged();
 }
 
+void PlaybackController::setLyricsViewed(bool viewed)
+{
+    if (std::exchange(m_lyricsViewed, viewed) == viewed) return;
+    if (m_settings->lyricsTimingMode() == Settings::TimingVisible) prefetchNextLyrics();
+}
+
+bool PlaybackController::lyricsPreparationSuspended() const
+{
+    return !m_lyricsViewed && m_settings->lyricsTimingMode() == Settings::TimingVisible;
+}
+
 QList<Song> PlaybackController::lyricsWindow() const
 {
     const bool automatic = m_settings->automaticLyricsTiming() != Settings::NoTiming;
@@ -2439,14 +2447,17 @@ QList<Song> PlaybackController::lyricsWindow() const
 void PlaybackController::prefetchNextLyrics()
 {
     const bool automatic = m_settings->automaticLyricsTiming() != Settings::NoTiming;
-    if (!m_playing || m_loading || (lyricsPending() && (!automatic || m_lyricsPriority.isActive()))) {
+    if (lyricsPreparationSuspended() || !m_playing || m_loading
+        || (lyricsPending() && (!automatic || m_lyricsPriority.isActive()))) {
         cancelLyricsPrefetch();
         return;
     }
     auto window = lyricsWindow();
     QStringList keys;
     for (const auto &song : std::as_const(window)) keys.append(song.uri + u'|' + QString::number(song.durationMs));
-    if (keys == m_lyricsPrefetchKeys) return;
+    // Turning timing on/off changes the purpose of a lookup even if the
+    // external-lyrics window stays the same. A visibility change need not.
+    if (keys == m_lyricsPrefetchKeys && (keys.isEmpty() || automatic == !m_lyricsLookups.isEmpty())) return;
     cancelLyricsPrefetch();
     if (window.isEmpty()) return;
     m_lyricsPrefetchKeys = keys;

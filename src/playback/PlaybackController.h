@@ -196,6 +196,8 @@ public:
     };
     const QList<LyricsLookup> &lyricsLookups() const { return m_lyricsLookups; }
     QList<Song> lyricsWindow() const;
+    void setLyricsViewed(bool viewed);
+    bool lyricsPreparationSuspended() const;
     bool lyricsRetrying() const { return m_lyricsRetrying; }
     bool lyricsRequestFailed() const { return m_lyricsRequestFailed; }
     static bool transientLyricsError(const SpotifyError &error);
@@ -608,6 +610,7 @@ private:
     TimingOrigin m_timingOrigin = TimingOrigin::Manual;
     TaskSlot m_lyricsRequest;
     QTimer m_lyricsPriority;
+    bool m_lyricsViewed = false;
     TaskSlot m_lyricsPrefetchRequest;
     QStringList m_lyricsPrefetchKeys;
     QList<PreparedLyrics> m_preparedLyrics;
