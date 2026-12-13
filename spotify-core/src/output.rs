@@ -419,7 +419,11 @@ impl LocalOutput {
         let producer = Arc::clone(&queue);
         let worker = thread::Builder::new()
             .name("swiftify-local-pcm".to_owned())
-            .spawn(move || producer.produce(read, || failure.kind()))
+            .spawn(move || {
+                #[cfg(windows)]
+                swiftify_native_audio::device::promote_decoder_thread();
+                producer.produce(read, || failure.kind())
+            })
             .map_err(|err| format!("could not start audio worker: {err}"))?;
         Ok(OutputSource {
             queue,

@@ -560,6 +560,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtrb"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -623,9 +629,11 @@ name = "swiftify-native-audio"
 version = "0.1.0"
 dependencies = [
  "rodio",
+ "rtrb",
  "symphonia 0.6.1",
  "symphonia-format-mkv",
  "symphonia-opus",
+ "windows",
 ]
 
 [[package]]

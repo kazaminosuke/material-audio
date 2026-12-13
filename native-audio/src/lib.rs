@@ -5,6 +5,9 @@
 #[doc(hidden)]
 pub mod device;
 
+#[cfg(windows)]
+mod windows_priority;
+
 #[cfg(feature = "file-codecs")]
 pub mod decode;
 

@@ -416,6 +416,8 @@ impl Track {
         let decoder = thread::Builder::new()
             .name("swiftify-native-decoder".to_owned())
             .spawn(move || {
+                #[cfg(windows)]
+                crate::device::promote_decoder_thread();
                 let mut frames = 0;
                 output.produce(
                     |target| {

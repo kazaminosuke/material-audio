@@ -644,6 +644,7 @@ dependencies = [
  "symphonia-format-mkv",
  "symphonia-opus",
  "tempfile",
+ "windows",
 ]
 
 [[package]]

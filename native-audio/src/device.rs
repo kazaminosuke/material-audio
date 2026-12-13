@@ -98,6 +98,24 @@ pub fn output_devices() -> Result<Vec<OutputDevice>, cpal::DevicesError> {
         .collect())
 }
 
+#[cfg(windows)]
+pub use crate::windows_priority::promote_decoder_thread;
+
+// The callback is built on a control thread, then moved to CPAL's render
+// thread. Register there once, retaining the guard until the callback drops.
+// A failed registration (None) must not cause retries on the hot path.
+#[cfg(any(windows, test))]
+fn with_output_priority<I, F, P>(mut fill: F, promote: impl Fn() -> P) -> impl FnMut(&mut [f32], &I)
+where
+    F: FnMut(&mut [f32], &I),
+{
+    let mut priority = None;
+    move |output, timing| {
+        priority.get_or_insert_with(&promote);
+        fill(output, timing);
+    }
+}
+
 fn build_stereo_stream<F, E>(
     device: &cpal::Device,
     format: cpal::SampleFormat,
@@ -109,6 +127,8 @@ where
     F: FnMut(&mut [f32], &cpal::OutputCallbackInfo) + Send + 'static,
     E: FnMut(cpal::StreamError) + Send + 'static,
 {
+    #[cfg(windows)]
+    let fill = with_output_priority(fill, crate::windows_priority::promote_output_thread);
     match (format, config.channels) {
         (cpal::SampleFormat::F32, 2) => {
             let mut fill = fill;
@@ -121,11 +141,11 @@ where
                 )
                 .ok()
         }
-        (cpal::SampleFormat::F32, _) => mapped_stream::<f32, F, E>(device, config, fill, error),
-        (cpal::SampleFormat::I16, _) => mapped_stream::<i16, F, E>(device, config, fill, error),
-        (cpal::SampleFormat::I32, _) => mapped_stream::<i32, F, E>(device, config, fill, error),
-        (cpal::SampleFormat::U16, _) => mapped_stream::<u16, F, E>(device, config, fill, error),
-        (cpal::SampleFormat::F64, _) => mapped_stream::<f64, F, E>(device, config, fill, error),
+        (cpal::SampleFormat::F32, _) => mapped_stream::<f32, _, E>(device, config, fill, error),
+        (cpal::SampleFormat::I16, _) => mapped_stream::<i16, _, E>(device, config, fill, error),
+        (cpal::SampleFormat::I32, _) => mapped_stream::<i32, _, E>(device, config, fill, error),
+        (cpal::SampleFormat::U16, _) => mapped_stream::<u16, _, E>(device, config, fill, error),
+        (cpal::SampleFormat::F64, _) => mapped_stream::<f64, _, E>(device, config, fill, error),
         _ => None,
     }
 }
@@ -172,4 +192,69 @@ where
             None,
         )
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_output_priority;
+    use std::{cell::Cell, sync::mpsc, thread};
+
+    #[test]
+    fn output_priority_follows_the_callback_not_the_control_thread() {
+        struct Task(mpsc::Sender<(&'static str, thread::ThreadId)>);
+        impl Drop for Task {
+            fn drop(&mut self) {
+                self.0.send(("revert", thread::current().id())).unwrap();
+            }
+        }
+
+        let (send, events) = mpsc::channel();
+        let fill = send.clone();
+        let mut callback = with_output_priority(
+            move |out, timing: &f32| {
+                fill.send(("fill", thread::current().id())).unwrap();
+                out.fill(*timing);
+            },
+            move || {
+                send.send(("register", thread::current().id())).unwrap();
+                Task(send.clone())
+            },
+        );
+        let worker = thread::spawn(move || {
+            for value in [0.25, -0.5] {
+                let mut out = [0.0; 8];
+                callback(&mut out, &value);
+                assert_eq!(out, [value; 8]);
+            }
+        });
+        let owner = worker.thread().id();
+        worker.join().unwrap();
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            [
+                ("register", owner),
+                ("fill", owner),
+                ("fill", owner),
+                ("revert", owner)
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_priority_is_not_retried_and_does_not_silence_playback() {
+        let attempts = Cell::new(0);
+        let mut callback = with_output_priority(
+            |out, _| out.fill(0.25),
+            || {
+                attempts.set(attempts.get() + 1);
+                None::<()>
+            },
+        );
+        for _ in 0..3 {
+            let mut out = [0.0; 4];
+            callback(&mut out, &());
+            assert_eq!(out, [0.25; 4]);
+        }
+        assert_eq!(attempts.get(), 1);
+    }
 }

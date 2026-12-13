@@ -8,6 +8,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 
 | Swiftify の箇所 | 元のコード | ライセンス | 表示 |
 | --- | --- | --- | --- |
+| `native-audio/src/windows_priority.rs` と出力・デコードの呼び出し箇所 | [Swiftify #168、TheFoxyyDev、`671eaef`](https://github.com/swiftify-org/swiftify/commit/671eaef3a713a37676a955b402701c0e21b69fa2) の Windows 音声スケジューリングを共通デバイス層向けに改変 | GPL-3.0-or-later | `windows_priority.rs` 冒頭の出典・著作権表示・改変日。既存の `windows` 0.54.0 の許諾文は `packaging/licenses/rust-crates.LICENSE` |
 | `third_party/material-color-utilities` | Google Material Color Utilities | Apache-2.0 | 同梱の LICENSE |
 | `third_party/rounded-polygon-qmljs` | rounded-polygon-qmljs | Apache-2.0 | 同梱の LICENSE |
 | `spotify-core/src/youtube/catalogue.rs`（ホームの応答構造、時刻付き歌詞、プレイリスト編集） | Caya innertube-rs `8c212db`、ytmapi-rs、ytmusicapi `28e00dd` | MIT | `catalogue-NOTICES.txt` |

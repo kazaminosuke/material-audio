@@ -562,7 +562,8 @@ impl SpectrumSink {
 /// interface itself, once, from the thread it runs on.
 #[cfg(feature = "spotify")]
 fn raise_decoder_priority() {
-    // only macOS has a class to ask for; elsewhere this does nothing
+    #[cfg(windows)]
+    swiftify_native_audio::device::promote_decoder_thread();
     #[cfg(target_os = "macos")]
     {
         thread_local! {

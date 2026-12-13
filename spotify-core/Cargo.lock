@@ -3510,6 +3510,7 @@ dependencies = [
  "symphonia 0.6.1",
  "symphonia-format-mkv",
  "symphonia-opus",
+ "windows 0.54.0",
 ]
 
 [[package]]
