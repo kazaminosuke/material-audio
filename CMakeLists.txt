@@ -257,6 +257,7 @@ list(APPEND SWIFTIFY_THIRD_PARTY_LICENSES
     ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/QUICKJS-LICENSE.txt
     ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/RQUICKJS-LICENSE.txt
     ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/ytmapi-rs.LICENSE
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/qrcodegen.LICENSE
     # the crossfeed in spotify-core/src/crossfeed.rs is ported from it
     ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/libbs2b.LICENSE)
 if(SWIFTIFY_WITH_AI)
@@ -343,6 +344,10 @@ file(GLOB SWIFTIFY_SHADERS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR
     shaders/*.frag shaders/*.vert)
 
 qt_add_library(swiftify_app STATIC)
+# Invitations contain the authentication secret. Generate symbols locally;
+# this C encoder requires no image provider, service or system package.
+target_sources(swiftify_app PRIVATE third_party/qrcodegen/qrcodegen.c)
+target_include_directories(swiftify_app PRIVATE third_party/qrcodegen)
 qt_add_resources(swiftify_app "swiftify_translations"
     PREFIX "/translations"
     BASE translations

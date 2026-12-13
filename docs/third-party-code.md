@@ -9,6 +9,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | Swiftify の箇所 | 元のコード | ライセンス | 表示 |
 | --- | --- | --- | --- |
 | `native-audio/src/windows_priority.rs` と出力・デコードの呼び出し箇所 | [Swiftify #168、TheFoxyyDev、`671eaef`](https://github.com/swiftify-org/swiftify/commit/671eaef3a713a37676a955b402701c0e21b69fa2) の Windows 音声スケジューリングを共通デバイス層向けに改変 | GPL-3.0-or-later | `windows_priority.rs` 冒頭の出典・著作権表示・改変日。既存の `windows` 0.54.0 の許諾文は `packaging/licenses/rust-crates.LICENSE` |
+| `third_party/qrcodegen`（iPad 接続用 QR コードのローカル生成） | [Project Nayuki QR Code generator v1.8.0、C 版](https://github.com/nayuki/QR-Code-generator/tree/720f62bddb7226106071d4728c292cb1df519ceb/c) の `qrcodegen.c` と `qrcodegen.h`。2026-12-13 に行末空白のみ除去。 | MIT | 各ファイル冒頭の著作権表示・許諾文、`packaging/licenses/qrcodegen.LICENSE` |
 | `third_party/material-color-utilities` | Google Material Color Utilities | Apache-2.0 | 同梱の LICENSE |
 | `qml/motion/OverscrollStretch.qml`・タッチ操作・`tests/tst_views.cpp` | [Swiftify #167、TheFoxyyDev、`70e387d`](https://github.com/swiftify-org/swiftify/commit/70e387d5c19d7c252660a2735d48f55fb9e148b6) を 2026-12-13 に改変。スクロール方向を軸ごとに限定し、端に近づいたときの速度を補正 | GPL-3.0-or-later | 元ファイルの著作権表示（2026 shred0s）、出典、改変日。比較用の上流版はテスト時にローカル Git から読み込む |
 | `third_party/rounded-polygon-qmljs` | rounded-polygon-qmljs | Apache-2.0 | 同梱の LICENSE |
