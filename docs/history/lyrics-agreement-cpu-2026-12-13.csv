@@ -1,0 +1,11 @@
+case,mode,status,line_count,pair_seconds,accepted,retained,music_matched,music_mean_ms,music_max_ms,music_over_200_ms,music_over_500_ms,music_over_1000_ms,partner_matched,partner_mean_ms,partner_max_ms,partner_over_200_ms,partner_over_500_ms,partner_over_1000_ms,pair_matched,pair_mean_ms,pair_max_ms,pair_over_200_ms,pair_over_500_ms,pair_over_1000_ms,output_matched,output_mean_ms,output_max_ms,output_over_200_ms,output_over_500_ms,output_over_1000_ms
+HTS-vocal,generate,ok,2,8.227,2,0,2,32.5,40,0,0,0,2,42.5,70,0,0,0,2,37.5,55,0,0,0,2,37.5,55,0,0,0
+HTS-vocal,correct,ok,2,7.672,2,0,2,32.5,40,0,0,0,2,42.5,70,0,0,0,2,37.5,55,0,0,0,2,37.5,55,0,0,0
+HTS-mix,generate,ok,2,7.027,2,0,2,42.5,45,0,0,0,2,42.5,70,0,0,0,2,42.5,55,0,0,0,2,42.5,55,0,0,0
+HTS-mix,correct,ok,2,7.006,2,0,2,42.5,45,0,0,0,2,42.5,70,0,0,0,2,42.5,55,0,0,0,2,42.5,55,0,0,0
+J1,generate,ok,4,7.041,0,0,0,,,,,,0,,,,,,0,,,,,,0,,,,,
+J1,correct,incomplete,4,7.377,0,,,,,,,,,,,,,,,,,,,,,,,,,
+J2,generate,ok,4,7.404,3,0,3,29.67,54,0,0,0,3,106.33,124,0,0,0,3,68,89,0,0,0,3,68,89,0,0,0
+J2,correct,ok,4,7.183,3,1,3,29.67,54,0,0,0,3,106.33,124,0,0,0,3,68,89,0,0,0,4,138.5,350,1,0,0
+J3,generate,ok,4,8.948,3,0,3,68,130,0,0,0,3,79.33,176,0,0,0,3,73,121,0,0,0,3,73,121,0,0,0
+J3,correct,ok,4,8.871,3,1,3,68,130,0,0,0,3,79.33,176,0,0,0,3,73,121,0,0,0,4,142.25,350,1,0,0
