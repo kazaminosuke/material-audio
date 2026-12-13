@@ -5115,8 +5115,10 @@ private slots:
                  QStringLiteral("liked"));
         liked->succeed(QStringLiteral(R"({"items":[
             {"name":"Avalon","artists":"Roxy Music","uri":"youtube:track:NPdgPZ0u3zQ","liked":true,"durationMs":1000},
-            {"name":"Bluebird","artists":"Wings","albumName":"Band on the Run","uri":"youtube:track:Pk9vPMurHVo","liked":true,"durationMs":2000}]})"));
-        QTRY_COMPARE(rig.library.likedSongs()->count(), 2);
+            {"name":"Bluebird","artists":"ツバサ","albumName":"Band on the Run","uri":"youtube:track:Pk9vPMurHVo","liked":true,"durationMs":2000},
+            {"name":"Daybreak Live","artists":"ツバサ","uri":"youtube:track:Fixture0001","liked":true,"durationMs":3000},
+            {"name":"Daybreak","artists":"ﾂﾊﾞｻ","uri":"youtube:track:Fixture0002","liked":true,"durationMs":4000}]})"));
+        QTRY_COMPARE(rig.library.likedSongs()->count(), 4);
 
         QQmlComponent component(&rig.engine);
         component.setData("import QtQuick\nimport Swiftify\n"
@@ -5147,9 +5149,36 @@ private slots:
         QCOMPARE(shown()->at(0).name, QStringLiteral("Bluebird"));
         QVERIFY(!view->property("showsEmpty").toBool());
 
+        // Play must snapshot just the visible matches in library order, not the whole
+        // collection. Exercise the fork's kana folding and exclusion syntax together.
+        search->setProperty("text", QStringLiteral("artist:つばさ -live"));
+        Rig::settle();
+        QCOMPARE(shown()->count(), 2);
+        QCOMPARE(rig.library.likedSongs()->count(), 4);
+        auto *header = view->property("headerItem").value<QQuickItem *>();
+        QVERIFY(header);
+        auto *actions = header->findChild<QQuickItem *>(QStringLiteral("heroActions"));
+        QVERIFY(actions);
+        QQuickItem *play = nullptr;
+        for (auto *action : actions->childItems()) {
+            if (action->property("symbol").toString() == QStringLiteral("play_arrow")) play = action;
+        }
+        QVERIFY(play && play->isVisible() && play->isEnabled());
+        QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier,
+                          play->mapToScene(play->boundingRect().center()).toPoint());
+        QTRY_COMPARE(rig.player.currentSong().name, QStringLiteral("Bluebird"));
+        const auto playback = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(playback);
+        QCOMPARE(playback->argument, shown()->at(0).uri);
+        playback->succeed();
+        QTRY_VERIFY(rig.player.isPlaying());
+        QCOMPARE(rig.player.upNext()->count(), 1);
+        QCOMPARE(rig.player.upNext()->at(0).name, QStringLiteral("Daybreak"));
+
         search->setProperty("text", QStringLiteral("zzz"));
         Rig::settle();
         QVERIFY(view->property("showsEmpty").toBool());
+        QVERIFY(!play->isEnabled());
         QCOMPARE(view->property("emptySymbol").toString(), QStringLiteral("search_off"));
         QVERIFY(view->property("emptyTitle").toString().contains(QStringLiteral("zzz")));
         // not loading: the whole list is there
@@ -5162,6 +5191,10 @@ private slots:
         QCOMPARE(search->property("text").toString(), QString());
         QCOMPARE(shown(), rig.library.likedSongs());
         QVERIFY(!view->property("showsEmpty").toBool());
+        QVERIFY(play->isEnabled());
+        QCOMPARE(rig.player.currentSong().name, QStringLiteral("Bluebird"));
+        QCOMPARE(rig.player.upNext()->count(), 1);
+        QCOMPARE(rig.player.upNext()->at(0).name, QStringLiteral("Daybreak"));
     }
 
     void searchVerticalGridsFormatUnknownCountAndYoutubeSavedSongsLabel()
