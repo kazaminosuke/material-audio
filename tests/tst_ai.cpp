@@ -833,6 +833,59 @@ private slots:
         QCOMPARE(rig.tools.error(), QString());
     }
 
+    void aSameSongEditRevokesTimingDuringAudioRetrieval()
+    {
+        Rig rig;
+        const auto song = rig.song(u"Edit"_s, "old source");
+        rig.play(song);
+        const auto edited = Lyrics::fromLrc(u"[00:02.00]new source"_s);
+        QVERIFY(edited);
+        bool saved = false;
+        rig.core.onHear = [&] { saved = rig.tools.keepEdited(song, *edited); };
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(saved && rig.player.hasLyrics());
+        QTRY_COMPARE(rig.tools.job(), LyricsTools::None);
+        QVERIFY(!rig.tools.isPreviewing());
+        QVERIFY(rig.timingTargets().isEmpty());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().words, u"new source"_s);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 2000u);
+        QVERIFY(rig.tools.canUndo());
+    }
+
+    void betterSameSongTimingRevokesTheOldRequestEvenWithIdenticalText()
+    {
+        Rig rig(true);
+        rig.player.setLyricsDirectory(rig.directory.filePath(u"lyrics"_s));
+        rig.settings.setExternalLyricsEnabled(true);
+        rig.settings.setWordLyrics(true);
+        Song song;
+        song.uri = u"youtube:track:radio000087"_s;
+        song.name = u"Stream"_s;
+        song.artists = u"Artist"_s;
+        song.durationMs = 8'000;
+        rig.player.play(song, {song});
+        const auto play = rig.core.take(u"playTrack"_s);
+        const auto primary = rig.core.take(u"youtubeRequest"_s);
+        QVERIFY(play && primary);
+        play->succeed();
+        primary->succeed(uR"({"lines":[{"text":"same words","startMs":1000}],"timed":true})"_s);
+        QTRY_VERIFY(rig.player.hasLyrics());
+        const auto better = rig.core.take(u"youtubeRequest"_s);
+        QVERIFY(better);
+        rig.tools.timeLyrics();
+        QCOMPARE(rig.tools.job(), LyricsTools::Timing);
+        better->succeed(uR"({"syncedLyrics":"[00:02.00]<00:02.00>same <00:02.50>words","provider":"Kugou"})"_s);
+        QTRY_COMPARE(rig.tools.job(), LyricsTools::None);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->provider, u"Kugou"_s);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().timings.size(), 2);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 2000u);
+        rig.tools.timeAnew();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        rig.tools.discard();
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 2000u);
+    }
+
     void newTimingIsTriedOutKeptAndTakenBack()
     {
         Rig rig;

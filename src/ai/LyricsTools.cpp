@@ -149,7 +149,6 @@ void LyricsTools::look()
     if (song.uri != m_song.uri) {
         stopPreparation();
         m_skipCurrent = false;
-        m_hearing.cancel();
         m_undo.reset();
         if (!m_error.isEmpty() || !m_outcome.isEmpty()) dismiss();
     }
@@ -163,6 +162,10 @@ void LyricsTools::look()
         m_corrections.clear();
         m_corrected.clear();
     }
+    // A new source can have the very same URI and text (e.g. better
+    // timing from another provider). Revoke the old request's token on
+    // every source replacement, but not when it publishes its own preview.
+    if (m_job == Timing && !isPreviewing()) cancel();
     refresh();
     schedulePreparation();
     emit lyricsChanged();
@@ -633,6 +636,7 @@ QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken t
             co_await m_helper->run(request, std::move(heard), token, [this, token](const QJsonObject &said) {
                 if (!isCancelled(token)) advance(0.15 + 0.85 * said.value("progress"_L1).toDouble());
             });
+        throwIfCancelled(token);
         if (correcting && !result.value("anchored"_L1).toBool()) {
             error = u"other-times"_s;
         } else if (auto better = timed(lyrics, rows, result, duration, correcting)) {
@@ -661,13 +665,13 @@ QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken t
             error = u"no-path"_s;
         }
     } catch (const Cancelled &) {
-        if (m_job == Timing && !m_hearing.isRunning()) end();
-        co_return;
+        // The owner of a revoked token has already ended that job.
     } catch (const AiError &failure) {
         error = failure.reason();
     } catch (const SpotifyError &) {
         error = u"song"_s;
     }
+    if (isCancelled(token)) co_return;
     m_hearing.finish(token);
     end(error, outcome);
     emit lyricsChanged();
