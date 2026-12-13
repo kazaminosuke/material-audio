@@ -1,0 +1,15 @@
+# Offline research only; not linked or installed by Swiftify.
+cmake_minimum_required(VERSION 3.20)
+project(hfa_boundaries LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Core)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ORT REQUIRED IMPORTED_TARGET libonnxruntime)
+
+add_executable(hfa-boundaries main.cpp)
+target_compile_features(hfa-boundaries PRIVATE cxx_std_20)
+set_target_properties(hfa-boundaries PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(hfa-boundaries PRIVATE Qt6::Core PkgConfig::ORT)
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME offline-hfa COMMAND hfa-boundaries --self-test)
+endif()
