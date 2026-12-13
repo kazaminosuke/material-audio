@@ -71,7 +71,7 @@ final class PairingStore: ObservableObject, @unchecked Sendable {
                 savedAddress = invite?.address
                 if let invite { connect(invite) }
             } catch {
-                error = "Could not read the saved PC from Keychain. Connect manually or forget it."
+                self.error = "Could not read the saved PC from Keychain. Connect manually or forget it."
             }
         }
     }
@@ -90,7 +90,7 @@ final class PairingStore: ObservableObject, @unchecked Sendable {
                 try await keychain.save(invite)
                 savedAddress = invite.address
             } catch {
-                error = "Could not save this PC in Keychain. The saved pairing was not changed."
+                self.error = "Could not save this PC in Keychain. The saved pairing was not changed."
             }
         }
     }
@@ -105,7 +105,7 @@ final class PairingStore: ObservableObject, @unchecked Sendable {
                 try await keychain.forget()
                 savedAddress = nil
             } catch {
-                error = "Could not remove the saved PC from Keychain. Try again."
+                self.error = "Could not remove the saved PC from Keychain. Try again."
             }
         }
     }
