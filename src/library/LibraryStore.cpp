@@ -105,6 +105,21 @@ bool samePlaylistRow(const Song &a, const Song &b)
         && a.isPlayable == b.isPlayable && a.isExplicit == b.isExplicit && a.historyToken == b.historyToken;
 }
 
+void refreshHomeSongs(SongListModel *model, QList<Song> songs)
+{
+    // A re-parsed song has a fresh instance ID even when its data is unchanged.
+    // Keep matching cards in place and skip notifications for identical shelves.
+    const QList<Song> &current = model->songs();
+    qsizetype matched = 0;
+    while (matched < current.size() && matched < songs.size()
+           && samePlaylistRow(current.at(matched), songs.at(matched))) {
+        ++matched;
+    }
+    if (matched == current.size() && matched == songs.size()) return;
+    for (qsizetype i = 0; i < matched; ++i) songs[i].instanceId = current.at(i).instanceId;
+    model->setSongs(songs);
+}
+
 qsizetype songListCost(const QList<Song> &songs, qsizetype limit)
 {
     const auto stringCost = [](const QString &value) -> qsizetype {
@@ -848,6 +863,7 @@ void LibraryStore::cancelDetailLoads()
 
 void LibraryStore::showHome()
 {
+    if (m_youtubeMusic && m_loadingHome && page() == Page::Home) return;
     cancelDetailLoads();
     navigate({Page::Home});
     if (!m_hasLoadedHome) {
@@ -1917,9 +1933,32 @@ QList<Song> LibraryStore::youtubeSongs(const QJsonArray &items)
     return songs;
 }
 
+void LibraryStore::beginYoutubeSessionRestore()
+{
+    if (!m_youtubeMusic || m_loadingHome || m_hasLoadedHome) return;
+    // Hold the first Home request (including clicks on Refresh) until the
+    // credential store and the core agree which catalogue to use.
+    m_restoringYoutubeSession = true;
+    setLoading(m_loadingHome, true);
+}
+
+void LibraryStore::finishYoutubeSessionRestore()
+{
+    if (!m_restoringYoutubeSession) return;
+    m_restoringYoutubeSession = false;
+    if (page() == Page::Home) {
+        detach(loadYoutubeHome(m_youtubeGeneration));
+    } else {
+        // Let the next visit load Home without stealing focus from another page.
+        setLoading(m_loadingHome, false);
+    }
+}
+
 void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
 {
     if (!m_youtubeMusic) return;
+    // Re-announcing an unchanged destination makes PageHost rebuild Home.
+    const bool sameHome = page() == Page::Home && m_history.isEmpty();
     ++m_youtubeGeneration;
     m_youtubeSignedIn = signedIn;
     m_youtubePlaylistMutating = false;
@@ -1947,9 +1986,13 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     clearYoutubeSearchState();
     setLoading(m_searching, false);
     setLoading(m_loadingPlaylists, false);
-    setLoading(m_loadingHome, false);
+    if (!m_restoringYoutubeSession) setLoading(m_loadingHome, false);
     setLoading(m_loadingSavedSongs, false);
-    clearYoutubeHomePaging();
+    clearYoutubeHomePageKeys();
+    if (youtubeHomeHasMore()) {
+        m_youtubeHomeCursor.clear();
+        emit youtubeHomePagingChanged();
+    }
     m_hasLoadedHome = m_hasLoadedSavedSongs = m_hasLoadedLikedSongs = false;
     m_savedSongTotal = -1;
     m_savedUris.clear();
@@ -1991,8 +2034,11 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
         || page() == Page::SmartPlaylists || (page() == Page::Playlist && isKeptHere(selectedPlaylistId()))) {
         emit destinationChanged();
     } else {
-        m_destination = {Page::Home};
-        showHome();
+        if (!sameHome) {
+            m_destination = {Page::Home};
+            navigate({Page::Home});
+        }
+        if (!m_restoringYoutubeSession) detach(loadHome());
     }
     if (signedIn) {
         detach(loadPlaylists());
@@ -2000,12 +2046,10 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     }
 }
 
-void LibraryStore::clearYoutubeHomePaging()
+void LibraryStore::clearYoutubeHomePageKeys()
 {
-    m_youtubeHomeCursor.clear();
     m_youtubeHomeCursors.clear();
     m_youtubeHomeUris.clear();
-    emit youtubeHomePagingChanged();
 }
 
 void LibraryStore::loadMoreYoutubeHome()
@@ -2032,7 +2076,8 @@ QCoro::Task<> LibraryStore::loadYoutubeHome(quint64 generation, QString continua
         if (append) request.insert(QStringLiteral("continuation"), continuation);
         const QJsonObject page = co_await youtubePage(request);
         if (!owner || generation != m_youtubeGeneration) co_return;
-        if (!append) clearYoutubeHomePaging();
+        const bool hadMore = youtubeHomeHasMore();
+        if (!append) clearYoutubeHomePageKeys();
         QList<Album> albums = append ? m_recommendedAlbums->items() : QList<Album>{};
         QList<Artist> artists = append ? m_recommendedArtists->items() : QList<Artist>{};
         QList<Playlist> playlists = append ? m_recommendedPlaylists->items() : QList<Playlist>{};
@@ -2053,30 +2098,24 @@ QCoro::Task<> LibraryStore::loadYoutubeHome(quint64 generation, QString continua
                 else if (kind == QLatin1StringView("playlist")) playlists.append(youtubePlaylist(item));
             }
         }
-        const QList<Song> pageSongs = youtubeSongs(songs);
-        if (append) {
-            QList<Song> accumulated = m_recommendedSongs->songs();
-            accumulated.append(pageSongs);
-            m_recommendedSongs->setSongs(accumulated);
-        } else {
-            m_recommendedSongs->setSongs(pageSongs);
-        }
-        m_recommendedAlbums->setItems(albums);
-        m_recommendedArtists->setItems(artists);
-        m_recommendedPlaylists->setItems(playlists);
+        if (append) m_recommendedSongs->appendSongs(youtubeSongs(songs));
+        else refreshHomeSongs(m_recommendedSongs, youtubeSongs(songs));
+        if (albums != m_recommendedAlbums->items()) m_recommendedAlbums->setItems(albums);
+        if (artists != m_recommendedArtists->items()) m_recommendedArtists->setItems(artists);
+        if (playlists != m_recommendedPlaylists->items()) m_recommendedPlaylists->setItems(playlists);
         const QString next = page.value(QStringLiteral("continuation")).toString();
         m_youtubeHomeCursor.clear();
         if (!next.isEmpty() && m_youtubeHomeCursors.size() < 24 && !m_youtubeHomeCursors.contains(next)) {
             m_youtubeHomeCursors.insert(next);
             m_youtubeHomeCursor = next;
         }
-        emit youtubeHomePagingChanged();
+        if (hadMore != youtubeHomeHasMore()) emit youtubeHomePagingChanged();
         m_hasLoadedHome = true;
         if (!append && m_youtubeSignedIn) {
             const QJsonObject historyRequest {{QStringLiteral("operation"), QStringLiteral("history")}};
             const QJsonObject history = co_await youtubePage(historyRequest);
             if (owner && generation == m_youtubeGeneration) {
-                m_recentlyPlayed->setSongs(youtubeSongs(history.value(QStringLiteral("items")).toArray()));
+                refreshHomeSongs(m_recentlyPlayed, youtubeSongs(history.value(QStringLiteral("items")).toArray()));
             }
         }
     } catch (const Cancelled &) {

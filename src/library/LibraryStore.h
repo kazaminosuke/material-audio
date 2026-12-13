@@ -266,6 +266,8 @@ public:
     bool youtubeHomeHasMore() const { return !m_youtubeHomeCursor.isEmpty(); }
     bool youtubeSignedIn() const { return m_youtubeSignedIn; }
     bool likedView() const { return m_destination.page == Page::Songs && m_destination.liked; }
+    void beginYoutubeSessionRestore();
+    void finishYoutubeSessionRestore();
     void setYoutubeSignedIn(bool signedIn, bool explicitChange = false);
     SongListModel *likedSongs() const { return m_likedSongs; }
     SongListModel *recommendedSongs() const { return m_recommendedSongs; }
@@ -523,7 +525,7 @@ private:
     QCoro::Task<QJsonArray> youtubePages(QJsonObject request, CancelToken token = {}, int pageLimit = 0,
                                         bool *completePlaylistOrder = nullptr);
     QList<Song> youtubeSongs(const QJsonArray &items);
-    void clearYoutubeHomePaging();
+    void clearYoutubeHomePageKeys();
     QCoro::Task<> loadYoutubeHome(quint64 generation, QString continuation = {});
     QCoro::Task<> loadYoutubeCollection(bool liked);
     enum class YoutubeChange { Saved, Liked, Disliked };
@@ -601,6 +603,7 @@ private:
     ErrorCenter *m_errors;
     const bool m_youtubeMusic;
     bool m_youtubeSignedIn = false;
+    bool m_restoringYoutubeSession = false;
     quint64 m_youtubeGeneration = 0;
     quint64 m_youtubePlaylistRevision = 0;
     bool m_youtubePlaylistMutating = false;

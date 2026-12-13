@@ -57,6 +57,8 @@ public:
 signals:
     void changed();
     void sessionReplaced(bool explicitChange);
+    /// Also emitted when there is no saved session, or it cannot be restored.
+    void restoreFinished();
 
 private:
     void acceptConnections();

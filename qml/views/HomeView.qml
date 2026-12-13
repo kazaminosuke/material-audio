@@ -32,6 +32,11 @@ Flickable {
 
     readonly property real margin: Appearance.sizes.pageMargin
     readonly property bool hasSpotlight: Player.hasSong || Library.recentlyPlayed.count > 0
+    // Guests and accounts with history turned off may never have recent songs.
+    readonly property bool initialLoading: Library.loadingHome && Library.recentlyPlayed.count === 0
+        && (!Library.youtubeMusic || (!Player.hasSong && Library.recommendedSongs.count === 0
+            && Library.recommendedPlaylists.count === 0 && Library.recommendedAlbums.count === 0
+            && Library.recommendedArtists.count === 0))
     // at() is a call, which a binding cannot watch: the list announces its
     // count with every new list, so reading that re-reads its first song
     readonly property song spotlightSong: Player.hasSong ? Player.currentSong
@@ -118,7 +123,7 @@ Flickable {
         Item {
             width: root.width
             height: 220
-            Reveal.shown: Library.loadingHome && Library.recentlyPlayed.count === 0
+            Reveal.shown: root.initialLoading
 
             Column {
                 anchors.centerIn: parent
@@ -140,7 +145,7 @@ Flickable {
             width: root.width - 2 * root.margin
             height: stacked ? spotlightArt.height + spotlightDetails.implicitHeight + 3 * inset
                             : Math.max(spotlightArt.height, spotlightDetails.implicitHeight) + 2 * inset
-            Reveal.shown: root.hasSpotlight && !(Library.loadingHome && Library.recentlyPlayed.count === 0)
+            Reveal.shown: root.hasSpotlight && !root.initialLoading
             radius: 22
             color: Appearance.colors.surfaceContainerLow
             border.width: 0.75
@@ -338,7 +343,7 @@ Flickable {
             x: root.margin
             width: root.width - 2 * root.margin
             spacing: 12
-            Reveal.shown: !(Library.loadingHome && Library.recentlyPlayed.count === 0)
+            Reveal.shown: !root.initialLoading
 
             readonly property bool sideBySide: width >= 520
 
@@ -396,10 +401,9 @@ Flickable {
             title: qsTr("Recommended Playlists")
             symbol: "queue_music"
             iconShape: "bun"
-            model: Library.recommendedPlaylists.count
+            model: Library.recommendedPlaylists
             delegate: MediaCard {
-                required property int index
-                readonly property playlist playlist: Library.recommendedPlaylists.at(index)
+                required property playlist playlist
                 artworkUrl: playlist.artworkUrl
                 title: playlist.name
                 subtitle: playlist.ownerDisplayName

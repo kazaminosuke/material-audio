@@ -550,6 +550,165 @@ private slots:
         QCOMPARE(library.playlists()->count(), 0);
     }
 
+    void youtubeHomeWaitsForSession_data()
+    {
+        QTest::addColumn<bool>("signedIn");
+        QTest::newRow("no saved session or restoration failed") << false;
+        QTest::newRow("restored") << true;
+    }
+
+    void youtubeHomeWaitsForSession()
+    {
+        QFETCH(bool, signedIn);
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        QList<bool> loading;
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        QSignalSpy destinations(&store, &LibraryStore::destinationChanged);
+        connect(&store, &LibraryStore::loadingChanged, &store, [&] {
+            if (loading.isEmpty() || loading.last() != store.isLoadingHome()) loading.append(store.isLoadingHome());
+        });
+
+        store.beginYoutubeSessionRestore();
+        store.showHome();
+        store.refreshYoutubeHome();
+        QVERIFY(store.isLoadingHome());
+        QVERIFY(core.pending.isEmpty());
+        if (signedIn) {
+            store.setYoutubeSignedIn(true, false);
+            while (const auto request = core.take(QStringLiteral("youtubeRequest"))) {
+                const auto op = QJsonDocument::fromJson(request->argument.toUtf8()).object().value(QStringLiteral("operation")).toString();
+                QVERIFY(op == QStringLiteral("playlists") || op == QStringLiteral("account"));
+                request->succeed(QStringLiteral("{}"));
+            }
+        }
+        store.finishYoutubeSessionRestore();
+        store.finishYoutubeSessionRestore();
+        store.showHome();
+        store.refreshYoutubeHome();
+        QCOMPARE(destinations.count(), 0);
+        QCOMPARE(loading, QList<bool> {true});
+        QCOMPARE(core.pending.size(), 1);
+        const auto home = core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(home);
+        QCOMPARE(QJsonDocument::fromJson(home->argument.toUtf8()).object().value(QStringLiteral("operation")).toString(),
+                 QStringLiteral("home"));
+        home->succeed(QStringLiteral(R"({"shelves":[{"items":[
+            {"kind":"song","song":{"name":"One","uri":"youtube:track:NPdgPZ0u3zQ"}}]}]})"));
+        QTRY_COMPARE(store.recommendedSongs()->count(), 1);
+        if (signedIn) {
+            QTRY_COMPARE(core.pending.size(), 1);
+            const auto history = core.take(QStringLiteral("youtubeRequest"));
+            QVERIFY(history);
+            QCOMPARE(QJsonDocument::fromJson(history->argument.toUtf8()).object().value(QStringLiteral("operation")).toString(),
+                     QStringLiteral("history"));
+            history->succeed(QStringLiteral(R"({"items":[]})"));
+        }
+        QTRY_VERIFY(!store.isLoadingHome());
+        QCOMPARE(loading, (QList<bool> {true, false}));
+        QVERIFY(core.pending.isEmpty());
+
+        if (signedIn) {
+            // Replacing the account invalidates in-flight recommendations.
+            store.refreshYoutubeHome();
+            QCOMPARE(core.pending.size(), 1);
+            const auto stale = core.pending.takeFirst();
+            store.setYoutubeSignedIn(false);
+            QCOMPARE(store.recommendedSongs()->count(), 0);
+            QCOMPARE(core.pending.size(), 1);
+            stale->succeed(QStringLiteral(R"({"shelves":[{"items":[
+                {"kind":"song","song":{"name":"Private","uri":"youtube:track:NPdgPZ0u3zQ"}}]}]})"));
+            core.pending.takeFirst()->succeed(QStringLiteral("{}"));
+            QTRY_VERIFY(!store.isLoadingHome());
+            QCOMPARE(store.recommendedSongs()->count(), 0);
+            QVERIFY(core.pending.isEmpty());
+        }
+    }
+
+    void youtubeHomeDefersWhileOnLocalFiles()
+    {
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        store.beginYoutubeSessionRestore();
+        store.showLocalFiles();
+        store.finishYoutubeSessionRestore();
+        QVERIFY(!store.isLoadingHome());
+        QCOMPARE(store.page(), LibraryStore::Page::LocalFiles);
+        QVERIFY(core.pending.isEmpty());
+        store.goBack();
+        QCOMPARE(store.page(), LibraryStore::Page::Home);
+        QCOMPARE(core.pending.size(), 1);
+        core.pending.takeFirst()->succeed(QStringLiteral("{}"));
+        QTRY_VERIFY(!store.isLoadingHome());
+    }
+
+    void youtubeHomeRefreshKeepsCardsAndOnlyAnnouncesPagingChanges()
+    {
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        const auto page = QStringLiteral(R"({"continuation":"next","shelves":[{"items":[
+            {"kind":"song","song":{"name":"One","uri":"youtube:track:NPdgPZ0u3zQ"}},
+            {"kind":"playlist","name":"Mix","id":"PLmix","uri":"youtube:playlist:PLmix"}]}]})");
+        QSignalSpy paging(&store, &LibraryStore::youtubeHomePagingChanged);
+        store.showHome();
+        QCOMPARE(core.pending.size(), 1);
+        core.pending.takeFirst()->succeed(page);
+        QTRY_VERIFY(!store.isLoadingHome());
+        QCOMPARE(paging.count(), 1);
+        QVERIFY(store.youtubeHomeHasMore());
+        QCOMPARE(store.recommendedSongs()->count(), 1);
+        const quint64 first = store.recommendedSongs()->at(0).instanceId;
+        QSignalSpy resets(store.recommendedSongs(), &QAbstractItemModel::modelReset);
+        QSignalSpy counts(store.recommendedSongs(), &SongListModel::countChanged);
+        QSignalSpy cards(store.recommendedPlaylists(), &QAbstractItemModel::dataChanged);
+        store.refreshYoutubeHome();
+        store.loadMoreYoutubeHome();
+        QCOMPARE(core.pending.size(), 1);
+        QCOMPARE(store.recommendedSongs()->at(0).instanceId, first);
+        core.pending.takeFirst()->succeed(page);
+        QTRY_VERIFY(!store.isLoadingHome());
+        QCOMPARE(counts.count(), 0);
+        QCOMPARE(cards.count(), 0);
+        QCOMPARE(paging.count(), 1);
+
+        store.refreshYoutubeHome();
+        QCOMPARE(core.pending.size(), 1);
+        core.pending.takeFirst()->fail();
+        QTRY_VERIFY(!store.isLoadingHome());
+        QCOMPARE(store.recommendedSongs()->at(0).instanceId, first);
+        QVERIFY(store.youtubeHomeHasMore());
+
+        store.loadMoreYoutubeHome();
+        QCOMPARE(core.pending.size(), 1);
+        const auto more = core.pending.takeFirst();
+        QCOMPARE(QJsonDocument::fromJson(more->argument.toUtf8()).object().value(QStringLiteral("continuation")).toString(),
+                 QStringLiteral("next"));
+        more->succeed(QStringLiteral(R"({"continuation":"next","shelves":[{"items":[
+            {"kind":"song","song":{"name":"One","uri":"youtube:track:NPdgPZ0u3zQ"}},
+            {"kind":"song","song":{"name":"Two","uri":"youtube:track:Pk9vPMurHVo"}}]}]})"));
+        QTRY_VERIFY(!store.isLoadingHome());
+        QCOMPARE(store.recommendedSongs()->count(), 2);
+        QCOMPARE(store.recommendedSongs()->at(0).instanceId, first);
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(counts.count(), 1);
+        QCOMPARE(paging.count(), 2);
+        QVERIFY(!store.youtubeHomeHasMore());
+    }
+
     void youtubePlaylistEditsWaitForAcknowledgementAndTargetOneOccurrence()
     {
         QTemporaryDir storage;

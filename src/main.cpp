@@ -389,6 +389,8 @@ int main(int argc, char *argv[])
     library.attachPlayer(&player);
     if (youtubeMusic) {
         if (youtubeSession.connected()) player.setYoutubeSignedIn(true);
+        QObject::connect(&youtubeSession, &YouTubeMusicSession::restoreFinished,
+                         &library, &LibraryStore::finishYoutubeSessionRestore);
         QObject::connect(&youtubeSession, &YouTubeMusicSession::sessionReplaced, &library, [&](bool explicitChange) {
             library.setYoutubeSignedIn(youtubeSession.connected(), explicitChange);
         });
@@ -410,8 +412,12 @@ int main(int argc, char *argv[])
     });
     LocalLibrary localFiles(&settings);
     library.attachLocalFiles(&localFiles);
-    if (youtubeMusic) library.showHome();
-    else if (!spotifyEnabled) library.showLocalFiles();
+    if (youtubeMusic) {
+        library.beginYoutubeSessionRestore();
+        youtubeSession.restore();
+    } else if (!spotifyEnabled) {
+        library.showLocalFiles();
+    }
     // a song whose tags were edited shows as it is now wherever it is queued
     QObject::connect(&localFiles, &LocalLibrary::scanned, &player,
                      [&] { player.refreshSongDetails(localFiles.allSongs()); });
@@ -503,6 +509,5 @@ int main(int argc, char *argv[])
     }
 
     session.restoreSavedSessions();
-    if (youtubeMusic) youtubeSession.restore();
     return application.exec();
 }

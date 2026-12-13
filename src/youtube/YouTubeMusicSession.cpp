@@ -20,6 +20,7 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QRandomGenerator>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTcpSocket>
 #include <QUuid>
@@ -519,16 +520,20 @@ void YouTubeMusicSession::finishOperation(const QString &error)
 
 void YouTubeMusicSession::restore()
 {
-    if (available() && !m_busy && !m_connected) {
-        m_busy = true;
-        emit changed();
-        detach(restoreSession());
+    if (m_busy) return;
+    if (!available() || m_connected) {
+        emit restoreFinished();
+        return;
     }
+    m_busy = true;
+    emit changed();
+    detach(restoreSession());
 }
 
 QCoro::Task<> YouTubeMusicSession::restoreSession()
 {
     const QPointer<YouTubeMusicSession> self(this);
+    const auto finished = qScopeGuard([self] { if (self) emit self->restoreFinished(); });
     auto result = co_await vault(VaultOperation::Read);
     if (!self) {
         result.data.fill('\0');

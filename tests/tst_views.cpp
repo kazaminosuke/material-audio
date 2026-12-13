@@ -1750,6 +1750,35 @@ private slots:
         QVERIFY(page() != first.data());
     }
 
+    void youtubeHomeSurvivesRestoreAndRefreshWithoutHistory()
+    {
+        Rig rig(false, true);
+        rig.library.beginYoutubeSessionRestore();
+        const auto host = rig.show(QStringLiteral("PageHost"));
+        QVERIFY(host);
+        const auto page = [&] { return host->property("currentPage").value<QQuickItem *>(); };
+        const QPointer<QQuickItem> home = page();
+        QVERIFY(home);
+        QVERIFY(home->property("initialLoading").toBool());
+        rig.library.setYoutubeSignedIn(true, false);
+        rig.library.finishYoutubeSessionRestore();
+        while (const auto request = rig.core.take(QStringLiteral("youtubeRequest"))) {
+            const auto op = QJsonDocument::fromJson(request->argument.toUtf8()).object().value(QStringLiteral("operation")).toString();
+            request->succeed(op == QStringLiteral("home") ? QStringLiteral(R"({"shelves":[{"items":[
+                {"kind":"playlist","name":"Mix","id":"PLmix","uri":"youtube:playlist:PLmix"}]}]})") : QStringLiteral("{}"));
+        }
+        QTRY_COMPARE(rig.library.recommendedPlaylists()->count(), 1);
+        while (const auto request = rig.core.take(QStringLiteral("youtubeRequest"))) request->succeed(QStringLiteral("{}"));
+        QTRY_VERIFY(!rig.library.isLoadingHome());
+        QVERIFY(home);
+        QCOMPARE(page(), home.data());
+        QCOMPARE(rig.library.recentlyPlayed()->count(), 0);
+        rig.library.refreshYoutubeHome();
+        QVERIFY(rig.library.isLoadingHome());
+        QVERIFY(!home->property("initialLoading").toBool());
+        QCOMPARE(page(), home.data());
+    }
+
     void hiddenPlaylistReleasesRowsAndRestoresScrollPosition()
     {
         Rig rig(false, true);
