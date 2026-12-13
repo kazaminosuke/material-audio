@@ -573,6 +573,30 @@ use transport::Session;
 mod tests {
     use super::*;
 
+    // Optional end-to-end public playback check. It opens the same decoder as
+    // playback, without a user session, history submission or an audio device.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires public YouTube network access and SWIFTIFY_TEST_YOUTUBE_ID"]
+    async fn public_audio_first_second_decodes() {
+        let id = std::env::var("SWIFTIFY_TEST_YOUTUBE_ID").expect("set a public YouTube video ID");
+        assert!(is_video_id(&id));
+        let music = YoutubeMusic::new(None).unwrap();
+        for quality in [Quality::Auto, Quality::Aac, Quality::Low] {
+            let (media, _, format) = music.media(&id, quality).await.expect("resolve public audio");
+            let count = tokio::task::spawn_blocking(move || {
+                let opened = media.open(MediaCancellation::default()).expect("open public audio");
+                use rodio::Source;
+                let samples = usize::from(opened.decoder.channels()) * opened.decoder.sample_rate() as usize;
+                let failure = opened.failure.clone();
+                let count = opened.decoder.take(samples).count();
+                assert_eq!(failure.kind(), None);
+                assert_eq!(count, samples);
+                count
+            }).await.unwrap();
+            println!("{quality:?} itag={} {}: {count} decoded samples", format.itag, format.codec);
+        }
+    }
+
     #[test]
     fn loudness_comes_from_the_track_and_only_lowers_the_level() {
         let offer = json!({"itag": 251, "loudnessDb": 0.0006});
