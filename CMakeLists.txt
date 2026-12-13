@@ -70,6 +70,11 @@ else()
     set(SWIFTIFY_HAS_VULKAN OFF)
 endif()
 option(SWIFTIFY_AI_VULKAN "Let the AI helper use the graphics card" ${SWIFTIFY_HAS_VULKAN})
+option(SWIFTIFY_REQUIRE_AI_RUNTIME "Require the complete Linux release AI runtime" OFF)
+if(SWIFTIFY_REQUIRE_AI_RUNTIME AND NOT (SWIFTIFY_IS_LINUX AND SWIFTIFY_WITH_AI
+                                      AND SWIFTIFY_AI_VULKAN AND SWIFTIFY_HAS_VULKAN))
+    message(FATAL_ERROR "Release requires Linux AI with libvulkan, glslc and SPIRV-Headers")
+endif()
 # spotify soloist plays spotify's songs for accounts spotify no longer gives
 # librespot the keys for.
 option(SWIFTIFY_SOLOIST "Play Spotify songs through Spotify Soloist when it is installed" ON)
@@ -635,7 +640,9 @@ if(SWIFTIFY_WITH_AI)
     if(SWIFTIFY_IS_LINUX AND NOT CMAKE_CXX_BYTE_ORDER STREQUAL "BIG_ENDIAN")
         option(SWIFTIFY_AI_TIFA "Build optional Japanese vocal boundary worker when available" ON)
         if(SWIFTIFY_AI_TIFA)
-            pkg_check_modules(TIFA_RUNTIME QUIET IMPORTED_TARGET libonnxruntime libarchive libswresample libavutil)
+            # swr_alloc_set_opts2 and AVChannelLayout require FFmpeg 5.1+.
+            pkg_check_modules(TIFA_RUNTIME QUIET IMPORTED_TARGET
+                libonnxruntime libarchive libswresample>=4.7 libavutil>=57.28)
             if(TIFA_RUNTIME_FOUND)
                 add_executable(swiftify-tifa ai/tifa/worker.cpp ai/tifa/inference.cpp)
                 target_link_libraries(swiftify-tifa PRIVATE Qt6::Core PkgConfig::TIFA_RUNTIME)
@@ -645,6 +652,9 @@ if(SWIFTIFY_WITH_AI)
                 message(STATUS "Optional TIFA runtime not found; existing timing models only")
             endif()
         endif()
+    endif()
+    if(SWIFTIFY_REQUIRE_AI_RUNTIME AND NOT TARGET swiftify-tifa)
+        message(FATAL_ERROR "Release requires TIFA with ONNX Runtime, libarchive and FFmpeg >=5.1")
     endif()
     if(UNIX AND NOT APPLE)
         # where the app looks, whatever the distro calls its library folder

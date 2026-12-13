@@ -56,7 +56,7 @@ fail() { echo "error, $1" >&2; exit 1; }
 [[ -n "$QT" ]] || fail "pass --qt with the path of a qt 6.12.1 or newer gcc_64 kit"
 QT="$(cd "$QT" && pwd)"
 [[ -x "$QT/bin/qmake" ]] || fail "no qmake in $QT/bin, pass the gcc_64 folder of the kit"
-for tool in cmake ninja git curl cargo; do
+for tool in cmake ninja git curl cargo glslc patchelf pkg-config readelf python3; do
     command -v "$tool" >/dev/null || fail "$tool is missing"
 done
 
@@ -95,6 +95,13 @@ fetch_tool() {
 fetch_tool "$LINUXDEPLOY_URL" "$LINUXDEPLOY_SHA256"
 fetch_tool "$PLUGIN_QT_URL" "$PLUGIN_QT_SHA256"
 
+# The desktop tarball must never silently degrade to a CPU-only helper or
+# omit the TIFA worker. Non-distribution CMake builds remain configurable.
+pkg-config --exists libarchive 'libswresample >= 4.7' 'libavutil >= 57.28' || fail "install libarchive and FFmpeg >= 5.1 development packages"
+AI_RUNTIME="$SOURCE/tools/linux-ai-runtime.sh"
+bash "$AI_RUNTIME" prepare "$WORK"
+export PKG_CONFIG_PATH="$WORK/ort/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+
 common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "-DCMAKE_PREFIX_PATH=$QT;$DEPS")
 [[ -n "${CMAKE_BUILD_PARALLEL_LEVEL:-}" ]] && common+=("-DCMAKE_AUTOGEN_PARALLEL=$CMAKE_BUILD_PARALLEL_LEVEL")
 [[ -n "${CC:-}" ]] && common+=("-DCMAKE_C_COMPILER=$CC")
@@ -126,6 +133,7 @@ build_dependency qcoro https://github.com/qcoro/qcoro.git 98f23d8d8d67e9e24217d2
     -DQCORO_WITH_QML=OFF -DQCORO_WITH_QTTEST=OFF -DQCORO_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF
 
 cmake -S "$SOURCE" -B "$WORK/swiftify" "${common[@]}" -DCMAKE_INSTALL_PREFIX=/usr \
+    -DSWIFTIFY_WITH_AI=ON -DSWIFTIFY_AI_VULKAN=ON -DSWIFTIFY_AI_TIFA=ON -DSWIFTIFY_REQUIRE_AI_RUNTIME=ON \
     -DSWIFTIFY_BUNDLED_QT=ON -DENABLE_SPOTIFY="$SPOTIFY" -DBUILD_TESTING="$TESTING"
 if [[ "$TESTING" == ON ]]; then
     cmake --build "$WORK/swiftify" --parallel "$JOBS"
@@ -197,6 +205,8 @@ done
 PACKAGE="$WORK/$NAME"
 rm -rf "${PACKAGE:?}"
 cp -a "$APPDIR/usr" "$PACKAGE"
+bash "$AI_RUNTIME" bundle "$PACKAGE" "$WORK"
+bash "$AI_RUNTIME" verify "$PACKAGE"
 
 provenance="$PACKAGE/share/licenses/swiftify/build-provenance.txt"
 if [[ "$SPOTIFY" == OFF ]]; then
@@ -223,7 +233,7 @@ while IFS= read -r -d '' file; do
             }
         ' <<< "$resolved" >> "$elf_dependencies"
     fi
-done < <(find "$PACKAGE" -type f \( -path '*/bin/*' -o -name '*.so*' \) -print0)
+done < <(find "$PACKAGE" -type f \( -path '*/bin/*' -o -path '*/lib/swiftify/*' -o -name '*.so*' \) -print0)
 if grep -q $'^host\tlibQt6' "$elf_dependencies"; then
     fail "packaged binaries resolve Qt libraries outside the archive"
 fi
@@ -234,6 +244,10 @@ manifest="$PACKAGE/share/licenses/swiftify/runtime-dependencies.txt"
         printf 'Source commit %s\n' "$(git -C "$SOURCE" rev-parse HEAD)"
     fi
     cat "$provenance"
+    cat "$PACKAGE/share/licenses/swiftify/ai-runtime.txt"
+    printf 'Highest required GLIBC symbol version: '
+    find "$PACKAGE" -type f \( -path '*/bin/*' -o -path '*/lib/swiftify/*' -o -name '*.so*' \) \
+        -exec readelf -V {} + 2>/dev/null | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -1
     printf '\nELF dependencies (bundled or provided by the host)\n'
     LC_ALL=C sort -u "$elf_dependencies"
 } > "$manifest"

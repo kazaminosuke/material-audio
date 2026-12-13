@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Internal steps of build-linux-tarball.sh. No model files are installed.
+set -euo pipefail
+export LC_ALL=C
+version=1.32.0
+archive="onnxruntime-linux-x64-$version.tgz"
+url="https://github.com/microsoft/onnxruntime/releases/download/v$version/$archive"
+sha=bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503
+fail() { echo "Linux AI runtime: $*" >&2; exit 1; }
+
+prepare() {
+    local work=$1 sdk="$1/ort" file="$1/tools/$archive"
+    if [[ ! -f "$file" ]] || ! echo "$sha  $file" | sha256sum --check --status; then
+        curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$file" "$url"
+    fi
+    echo "$sha  $file" | sha256sum --check || fail "incorrect ONNX Runtime checksum"
+    mkdir -p "$sdk"
+    tar -xzf "$file" --strip-components=1 -C "$sdk"
+    [[ $(cat "$sdk/VERSION_NUMBER") == "$version" ]] || fail "incorrect SDK version"
+    grep -q 'MIT License' "$sdk/LICENSE" || fail "unknown ONNX Runtime license"
+    # The official Linux archive ships a .pc for /usr/local/lib64, not
+    # the layout of its own headers and libraries. Make it relocatable.
+    sed -i -e 's|^prefix=.*|prefix=${pcfiledir}/../..|' \
+        -e 's|^libdir=.*|libdir=${prefix}/lib|' \
+        -e 's|^includedir=.*|includedir=${prefix}/include|' "$sdk/lib/pkgconfig/libonnxruntime.pc"
+    PKG_CONFIG_PATH="$work/ort/lib/pkgconfig" pkg-config --exact-version="$version" libonnxruntime
+}
+
+bundle() {
+    local root=$1 sdk="$2/ort" bin="$1/lib/swiftify" licenses="$1/share/licenses/swiftify"
+    local runtime="$bin/tifa-runtime" name source owner copyright deps
+    mkdir -p "$runtime" "$licenses/tifa-runtime"
+    chmod 755 "$bin" "$bin/swiftify-ai" "$bin/swiftify-tifa"
+    for name in LICENSE ThirdPartyNotices.txt; do
+        install -m644 "$sdk/$name" "$licenses/tifa-runtime/onnxruntime.$name"
+    done
+    printf '\nLinux release: ggml Vulkan + CPU, TIFA CPU\n%s\nSHA-256 %s\n' "$url" "$sha" > "$licenses/ai-runtime.txt"
+    # Only the worker needs these. Never inject a second FFmpeg, archive,
+    # ICU or XML implementation into Qt, desktop plugins or the player.
+    # Read SONAMEs from the linked binary, not unversioned development links.
+    install -m644 "$sdk/lib/libonnxruntime.so.1" "$runtime/libonnxruntime.so.1"
+    patchelf --set-rpath '$ORIGIN/tifa-runtime:$ORIGIN/..' "$bin/swiftify-tifa"
+    deps=$(env -u LD_LIBRARY_PATH ldd "$bin/swiftify-tifa")
+    [[ $deps != *"not found"* ]] || fail "$deps"
+    while read -r name _ source _; do
+        case "$name" in
+            libarchive.so.*|libswresample.so.*|libavutil.so.*|libsoxr.so.*|libgomp.so.*|libxml2.so.*|libicu*.so.*|libnettle.so.*|libvpl.so.*|libmfx.so.*|libOpenCL.so.*|libva*.so.*|libvdpau.so.*) ;;
+            *) continue ;;
+        esac
+        # linuxdeploy may already have supplied the exact ICU required by
+        # Qt. Reuse that one without trying to attribute a Qt SDK file to apt.
+        [[ $source != "$root/"* ]] || continue
+        source=$(realpath "$source")
+        install -m644 "$source" "$runtime/$name"
+        patchelf --set-rpath '$ORIGIN:$ORIGIN/../..' "$runtime/$name"
+        # Distribution copyright files include upstream source and license
+        # terms. Keep versions beside the dependency inventory for rebuilds.
+        if command -v dpkg-query >/dev/null; then
+            owner=$(dpkg-query -S "$source" 2>/dev/null || dpkg-query -S "${source#/usr}")
+            owner=${owner%%:*}
+            copyright="/usr/share/doc/$owner/copyright"
+            dpkg-query -W -f='${Package} ${Version}\n' "$owner" >> "$licenses/ai-runtime.txt"
+            install -m644 "$copyright" "$licenses/tifa-runtime/$owner.copyright"
+        elif command -v pacman >/dev/null; then
+            owner=$(pacman -Qoq "$source")
+            pacman -Q "$owner" >> "$licenses/ai-runtime.txt"
+            if [[ -d /usr/share/licenses/$owner ]]; then
+                cp -rL "/usr/share/licenses/$owner" "$licenses/tifa-runtime/"
+            fi
+        else
+            fail "no package ownership data for $source"
+        fi
+    done <<< "$deps"
+}
+
+verify() {
+    local root bin ai worker deps license lib icd=${2:-}
+    root=$(realpath "$1")
+    bin="$root/lib/swiftify"
+    ai="$bin/swiftify-ai"
+    worker="$bin/swiftify-tifa"
+    cd /
+    for lib in "$bin" "$ai" "$worker"; do
+        [[ ! -L $lib && -x $lib && -O $lib ]] || fail "invalid helper path $lib"
+        [[ -z $(find "$lib" -maxdepth 0 -perm /6022 -print) ]] || fail "unsafe permission: $lib"
+    done
+    for license in LICENSE ThirdPartyNotices.txt; do
+        [[ -s "$root/share/licenses/swiftify/tifa-runtime/onnxruntime.$license" ]] || fail "missing $license"
+    done
+    [[ -z $(find "$root" \( -iname '*.onnx' -o -iname '*.pt' -o -iname '*.safetensors' -o -iname '*tifa*.zip' -o -size 146909691c \) -print) ]] || fail "model files in release"
+    deps=$(env -u LD_LIBRARY_PATH ldd "$worker")
+    [[ $deps != *"not found"* ]] || fail "$deps"
+    for lib in libonnxruntime libarchive libswresample libavutil; do
+        [[ $deps == *"$lib.so."*" => $bin/tifa-runtime/$lib.so."* ]] || fail "$lib missing or resolved outside private runtime: $deps"
+    done
+    [[ $deps == *"libQt6Core.so.6 => $bin/../libQt6Core.so.6"* ]] || fail "Qt not loaded from package: $deps"
+    [[ $(env -i "$worker" --capabilities) == "swiftify-tifa/1 cpu" ]] || fail "TIFA protocol"
+    [[ $(env -i "$worker" --self-test) == "swiftify-tifa/1 cpu onnxruntime=$version ok" ]] || fail "TIFA compute"
+    echo "TIFA CPU: ONNX Runtime $version and resampler OK"
+    [[ $(readelf -d "$ai") == *'Shared library: [libvulkan.so.1]'* ]] || fail "AI helper was built without Vulkan"
+    env -i VK_ICD_FILENAMES=/dev/null "$ai" --probe-cpu
+    env -i VK_ICD_FILENAMES=/dev/null "$ai" <<<'{"id":1,"job":"about"}' |
+        python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(not (r["id"] == 1 and r["result"]["gpus"] == []))'
+    if [[ -n $icd ]]; then
+        # Never enable llvmpipe as a GPU for normal playback. Force only this
+        # process to dispatch an actual ggml graph to the software ICD.
+        [[ -f $icd ]] || fail "missing test ICD"
+        timeout 120 env -i VK_ICD_FILENAMES="$icd" GGML_VK_VISIBLE_DEVICES=0 LP_NUM_THREADS=2 "$ai" --probe-vulkan
+        echo "Software Vulkan graph OK ($icd); not a hardware benchmark"
+    fi
+}
+
+case "${1:-}" in
+    prepare) prepare "$2" ;;
+    bundle) bundle "$2" "$3" ;;
+    verify) verify "$2" "${3:-}" ;;
+    *) fail "expected prepare WORK | bundle ROOT WORK | verify ROOT [TEST_ICD]" ;;
+esac

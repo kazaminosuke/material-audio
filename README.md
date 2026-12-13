@@ -86,7 +86,21 @@ cmake --install build --prefix "$HOME/.local"
 ```
 
 For a portable Linux x86_64 package, use a Qt kit with Wayland and Shader Tools.
-The `--test` option runs the Qt tests with Xvfb.
+The release tarball now targets Ubuntu 24.04 or comparable newer systems,
+not 22.04. It needs `glslc`, SPIRV-Headers, Vulkan development files,
+libarchive, FFmpeg 5.1+ (libswresample and libavutil development files),
+patchelf and Python 3 to build. The script verifies and stages the official
+[ONNX Runtime 1.32.0 CPU SDK](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0)
+and its notices, **not** TIFA weights. The user supplies the system Vulkan
+loader (`libvulkan.so.1`); a working hardware driver is optional. The
+`.dependencies.txt` records the actual GLIBC requirement and external libraries.
+Ordinary non-tarball CMake builds can still set `-DSWIFTIFY_AI_VULKAN=OFF
+-DSWIFTIFY_AI_TIFA=OFF` for older systems.
+
+The `--test` option runs the Qt tests with Xvfb. To recheck the extracted
+runtime use `bash tools/linux-ai-runtime.sh verify /path/to/swiftify-directory`.
+CI also runs a small ggml graph with Mesa lavapipe. This is a software
+Vulkan test, not a discrete GPU benchmark.
 
 ```sh
 ./tools/build-linux-tarball.sh --qt "$QT_ROOT_DIR" --out dist --without-spotify --test

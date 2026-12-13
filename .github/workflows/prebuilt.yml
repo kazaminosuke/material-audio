@@ -24,6 +24,8 @@ on:
       - tests/check_windows_build.ps1
       - tools/build-windows.ps1
       - tools/build-linux-tarball.sh
+      - tools/linux-ai-runtime.sh
+      - ai/**
       - tools/build-macos-dmg.sh
       - tools/install-windows-qt.py
       - tools/qt-6.12.1-windows-msvc.sha256
@@ -129,8 +131,8 @@ jobs:
         # Receiver integration needs the Linux sender, not a full release matrix.
         spotify: ${{ fromJSON(startsWith(github.ref, 'refs/heads/dot/ipa-ux-') && '["disabled"]' || '["enabled","disabled"]') }}
       fail-fast: false
-    # the oldest supported runner, so the tarball runs on older distros too
-    runs-on: ubuntu-22.04
+    # Jammy lacks glslc and ships FFmpeg 4.4, without swr_alloc_set_opts2.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,18 +146,6 @@ jobs:
             exit 1
           fi
 
-      # clang 18 from llvm's own repository, as ubuntu 22.04 stops at clang 15.
-      # its key is checked against the fingerprint llvm publishes
-      - name: llvm
-        run: |
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
-          gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" \
-            | grep -q '^fpr:::::::::6084F3CF814B57C1CF12EFD515CF4D18AF4F7421:$' \
-            || { echo "llvm's apt key does not match its fingerprint" >&2; exit 1; }
-          gpg --dearmor < "$RUNNER_TEMP/llvm.asc" | sudo tee /usr/share/keyrings/llvm.gpg > /dev/null
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" \
-            | sudo tee /etc/apt/sources.list.d/llvm.list
-
       # build and bundling dependencies. the xcb, wayland and vulkan libraries
       # are what qt's plugins link, linuxdeploy has to find them to bundle them
       - name: packages
@@ -166,7 +156,8 @@ jobs:
             libpulse-dev libasound2-dev libssl-dev libsecret-1-dev \
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libfontconfig1-dev libfreetype-dev libdbus-1-dev \
-            libwayland-dev libwayland-egl1 libvulkan-dev \
+            libwayland-dev libwayland-egl1 libvulkan-dev glslc spirv-headers \
+            mesa-vulkan-drivers libarchive-dev libswresample-dev libavutil-dev patchelf \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
             libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-xinput0
 
@@ -179,14 +170,14 @@ jobs:
           cache: true
 
       # On main the native audio workflow already runs these in both configurations.
-      - name: Test LAN pairing, encrypted playback and reconnection
+      - name: Test local playback, redirects, LAN pairing and reconnection
         if: startsWith(github.ref, 'refs/heads/dot/ipa-ux-')
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'
           CARGO_INCREMENTAL: '0'
         run: |
           cargo test --locked --jobs 4 --manifest-path spotify-core/Cargo.toml \
-            --no-default-features --features capi --lib lan_speaker::tests -- --test-threads=1
+            --no-default-features --features capi --lib -- --test-threads=2
 
       # clang held to gcc 12's standard library, so it still runs on older
       # distros. gcc 12 miscompiles some coroutines, and the tarball it built
@@ -198,12 +189,9 @@ jobs:
           CFLAGS: --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/12
           CXXFLAGS: --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/12
         run: |
-          flags=()
-          if [[ "$GITHUB_REF" == refs/heads/dot/ipa-ux-* ]]; then
-            # One nested build per outer Ninja slot (Cargo, Qt autogen and CMake).
-            export CARGO_BUILD_JOBS=1 CMAKE_BUILD_PARALLEL_LEVEL=1
-            flags+=(--jobs 4)
-          fi
+          # One nested build per outer Ninja slot (Cargo, Qt autogen and CMake).
+          export CARGO_BUILD_JOBS=1 CMAKE_BUILD_PARALLEL_LEVEL=1
+          flags=(--jobs 4)
           if [[ "${{ matrix.spotify }}" == disabled ]]; then flags+=(--without-spotify); fi
           ./tools/build-linux-tarball.sh --qt "$QT_ROOT_DIR" --out dist --test "${flags[@]}"
 
@@ -215,6 +203,11 @@ jobs:
           tar -xzf "${archive[0]}" -C "$trial"
           mkdir -m 700 "$trial/runtime"
           apps=("$trial"/swiftify-*/bin/swiftify)
+          # Exercise the extracted helpers from outside the build tree. Only
+          # the explicit test process can select the CPU-backed Vulkan ICD.
+          icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -f "${icd[0]}"
+          bash tools/linux-ai-runtime.sh verify "${apps[0]%/bin/swiftify}" "${icd[0]}"
           # xvfb-run at times fails over its own temporary directory once the
           # app is done, so the app's status is kept apart from it
           env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH \
