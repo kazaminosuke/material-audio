@@ -59,7 +59,7 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
     private var proofPrefix = Data()
     private var nonce = Data()
     private var deadline: Int64 = 0
-    private var observed = false
+    private var watch = ConnectionWatch()
     private var interrupted = false
     private var sends = Set<UInt64>()
     private let engine = AVAudioEngine()
@@ -132,7 +132,7 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         nonce = Data()
         serial = 0
         clock = LinkClock()
-        observed = false
+        _ = watch.enter(.idle)
         sends.removeAll()
         flush()
         engine.stop()
@@ -158,6 +158,14 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         }
     }
 
+    private func enter(_ phase: ConnectionWatch.Phase) {
+        guard let generation = watch.enter(phase) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
+            guard let self, self.watch.generation == generation else { return }
+            self.retry()
+        }
+    }
+
     private func start() {
         guard let invite, let ip = IPv4Address(invite.host), let port = NWEndpoint.Port(rawValue: invite.port) else {
             stop()
@@ -173,18 +181,27 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         connection.stateUpdateHandler = { [weak self] state in
             guard let self, self.attempt == ticket else { return }
             switch state {
+            case .waiting(_):
+                // Keep the NWConnection alive while the system prompts. If
+                // access is restored, the same connection can become ready.
+                if case .localNetworkDenied? = self.link?.currentPath?.unsatisfiedReason {
+                    self.enter(.permission)
+                    self.status = "Allow Local Network access for Swiftify Receiver in Settings to connect."
+                } else if self.watch.phase == .permission {
+                    self.status = "Connecting…"
+                    self.enter(.connecting)
+                }
             case .ready:
+                self.status = "Connecting…"
+                self.enter(.handshake)
                 self.read(20) { [weak self] hello in self?.begin(hello) }
             case .failed, .cancelled:
                 self.retry()
             default: break
             }
         }
+        enter(.connecting)
         connection.start(queue: .main)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
-            guard let self, self.attempt == ticket, !self.observed else { return }
-            self.retry()
-        }
     }
 
     private func read(_ length: Int, completion: @escaping @Sendable (Data) -> Void) {
@@ -258,15 +275,15 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
             guard sends.remove(echoed) != nil, server < UInt64(Int64.max / 2) else { throw Failure.invalid }
             deadline = now + 5_000_000
             clock.observe(sent: Int64(echoed), arrived: now, server: Int64(server))
-            if !observed, clock.offset != nil {
-                observed = true
+            if watch.phase != .streaming, clock.offset != nil {
+                enter(.streaming)
                 failures = 0
                 status = "Connected"
             }
         case 70 where data.count == 1: // F
             flush()
         case 80 where data.count > 13 && (data.count - 13) % 8 == 0: // P
-            guard observed && !interrupted else { return }
+            guard watch.phase == .streaming && !interrupted else { return }
             try play(data)
         default: throw Failure.invalid
         }

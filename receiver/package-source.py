@@ -30,7 +30,7 @@ def main():
     for name in (
         "SwiftifyReceiver.xcodeproj/project.pbxproj", "Info.plist",
         "SwiftifyReceiver.xcodeproj/xcshareddata/xcschemes/SwiftifyReceiver.xcscheme",
-        "Clock.swift", "SwiftifyReceiver.swift", "ja.lproj/Localizable.strings",
+        "Clock.swift", "SwiftifyReceiver.swift", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings",
     ):
         files[f"Xcode/{name}"] = (HERE / name).read_bytes()
     with ZipFile(args.archive, "x") as output:

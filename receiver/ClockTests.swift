@@ -13,6 +13,20 @@ import Foundation
         precondition(Invitation("192.168.1.2:0/\(key)") == nil)
         precondition(Invitation("192.168.1.2:2/x") == nil)
         precondition(Data.big(1034).number(UInt64.self) == 1034)
+        var watch = ConnectionWatch()
+        let initial = watch.enter(.connecting)
+        precondition(initial != nil && initial == watch.generation)
+        precondition(watch.enter(.permission) == nil && initial != watch.generation)
+        precondition(watch.enter(.permission) == nil)
+        let resumed = watch.enter(.connecting)
+        precondition(resumed != nil && resumed != initial)
+        let handshake = watch.enter(.handshake)
+        precondition(handshake != nil && handshake != resumed)
+        precondition(watch.enter(.streaming) == nil && handshake != watch.generation)
+        precondition(watch.enter(.idle) == nil)
+        let reconnect = watch.enter(.connecting)
+        precondition(reconnect != nil && reconnect != resumed)
+        precondition(watch.enter(.idle) == nil && reconnect != watch.generation)
         var clock = LinkClock()
         func act(_ time: Int64, _ now: Int64 = 2_000_000) -> LinkClock.Action {
             clock.schedule(serverDue: time, now: now, outputLatency: 10_000, frames: 480, rate: 48_000)
@@ -32,6 +46,6 @@ import Foundation
         clock.flush()
         precondition(act(11_610_000, 12_460_000) == .start(12_600_000))
         precondition(act(15_000_000, 12_500_000) == .discard)
-        print("PASS: invitation validation, endian roundtrip, clock outliers, 1000 jittered frames, delay, expiry, gap and flush")
+        print("PASS: permission wait, handshake deadlines, invitation validation, endian roundtrip, clock outliers, 1000 jittered frames, delay, expiry, gap and flush")
     }
 }

@@ -42,6 +42,22 @@ struct LinkClock {
     }
 }
 
+/// Network.framework can wait for a local-network grant on the same connection.
+/// A system permission sheet is not a failed connection or an authentication timeout.
+struct ConnectionWatch {
+    enum Phase { case idle, connecting, permission, handshake, streaming }
+    private(set) var phase = Phase.idle
+    private(set) var generation: UInt64 = 0
+
+    /// Only an actual TCP connect or handshake needs a deadline.
+    mutating func enter(_ next: Phase) -> UInt64? {
+        guard next != phase else { return nil }
+        phase = next
+        generation &+= 1
+        return next == .connecting || next == .handshake ? generation : nil
+    }
+}
+
 struct Invitation {
     let host: String
     let port: UInt16

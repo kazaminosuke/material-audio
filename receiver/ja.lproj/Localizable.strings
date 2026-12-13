@@ -8,3 +8,4 @@
 "Connecting…" = "接続しています…";
 "Reconnecting…" = "再接続しています…";
 "Could not connect. Verify the code and Wi-Fi." = "接続できません。コードとWi-Fiを確認してください。";
+"Allow Local Network access for Swiftify Receiver in Settings to connect." = "接続するには、iPadの「設定」でSwiftify Receiverのローカルネットワークへのアクセスを許可してください。";
