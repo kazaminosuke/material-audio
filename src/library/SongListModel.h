@@ -27,6 +27,9 @@
 
 namespace swiftify {
 
+/// Compare live metadata, not occurrence identity (Song::operator==).
+bool samePlaylistRow(const Song &a, const Song &b);
+
 /// songs for a list view. holds plain c++ songs, so a playlist of thousands
 /// costs a vector and the view only builds the rows it shows.
 class SongListModel : public QAbstractListModel {

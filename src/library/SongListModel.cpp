@@ -24,6 +24,14 @@
 
 namespace swiftify {
 
+bool samePlaylistRow(const Song &a, const Song &b)
+{
+    return a.uri == b.uri && a.playlistItemId == b.playlistItemId && a.name == b.name && a.artists == b.artists
+        && a.albumName == b.albumName && a.albumId == b.albumId && a.albumUri == b.albumUri
+        && a.artistItems == b.artistItems && a.artworkUrl == b.artworkUrl && a.durationMs == b.durationMs
+        && a.isPlayable == b.isPlayable && a.isExplicit == b.isExplicit && a.historyToken == b.historyToken;
+}
+
 SongListModel::SongListModel(QObject *parent)
     : QAbstractListModel(parent)
 {
@@ -90,28 +98,63 @@ void SongListModel::setSongs(const QList<Song> &songs)
 bool SongListModel::applyAsEdits(const QList<Song> &songs)
 {
     if (m_songs.isEmpty() || songs.isEmpty()) return false;
-    // a page added below the rows already shown (a long playlist loading in the
-    // background) inserts once, so the view keeps its place
+    // A new page keeps the prefix's occurrence IDs, not necessarily its
+    // metadata. Update those rows too, without invalidating unchanged pages.
     if (songs.size() > m_songs.size()) {
-        bool prefix = true;
-        for (qsizetype row = 0; row < m_songs.size(); ++row) {
-            if (m_songs.at(row).instanceId == 0 || m_songs.at(row).instanceId != songs.at(row).instanceId) {
-                prefix = false;
-                break;
+        const qsizetype first = m_songs.size();
+        qsizetype row = 0;
+        int firstChanged = -1;
+        int lastChanged = -1;
+        for (; row < first; ++row) {
+            const auto &old = m_songs.at(row);
+            const auto &next = songs.at(row);
+            if (old.instanceId == 0 || old.instanceId != next.instanceId) break;
+            if (!samePlaylistRow(old, next)) {
+                if (firstChanged < 0) firstChanged = int(row);
+                lastChanged = int(row);
             }
         }
-        if (prefix) {
-            const qsizetype first = m_songs.size();
+        if (row == first) {
+            if (firstChanged >= 0) {
+                for (int i = firstChanged; i <= lastChanged; ++i) {
+                    m_totalDurationMs += qint64(songs.at(i).durationMs) - m_songs.at(i).durationMs;
+                    m_songs[i] = songs.at(i);
+                }
+                emit dataChanged(index(firstChanged), index(lastChanged));
+            }
             beginInsertRows({}, int(first), int(songs.size() - 1));
             m_songs.append(songs.mid(first));
-            for (qsizetype row = first; row < songs.size(); ++row) m_totalDurationMs += songs.at(row).durationMs;
+            for (; row < songs.size(); ++row) m_totalDurationMs += songs.at(row).durationMs;
             endInsertRows();
+            return true;
+        }
+    }
+
+    // Advancing playback drops the first upcoming song. Reuse the ready
+    // snapshot, including fresh metadata, instead of hashing the entire queue.
+    if (m_songs.size() == songs.size() + 1) {
+        qint64 duration = 0;
+        qsizetype row = 0;
+        for (; row < songs.size(); ++row) {
+            const auto id = songs.at(row).instanceId;
+            if (!id || id == m_songs.constFirst().instanceId || id != m_songs.at(row + 1).instanceId) break;
+            duration += songs.at(row).durationMs;
+        }
+        if (row == songs.size()) {
+            beginRemoveRows({}, 0, 0);
+            m_songs = songs;
+            m_totalDurationMs = duration;
+            endRemoveRows();
+            emit dataChanged(index(0), index(int(songs.size() - 1)));
             return true;
         }
     }
 
     // past this many single-row changes a reset is cheaper for the view
     constexpr qsizetype kMaximumEdits = 64;
+    // A large filter change cannot fit even if every possible row is shared.
+    // Check after the page fast path, which needs just one insertion.
+    if (qAbs(songs.size() - m_songs.size()) > kMaximumEdits) return false;
 
     QHash<quint64, qsizetype> next;
     next.reserve(songs.size());

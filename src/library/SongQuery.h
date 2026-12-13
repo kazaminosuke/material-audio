@@ -40,7 +40,8 @@ QString folded(const QString &text);
 /// once per key press folds each title, artist and album once
 class FoldCache {
 public:
-    QString get(const QString &text);
+    /// Search in place so a warm lookup never copies or exposes a cached string.
+    bool contains(const QString &text, const QString &foldedTerm);
     void clear() { m_folded.clear(); }
 
 private:

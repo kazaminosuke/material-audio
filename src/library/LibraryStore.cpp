@@ -98,14 +98,6 @@ bool sameSongs(const QList<Song> &left, const QList<Song> &right)
     });
 }
 
-bool samePlaylistRow(const Song &a, const Song &b)
-{
-    return a.uri == b.uri && a.playlistItemId == b.playlistItemId && a.name == b.name && a.artists == b.artists
-        && a.albumName == b.albumName && a.albumId == b.albumId && a.albumUri == b.albumUri
-        && a.artistItems == b.artistItems && a.artworkUrl == b.artworkUrl && a.durationMs == b.durationMs
-        && a.isPlayable == b.isPlayable && a.isExplicit == b.isExplicit && a.historyToken == b.historyToken;
-}
-
 void refreshHomeSongs(SongListModel *model, QList<Song> songs)
 {
     // A re-parsed song has a fresh instance ID even when its data is unchanged.

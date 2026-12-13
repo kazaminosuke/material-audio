@@ -59,15 +59,13 @@ QString folded(const QString &text)
     return out.normalized(QString::NormalizationForm_C).simplified();
 }
 
-QString FoldCache::get(const QString &text)
+bool FoldCache::contains(const QString &text, const QString &foldedTerm)
 {
     auto found = m_folded.constFind(text);
-    if (found != m_folded.constEnd()) return *found;
+    if (found != m_folded.constEnd()) return found->contains(foldedTerm);
     // a library's worth of titles, artists and albums; past that it starts over
     if (m_folded.size() > 100'000) m_folded.clear();
-    QString fold = folded(text);
-    m_folded.insert(text, fold);
-    return fold;
+    return m_folded.insert(text, folded(text))->contains(foldedTerm);
 }
 
 } // namespace textmatch
@@ -156,11 +154,11 @@ bool SongQuery::termMatches(const Term &term, const Song &song, textmatch::FoldC
 {
     switch (term.field) {
     case Term::Title:
-        return cache.get(song.name).contains(term.text);
+        return cache.contains(song.name, term.text);
     case Term::Artist:
-        return cache.get(song.artists).contains(term.text);
+        return cache.contains(song.artists, term.text);
     case Term::Album:
-        return cache.get(song.albumName).contains(term.text);
+        return cache.contains(song.albumName, term.text);
     case Term::Time: {
         if (song.durationMs <= 0) return false;
         // to the second, as the list shows it
@@ -173,8 +171,8 @@ bool SongQuery::termMatches(const Term &term, const Song &song, textmatch::FoldC
     case Term::Any:
         break;
     }
-    return cache.get(song.name).contains(term.text) || cache.get(song.artists).contains(term.text)
-        || cache.get(song.albumName).contains(term.text);
+    return cache.contains(song.name, term.text) || cache.contains(song.artists, term.text)
+        || cache.contains(song.albumName, term.text);
 }
 
 bool SongQuery::matches(const Song &song, textmatch::FoldCache &cache) const
@@ -188,7 +186,7 @@ bool SongQuery::matchesAny(std::initializer_list<QString> fields, textmatch::Fol
     return std::all_of(m_terms.cbegin(), m_terms.cend(), [&](const Term &term) {
         if (term.field != Term::Any) return term.negated;
         const bool found = std::any_of(fields.begin(), fields.end(),
-                                       [&](const QString &field) { return cache.get(field).contains(term.text); });
+                                       [&](const QString &field) { return cache.contains(field, term.text); });
         return found != term.negated;
     });
 }
