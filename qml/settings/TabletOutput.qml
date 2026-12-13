@@ -17,6 +17,7 @@ ContentSection {
             : qsTr("Choose the PC’s Wi-Fi address to start encrypted audio. Requires the Swiftify receiver on iPad.")
         TextButton {
             id: choose
+            enabled: !TabletSpeaker.pairingBusy
             symbol: "wifi"
             text: qsTr("Choose address")
             onClicked: {
@@ -32,6 +33,7 @@ ContentSection {
                 delegate: StyledMenuItem {
                     required property string modelData
                     text: modelData
+                    enabled: !TabletSpeaker.pairingBusy
                     onTriggered: TabletSpeaker.start(modelData)
                 }
                 onObjectAdded: (index, object) => addresses.insertItem(index, object as StyledMenuItem)
@@ -41,22 +43,110 @@ ContentSection {
     }
 
     SettingRow {
+        id: link
+        // A second or newly-created settings view must not inherit a reveal.
+        property bool showingCode: false
+        readonly property bool codeAvailable: TabletSpeaker.invitation.length > 0
+        function conceal(): void {
+            if (!showingCode) return
+            showingCode = false
+            TabletSpeaker.reveal(false)
+        }
+        onCodeAvailableChanged: if (!codeAvailable) showingCode = false
+        onVisibleChanged: if (!visible) conceal()
+        Window.onActiveChanged: if (!link.Window.active) link.conceal()
+        Component.onDestruction: conceal()
+        objectName: "tabletConnectionStatus"
         available: TabletSpeaker.status > 0
-        text: TabletSpeaker.status === 2 ? qsTr("Paired with iPad") : qsTr("Waiting for iPad")
-        note: qsTr("Keep the pairing code private. Switch to PC to revoke it.")
+        text: TabletSpeaker.status === 2 ? qsTr("Connected to iPad")
+            : TabletSpeaker.awaitingReconnect ? qsTr("Waiting for iPad to reconnect")
+            : qsTr("Waiting for iPad")
+        note: showingCode
+            ? qsTr("Scan in SwiftifyReceiver or enter the code below. Keep both private. They disappear after one minute.")
+            : qsTr("Switch to PC to stop sharing audio.")
         control: TextButton {
-            text: TabletSpeaker.invitation.length ? qsTr("Hide code") : qsTr("Show code")
-            onClicked: TabletSpeaker.reveal(!TabletSpeaker.invitation.length)
+            objectName: "tabletRevealCode"
+            text: link.showingCode ? qsTr("Hide code") : qsTr("Show QR code")
+            enabled: !TabletSpeaker.pairingBusy || link.showingCode
+            onClicked: {
+                if (link.showingCode) {
+                    link.conceal()
+                } else {
+                    TabletSpeaker.reveal(true)
+                    link.showingCode = link.codeAvailable
+                }
+            }
         }
-        StyledText {
+        // The QR and the manual code share one reveal timer. Destroy both
+        // on hide, successful authentication, session end or navigation.
+        Loader {
             width: parent.width
-            wrapMode: Text.WrapAnywhere
-            textFormat: Text.PlainText
-            text: TabletSpeaker.invitation
-            visible: text.length > 0
-            color: Appearance.colors.primary
+            active: link.visible && link.showingCode
+            visible: active
+            sourceComponent: Column {
+                spacing: 8
+                TabletPairingQr {
+                    objectName: "tabletPairingQr"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(270, parent.width)
+                    height: width
+                    invitation: TabletSpeaker.invitation
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: qsTr("iPad pairing QR code")
+                }
+                StyledText {
+                    width: parent.width
+                    wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    text: TabletSpeaker.invitation
+                    color: Appearance.colors.primary
+                }
+            }
         }
-        onVisibleChanged: if (!visible) TabletSpeaker.reveal(false)
+    }
+    SettingRow {
+        objectName: "tabletSavedPairing"
+        available: TabletSpeaker.canSavePairing
+        text: qsTr("Saved pairing")
+        note: {
+            if (TabletSpeaker.pairingBusy) return qsTr("Accessing the system keyring…")
+            switch (TabletSpeaker.pairingResult) {
+            case 1: return qsTr("Pairing saved. To connect again, choose Resume pairing.")
+            case 2: return qsTr("Using the saved pairing. Switching to PC stops sharing but keeps the saved code.")
+            case 3: return qsTr("Pairing removed from this PC.")
+            case -1: return qsTr("Could not access the system keyring. Unlock it and try again.")
+            case -2: return qsTr("No saved pairing. Choose an address to pair.")
+            case -3: return qsTr("Cannot reuse this address or code. Choose an address to pair again.")
+            case -4: return qsTr("Sharing stopped, but the code may still be saved. Unlock the keyring and try again.")
+            default: return qsTr("After connecting, save the code in the system keyring to reuse it. Switching to PC does not delete saved codes.")
+            }
+        }
+        Flow {
+            width: parent.width
+            spacing: 8
+            enabled: !TabletSpeaker.pairingBusy
+            TextButton {
+                objectName: "tabletSavePairing"
+                visible: TabletSpeaker.status === 2
+                variant: TextButton.Tonal
+                text: qsTr("Save pairing")
+                onClicked: TabletSpeaker.savePairing()
+            }
+            TextButton {
+                objectName: "tabletResumePairing"
+                visible: TabletSpeaker.status <= 0
+                variant: TextButton.Tonal
+                text: qsTr("Resume pairing")
+                onClicked: TabletSpeaker.resumePairing()
+            }
+            TextButton {
+                objectName: "tabletForgetPairing"
+                variant: TextButton.Outlined
+                text: qsTr("Stop and forget")
+                onClicked: TabletSpeaker.forgetPairing()
+            }
+        }
     }
     ConfigSelection {
         objectName: "tabletSpeakerMode"
