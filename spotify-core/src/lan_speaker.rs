@@ -52,6 +52,8 @@ struct Route {
     remote: f32,
     trim_us: i64,
     resume: bool,
+    retiring: usize,
+    last_remote_end: u64,
 }
 
 impl Drop for Route {
@@ -110,6 +112,8 @@ impl Speaker {
             remote: 1.0,
             trim_us: 0,
             resume: false,
+            retiring: 0,
+            last_remote_end: 0,
         };
         let mut active = self
             .route
@@ -124,6 +128,18 @@ impl Speaker {
     /// A core reset revokes the session but must not unmute an iPad-only route.
     pub(crate) fn stop(&self, muted: bool) {
         if let Ok(mut route) = self.route.lock() {
+            // Revoke the invitation immediately, but do not throw away the
+            // last 160 ms when switching back to the PC in the middle of a song.
+            if !muted
+                && let Some(old) = route.as_mut()
+                && !old.delay.is_empty()
+                && !old.state.stop.load(Ordering::Acquire)
+            {
+                old.state.stop.store(true, Ordering::Release);
+                old.retiring = old.delay.len();
+                old.last_remote_end = 0;
+                return;
+            }
             *route = None;
             self.enabled.store(muted, Ordering::Release);
         }
@@ -144,9 +160,25 @@ impl Speaker {
         let Ok(route) = self.route.lock() else {
             return 0;
         };
-        route.as_ref().map_or(0, |link| {
-            1 + u32::from(link.state.connected.load(Ordering::Acquire))
-        })
+        route
+            .as_ref()
+            .filter(|link| !link.state.stop.load(Ordering::Acquire))
+            .map_or(0, |link| {
+                1 + u32::from(link.state.connected.load(Ordering::Acquire))
+            })
+    }
+
+    /// A positive receiver adjustment can outlive the device clock. Do
+    /// not flush its final non-silent packet on normal automatic advance.
+    pub(crate) fn pending_at(&self, now: Instant) -> bool {
+        self.enabled.load(Ordering::Acquire)
+            && self.route.lock().is_ok_and(|guard| {
+                guard.as_ref().is_some_and(|route| {
+                    route.state.connected.load(Ordering::Acquire)
+                        && now.saturating_duration_since(route.start).as_micros()
+                            < u128::from(route.last_remote_end)
+                })
+            })
     }
 
     pub(crate) fn reset(&self, preserve: bool) {
@@ -156,6 +188,12 @@ impl Speaker {
         {
             route.state.epoch.fetch_add(1, Ordering::AcqRel);
             route.resume = preserve;
+            route.last_remote_end = 0;
+            if !preserve && route.retiring > 0 {
+                *guard = None;
+                self.enabled.store(false, Ordering::Release);
+                return;
+            }
             if !preserve {
                 route.delay.fill(0.0);
                 route.cursor = 0;
@@ -182,6 +220,25 @@ impl Speaker {
         let Some(route) = guard.as_mut().filter(|route| !route.delay.is_empty()) else {
             return;
         };
+        if route.retiring > 0 {
+            let n = route.retiring.min(out.len());
+            for sample in &mut out[..n] {
+                *sample = route.delay[route.cursor];
+                route.cursor = (route.cursor + 1) % route.delay.len();
+            }
+            route.retiring -= n;
+            if route.retiring == 0 {
+                self.enabled.store(false, Ordering::Release);
+                if out.len() > n {
+                    let prefix = Duration::from_secs_f64((n / 2) as f64 / f64::from(route.rate));
+                    mix(
+                        &mut out[n..],
+                        Some(latency.unwrap_or_default().saturating_add(prefix)),
+                    );
+                }
+            }
+            return;
+        }
         let latency = latency.unwrap_or_default();
         mix(out, Some(latency.saturating_add(LEAD)));
         let at = now
@@ -203,6 +260,10 @@ impl Route {
         self.delay = vec![0.0; 2 * frames].into_boxed_slice();
         self.cursor = 0;
         self.resume = false;
+        self.last_remote_end = 0;
+        if self.retiring > 0 {
+            self.retiring = self.delay.len();
+        }
         self.state.epoch.fetch_add(1, Ordering::AcqRel);
     }
 
@@ -227,6 +288,10 @@ impl Route {
                     }
                     if self.tx.push(block).is_err() {
                         self.state.dropped.fetch_add(1, Ordering::Relaxed);
+                    } else if self.remote > 0.0 && chunk.iter().any(|value| *value != 0.0) {
+                        let duration = (chunk.len() as u64 / 2) * 1_000_000 / u64::from(rate);
+                        self.last_remote_end =
+                            self.last_remote_end.max(due.saturating_add(duration));
                     }
                 }
             };
@@ -356,6 +421,15 @@ fn session(
             let Ok(block) = rx.pop() else { break };
             if state.stop.load(Ordering::Acquire) {
                 return Ok(());
+            }
+            // A seek can race an in-flight network drain. Send the flush
+            // before, rather than discarding, the first new-generation block.
+            let current = state.epoch.load(Ordering::Acquire);
+            if current != epoch {
+                epoch = current;
+                wire.clear();
+                wire.push(b'F');
+                seal(&mut tcp, cipher, &mut sequence, &mut wire)?;
             }
             if block.epoch != epoch || block.due <= elapsed(start) {
                 state.dropped.fetch_add(1, Ordering::Relaxed);
@@ -567,5 +641,107 @@ mod tests {
         speaker.stop(false);
         assert_eq!(rejoined.read(&mut header).unwrap(), 0);
         assert_eq!(speaker.status(), 0);
+    }
+
+    #[test]
+    fn real_queue_two_tones_keep_their_tail_and_clock_before_auto_advance() {
+        use swiftify_native_audio::render::{PcmFrame, RenderQueue, frame_time};
+        let speaker = Speaker::default();
+        speaker.set_rate(48_000);
+        let offer = speaker.start(Ipv4Addr::LOCALHOST, false).unwrap();
+        speaker.adjust(100, 100, 40);
+        let (mut socket, cipher, _) = authenticate(&offer);
+        wait_for(&speaker, 2);
+        let mut seq = 1;
+        let origin = speaker.route.lock().unwrap().as_ref().unwrap().start;
+        let mut start = Instant::now();
+        for hz in [440.0, 831.0] {
+            speaker.reset(false);
+            assert_eq!(record(&mut socket, &cipher, seq), b"F");
+            seq += 1;
+            let q = RenderQueue::new(48_000, 24_000, Duration::ZERO);
+            let total = 480 * 25;
+            let samples: Vec<f32> = (0..total)
+                .flat_map(|i| {
+                    let a = (i as f32 + 1.0) * hz * std::f32::consts::TAU / 48_000.0;
+                    [a.sin() / 2.0, a.cos() / 2.0]
+                })
+                .collect();
+            let mut i = 0;
+            q.produce(
+                |out| {
+                    let count = out.len().min(total - i);
+                    for frame in &mut out[..count] {
+                        *frame = PcmFrame {
+                            stereo: [samples[2 * i], samples[2 * i + 1]],
+                            media_end: frame_time(i as u64 + 1, 48_000),
+                        };
+                        i += 1;
+                    }
+                    count
+                },
+                || None,
+            );
+            let mut local = Vec::new();
+            let mut remote = Vec::new();
+            for block in 0..41 {
+                let mut out = [0.0; 960];
+                let now = start + Duration::from_millis(10 * block);
+                speaker.render(&mut out, now, Some(Duration::ZERO), |pcm, latency| {
+                    q.render(pcm, 1.0, now, latency);
+                });
+                local.extend_from_slice(&out);
+                let record = record(&mut socket, &cipher, seq);
+                seq += 1;
+                assert_eq!(record[0], b'P');
+                let due = u64::from_be_bytes(record[1..9].try_into().unwrap());
+                let expected = now.duration_since(origin).as_micros() as u64 + 200_000;
+                assert_eq!(due, expected);
+                remote.extend(
+                    record[13..]
+                        .chunks_exact(4)
+                        .map(|b| f32::from_le_bytes(b.try_into().unwrap())),
+                );
+                if block == 24 {
+                    let pos = q.position(Some(now));
+                    assert!(pos.exhausted && !pos.drained);
+                    assert_eq!(pos.audible, Some(Duration::from_millis(80)));
+                }
+            }
+            let eof = start + Duration::from_millis(410);
+            assert!(q.position(Some(eof)).drained);
+            assert!(speaker.pending_at(eof));
+            assert!(!speaker.pending_at(eof + Duration::from_millis(40)));
+            assert_eq!(&local[960 * 16..], samples);
+            assert_eq!(&remote[..samples.len()], samples);
+            assert!(remote[samples.len()..].iter().all(|x| *x == 0.0));
+            start += Duration::from_millis(460);
+        }
+        speaker.stop(false);
+    }
+
+    #[test]
+    fn switch_to_pc_revokes_before_draining_without_skipping_the_tail() {
+        let speaker = Speaker::default();
+        speaker.set_rate(48_000);
+        let _offer = speaker.start(Ipv4Addr::LOCALHOST, false).unwrap();
+        let mut sound = vec![0.0; 2 * 7680];
+        speaker.render(&mut sound, Instant::now(), None, |out, _| out.fill(0.7));
+        assert!(sound.iter().all(|v| *v == 0.0));
+        speaker.stop(false);
+        assert_eq!(speaker.status(), 0);
+        sound.resize(sound.len() + 2, 0.0);
+        speaker.render(&mut sound, Instant::now(), None, |out, latency| {
+            assert_eq!(latency, Some(LEAD));
+            assert_eq!(out.len(), 2);
+            out.fill(0.3);
+        });
+        assert!(sound[..2 * 7680].iter().all(|v| *v == 0.7));
+        assert_eq!(&sound[2 * 7680..], &[0.3, 0.3]);
+        speaker.render(&mut sound, Instant::now(), None, |out, latency| {
+            assert!(latency.is_none());
+            out.fill(0.2);
+        });
+        assert!(sound.iter().all(|v| *v == 0.2));
     }
 }

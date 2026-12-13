@@ -561,6 +561,8 @@ impl LocalOutput {
         if !position.drained || position.input_error.is_some() {
             return false;
         }
+        #[cfg(feature = "capi")]
+        if self.shared.speaker.pending_at(Instant::now()) { return false; }
         control.reported_end = true;
         self.command(&mut control, false);
         true
