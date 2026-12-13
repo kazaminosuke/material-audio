@@ -564,8 +564,10 @@ fn cancelling_youtube_pages_never_opts_in_account_mutations() {
         assert!(cancellable_youtube_read(Some(operation)), "{operation}");
     }
     for operation in [
-        "like", "dislike", "removeLike", "playlistEdit", "playlistCreate", "historyAdd",
-        "account", "home", "unknown", "",
+        "like", "dislike", "unlike", "save", "unsave", "recordHistory", "historyRemove",
+        "playlistCreate", "playlistUpdate", "playlistDelete", "playlistAdd", "playlistRemove",
+        "playlistMove", "playlistSave", "playlistUnsave", "albumSave", "albumUnsave",
+        "artistSubscribe", "artistUnsubscribe", "account", "home", "unknown", "",
     ] {
         assert!(!cancellable_youtube_read(Some(operation)), "{operation}");
     }
