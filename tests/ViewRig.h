@@ -58,6 +58,9 @@
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QTest>
+#if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
+#include <QVulkanInstance>
+#endif
 #include <rhi/qrhi.h>
 
 #include <memory>
@@ -102,6 +105,9 @@ struct ViewRig {
     QQmlEngine engine;
 
     static constexpr QSize kSize {1280, 780};
+#if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
+    std::unique_ptr<QVulkanInstance> vulkan;
+#endif
     std::unique_ptr<QQuickRenderControl> control;
     std::unique_ptr<QQuickWindow> window;
     std::unique_ptr<QRhiTexture> texture;
@@ -130,10 +136,20 @@ struct ViewRig {
             control = std::make_unique<QQuickRenderControl>();
             window = std::make_unique<QQuickWindow>(control.get());
             window->resize(kSize);
+#if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
+            if (QQuickWindow::graphicsApi() == QSGRendererInterface::Vulkan
+                || qEnvironmentVariable("QSG_RHI_BACKEND") == QStringLiteral("vulkan")) {
+                vulkan = std::make_unique<QVulkanInstance>();
+                if (vulkan->create()) window->setVulkanInstance(vulkan.get());
+            }
+#endif
             gpu = control->initialize() && attachTexture();
         }
         if (!gpu) {
             window = std::make_unique<QQuickWindow>();
+#if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
+            if (vulkan && vulkan->isValid()) window->setVulkanInstance(vulkan.get());
+#endif
             control.reset();
             window->resize(kSize);
         }
