@@ -1,0 +1,33 @@
+name: iPad receiver simulator compile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - receiver/**
+      - .github/workflows/ipad-receiver.yml
+  pull_request:
+    paths:
+      - receiver/**
+      - .github/workflows/ipad-receiver.yml
+
+permissions:
+  contents: read
+
+jobs:
+  simulator-compile:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile the native receiver without signing or starting a simulator
+        run: |
+          xcodebuild -project receiver/SwiftifyReceiver.xcodeproj \
+            -scheme SwiftifyReceiver -configuration Debug -jobs 1 \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/SwiftifyReceiver" \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            OTHER_SWIFT_FLAGS='$(inherited) -j1' build
