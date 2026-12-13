@@ -57,6 +57,10 @@ jobs:
           cd "$RUNNER_TEMP/ReceiverIPA"
           shasum -a 256 SwiftifyReceiver.ipa | tee SwiftifyReceiver.ipa.sha256
           shasum -a 256 -c SwiftifyReceiver.ipa.sha256
+          cp "$GITHUB_WORKSPACE/LICENSE" LICENSE
+          printf 'Swiftify Receiver (GPL-3.0-or-later)\nSource: %s/tree/%s\nArchive: %s/archive/%s.zip\n' \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" > SOURCE.txt
 
       # Pull requests build and verify, but only a push or explicit run distributes.
       - name: Upload the IPA for on-device re-signing
@@ -67,5 +71,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ReceiverIPA/SwiftifyReceiver.ipa
             ${{ runner.temp }}/ReceiverIPA/SwiftifyReceiver.ipa.sha256
+            ${{ runner.temp }}/ReceiverIPA/LICENSE
+            ${{ runner.temp }}/ReceiverIPA/SOURCE.txt
           compression-level: 0
           if-no-files-found: error
