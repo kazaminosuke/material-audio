@@ -2592,6 +2592,96 @@ private slots:
         QCOMPARE(rig.player.lyricPlayheadMs(), 1500.);
     }
 
+    void localLyricsRespectTheStartupMode_data()
+    {
+        QTest::addColumn<bool>("youtube");
+        QTest::addColumn<bool>("spotify");
+        QTest::newRow("local-only") << false << false;
+        QTest::newRow("youtube") << true << false;
+#ifdef SWIFTIFY_HAS_SPOTIFY
+        QTest::newRow("spotify") << false << true;
+#endif
+    }
+
+    void localLyricsRespectTheStartupMode()
+    {
+        QFETCH(bool, youtube);
+        QFETCH(bool, spotify);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QByteArray previousData = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (previousData.isNull()) qunsetenv("XDG_DATA_HOME");
+            else qputenv("XDG_DATA_HOME", previousData);
+        });
+        qputenv("XDG_DATA_HOME", QFile::encodeName(directory.path()));
+        const auto path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            Settings saved(path);
+            saved.setExternalLyricsEnabled(true);
+            saved.setExternalLyricsForFiles(true);
+            saved.setAutomaticLyricsTiming(Settings::UntimedOnly);
+            saved.setLyricsLookahead(3);
+            saved.sync();
+        }
+        Settings settings(path);
+        ErrorCenter errors(nullptr);
+        QNetworkAccessManager network;
+        MemoryCredentialStore credentials;
+        FakeCore core;
+        SpotifySession session(&core, &credentials, &network, &errors, nullptr, spotify);
+        PlaybackController player(&core, &session, &settings, &errors, nullptr, youtube);
+        player.setLyricsDirectory(directory.filePath(QStringLiteral("lyrics")));
+        auto local = [&](const QString &name) {
+            Song song = makeSong(name);
+            song.uri = QUrl::fromLocalFile(directory.filePath(name + QStringLiteral(".flac"))).toString();
+            return song;
+        };
+        const Song active = local(QStringLiteral("playing"));
+        const Song next = local(QStringLiteral("next"));
+        const Song last = local(QStringLiteral("last"));
+        QFile sidecar(directory.filePath(QStringLiteral("last.lrc")));
+        QVERIFY(sidecar.open(QIODevice::WriteOnly));
+        sidecar.write("prepared locally");
+        sidecar.close();
+        QCOMPARE(player.canRequestLyricsFor(active), youtube || spotify);
+        QCOMPARE(player.canRequestLyricsFor(youtubeSong(55)), youtube);
+        QList<Song> queue{active, next, last};
+        if (!youtube && !spotify) queue.insert(2, youtubeSong(55)); // e.g. an obsolete entry
+        player.play(active, queue);
+        const auto play = core.take(QStringLiteral("playFile"));
+        QVERIFY(play);
+        play->succeed();
+        if (youtube || spotify) {
+            for (const Song &song : {active, next}) {
+                std::shared_ptr<PendingCall> lookup;
+                QVERIFY(QTest::qWaitFor([&] { return (lookup = core.take(QStringLiteral("youtubeRequest"))) != nullptr; }));
+                const auto request = QJsonDocument::fromJson(lookup->argument.toUtf8()).object();
+                QCOMPARE(request.value(QStringLiteral("operation")).toString(), QStringLiteral("fallback_lyrics"));
+                QCOMPARE(request.value(QStringLiteral("title")).toString(), song.name);
+                lookup->succeed(QStringLiteral("{}"));
+            }
+        }
+        // Seeing the last local entry proves the earlier asynchronous reads
+        // completed. A blocked request cannot masquerade as a passing test.
+        QTRY_COMPARE(player.preparedLyrics().size(), 1);
+        QCOMPARE(player.preparedLyrics().first().song.uri, last.uri);
+        QVERIFY(!player.isLoadingLyrics());
+        if (!youtube && !spotify) {
+            LyricsFinder finder(&player, &core, &settings);
+            finder.find(active.name, active.artists);
+            QVERIFY(!finder.isSearching());
+        }
+        QVERIFY(!core.take(QStringLiteral("youtubeRequest")));
+        QVERIFY(!core.take(QStringLiteral("lyrics")));
+        const auto edit = Lyrics::fromLrc(QStringLiteral("[00:01]hand edit"));
+        QVERIFY(edit && player.keepLyrics(last, edit->toTtml()));
+        QVERIFY(player.preparedLyrics().isEmpty());
+        QVERIFY(player.keptLyrics(last));
+        QVERIFY(player.keepLyrics(last, std::nullopt));
+        core.reset();
+    }
+
     void lyricsLookaheadIsBoundedSerialAndCancellable()
     {
         RadioRig rig;

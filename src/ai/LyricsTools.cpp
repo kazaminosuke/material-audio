@@ -203,7 +203,7 @@ AiModel *LyricsTools::ear() const
 
 bool LyricsTools::canTime() const
 {
-    return isAvailable() && m_player->hasLyrics() && (m_song.isLocalFile() || m_song.isYoutubeMusic())
+    return isAvailable() && m_player->hasLyrics() && (m_song.isLocalFile() || (m_song.isYoutubeMusic() && m_player->canRequestLyricsFor(m_song)))
         && m_song.durationMs <= kLongestMs
         && std::any_of(m_lines.cbegin(), m_lines.cend(), [](const auto &line) { return !isRest(line); });
 }

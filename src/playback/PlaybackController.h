@@ -312,6 +312,8 @@ public:
     /// makes them the lyrics of the song playing
     bool useLyrics(const Lyrics &lyrics);
     bool canAttachLyrics() const;
+    /// The startup mode, independent of any saved provider preferences.
+    bool canRequestLyricsFor(const Song &song) const;
     bool hasLocalLyrics() const;
     const std::optional<Lyrics> &shownLyrics() const { return m_lyrics; }
     /// lyrics to try out in place of those shown, until they are kept, let go
@@ -374,6 +376,7 @@ signals:
     /// An explicit edit supersedes a pending request to replace this queue.
     void queueEdited();
     void preparedLyricsChanged();
+    void youtubeLyricsSessionChanged();
     void lyricsChanged();
     void activeLyricIndexChanged();
     void sungLyricsChanged();
@@ -430,6 +433,7 @@ private:
     QString lyricsKey(const Song &song, const QStringList &providers, int durationMs) const;
     /// saves lyrics as the song's own, over any file it had
     bool saveLyricsFile(const Song &song, const QByteArray &data, bool ttml);
+    QStringList lyricProvidersFor(const Song &song) const;
     void cancelLyricsPrefetch();
     void prefetchNextLyrics();
     void cancelPlaybackRequest();

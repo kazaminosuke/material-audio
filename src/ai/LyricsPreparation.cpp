@@ -77,7 +77,7 @@ bool hasHeadroom(bool useGpu)
 
 /// Never infer from another recording, a manually kept edit, an annotated
 /// duet, or word timings. Bound the input even for an unusually large file.
-QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, int scope)
+QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, int scope, quint64 generation)
 {
     if ((!song.isLocalFile() && !song.isYoutubeMusic()) || song.durationMs <= 0 || song.durationMs > 900'000
         || lyrics.originalVersion || lyrics.lines.isEmpty() || lyrics.lines.size() > 512
@@ -91,6 +91,7 @@ QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, 
         if (QFileInfo::exists(Lyrics::editedPath(song.localPath()))) return {};
         stream << file.size() << file.lastModified().toMSecsSinceEpoch();
     }
+    if (song.isYoutubeMusic()) stream << generation;
     int sung = 0;
     for (const auto &line : lyrics.lines) {
         if (line.rest || line.words.trimmed().isEmpty()) continue;
@@ -100,7 +101,8 @@ QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, 
         if (source.size() > 64 * 1024) return {};
         ++sung;
     }
-    return sung > 0 ? QCryptographicHash::hash(source, QCryptographicHash::Sha256) : QByteArray{};
+    if (!sung) return {};
+    return QByteArray(1, song.isYoutubeMusic() ? 'Y' : 'L') + QCryptographicHash::hash(source, QCryptographicHash::Sha256);
 }
 
 /// A confidence score alone cannot establish that the recording matches.
@@ -150,6 +152,16 @@ void LyricsTools::watchPreparation()
                               &PlaybackController::preparedLyricsChanged, &PlaybackController::lyricsDelayChanged})
         connect(m_player, signal, this, &LyricsTools::schedulePreparation);
     connect(this, &LyricsTools::jobChanged, this, &LyricsTools::schedulePreparation);
+    connect(m_player, &PlaybackController::youtubeLyricsSessionChanged, this, [this] {
+        if (m_preparingUri.startsWith("youtube:track:"_L1)) stopPreparation();
+        for (const auto &key : m_preparedTimings.keys()) {
+            if (key.startsWith('Y')) m_preparedTimings.remove(key);
+        }
+        if (m_song.isYoutubeMusic()) {
+            if (m_job == Timing) cancel();
+            m_skipCurrent = false;
+        }
+    });
     connect(m_settings, &Settings::lyricsPreparationChanged, this, [this] {
         stopPreparation();
         if (m_automaticPreview && m_settings->automaticLyricsTiming() == Settings::NoTiming) discard();
@@ -202,7 +214,8 @@ void LyricsTools::prepareNext()
     if (scope == Settings::NoTiming || !ear()->isReady() || !m_player->isPlaying()
         || m_player->isLoading() || m_player->lyricsPending() || m_job != None || m_preparing.isRunning()) return;
     const auto trySong = [this, scope](const Song &song, const Lyrics &lyrics, bool current) {
-        const auto key = keyFor(song, lyrics, ear()->modelId(), scope);
+        if (song.isYoutubeMusic() && !m_player->canRequestLyricsFor(song)) return false;
+        const auto key = keyFor(song, lyrics, ear()->modelId(), scope, m_player->youtubeSessionGeneration());
         if (key.isEmpty()) return false;
         if (const Lyrics *known = m_preparedTimings.object(key)) {
             if (!current || known->lines.isEmpty()) return false;

@@ -132,8 +132,10 @@ struct Rig {
     TestTools tools;
     QObject view;
 
-    Rig()
-        : helper(writeHelper())
+    explicit Rig(bool youtube = false)
+        : session(&core, &credentials, &network, &errors, nullptr, !youtube)
+        , player(&core, &session, &settings, &errors, nullptr, youtube)
+        , helper(writeHelper())
         , models(&settings, withModels())
         , tools(&player, &core, &settings, &models, &helper, directory.filePath(u"translations"_s))
     {
@@ -452,6 +454,35 @@ private slots:
         QVERIFY(!rig.tools.isPreviewing());
         QVERIFY(!rig.player.lyricsSynchronized());
         QVERIFY(!rig.player.keptLyrics(next));
+    }
+
+    void aYoutubeAccountChangeOnlyForgetsStreamingTimings()
+    {
+        Rig rig(true);
+        rig.player.setLyricsDirectory(rig.directory.filePath(u"lyrics"_s));
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto local = rig.song(u"Mine"_s, "my words");
+        rig.play(local);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        Song stream;
+        stream.uri = u"youtube:track:radio000081"_s;
+        stream.name = u"Stream"_s;
+        stream.durationMs = 8'000;
+        for (int pass = 0; pass < 2; ++pass) {
+            rig.player.play(stream, {stream});
+            const auto play = rig.core.take(u"playTrack"_s);
+            const auto lookup = rig.core.take(u"youtubeRequest"_s);
+            QVERIFY(play && lookup);
+            play->succeed();
+            lookup->succeed(uR"({"lines":[{"text":"same words"}],"timed":false})"_s);
+            QTRY_VERIFY(rig.tools.isPreviewing());
+            QCOMPARE(rig.core.heard.size(), pass + 2);
+            if (!pass) rig.player.youtubeSessionChanged(true);
+        }
+        rig.play(local);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.count(local.localPath()), 1);
+        QCOMPARE(rig.core.heard.count(stream.uri), 2);
     }
 
     void preparationDefersUnderLoadAndRejectsWeakTiming()

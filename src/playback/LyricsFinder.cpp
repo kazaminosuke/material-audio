@@ -120,7 +120,8 @@ void LyricsFinder::find(const QString &title, const QString &artist)
     clear();
     const auto providers = m_settings->externalLyricsEnabled() ? m_settings->activeExternalLyricsProviders()
                                                                : QStringList {};
-    if (providers.isEmpty() || !m_player->canAttachLyrics() || title.trimmed().isEmpty()
+    if (providers.isEmpty() || !m_player->canAttachLyrics() || !m_player->canRequestLyricsFor(m_player->currentSong())
+        || title.trimmed().isEmpty()
         || artist.trimmed().isEmpty()) {
         return;
     }
