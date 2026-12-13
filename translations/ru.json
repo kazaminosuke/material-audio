@@ -923,6 +923,8 @@
   "History and Privacy": "История и приватность",
   "Between Songs": "Между треками",
   "Queue": "Очередь",
+  "Keep the queue playing": "Автоматически продолжать очередь",
+  "Add YouTube Music suggestions after your songs. Paused during repeat and sleep timers.": "После выбранных треков добавляются рекомендации YouTube Music. При повторе или активном таймере сна новые треки не добавляются.",
   "Shuffle order": "Порядок перемешивания",
   "Continue long songs where you left off": "Продолжать длинные треки с места остановки",
   "Plays every song about as loud as the others.": "Все треки звучат примерно одинаково громко.",

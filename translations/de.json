@@ -912,6 +912,8 @@
   "History and Privacy": "Verlauf und Datenschutz",
   "Between Songs": "Zwischen Titeln",
   "Queue": "Warteschlange",
+  "Keep the queue playing": "Warteschlange automatisch fortsetzen",
+  "Add YouTube Music suggestions after your songs. Paused during repeat and sleep timers.": "Fügt nach deinen Titeln Vorschläge von YouTube Music hinzu. Bei Wiederholung oder aktivem Schlummertimer werden keine Titel hinzugefügt.",
   "Shuffle order": "Zufallsreihenfolge",
   "Continue long songs where you left off": "Lange Titel dort fortsetzen, wo du aufgehört hast",
   "Plays every song about as loud as the others.": "Spielt alle Titel etwa gleich laut.",
