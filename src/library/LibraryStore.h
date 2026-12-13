@@ -532,6 +532,12 @@ private:
     enum class YoutubeChange { Saved, Liked, Disliked };
     void toggleYoutubeRating(const Song &song, YoutubeChange change);
     QCoro::Task<> runYoutubeToggle(Song song, YoutubeChange change, bool desired, quint64 generation);
+    void queueAutoplayCheck();
+    void checkAutoplay();
+    bool canRefillAutoplay() const;
+    QList<Song> chooseAutoplaySongs() const;
+    QJsonObject nextAutoplaySource();
+    QCoro::Task<> loadAutoplay(quint64 revision, CancelToken token);
     void stopYoutubeRadio();
     void refillYoutubeRadio();
     QCoro::Task<> runYoutubeRadio(YoutubeRadio radio, quint64 currentSongInstance, CancelToken token);
@@ -699,6 +705,16 @@ private:
     TaskSlot m_search;
     TaskSlot m_searchSuggestionLoad;
     TaskSlot m_radioLoad;
+    TaskSlot m_autoplayLoad;
+    struct Autoplay {
+        quint64 revision = 0;
+        quint64 lastAttempt = 0;
+        int failures = 0;
+        QList<Song> pool;
+        QStringList recent;
+        QSet<QString> sources;
+    } m_autoplay;
+    bool m_autoplayCheckQueued = false;
     TaskSlot m_playlistCountLoad;
     std::optional<YoutubeRadio> m_youtubeRadio;
     QHash<QString, int> m_youtubePlaylistCounts;

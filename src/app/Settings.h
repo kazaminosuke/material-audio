@@ -95,6 +95,7 @@ class Settings : public QObject {
     /// while a whole album plays in order, the track's otherwise), "album" or "track"
     Q_PROPERTY(QString replayGainMode READ replayGainMode WRITE setReplayGainMode NOTIFY replayGainModeChanged FINAL)
     /// a song of 15 minutes or more played again starts where it was left
+    Q_PROPERTY(bool youtubeAutoplay READ youtubeAutoplay WRITE setYoutubeAutoplay NOTIFY youtubeAutoplayChanged FINAL)
     Q_PROPERTY(bool resumeLongSongs READ resumeLongSongs WRITE setResumeLongSongs NOTIFY resumeLongSongsChanged FINAL)
     /// a desktop notification names each song as it starts, while the
     /// window is in the background
@@ -275,6 +276,8 @@ public:
     void setReplayGainPreampDb(double value);
     QString replayGainMode() const { return m_replayGainMode; }
     void setReplayGainMode(const QString &value);
+    bool youtubeAutoplay() const { return m_youtubeAutoplay; }
+    void setYoutubeAutoplay(bool value);
     bool resumeLongSongs() const { return m_resumeLongSongs; }
     void setResumeLongSongs(bool value);
     bool songNotifications() const { return m_songNotifications; }
@@ -398,6 +401,7 @@ signals:
     void replayGainUntaggedDbChanged();
     void replayGainPreampDbChanged();
     void replayGainModeChanged();
+    void youtubeAutoplayChanged();
     void resumeLongSongsChanged();
     void songNotificationsChanged();
     void lyricsGlobalOffsetMsChanged();
@@ -476,6 +480,7 @@ private:
     double m_replayGainUntaggedDb = 0.0;
     double m_replayGainPreampDb = 0.0;
     QString m_replayGainMode = QStringLiteral("auto");
+    bool m_youtubeAutoplay = false;
     bool m_resumeLongSongs = true;
     bool m_songNotifications = false;
     int m_lyricsGlobalOffsetMs = 0;

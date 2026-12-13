@@ -249,6 +249,17 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
     setSearchHistory(history);
     if (m_youtubeMusic) {
         loadYoutubePlaylistCounts();
+        connect(m_settings, &Settings::youtubeAutoplayChanged, this, [this] {
+            m_autoplayLoad.cancel();
+            m_autoplay = {};
+            if (m_settings->youtubeAutoplay()) queueAutoplayCheck();
+            else if (m_attachedPlayer) m_attachedPlayer->discardUpcomingSuggestions();
+        });
+        connect(this, &LibraryStore::youtubeAccountChanged, this, [this] {
+            m_autoplayLoad.cancel();
+            m_autoplay = {};
+        });
+        connect(this, &LibraryStore::loadingChanged, this, &LibraryStore::queueAutoplayCheck);
     }
     initCollections();
 
@@ -282,6 +293,7 @@ LibraryStore::~LibraryStore()
     m_search.cancel();
     m_searchSuggestionLoad.cancel();
     m_radioLoad.cancel();
+    m_autoplayLoad.cancel();
     m_playlistCountLoad.cancel();
     if (s_instance == this) {
         s_instance = nullptr;
@@ -302,6 +314,8 @@ LibraryStore *LibraryStore::create(QQmlEngine *, QJSEngine *)
 void LibraryStore::attachPlayer(PlaybackController *player)
 {
     if (m_attachedPlayer == player) return;
+    m_autoplayLoad.cancel();
+    m_autoplay = {};
     stopYoutubeRadio();
     if (m_attachedPlayer) {
         disconnect(m_attachedPlayer, nullptr, this, nullptr);
@@ -311,6 +325,12 @@ void LibraryStore::attachPlayer(PlaybackController *player)
     connect(player, &PlaybackController::playedFromSearch, this, &LibraryStore::recordSearchPlayback);
     if (m_youtubeMusic) {
         connect(player, &PlaybackController::queueChanged, this, &LibraryStore::refillYoutubeRadio);
+        connect(player, &PlaybackController::queueChanged, this, &LibraryStore::queueAutoplayCheck);
+        connect(player, &PlaybackController::playingChanged, this, &LibraryStore::queueAutoplayCheck);
+        connect(player, &PlaybackController::sleepTimerChanged, this, &LibraryStore::queueAutoplayCheck);
+        connect(player, &PlaybackController::loopChanged, this, &LibraryStore::queueAutoplayCheck);
+        if (!m_settings->youtubeAutoplay()) player->discardUpcomingSuggestions();
+        else queueAutoplayCheck();
         connect(player, &PlaybackController::youtubeHistoryRecorded, this, [this](const Song &) {
             if (m_youtubeSignedIn && m_destination.page == Page::History && !m_loadingPlayHistory) {
                 detach(loadPlayHistory(m_youtubeGeneration));
@@ -318,6 +338,10 @@ void LibraryStore::attachPlayer(PlaybackController *player)
         });
         connect(player, &PlaybackController::pauseRequested, this, [this] {
             if (!m_youtubeRadio) stopYoutubeRadio();
+            if (m_autoplayLoad.isRunning()) {
+                m_autoplayLoad.cancel();
+                m_autoplay.lastAttempt = 0;
+            }
         });
     }
 }
@@ -2318,6 +2342,7 @@ void LibraryStore::startRadio(const Song &song)
 {
     if (m_youtubeMusic && m_attachedPlayer && isYoutubeTrack(song.uri)) {
         stopYoutubeRadio();
+        m_autoplayLoad.cancel();
         YoutubeRadio radio {song.uri, {}, m_attachedPlayer->queueRevision(), {}, {}};
         const quint64 currentSongInstance = m_attachedPlayer->hasSong() ? m_attachedPlayer->currentSong().instanceId : 0;
         detach(runYoutubeRadio(std::move(radio), currentSongInstance, m_radioLoad.renew()));

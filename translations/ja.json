@@ -940,6 +940,8 @@
   "History and Privacy": "履歴とプライバシー",
   "Between Songs": "曲のつなぎ方",
   "Queue": "キュー",
+  "Keep the queue playing": "キューに曲を自動で追加",
+  "Add YouTube Music suggestions after your songs. Paused during repeat and sleep timers.": "選んだ曲の後に YouTube Music のおすすめを追加します。リピートやスリープタイマーの使用中は追加しません。",
   "Shuffle order": "シャッフルの順序",
   "Continue long songs where you left off": "長い曲を続きから再生",
   "Plays every song about as loud as the others.": "どの曲もほぼ同じ音量で再生します。",

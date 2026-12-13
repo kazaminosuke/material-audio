@@ -71,6 +71,14 @@ SettingsPage {
         title: qsTr("Queue")
         symbol: "queue_music"
 
+        ConfigSwitch {
+            objectName: "youtubeAutoplaySwitch"
+            available: Library.youtubeMusic
+            text: qsTr("Keep the queue playing")
+            note: qsTr("Add YouTube Music suggestions after your songs. Paused during repeat and sleep timers.")
+            checked: Settings.youtubeAutoplay
+            onToggledTo: (checked) => Settings.youtubeAutoplay = checked
+        }
         ConfigSelection {
             id: shuffleMode
             objectName: "shuffleModeSelection"

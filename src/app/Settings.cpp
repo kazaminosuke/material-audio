@@ -254,6 +254,7 @@ void Settings::load()
     m_replayGainUntaggedDb = (std::isfinite(stored<double>(m_store, "replayGainUntaggedDb", m_replayGainUntaggedDb)) ? std::clamp(stored<double>(m_store, "replayGainUntaggedDb", m_replayGainUntaggedDb), -15.0, 15.0) : 0.0);
     m_replayGainPreampDb = (std::isfinite(stored<double>(m_store, "replayGainPreampDb", m_replayGainPreampDb)) ? std::clamp(stored<double>(m_store, "replayGainPreampDb", m_replayGainPreampDb), -15.0, 15.0) : 0.0);
     m_replayGainMode = oneOf(stored<QString>(m_store, "replayGainMode", m_replayGainMode), {QStringLiteral("auto"), QStringLiteral("album"), QStringLiteral("track")}, QStringLiteral("auto"));
+    m_youtubeAutoplay = stored<bool>(m_store, "youtubeAutoplay", m_youtubeAutoplay);
     m_resumeLongSongs = stored<bool>(m_store, "resumeLongSongs", m_resumeLongSongs);
     m_songNotifications = stored<bool>(m_store, "songNotifications", m_songNotifications);
     m_lyricsGlobalOffsetMs = std::clamp(stored<int>(m_store, "lyricsGlobalOffsetMs", m_lyricsGlobalOffsetMs), -2000, 2000);
@@ -822,6 +823,14 @@ void Settings::setSongNotifications(bool raw)
     m_songNotifications = value;
     m_store.setValue(QStringLiteral("songNotifications"), value);
     emit songNotificationsChanged();
+}
+
+void Settings::setYoutubeAutoplay(bool value)
+{
+    if (m_youtubeAutoplay == value) return;
+    m_youtubeAutoplay = value;
+    m_store.setValue(QStringLiteral("youtubeAutoplay"), value);
+    emit youtubeAutoplayChanged();
 }
 
 void Settings::setResumeLongSongs(bool raw)

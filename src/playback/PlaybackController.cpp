@@ -2103,6 +2103,7 @@ void PlaybackController::handleEndOfTrack()
         startPlayback(*m_currentSong, false, false, 0, quint32(m_loopStartMs));
         return;
     }
+    const bool stoppingForSleep = m_sleepAtSongEnd;
     if (m_sleepAtSongEnd && m_sleepSongsLeft > 1) {
         // one of the songs the timer waits for has ended; the queue goes on
         --m_sleepSongsLeft;
@@ -2141,7 +2142,8 @@ void PlaybackController::handleEndOfTrack()
         m_core->pause();
     } catch (const SpotifyError &) {
     }
-    m_resumeQueueAtTail = m_playing;
+    // An outstanding page must not undo a sleep timer at the end of the queue.
+    m_resumeQueueAtTail = m_playing && !stoppingForSleep;
     m_playbackNeedsLoad = true;
     setPlaying(false);
     setStatus(QStringLiteral("Finished"));
