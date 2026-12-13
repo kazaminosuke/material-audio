@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AVFoundation
+import AVKit
 import CryptoKit
 import Network
 import Darwin
@@ -29,13 +30,18 @@ struct SwiftifyReceiver: App {
     }
 }
 
-/// One authenticated peer; the invitation is held only until Disconnect.
-/// Networking, received frame ordering and node control all run on the main queue.
-// Network callbacks run on the main queue. Notification selectors dispatch
-// to it before touching state; no audio render callback accesses this object.
+/// All graph mutations and Network callbacks run on the main queue.
+/// The stream secret is never included in presentation state or errors.
 private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
-    @Published var status: LocalizedStringKey = "Not connected"
-    @Published var active = false
+    let pairing = PairingStore()
+    @Published private(set) var state = ReceiverState.disconnected
+    @Published private(set) var active = false
+    @Published private(set) var endpoint = ""
+    @Published private(set) var reason: LocalizedStringKey?
+    @Published private(set) var outputName = ""
+    @Published private(set) var hold: OutputPolicy.Hold?
+    @Published private(set) var outputFailed = false
+    @Published private(set) var residualMS = 0
     private var invite: Invitation?
     private var link: NWConnection?
     private var serial: UInt64 = 0
@@ -47,48 +53,91 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
     private var nonce = Data()
     private var deadline: Int64 = 0
     private var watch = ConnectionWatch()
-    private var interrupted = false
     private var sends = Set<UInt64>()
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    private var engine = AVAudioEngine()
+    private var player = AVAudioPlayerNode()
     private var audioFormat: AVAudioFormat?
+    private var activity = PlaybackActivity()
+    private var retryAudioAfter: Int64 = 0
+    private var routeIDs = [String]()
+    // Only a safety bit persists here. No output names, device IDs or credentials.
+    private static let safetyKey = "requireExternalAudio"
+    private var output = OutputPolicy(requiresExternal: UserDefaults.standard.bool(forKey: Receiver.safetyKey))
 
     override init() {
         super.init()
         engine.attach(player)
-        NotificationCenter.default.addObserver(self, selector: #selector(audioChanged),
-            name: AVAudioSession.interruptionNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(audioChanged),
-            name: AVAudioSession.routeChangeNotification, object: nil)
+        for name in [AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification,
+                     AVAudioSession.mediaServicesWereResetNotification, .AVAudioEngineConfigurationChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(audioChanged), name: name, object: nil)
+        }
+        refreshOutput()
+    }
+
+    private static func destination(_ route: AVAudioSessionRouteDescription) -> OutputPolicy.Destination {
+        if route.outputs.isEmpty { return .unavailable }
+        if route.outputs.contains(where: { $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver }) {
+            return .builtIn
+        }
+        return .external
     }
 
     @objc private func audioChanged(_ notification: Notification) {
+        let name = notification.name
         let interruption = (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
             .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
         let options = AVAudioSession.InterruptionOptions(rawValue:
             notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
         let route = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
             .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+        let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+        let lostExternal = route == .oldDeviceUnavailable && previous.map(Self.destination) != .builtIn
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.active else { return }
-            if let interruption {
-                self.interrupted = interruption == .began
-                if !self.interrupted, !options.contains(.shouldResume) {
-                    self.stop()
-                    return
-                }
-            } else if route == .oldDeviceUnavailable {
-                // Do not unexpectedly switch from headphones to a speaker.
-                self.stop()
-                return
-            } else if route != .newDeviceAvailable && route != .routeConfigurationChange {
-                // Our own setCategory(.playback) must not stop a fresh engine.
-                return
+            guard let self else { return }
+            if name == AVAudioSession.mediaServicesWereResetNotification {
+                self.engine = AVAudioEngine()
+                self.player = AVAudioPlayerNode()
+                self.engine.attach(self.player)
+                self.audioFormat = nil
+                self.flush()
+                if self.active { self.output.interruption(began: false, shouldResume: false) }
+            } else if let interruption, self.active {
+                self.output.interruption(began: interruption == .began, shouldResume: options.contains(.shouldResume))
+                self.resetAudio()
+            } else if (name == .AVAudioEngineConfigurationChange && !self.engine.isRunning)
+                        || route == .routeConfigurationChange || lostExternal {
+                // Never tear down a graph on the engine's notification thread.
+                self.resetAudio()
             }
-            self.flush()
-            self.engine.stop()
-            self.audioFormat = nil
+            self.retryAudioAfter = 0
+            self.refreshOutput(lostExternal: lostExternal)
         }
+    }
+
+    private func refreshOutput(lostExternal: Bool = false) {
+        let route = AVAudioSession.sharedInstance().currentRoute
+        let ids = route.outputs.map(\.uid)
+        let changed = ids != routeIDs
+        if changed {
+            routeIDs = ids
+            outputName = route.outputs.map(\.portName).joined(separator: ", ")
+        }
+        guard active else { return }
+        let wasProtected = output.requiresExternal
+        output.route(Self.destination(route), lostExternal: lostExternal)
+        if !wasProtected && output.requiresExternal {
+            UserDefaults.standard.set(true, forKey: Self.safetyKey)
+        }
+        if hold != output.hold { hold = output.hold }
+        if audioFormat != nil && (changed || hold != nil) { resetAudio() }
+    }
+
+    func resume(allowSpeaker: Bool) {
+        refreshOutput()
+        output.resume(allowSpeaker: allowSpeaker)
+        if !output.requiresExternal { UserDefaults.standard.set(false, forKey: Self.safetyKey) }
+        retryAudioAfter = 0
+        refreshOutput()
     }
 
     private var now: Int64 {
@@ -96,10 +145,14 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
     }
 
     func connect(_ invitation: Invitation) {
-        interrupted = false
+        guard !active else { return }
+        output.newSession()
         invite = invitation
+        endpoint = "\(invitation.host):\(invitation.port)"
+        reason = nil
         failures = 0
         active = true
+        refreshOutput()
         start()
     }
 
@@ -107,7 +160,9 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         invite = nil
         active = false
         close()
-        status = "Not connected"
+        endpoint = ""
+        state = .disconnected
+        reason = "Disconnected on this iPad."
     }
 
     private func close() {
@@ -121,22 +176,33 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         clock = LinkClock()
         _ = watch.enter(.idle)
         sends.removeAll()
-        flush()
-        engine.stop()
-        audioFormat = nil
+        resetAudio()
+        outputFailed = false
+        retryAudioAfter = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func retry() {
+    private func retry(_ cause: LocalizedStringKey? = nil) {
+        let failedPhase = watch.phase
         close()
         guard active else { return }
+        if let cause {
+            reason = cause
+        } else {
+            switch failedPhase {
+            case .handshake: reason = "Could not authenticate. Check the pairing code."
+            case .streaming: reason = "The PC disconnected or Wi-Fi was interrupted."
+            default: reason = "Cannot reach the PC. Check Wi-Fi and the address."
+            }
+        }
         failures += 1
         guard failures < 12 else {
-            stop()
-            status = "Could not connect. Verify the code and Wi-Fi."
+            active = false
+            invite = nil
+            state = .failed
             return
         }
-        status = "Reconnecting…"
+        state = .reconnecting
         let ticket = attempt
         let seconds = min(8, 1 << min(3, failures - 1))
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { [weak self] in
@@ -146,19 +212,31 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
     }
 
     private func enter(_ phase: ConnectionWatch.Phase) {
+        switch phase {
+        case .idle: state = .disconnected
+        case .connecting: state = failures > 0 ? .reconnecting : .connecting
+        case .permission:
+            state = .failed
+            reason = "Allow Local Network access for Swiftify Receiver in Settings to connect."
+        case .handshake: state = .authenticating
+        case .streaming:
+            reason = nil
+            state = .waiting
+        }
         guard let generation = watch.enter(phase) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
             guard let self, self.watch.generation == generation else { return }
-            self.retry()
+            self.retry("The PC did not respond in time.")
         }
     }
 
     private func start() {
         guard let invite, let ip = IPv4Address(invite.host), let port = NWEndpoint.Port(rawValue: invite.port) else {
             stop()
+            state = .failed
+            reason = "Invalid PC address or port."
             return
         }
-        status = "Connecting…"
         attempt &+= 1
         let ticket = attempt
         let parameters = NWParameters.tcp
@@ -173,18 +251,17 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
                 // access is restored, the same connection can become ready.
                 if case .localNetworkDenied? = self.link?.currentPath?.unsatisfiedReason {
                     self.enter(.permission)
-                    self.status = "Allow Local Network access for Swiftify Receiver in Settings to connect."
                 } else if self.watch.phase == .permission {
-                    self.status = "Connecting…"
+                    self.reason = nil
                     self.enter(.connecting)
                 }
             case .preparing where self.watch.phase == .permission:
                 // Permission was granted. A missing PC must now time out
                 // normally, even if the connection never becomes ready.
-                self.status = "Connecting…"
+                self.reason = nil
                 self.enter(.connecting)
             case .ready:
-                self.status = "Connecting…"
+                self.reason = nil
                 self.enter(.handshake)
                 self.read(20) { [weak self] hello in self?.begin(hello) }
             case .failed, .cancelled:
@@ -221,7 +298,10 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
     }
 
     private func ping() {
-        guard let invite, let link, now < deadline, sends.count < 6 else { retry(); return }
+        guard let invite, let link, now < deadline, sends.count < 6 else {
+            retry("The PC did not respond in time.")
+            return
+        }
         let stamp = UInt64(now)
         sends.insert(stamp)
         var payload = nonce + Data.big(stamp)
@@ -252,7 +332,7 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
                     self.serial += 1
                     try self.handle(data)
                     self.receiveRecord()
-                } catch { self.retry() }
+                } catch { self.retry("Invalid or unauthenticated audio stream.") }
             }
         }
     }
@@ -270,20 +350,73 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
             if watch.phase != .streaming, clock.offset != nil {
                 enter(.streaming)
                 failures = 0
-                status = "Connected"
+                if let invite { pairing.authenticated(invite) }
+                checkActivity()
             }
         case 70 where data.count == 1: // F
             flush()
         case 80 where data.count > 13 && (data.count - 13) % 8 == 0: // P
-            guard watch.phase == .streaming && !interrupted else { return }
+            guard watch.phase == .streaming else { return }
             try play(data)
         default: throw Failure.invalid
         }
     }
 
     private func flush() {
-        player.stop()
+        if audioFormat != nil { player.stop() }
         clock.flush()
+        activity = PlaybackActivity()
+        if watch.phase == .streaming { state = .waiting }
+        if residualMS != 0 { residualMS = 0 }
+    }
+
+    private func resetAudio() {
+        flush()
+        engine.stop()
+        audioFormat = nil
+    }
+
+    // Check actual render progress at UI cadence, not for every PCM packet.
+    private func checkActivity() {
+        let ticket = attempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
+            guard let self, self.attempt == ticket, self.watch.phase == .streaming else { return }
+            var rendering = false
+            if self.engine.isRunning, self.player.isPlaying, let time = self.player.lastRenderTime,
+               let position = self.player.playerTime(forNodeTime: time) {
+                rendering = position.sampleTime >= 0
+            }
+            let next = self.activity.state(at: self.now, rendering: rendering)
+            if self.state != next { self.state = next }
+            self.checkActivity()
+        }
+    }
+
+    private func prepareOutput(rate: Int) throws -> Bool {
+        refreshOutput()
+        guard (hold == nil || hold == .unavailable), now >= retryAudioAfter else { return false }
+        if audioFormat?.sampleRate == Double(rate), engine.isRunning { return true }
+        resetAudio()
+        let session = AVAudioSession.sharedInstance()
+        // Use the system media route (including A2DP), never force an output,
+        // request a microphone, or opt into a low-bandwidth headset profile.
+        try session.setCategory(.playback)
+        try session.setActive(true)
+        refreshOutput()
+        guard hold == nil else {
+            retryAudioAfter = now + 500_000
+            return false
+        }
+        let hardware = engine.outputNode.outputFormat(forBus: 0)
+        guard hardware.channelCount > 0, hardware.sampleRate > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2)
+        else { throw Failure.invalid }
+        engine.disconnectNodeOutput(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        try engine.start()
+        audioFormat = format
+        if outputFailed { outputFailed = false }
+        return true
     }
 
     private func play(_ data: Data) throws {
@@ -291,38 +424,144 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         let rate = Int(data.number(UInt32.self, at: 9))
         let frames = (data.count - 13) / 8
         guard (8_000...384_000).contains(rate), stamp < UInt64(Int64.max / 2) else { throw Failure.invalid }
-        if audioFormat?.sampleRate != Double(rate) || !engine.isRunning {
-            flush()
-            engine.stop()
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback)
-            try session.setActive(true)
-            guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2)
-                else { throw Failure.invalid }
-            engine.disconnectNodeOutput(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
-            try engine.start()
-            audioFormat = format
+        // Do not activate the session (or interrupt other apps) on idle PCM.
+        if audioFormat == nil && !data.dropFirst(13).contains(where: { $0 != 0 }) { return }
+        do {
+            guard try prepareOutput(rate: rate) else { return }
+        } catch {
+            // A transient DAC or Bluetooth reconfiguration isn't a bad pairing.
+            resetAudio()
+            outputFailed = true
+            retryAudioAfter = now + 1_000_000
+            return
         }
         guard let format = audioFormat,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
               let channels = buffer.floatChannelData else { throw Failure.invalid }
         buffer.frameLength = AVAudioFrameCount(frames)
+        var signal = false
         data.withUnsafeBytes { raw in
             for i in 0 ..< (2 * frames) {
                 let bits = raw.loadUnaligned(fromByteOffset: 13 + 4 * i, as: UInt32.self)
                 let sample = Float(bitPattern: UInt32(littleEndian: bits))
                 channels[i % 2][i / 2] = sample.isFinite ? sample : 0
+                if sample.isFinite && sample != 0 { signal = true }
             }
         }
-        let latency = Int64(engine.outputNode.presentationLatency * 1_000_000)
-        switch clock.schedule(serverDue: Int64(stamp), now: now, outputLatency: latency, frames: frames, rate: rate) {
+        guard engine.isRunning else { return }
+        let latency = LinkClock.latencyMicros(node: engine.outputNode.presentationLatency,
+                                              session: AVAudioSession.sharedInstance().outputLatency)
+        let current = now
+        if signal {
+            activity.signal(at: current)
+            if state == .waiting { state = .receiving }
+        }
+        let previous = clock.next
+        let action = clock.schedule(serverDue: Int64(stamp), now: current, outputLatency: latency,
+                                    frames: frames, rate: rate)
+        guard action != .discard, let end = clock.next else { return }
+        // Route notifications and engine configuration can race a network read.
+        refreshOutput()
+        guard hold == nil, engine.isRunning, audioFormat != nil else { return }
+        let start: Int64
+        switch action {
         case .discard: return
-        case .append: player.scheduleBuffer(buffer, completionHandler: nil)
+        case .append:
+            guard let previous else { return }
+            start = previous
+            player.scheduleBuffer(buffer, completionHandler: nil)
         case .start(let micros):
+            start = micros
+            activity = PlaybackActivity()
             player.stop()
             player.scheduleBuffer(buffer, completionHandler: nil)
+            guard engine.isRunning else { return }
             player.play(at: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: Double(micros) / 1_000_000)))
+        }
+        if signal {
+            activity.scheduled(from: start + latency, to: end + latency)
+            let residual = Int((latency - (clock.compensation ?? 0)) / 1000)
+            if residualMS != residual { residualMS = residual }
+        }
+    }
+}
+
+private extension ReceiverState {
+    var title: LocalizedStringKey {
+        switch self {
+        case .disconnected: return "Not connected"
+        case .connecting: return "Connecting…"
+        case .authenticating: return "Authenticating…"
+        case .waiting: return "Connected · Waiting for playback"
+        case .receiving: return "Receiving audio"
+        case .playing: return "Playing"
+        case .reconnecting: return "Reconnecting…"
+        case .failed: return "Connection error"
+        }
+    }
+}
+
+private struct OutputPicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.prioritizesVideoDevices = false
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+private struct ReceiverStatusView: View {
+    @ObservedObject var receiver: Receiver
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                switch receiver.state {
+                case .connecting, .authenticating, .reconnecting: ProgressView()
+                case .waiting: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                case .receiving: Image(systemName: "arrow.down.circle")
+                case .playing: Image(systemName: "waveform").foregroundStyle(.green)
+                case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                case .disconnected: Image(systemName: "wifi.slash")
+                }
+                Text(receiver.state.title).font(.headline)
+            }
+            if let reason = receiver.reason { Text(reason).foregroundStyle(.secondary) }
+            if !receiver.endpoint.isEmpty {
+                LabeledContent("PC") { Text(verbatim: receiver.endpoint).monospacedDigit() }
+            }
+            LabeledContent("Audio output") {
+                if receiver.outputName.isEmpty {
+                    Text("No output available")
+                } else {
+                    Text(verbatim: receiver.outputName)
+                }
+                OutputPicker().frame(width: 44, height: 44)
+                    .accessibilityLabel("Choose audio output")
+            }
+            if receiver.active {
+                switch receiver.hold {
+                case .speaker:
+                    Text("Playback paused to keep the iPad speaker silent. Reconnect headphones or resume here.")
+                    Button("Play on the iPad speaker") { receiver.resume(allowSpeaker: true) }
+                        .buttonStyle(.bordered)
+                case .unavailable: Text("Waiting for an audio output.")
+                case .interrupted, .resumeRequired:
+                    Text("Audio interrupted by iPadOS.")
+                    Button("Resume audio") { receiver.resume(allowSpeaker: false) }
+                        .buttonStyle(.bordered)
+                case nil:
+                    if receiver.outputFailed {
+                        Text("Audio output unavailable. Retrying…")
+                    } else if receiver.residualMS > 0 {
+                        LabeledContent("Estimated delay after correction") {
+                            Text(verbatim: "\(receiver.residualMS) ms").monospacedDigit()
+                        }
+                        .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
     }
 }

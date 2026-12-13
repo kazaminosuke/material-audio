@@ -70,6 +70,96 @@ import Foundation
         clock.flush()
         precondition(act(11_610_000, 12_460_000) == .start(12_600_000))
         precondition(act(15_000_000, 12_500_000) == .discard)
+        checkBluetooth()
+        checkOutputSafety()
+        checkPlaybackActivity()
         print("PASS: permission wait, handshake deadlines, invitation validation, endian roundtrip, clock outliers, 1000 jittered frames, delay, expiry, gap and flush")
+    }
+
+    static func checkBluetooth() {
+        var clock = LinkClock()
+        clock.observe(sent: 1_999_000, arrived: 2_001_000, server: 1_000_000)
+        let latency = LinkClock.latencyMicros(node: 0.240, session: 0.225)
+        precondition(latency == 240_000)
+        precondition(LinkClock.latencyMicros(node: 0, session: 0.180) == 180_000)
+        precondition(LinkClock.latencyMicros(node: .infinity, session: -2) == 0)
+        precondition(LinkClock.latencyMicros(node: .nan, session: 0.004) == 4_000)
+        func act(_ tick: Int64, arriving: Int64 = 0, trim: Int64 = 0, output: Int64? = nil) -> LinkClock.Action {
+            clock.schedule(serverDue: 1_160_000 + tick + trim, now: 2_000_000 + tick + arriving,
+                           outputLatency: output ?? latency, frames: 480, rate: 48_000)
+        }
+        // Previously every single packet was dropped on this route.
+        precondition(act(0) == .start(2_040_000))
+        precondition(clock.compensation == 120_000)
+        for i in 1...1000 {
+            precondition(act(Int64(i) * 10_000, arriving: Int64(i % 9) * 2_000) == .append)
+        }
+        precondition(act(10_010_000, arriving: 190_000) == .discard)
+        precondition(act(10_020_000, trim: -80_000) == .discard)
+        precondition(act(10_030_000, trim: -80_000) == .discard)
+        precondition(act(10_040_000, trim: -80_000) == .start(12_080_000))
+        precondition(clock.compensation == 40_000)
+        clock.flush()
+        precondition(clock.compensation == nil)
+        precondition(act(10_050_000, output: 7_000) == .start(12_203_000))
+        precondition(act(10_060_000, output: 10_000_001) == .discard)
+        print("PASS: 1000 Bluetooth blocks, bounded latency, trim recovery, stale PCM, wired reroute")
+    }
+
+    static func checkOutputSafety() {
+        var output = OutputPolicy()
+        precondition(output.hold == .unavailable)
+        output.route(.builtIn)
+        precondition(output.hold == nil)
+        output.route(.external)
+        precondition(output.hold == nil && output.requiresExternal)
+        output.route(.unavailable)
+        output.route(.builtIn)
+        precondition(output.hold == .speaker)
+        output.interruption(began: true, shouldResume: false)
+        precondition(output.hold == .speaker)
+        output.resume(allowSpeaker: false)
+        precondition(output.hold == .speaker)
+        output.interruption(began: false, shouldResume: true)
+        precondition(output.hold == .speaker)
+        var restored = OutputPolicy(requiresExternal: output.requiresExternal)
+        restored.route(.builtIn)
+        precondition(restored.hold == .speaker)
+        restored.route(.external)
+        precondition(restored.hold == nil)
+        restored.interruption(began: true, shouldResume: false)
+        precondition(restored.hold == .interrupted)
+        restored.resume(allowSpeaker: false) // orphaned interruption
+        precondition(restored.hold == nil)
+        restored.interruption(began: true, shouldResume: false)
+        restored.newSession() // manual connection after retry exhaustion
+        precondition(restored.hold == nil && restored.requiresExternal)
+        restored.interruption(began: false, shouldResume: false)
+        precondition(restored.hold == .resumeRequired)
+        restored.route(.builtIn)
+        restored.resume(allowSpeaker: false)
+        precondition(restored.hold == .speaker)
+        restored.resume(allowSpeaker: true)
+        precondition(restored.hold == nil && !restored.requiresExternal)
+        restored.route(.builtIn, lostExternal: true)
+        precondition(restored.hold == .speaker)
+        print("PASS: unplug, route gaps, interrupted/reconnected safety, saved hold and explicit resume")
+    }
+
+    static func checkPlaybackActivity() {
+        var activity = PlaybackActivity()
+        precondition(activity.state(at: 0, rendering: false) == .waiting)
+        activity.signal(at: 1_000_000)
+        precondition(activity.state(at: 1_000_000, rendering: false) == .receiving)
+        activity.scheduled(from: 1_160_000, to: 1_170_000)
+        precondition(activity.state(at: 1_159_999, rendering: true) == .receiving)
+        precondition(activity.state(at: 1_160_000, rendering: false) == .receiving)
+        precondition(activity.state(at: 1_160_000, rendering: true) == .playing)
+        precondition(activity.state(at: 1_471_000, rendering: true) == .waiting)
+        activity.signal(at: 2_000_000)
+        activity.scheduled(from: 2_160_000, to: 2_170_000)
+        precondition(activity.state(at: 2_000_000, rendering: true) == .receiving)
+        precondition(activity.state(at: 2_165_000, rendering: true) == .playing)
+        print("PASS: no PCM, receiving vs rendered, silence and resume")
     }
 }
