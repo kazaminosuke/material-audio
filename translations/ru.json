@@ -1000,7 +1000,7 @@
   "Manual selection only.": "Выбирается только вручную.",
   "Manual": "Вручную",
   "Automatic chooses a compatible model for each song from the ones already installed. It never downloads a model.": "В автоматическом режиме для каждой песни выбирается подходящая модель из уже установленных. Новые модели не скачиваются.",
-  "English lyrics only. This compact CPU model was trained on speech, not singing. Select it manually.": "Только для текстов на английском. Эта компактная модель для ЦП обучена на речи, а не на пении. Выбирается только вручную.",
+  "Experimental CPU model for English lyrics only. It was trained on speech. Lyrics may appear well before or after the vocals.": "Экспериментальная модель для ЦП, только для текстов на английском. Модель обучена на речи. Текст может сильно опережать вокал или отставать от него.",
   "Experimental alignment of existing Japanese lyrics for songs up to 9 minutes. CPU only. Supports a limited set of kana and kanji, not Latin letters or digits.": "Экспериментальная синхронизация готового японского текста с песней длительностью до 9 минут включительно. Только на ЦП. Поддерживается ограниченный набор знаков каны и кандзи, без латинских букв и цифр.",
   "No model could be selected for this song": "Не удалось подобрать модель для этой песни",
   "In AI Settings, download a compatible model or switch to Manual.": "Скачайте подходящую модель в настройках ИИ или выберите режим «Вручную».",
