@@ -5,7 +5,7 @@
 //! what the lyrics' own times say weighed in.
 
 use crate::scores::{NOTHING, SPACE, Scores};
-use crate::speech::{EN_WORD_BREAK, Voice};
+use crate::speech::{Voice, WORD_BREAK};
 
 /// the most that is kept to find the way back by, in bytes
 const MOST_CELLS: usize = 1 << 30;
@@ -125,7 +125,7 @@ pub fn align(
         // to either one. Its index depends on the model's vocabulary.
         let blank = frame[usize::from(NOTHING)];
         let quiet = match scores.speech {
-            Some(Voice::Wav2vecEnglish) => blank.max(frame[EN_WORD_BREAK]),
+            Some(Voice::Wav2vecEnglish | Voice::Wav2vecJapanese) => blank.max(frame[WORD_BREAK]),
             Some(_) => blank,
             None => blank.max(frame[usize::from(SPACE)]),
         };
@@ -204,7 +204,7 @@ pub fn confidence(scores: &Scores, letter: u16, span: (usize, usize)) -> f32 {
             let frame = scores.frame(t);
             // silence says nothing: between letters it always wins
             let first = match scores.speech {
-                Some(Voice::Wav2vecEnglish) => EN_WORD_BREAK + 1,
+                Some(Voice::Wav2vecEnglish | Voice::Wav2vecJapanese) => WORD_BREAK + 1,
                 Some(_) => 1,
                 None => usize::from(SPACE) + 1,
             };

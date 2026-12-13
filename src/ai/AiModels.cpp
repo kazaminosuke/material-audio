@@ -250,6 +250,10 @@ AiModels::AiModels(Settings *settings, QString directory, QObject *parent)
                    u"Xenova/wav2vec2-base-960h"_s, u"a19f851b3d42865797e410752b4c570c871e4825"_s,
                    u"onnx/model_q4.onnx"_s, 89'834'049,
                    "337db946188e4b3d0b4a2641dc30727a4792f70aeb1750f65a20fae471f9f217"});
+    add(m_timing, {u"wav2vec2-ja-xlsr"_s, u"Wav2Vec2 XLSR-53 Japanese"_s, u"Apache-2.0"_s,
+                   u"LooNuH/loom-wav2vec2-ja-onnx"_s, u"5ed6b2a8f57420cfca2d3b8f0cd0869bb300af9c"_s,
+                   u"model_int8.onnx"_s, 357'436'007,
+                   "001e8e2b2189f1c837d54717492e8a652d69a3c302914928ff19c2e89978f3de"});
     refreshEar();
     s_instance = this;
 }
@@ -275,7 +279,7 @@ void AiModels::refreshEar(AiModel *changed)
             next = model;
             break;
         }
-        // Never switch to a restricted or English-only model implicitly.
+        // Never switch to a restricted or experimental model implicitly.
         if (!next->isReady() && model->modelId() == "hubert-ja"_L1) next = model;
     }
     // A second local model becoming available can affect a queued song even

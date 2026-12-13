@@ -360,7 +360,7 @@ private slots:
         QVERIFY(QDir().mkpath(directory));
         {
             AiModels empty(&settings, directory);
-            QCOMPARE(empty.timing().size(), 4);
+            QCOMPARE(empty.timing().size(), 5);
             QCOMPARE(empty.ear()->modelId(), u"w2v-bert-lyrics"_s);
             empty.chooseEar(empty.timing().at(2)); // not downloaded
             for (auto *model : empty.timing()) {
@@ -400,6 +400,15 @@ private slots:
         models.chooseEar(english);
         QCOMPARE(models.ear(), english);
         english->remove();
+        QVERIFY(!models.ear()->isReady());
+        auto *japanese = models.timing().at(4);
+        QCOMPARE(japanese->modelId(), u"wav2vec2-ja-xlsr"_s);
+        QCOMPARE(japanese->size(), qreal(357'436'007));
+        QCOMPARE(japanese->page(), u"https://huggingface.co/LooNuH/loom-wav2vec2-ja-onnx"_s);
+        QVERIFY(japanese->isReady());
+        models.chooseEar(japanese);
+        QCOMPARE(models.ear(), japanese);
+        japanese->remove();
         QVERIFY(!models.ear()->isReady());
         QVERIFY(models.timing().at(2)->isReady());
         models.chooseEar(models.timing().at(2));

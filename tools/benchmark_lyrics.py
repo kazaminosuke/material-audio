@@ -273,7 +273,8 @@ def main():
     models = {}
     for pair in args.model:
         name, sep, path = pair.partition("=")
-        if name not in {"hubert-ja", "mms-300m", "w2v-bert-lyrics", "wav2vec2-en-960h"} or not sep or not Path(path).is_file():
+        if name not in {"hubert-ja", "mms-300m", "w2v-bert-lyrics", "wav2vec2-en-960h",
+                        "wav2vec2-ja-xlsr"} or not sep or not Path(path).is_file():
             parser.error("expected timing model id and an existing local file")
         models[name] = Path(path)
     source = Path(args.manifest)
