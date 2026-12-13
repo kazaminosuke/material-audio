@@ -130,6 +130,20 @@ bash tests/check_lyricsqueue.sh BUILD/tests/bench_lyricsqueue /path/to/swiftify-
     /path/to/fixtures /path/to/w2v-bert-lyrics.data
 ```
 
+For the optional Japanese singing test, use three Japanese fixtures, keep
+the trusted worker next to the helper and provide a separately obtained
+[model archive](tifa-singing.md) under its non-commercial terms:
+
+```sh
+bash tests/check_lyricsqueue.sh --singing /path/to/TIFA_model.zip \
+    BUILD/tests/bench_lyricsqueue /path/to/swiftify-ai /path/to/fixtures /path/to/w2v-bert-lyrics.data
+```
+
+This also checks the runtime handshake, archive digest, per-song routing,
+three actual worker processes and absence of failed or retried attempts.
+It does not prove every proposed row was accepted: use the paired benchmark
+for line, word and matching boundary accuracy.
+
 The runner needs Bubblewrap, Python, D-Bus, PipeWire, WirePlumber (policy
 profile), pw-record and the ALSA PipeWire plugin. It uses a private home,
 network namespace, sound server and null sink. It requires two previews

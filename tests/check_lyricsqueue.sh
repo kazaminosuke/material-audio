@@ -3,8 +3,14 @@
 # Run only the local fixture queue. Do not expose the host's home, sound server,
 # credentials or network to Swiftify. No recordings escape this private tmpfs.
 set -euo pipefail
+archive=
+if [[ $# == 6 && $1 == --singing ]]; then
+    [[ -f "$2" && ! -L "$2" ]] || exit 2
+    archive=$(realpath -e -- "$2")
+    shift 2
+fi
 if [[ $# != 4 ]]; then
-    echo 'usage: check_lyricsqueue.sh bench_lyricsqueue swiftify-ai fixtures w2v-bert-lyrics.data' >&2
+    echo 'usage: check_lyricsqueue.sh [--singing TIFA_model.zip] bench_lyricsqueue swiftify-ai fixtures w2v-bert-lyrics.data' >&2
     exit 2
 fi
 bench=$(realpath "$1")
@@ -13,6 +19,11 @@ fixtures=$(realpath "$3")
 weight=$(realpath "$4")
 [[ -x "$bench" && -x "$helper" && -f "$weight" ]]
 bindings=()
+if [[ -n "$archive" ]]; then
+    worker="$(dirname "$helper")/swiftify-tifa"
+    [[ -x "$worker" && -f "$worker" && ! -L "$worker" && ! -u "$worker" && ! -g "$worker" ]] || exit 2
+    bindings+=(--ro-bind "$worker" /app/swiftify-tifa --ro-bind "$archive" /models/tifa-ja-st.zip)
+fi
 for i in 1 2 3; do
     for ext in wav lrc; do
         bindings+=(--ro-bind "$fixtures/$i.$ext" "/fixtures/$i.$ext")
@@ -79,9 +90,32 @@ with service("pipewire"):
                 "pw-record", "--target", "qa", "-P", "{ stream.capture.sink = true }",
                 "--rate", "48000", "--format", "s16", "--channels", "2", "--raw", "-",
                 output=output):
-            run = sp.run(["/app/bench_lyricsqueue", "/fixtures", "/models"])
+            args = ["/app/bench_lyricsqueue", "/fixtures", "/models"]
+            singing = Path("/models/tifa-ja-st.zip").exists()
+            if singing:
+                args.append("--singing")
+            with sp.Popen(args) as run:
+                workers = set()
+                while run.poll() is None:
+                    if singing:
+                        # Only descendants of this test process in the private
+                        # PID namespace. A worker is reused inside one song.
+                        for task in Path(f"/proc/{run.pid}/task").glob("*/children"):
+                            try:
+                                for helper in task.read_text().split():
+                                    path = Path(f"/proc/{helper}/task/{helper}/children")
+                                    for pid in path.read_text().split():
+                                        if Path(f"/proc/{pid}/exe").readlink() == Path("/app/swiftify-tifa"):
+                                            workers.add(pid)
+                            except OSError:
+                                pass  # processes can exit between snapshots
+                    time.sleep(.04)
             if run.returncode not in (0, 1):
                 raise SystemExit(run.returncode)
+            if singing:
+                print("Singing inference workers observed:", len(workers))
+                if len(workers) != 3:
+                    raise SystemExit("Expected one TIFA worker per fixture")
 # Compare the interior of each expected playback interval against silence.
 # This smoke test measures output, not timing accuracy or sample identity.
 with Path("out.raw").open("rb") as recording:

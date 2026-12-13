@@ -12,7 +12,9 @@
 #include "spotify/SpotifySession.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QNetworkAccessManager>
@@ -29,8 +31,9 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     const auto args = app.arguments();
-    if (args.size() != 3 || QDir(u"/dev/snd"_s).exists() || QDir(u"/dev/dri"_s).exists()) {
-        qWarning("Usage: bench_lyricsqueue <fixtures> <model-directory> in a private sandbox.");
+    const bool singing = args.size() == 4 && args.last() == "--singing"_L1;
+    if ((!singing && args.size() != 3) || QDir(u"/dev/snd"_s).exists() || QDir(u"/dev/dri"_s).exists()) {
+        qWarning("Usage: bench_lyricsqueue <fixtures> <model-directory> [--singing] in a private sandbox.");
         return 2;
     }
     QTemporaryDir temp;
@@ -48,11 +51,34 @@ int main(int argc, char **argv)
     RustCore core;
     SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
     PlaybackController player(&core, &session, &settings, &errors, nullptr, false);
-    AiModels models(&settings, args.at(2));
-    models.setDevice(u"cpu"_s);
     AiHelper helper(AiHelper::find());
+    if (singing && !helper.hasSingingWorker()) {
+        qWarning("Singing worker is absent, incompatible or unsafe.");
+        return 2;
+    }
+    AiModels models(&settings, args.at(2), nullptr, singing);
+    models.setDevice(u"cpu"_s);
+    if (singing) {
+        auto *refiner = models.timing().last();
+        if (!refiner->isReady() || refiner->modelId() != "tifa-ja-st"_L1 || !models.ear()->isReady()) return 2;
+        QFile archive(refiner->path());
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!archive.open(QIODevice::ReadOnly) || !hash.addData(&archive) ||
+            hash.result().toHex() != "0081418f92cf4229bb77e3dcba36ea593c721c05f769701811d56a33e763ef15") return 2;
+        models.setAutomaticTimingModel(false);
+        models.chooseEar(refiner);
+        if (models.ear() != refiner) return 2;
+        std::fprintf(stderr, "Manual model pair: w2v-BERT + TIFA 1.0-ST (CPU), automatic previews\n");
+    }
     LyricsTools tools(&player, &core, &settings, &models, &helper, temp.filePath(u"translations"_s));
     if (!tools.isAvailable() || !models.ear() || !models.ear()->isReady()) return 2;
+    const auto sourceClock = [](const Lyrics &lyrics) {
+        QList<QPair<quint32, QString>> original;
+        for (const auto &line : lyrics.lines)
+            if (!line.rest) original.emplaceBack(line.startTimeMs, line.words);
+        return original;
+    };
+    QHash<int, QList<QPair<quint32, QString>>> sourceClocks;
     QList<Song> queue;
     int total = 0;
     for (int index = 1; index <= 3; ++index) {
@@ -61,8 +87,11 @@ int main(int argc, char **argv)
         const auto path = QDir(args.at(1)).filePath(song.name + u".wav"_s);
         // Fixtures are canonical PCM16LE mono 16 kHz WAV, with a 44-byte header.
         const auto bytes = QFileInfo(path).size();
-        if (bytes < 32'044 || bytes > 32'000 * 900 + 44 || !Lyrics::besideFile(path)) return 2;
+        const auto source = Lyrics::besideFile(path);
+        if (bytes < 32'044 || bytes > 32'000 * 900 + 44 || !source) return 2;
         song.durationMs = int((bytes - 44) / 32);
+        if (singing && (!source->synchronized || models.timingFor(*source, song.durationMs) != models.ear())) return 2;
+        if (singing) sourceClocks.insert(index, sourceClock(*source));
         song.uri = QUrl::fromLocalFile(path).toString();
         total += song.durationMs;
         queue.append(song);
@@ -74,6 +103,7 @@ int main(int argc, char **argv)
     QSet<int> started, ready, shown, timed;
     int attempts = 0;
     bool delayed = false;
+    bool failed = false;
     QObject observer;
     const auto sample = [&] {
         if (!player.hasSong()) return;
@@ -85,6 +115,9 @@ int main(int argc, char **argv)
             const auto previous = last.value(index);
             if (previous == state) continue;
             last[index] = state;
+            if (state == "singingUnavailable"_L1 || state == "aiRetry"_L1 || state == "aiFailed"_L1
+                || state == "audioRetry"_L1 || state == "audioFailed"_L1 || state == "timeout"_L1)
+                failed = true;
             if (state == "ready"_L1 && current < index) ready.insert(index);
             // Count dispatches, not reopened status rows. A carried
             // inference can reappear after the new queue fetches its source
@@ -112,6 +145,7 @@ int main(int argc, char **argv)
                                    [](const auto &line) { return !line.timings.isEmpty(); });
             };
             if (!worded(*player.sourceLyrics()) && worded(*player.shownLyrics())
+                && (!singing || sourceClocks.value(current) == sourceClock(*player.sourceLyrics()))
                 && !player.hasLocalLyrics() && !player.keptLyrics(player.currentSong()))
                 shown.insert(current);
         }
@@ -122,7 +156,7 @@ int main(int argc, char **argv)
             if (current > 1 && !tools.isPreviewing()) delayed = true;
         }
         if (started.size() != 3 || player.isPlaying() || player.isLoading()) return;
-        const bool ok = ready.size() == 2 && shown.size() == 3 && timed.size() == 3 && attempts == 3 && !delayed;
+        const bool ok = ready.size() == 2 && shown.size() == 3 && timed.size() == 3 && attempts == 3 && !delayed && !failed;
         std::fprintf(stderr, "played=%d ready_ahead=%d previews=%d inferences=%d delayed=%d\n",
                      int(started.size()), int(ready.size()), int(shown.size()), attempts, int(delayed));
         app.exit(ok ? 0 : 1);
