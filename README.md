@@ -100,7 +100,7 @@ Ordinary non-tarball CMake builds can still set `-DSWIFTIFY_AI_VULKAN=OFF
 The `--test` option runs the Qt tests with Xvfb. To recheck the extracted
 runtime use `bash tools/linux-ai-runtime.sh verify /path/to/swiftify-directory`.
 CI also runs a small ggml graph with Mesa lavapipe. This is a software
-Vulkan test, not a discrete GPU benchmark.
+Vulkan test, not a discrete GPU benchmark. See the [Linux AI runtime notes (日本語)](docs/linux-ai-release.md).
 
 ```sh
 ./tools/build-linux-tarball.sh --qt "$QT_ROOT_DIR" --out dist --without-spotify --test
