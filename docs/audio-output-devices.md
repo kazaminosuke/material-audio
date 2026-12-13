@@ -98,6 +98,13 @@ audit. Anyone with the invitation can act as a peer until it is revoked;
 use only a trusted LAN. No filenames, lyrics, service credentials or listening
 history go into the stream or the source archive.
 
+### Install the iPad receiver
+
+Use the [Japanese receiver setup guide](../receiver/README.md#sidestoreでインストール推奨)
+to download the device IPA from GitHub Actions and sign it locally with SideStore.
+The desktop release and its pairing protocol are unchanged; neither Playgrounds
+nor an Xcode installation is required for the SideStore route.
+
 ### Reproduce the checks
 
 Run these separately from other builds. The Rust tests only use synthetic

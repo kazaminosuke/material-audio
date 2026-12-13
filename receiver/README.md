@@ -1,8 +1,29 @@
 # Swiftify Receiver（iPad用、試験版）
 
 PCで再生している**Swiftifyの音だけ**を、同じLANにあるiPad 1台へ送ります。PCのほかのアプリやマイクの音は送りません。対象はSpotifyを使わずに起動したSwiftifyのローカル再生とYouTube Musicの共通音声出力です。Spotifyセッションでは表示されません。
-この配布物は**ソースコード**です。インストール済みのアプリ、署名済みIPA、App Store版ではありません。
-iPad Air 5を含む実機、Playgroundでのビルド、AppleのSDKでの型検査・署名は未確認です。
+配布方法は、SideStoreで再署名する**実機向けIPA**と、既存のソースZIPの2種類です。受信専用で、Swiftify本体のiPad版やApp Store版ではありません。iPad Air 5・iPadOS 27.2でのインストールと実機再生は未確認です。
+
+## SideStoreでインストール（推奨）
+
+Swift Playgroundが `Prewarm failed` で落ちる場合は、この手順ならPlaygroundを使いません。
+
+1. GitHubの [iPad受信アプリのActions](https://github.com/kazaminosuke/swiftify/actions/workflows/ipad-receiver.yml) を開き、対象コミットの**成功した `main` の実行**を選びます。GitHubにログインし、下部の **Artifacts → `SwiftifyReceiver-ipad-arm64-unsigned`** をダウンロードします。外側のZIPを「ファイル」で展開し、中の **`SwiftifyReceiver.ipa`** を保存します。IPA自体は展開しません。任意で、Linuxから同じフォルダーで `sha256sum -c SwiftifyReceiver.ipa.sha256` を実行できます。成果物が期限切れなら再ビルドが必要です。
+2. SideStoreをまだ入れていない場合は、[公式の準備](https://docs.sidestore.io/docs/installation/prerequisites)と[初回導入手順](https://docs.sidestore.io/docs/installation/install)に従います。Linuxでも公式のiloaderから初回セットアップできます。iPadのデベロッパモード、信頼設定、SideStoreが指定するLocalDevVPNを使います。
+3. iPadでLocalDevVPNを接続し、**SideStore → My Apps → ＋** から、保存した `SwiftifyReceiver.ipa` を開きます。ここでSideStoreがあなたのApple Accountを使って署名します。GitHub Actionsでは署名せず、有料のApple Developer Program加入、JIT、Apple ID・証明書・ペアリングファイルのリポジトリ登録は不要です。Apple AccountやSideStoreの端末ペアリングファイルは誰にも送らないでください。
+4. ホーム画面から **SwiftifyReceiver** を開き、下の「PCとつなぐ」に進みます。初回の「ローカルネットワーク」は許可してください。SideStore用のVPNはインストール・更新時に使うもので、SwiftifyReceiverがPCと接続するためのVPNではありません。PCに接続できないときは、インストール終了後にLocalDevVPNを切ってから再確認してください。
+5. 無料アカウントでは通常7日ごとにSideStoreから更新が必要です。SideStore自身を含むインストール枠は3つです。詳しくは [SideStore FAQ](https://docs.sidestore.io/docs/faq.html)。
+
+### iPad実機でまず確認すること
+
+- 許可後、同じLANでPCから鳴ること。PCのみ・iPadのみ・両方、両端の音量、切断と再接続を順に試します。
+- **音が鳴っている間**にホーム画面へ戻り、次にiPadをロックして音が続くか確かめます。ロックしたまま自然に次の曲に移るときと、Wi-Fiを切断して戻したときは別々に確認してください。アプリを強制終了した状態や、OSが無音・切断中にアプリを一時停止した後に自動起動することは保証しません。
+- ローカルネットワークを拒否した場合は **「設定 → プライバシーとセキュリティ → ローカルネットワーク」** から再度許可します。本アプリは直接IPv4で接続するためBonjourの権限は使いません。Swiftify側の招待コードはSideStoreの端末ペアリングファイルとは別物です。
+
+## Linuxでビルドする場合
+
+LinuxのSwiftでは `Clock.swift` の移植可能な部分を[回帰テスト](../docs/audio-output-devices.md#reproduce-the-checks)できますが、実機用アプリはSwiftUI・AVFoundation・NetworkなどAppleのiPhoneOS SDKに依存します。[Swift公式](https://docs.swift.org/latest/documentation/swiftappleplatforms/)が案内するAppleプラットフォーム向け開発ホストはmacOSです。
+
+[xtool](https://github.com/xtool-org/xtool)はLinuxでの実機向けビルド候補です。ただし、[公式XcodeからのSDKセットアップ](https://xtool.sh/documentation/xtool/installation-linux/)とSwiftPM向けの別構成が必要です。このリポジトリのXcodeプロジェクト、設定・日本語リソースをそのまま使い、SDKや署名情報も配布しないため、今回はmacOSのGitHub Actionsをサポート経路にします。Linuxクロスコンパイルや、その成果物の実機インストールは検証していません。
 
 ## iPadだけで前面再生を試す
 
