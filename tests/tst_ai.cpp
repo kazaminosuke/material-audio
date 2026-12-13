@@ -1052,7 +1052,8 @@ private slots:
         rig.tools.keep();
         QVERIFY(!rig.player.keptLyrics(source));
         QVERIFY(rig.tools.isPreviewing());
-        rig.play(source);
+        // Force a reload of the provider/source on the same occurrence.
+        QVERIFY(rig.player.keepLyrics(source, std::nullopt));
         QTRY_COMPARE(state(), u"applied"_s);
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
         QCOMPARE(rig.timingTargets().size(), 1);
