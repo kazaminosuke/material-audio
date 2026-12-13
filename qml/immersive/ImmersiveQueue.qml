@@ -46,6 +46,7 @@ Item {
 
     ListView {
         id: list
+        objectName: "immersiveQueueList"
         anchors.fill: parent
         Reveal.shown: Player.hasSong || Player.upNext.count > 0
         model: Player.upNext
@@ -100,67 +101,18 @@ Item {
                 xAxis.enabled: false
                 dragThreshold: 6
                 onActiveChanged: {
-                    if (active) {
-                        dropMarker.from = row.index
-                        dropMarker.fromSong = row.song
-                        dropMarker.to = row.index
-                        dropMarker.y = row.mapToItem(list, 0, 0).y
-                    } else if (dropMarker.from >= 0) {
-                        const from = dropMarker.from
-                        const to = dropMarker.to
-                        const moving = dropMarker.fromSong
-                        dropMarker.from = -1
-                        dropMarker.to = -1
-                        if (to >= 0 && to !== from && to !== from + 1) {
-                            const targetIndex = to > from ? to - 1 : to
-                            Player.moveQueuedSongTo(moving, targetIndex)
-                        }
-                    }
+                    if (active) dropMarker.startDrag(row, row.index, row.song)
+                    else dropMarker.finishDrag()
                 }
-                onCentroidChanged: {
-                    if (!active) return
-                    const point = row.mapToItem(list.contentItem, centroid.position.x, centroid.position.y)
-                    const count = Player.upNext.count
-                    if (count <= 0) return
-                    let target = list.indexAt(list.contentItem.width / 2, point.y)
-                    let after = false
-                    if (target < 0) {
-                        const firstItem = list.itemAtIndex(0)
-                        const lastItem = list.itemAtIndex(count - 1)
-                        if (firstItem && point.y < firstItem.y) {
-                            target = 0
-                            after = false
-                        } else if (lastItem && point.y > lastItem.y + lastItem.height) {
-                            target = count - 1
-                            after = true
-                        } else {
-                            return
-                        }
-                    }
-                    const targetItem = list.itemAtIndex(target)
-                    if (!targetItem) return
-                    const local = point.y - targetItem.y
-                    const pastHalf = after || local > targetItem.height / 2
-                    dropMarker.to = pastHalf ? target + 1 : target
-                    dropMarker.y = targetItem.mapToItem(list, 0, pastHalf ? targetItem.height : 0).y
-                }
+                onCentroidChanged: if (active) dropMarker.updateDrag(row, centroid.position)
             }
         }
 
-        Rectangle {
+        QueueDropMarker {
             id: dropMarker
             objectName: "immersiveQueueDropMarker"
-            property int from: -1
-            property song fromSong
-            property int to: -1
-
-            x: list.leftMargin
-            width: list.width - list.leftMargin - list.rightMargin
-            height: 2
-            radius: 1
+            view: list
             color: root.scheme.primary
-            visible: from >= 0 && to >= 0
-            z: 10
         }
 
         displaced: Transition {

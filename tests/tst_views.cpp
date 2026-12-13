@@ -4927,6 +4927,61 @@ private slots:
         QCOMPARE(brightColumns(1500).second, brightColumns(0).second);
     }
 
+    void queueDropSlots_data()
+    {
+        QTest::addColumn<QString>("panelName");
+        QTest::addColumn<QString>("listName");
+        QTest::addColumn<QString>("markerName");
+        QTest::addColumn<int>("targetIndex");
+        for (const int index : {0, 2}) {
+            QTest::addRow("side-panel-after-%d", index) << QStringLiteral("QueuePanel") << QStringLiteral("queueList")
+                                                       << QStringLiteral("queueDropMarker") << index;
+            QTest::addRow("immersive-after-%d", index) << QStringLiteral("ImmersiveQueue") << QStringLiteral("immersiveQueueList")
+                                                      << QStringLiteral("immersiveQueueDropMarker") << index;
+        }
+    }
+
+    void queueDropSlots()
+    {
+        QFETCH(QString, panelName);
+        QFETCH(QString, listName);
+        QFETCH(QString, markerName);
+        QFETCH(int, targetIndex);
+        Rig rig(false, true);
+        rig.settings.setPerformanceMode(true);
+        rig.playSomething();
+        const auto panel = rig.show(panelName);
+        QVERIFY(panel);
+        auto *list = panel->findChild<QQuickItem *>(listName);
+        auto *marker = panel->findChild<QQuickItem *>(markerName);
+        QVERIFY(list && marker);
+        const auto *queue = rig.player.upNext();
+        QCOMPARE(queue->count(), 3);
+        auto expected = queue->songs();
+        const QString playing = rig.player.currentSong().uri;
+        QQuickItem *first = nullptr;
+        QQuickItem *target = nullptr;
+        QTRY_VERIFY(QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, first), Q_ARG(int, 0))
+                    && first && QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, target), Q_ARG(int, targetIndex))
+                    && target);
+        // Drop the first song immediately after itself (no change), or after the last row.
+        const auto start = first->mapToScene({first->width() / 2, first->height() / 2}).toPoint();
+        const auto end = target->mapToScene({target->width() / 2, target->height() * 0.9}).toPoint();
+        QTest::mousePress(rig.window.get(), Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(rig.window.get(), start + QPoint(0, 10));
+        QTest::mouseMove(rig.window.get(), end);
+        const int slot = marker->property("to").toInt();
+        QTest::mouseRelease(rig.window.get(), Qt::LeftButton, Qt::NoModifier, end);
+        Rig::settle();
+        QCOMPARE(slot, targetIndex + 1);
+        QCOMPARE(marker->property("from").toInt(), -1);
+        QCOMPARE(marker->property("to").toInt(), -1);
+        QCOMPARE(rig.player.currentSong().uri, playing);
+        expected.move(0, targetIndex);
+        QCOMPARE(queue->count(), expected.size());
+        for (int i = 0; i < queue->count(); ++i) QCOMPARE(queue->at(i).uri, expected.at(i).uri);
+    }
+
     void queueDragDropAndLikeButtonAndClickableArtistWork()
     {
         Rig rig(false, true);
