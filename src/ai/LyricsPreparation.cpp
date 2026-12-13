@@ -293,7 +293,7 @@ void LyricsTools::watchPreparation()
                     // Keep the preview active, only resizing inferred silence.
                     Lyrics revised = *m_player->shownLyrics();
                     revised.markRests(quint32(current.durationMs));
-                    m_player->previewLyrics(std::move(revised));
+                    m_player->previewLyrics(std::move(revised), PlaybackController::TimingOrigin::Automatic);
                 }
             }
         }
@@ -406,7 +406,7 @@ bool LyricsTools::previewPrepared()
     m_delayBehindPreview = m_player->lyricsDelayMs();
     Lyrics preview = known->lyrics;
     if (known->durationMs != current.durationMs) preview.markRests(quint32(current.durationMs));
-    m_player->previewLyrics(std::move(preview));
+    m_player->previewLyrics(std::move(preview), PlaybackController::TimingOrigin::Automatic);
     return true;
 }
 

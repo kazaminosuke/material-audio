@@ -2674,9 +2674,17 @@ int PlaybackController::lyricsOffsetMs() const
 void PlaybackController::setLyricsDelayMs(int delayMs)
 {
     const int delay = std::clamp(delayMs, -kLyricsDelayLimitMs, kLyricsDelayLimitMs);
-    // what lyrics being tried out need is not yet the song's own
-    if (!isPreviewingLyrics()) {
+    // A manual preview has a Keep action. A silent overlay does not: a
+    // per-song adjustment takes precedence and belongs to the source lyrics.
+    const bool overrideAutomatic = isPreviewingLyrics() && m_timingOrigin == TimingOrigin::Automatic && delay != 0;
+    if (!isPreviewingLyrics() || overrideAutomatic) {
         m_settings->setValue(m_currentSong ? trackLyricsDelayKey(*m_currentSong) : kLyricsDelayKey, delay);
+    }
+    if (overrideAutomatic) {
+        // Restore the saved delay before notifying observers. Otherwise a
+        // zero-delay cache hit could reapply the overlay during this change.
+        endLyricsPreview();
+        return;
     }
     if (m_lyricsDelayMs == delay) return;
     m_lyricsDelayMs = delay;
@@ -2824,9 +2832,10 @@ void PlaybackController::detachLocalLyrics()
     loadLyrics(*m_currentSong);
 }
 
-void PlaybackController::previewLyrics(Lyrics lyrics)
+void PlaybackController::previewLyrics(Lyrics lyrics, TimingOrigin origin)
 {
     if (!m_lyrics) return;
+    m_timingOrigin = origin;
     if (!m_lyricsBehindPreview) m_lyricsBehindPreview = std::move(m_lyrics);
     m_lyrics = std::move(lyrics);
     setLyricsDelayMs(0);

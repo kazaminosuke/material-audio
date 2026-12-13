@@ -337,7 +337,8 @@ public:
     /// of, or another song comes
     Q_PROPERTY(bool previewingLyrics READ isPreviewingLyrics NOTIFY lyricsChanged FINAL)
     bool isPreviewingLyrics() const { return m_lyricsBehindPreview.has_value(); }
-    void previewLyrics(Lyrics lyrics);
+    enum class TimingOrigin { Manual, Automatic };
+    void previewLyrics(Lyrics lyrics, TimingOrigin origin = TimingOrigin::Manual);
     void endLyricsPreview();
     /// the lyrics kept on this computer for a song: what the file holds,
     /// nothing if there is none. writing none lets go of it
@@ -604,6 +605,7 @@ private:
     LyricsModel *m_lyricsModel;
     std::optional<Lyrics> m_lyrics;
     std::optional<Lyrics> m_lyricsBehindPreview;
+    TimingOrigin m_timingOrigin = TimingOrigin::Manual;
     TaskSlot m_lyricsRequest;
     QTimer m_lyricsPriority;
     TaskSlot m_lyricsPrefetchRequest;
