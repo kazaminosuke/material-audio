@@ -78,3 +78,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | Wikipedia の要約（REST API `page/summary`） | アーティスト情報 | CC BY-SA 4.0。要約の下に「Wikipedia より、CC BY-SA 4.0」と記事へのリンクを表示する。改変せず、長さだけ制限する |
 | Wikimedia Commons の署名・ロゴ・写真 | アーティスト情報 | ファイルごとのライセンス。Commons の `extmetadata` から作者とライセンス名を取り、画像の下に表示し、ファイルページへのリンクを付ける。Commons にない（フェアユースの）ロゴは表示しない |
 | Wikimedia の API 全般 | アーティスト情報 | キー不要。User-Agent ポリシーに従い `Swiftify/<版> (https://github.com/swiftify-org/swiftify) Qt` を送る。1人のアーティストにつき最大6件、結果を30日間保存して再取得を抑える。設定がオフの間は一切送らない |
+
+## 研究用ツール
+
+- `tools/pyshiro/model.rs`: [wavtechyukky/pyshiro](https://github.com/wavtechyukky/pyshiro/tree/49851cd4701d300eaf310b274f7c3b3e594d3824) の GPL-3.0-only 実装を Rust へ移植した研究用コード（2026-12-13）。本体の配布物には含めず、重みも同梱しない。詳細は [NOTICE](../tools/pyshiro/NOTICE.md) を参照。
