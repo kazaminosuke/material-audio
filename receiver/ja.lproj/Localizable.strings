@@ -1,0 +1,10 @@
+"Swiftify Receiver" = "Swiftify Receiver";
+"PC address:port/pairing code" = "PCのアドレス:ポート/ペアリングコード";
+"On your PC open Playback → iPad speaker and show the pairing code." = "PCの「再生」→「iPadをスピーカーにする」でコードを表示してください。";
+"Connect" = "接続";
+"Disconnect" = "切断";
+"Connected" = "接続中";
+"Not connected" = "未接続";
+"Connecting…" = "接続しています…";
+"Reconnecting…" = "再接続しています…";
+"Could not connect. Verify the code and Wi-Fi." = "接続できません。コードとWi-Fiを確認してください。";

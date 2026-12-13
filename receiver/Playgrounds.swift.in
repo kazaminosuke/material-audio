@@ -1,0 +1,32 @@
+// swift-tools-version: 5.9
+// SPDX-License-Identifier: GPL-3.0-or-later
+// This manifest is for the Apple Swift Playground app, not desktop swift build.
+import PackageDescription
+import AppleProductTypes
+
+let package = Package(
+    name: "SwiftifyReceiver",
+    platforms: [.iOS("16.0")],
+    products: [
+        .iOSApplication(
+            name: "SwiftifyReceiver",
+            targets: ["AppModule"],
+            displayVersion: "1.0",
+            bundleVersion: "1",
+            appIcon: .placeholder(icon: .tv),
+            accentColor: .presetColor(.blue),
+            supportedDeviceFamilies: [.pad],
+            supportedInterfaceOrientations: [
+                .portrait, .landscapeRight, .landscapeLeft,
+                .portraitUpsideDown(.when(deviceFamilies: [.pad]))
+            ],
+            capabilities: [
+                .localNetwork(
+                    purposeString: "同じWi-Fi上のSwiftify PCから暗号化した音声を受信します。",
+                    bonjourServiceTypes: []
+                )
+            ]
+        )
+    ],
+    targets: [.executableTarget(name: "AppModule", path: ".")]
+)
