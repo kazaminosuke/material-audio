@@ -221,8 +221,10 @@ fi
 # Record the host libraries that are still required after bundling.
 elf_dependencies="$WORK/elf-dependencies.txt"
 : > "$elf_dependencies"
+elf_files=()
 while IFS= read -r -d '' file; do
     if file "$file" | grep -q ELF; then
+        elf_files+=("$file")
         resolved="$(env -u LD_LIBRARY_PATH ldd "$file" 2>&1)" ||
             fail "${file#"$PACKAGE/"}: $resolved"
         [[ "$resolved" != *"not found"* ]] || fail "${file#"$PACKAGE/"}: $resolved"
@@ -246,8 +248,7 @@ manifest="$PACKAGE/share/licenses/swiftify/runtime-dependencies.txt"
     cat "$provenance"
     cat "$PACKAGE/share/licenses/swiftify/ai-runtime.txt"
     printf 'Highest required GLIBC symbol version: '
-    find "$PACKAGE" -type f \( -path '*/bin/*' -o -path '*/lib/swiftify/*' -o -name '*.so*' \) \
-        -exec readelf -V {} + 2>/dev/null | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -1
+    readelf -V "${elf_files[@]}" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -1
     printf '\nELF dependencies (bundled or provided by the host)\n'
     LC_ALL=C sort -u "$elf_dependencies"
 } > "$manifest"
