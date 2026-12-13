@@ -18,6 +18,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+from threading import Timer
 from time import monotonic
 
 MAGIC = 0x54494601
@@ -29,6 +30,18 @@ MAX_MS = 30_000
 def session(worker, archive):
     """Talk to the local digest-verified ST worker, reusing one ORT per song."""
     import json
+
+    @contextmanager
+    def deadline():
+        # Bound both writes and reads, including a different or stuck binary
+        # that never consumes the archive. The real worker also has an alarm.
+        timeout = Timer(65, child.kill)
+        timeout.start()
+        try:
+            yield
+        finally:
+            timeout.cancel()
+            timeout.join()
 
     def unpack(fmt):
         data = child.stdout.read(struct.calcsize(fmt))
@@ -44,11 +57,12 @@ def session(worker, archive):
         header = json.dumps(phones, ensure_ascii=False).encode()
         if len(header) > 16384:
             raise ValueError("header")
-        child.stdin.write(struct.pack("<II", len(header), len(pcm) // 2) + header + pcm)
-        child.stdin.flush()
-        if unpack("<I")[0] != len(phones):
-            raise ValueError("phone count")
-        result = [unpack("<IIf") for _ in phones]
+        with deadline():
+            child.stdin.write(struct.pack("<II", len(header), len(pcm) // 2) + header + pcm)
+            child.stdin.flush()
+            if unpack("<I")[0] != len(phones):
+                raise ValueError("phone count")
+            result = [unpack("<IIf") for _ in phones]
         last = 0
         for a, b, value in result:
             if not last <= a < b <= len(pcm) // 32 or not isfinite(value) or abs(value) > 1.01:
@@ -61,12 +75,13 @@ def session(worker, archive):
     with subprocess.Popen([worker], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as child:
         try:
-            child.stdin.write(struct.pack("<II", MAGIC, 3))
-            with Path(archive).open("rb") as source:
-                shutil.copyfileobj(source, child.stdin)
-            child.stdin.flush()
-            if unpack("<I")[0] != MAGIC:
-                raise ValueError("worker version")
+            with deadline():
+                child.stdin.write(struct.pack("<II", MAGIC, 3))
+                with Path(archive).open("rb") as source:
+                    shutil.copyfileobj(source, child.stdin)
+                child.stdin.flush()
+                if unpack("<I")[0] != MAGIC:
+                    raise ValueError("worker version")
             yield evaluate, child.pid
             child.stdin.write(struct.pack("<I", 0))
             child.stdin.flush()
@@ -267,15 +282,23 @@ def align(pcm, readings, evaluate, *, coarse=None, selective=False, alternate=Fa
 
     # Do not adjust crossing timestamps to the nearest label. Drop the weaker
     # of two intersecting rows, also checking against earlier survivors.
+    resolve_crossings(chosen)
+    return chosen, calls, len(targets)
+
+
+def resolve_crossings(chosen):
+    """Resolve a conflict as a unit: a rejected row cannot evict its neighbours."""
     stack = []
     for i, row in enumerate(chosen):
         if not row:
             continue
-        while stack and chosen[stack[-1]]["end"] > row["start"]:
-            if chosen[stack[-1]]["score"] >= row["score"]:
+        keep = len(stack)
+        while keep and chosen[stack[keep - 1]]["end"] > row["start"]:
+            if chosen[stack[keep - 1]]["score"] >= row["score"]:
                 chosen[i] = None
                 break
-            chosen[stack.pop()] = None
+            keep -= 1
         if chosen[i]:
+            while len(stack) > keep:
+                chosen[stack.pop()] = None
             stack.append(i)
-    return chosen, calls, len(targets)

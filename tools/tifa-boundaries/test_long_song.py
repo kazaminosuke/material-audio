@@ -2,6 +2,8 @@
 """Label-blind partition, reading and coverage invariants. No model needed."""
 from array import array
 import copy
+import io
+import struct
 import unittest
 
 import long_song as ls
@@ -102,6 +104,32 @@ class LongSong(unittest.TestCase):
                 ls.align(bytes(32000), [seed], self.fail)
         pred, calls, _ = ls.align(bytes(32000), [reading(400)], self.fail)
         self.assertEqual((pred, calls), ([None], []))
+
+    def test_rejected_crossing_cannot_evict_a_nonconflicting_neighbour(self):
+        first = dict(start=0, end=300, score=.9)
+        second = dict(start=300, end=500, score=.1)
+        third = dict(start=200, end=400, score=.5)
+        rows = [first, second, third]
+        ls.resolve_crossings(rows)
+        self.assertEqual(rows, [first, second, None])
+        third["score"] = .98
+        rows = [first, second, third]
+        ls.resolve_crossings(rows)
+        self.assertEqual(rows, [None, None, third])
+
+    def test_worker_protects_init_and_windows_and_cancels_deadline(self):
+        stream = io.BytesIO(struct.pack("<IIIIf", ls.MAGIC, 1, 10, 100, .75))
+        with (patch("long_song.subprocess.Popen") as popen, patch("long_song.Timer") as timer,
+              patch.object(Path, "stat", return_value=SimpleNamespace(st_size=146909691)),
+              patch.object(Path, "open", return_value=io.BytesIO(b"model"))):
+            child = popen.return_value.__enter__.return_value
+            child.stdin, child.stdout = io.BytesIO(), stream
+            child.wait.return_value = 0
+            with ls.session("local-worker", "fixture") as (run, _):
+                self.assertEqual(run(bytes(3200), ["ja/a"]), [(10, 100, .75)])
+            self.assertEqual(timer.call_count, 2)
+            self.assertEqual(timer.return_value.cancel.call_count, 2)
+            self.assertEqual(timer.return_value.join.call_count, 2)
 
     def test_missing_archive_fails_before_worker_launch(self):
         with self.assertRaisesRegex(ValueError, "archive size"):
