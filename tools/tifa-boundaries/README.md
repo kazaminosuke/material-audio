@@ -1,6 +1,6 @@
 # 歌唱の音素境界を TIFA で測る（Linux 比較用）
 
-Swiftify 本体の選択肢・既定モデル・依存関係は変更しない。これは既存の短い歌詞と音声から開始・終了位置を独立に測り、候補がいつ有利か確かめるためのネイティブ実験器。文字起こしはしない。[候補を絞った根拠](../../docs/singing-boundary-candidates.md)
+[製品の日本語歌唱モード](../../docs/tifa-singing.md)とは異なり、こちらは既存の短い歌詞と音声から開始・終了位置を独立に測り、候補がいつ有利か確かめるためのネイティブ実験器。文字起こしはしない。[候補を絞った根拠](../../docs/singing-boundary-candidates.md)
 
 ## 重みと配布条件
 
@@ -15,7 +15,7 @@ Swiftify 本体の選択肢・既定モデル・依存関係は変更しない�
 
 ## 再現手順
 
-Linux（little endian）上で Swiftify のビルドとは別に実行する。CMake、C++20、Qt 6 Core、pkg-config で見つかる libonnxruntime・libswresample・libavutil が必要。最初の重み検算には Python 3.11 以上と onnx・numpy、比較用の Python アダプターには FFmpeg と bubblewrap が必要。ネイティブの `--lyrics` で推論するときには Python、モデル取得用のネットワーク、別のプログラムを必要としない。
+Linux（little endian）上で Swiftify のビルドとは別に実行する。CMake、C++20、Qt 6 Core、pkg-config で見つかる libonnxruntime・libswresample・libavutil が必要。最初の重み検算には Python 3.11 以上と onnx・numpy、比較用の Python アダプターには FFmpeg と bubblewrap が必要。ネイティブの `--lyrics` で推論するときには Python、モデル取得用のネットワーク、別のプログラムを必要としない。推論カーネルは製品のオプションの補助プログラムと共用するため、ビルドにはリポジトリの `ai/tifa/` も必要。
 
 ```sh
 # リポジトリ直下から。LAB は上記フォルダーの絶対パスに置き換える。

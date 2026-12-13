@@ -1,6 +1,6 @@
 # AI 機能
 
-歌詞の翻訳、読みがな、タイミング補正、表記の補正を、外部サービスや API キーを使わずにこのパソコンで行う。曲も歌詞も外部へ送らない。通信は、利用者がモデルのダウンロードを押したときに Hugging Face から取得する場合に限る。
+歌詞の翻訳、読みがな、タイミング補正、表記の補正を、外部サービスや API キーを使わずにこのパソコンで行う。曲も歌詞も外部へ送らない。通信は、利用者がモデルのダウンロードを押したときに Hugging Face または GitHub Releases から取得する場合に限る。
 
 ## 画面
 
@@ -15,6 +15,7 @@
 | 部分 | 担当 |
 | --- | --- |
 | `ai/src/ear.rs`・`sound.rs` | 歌声の聴き取り（w2v-BERT 2.0、ggml、Vulkan または CPU） |
+| `ai/src/tifa.rs`・`tifa_reading.rs`・`ai/tifa/` | 日本語歌唱の境界補正（任意の `swiftify-tifa`、ONNX Runtime、CPU） |
 | `ai/src/speech.rs` | 日本語音素・ローマ字による CTC（HuBERT v4 / MMS、RTen、CPU） |
 | `ai/src/timing.rs`・`lattice.rs`・`scores.rs`・`kana.rs` | 歌詞との CTC 強制アライメント、既存の時刻の補正 |
 | `ai/src/language.rs` | 翻訳（llama.cpp、Vulkan または CPU） |
@@ -38,8 +39,11 @@
 | [w2v-BERT 2.0 Music Lyrics](https://huggingface.co/aurare/w2v-bert-music-lyrics-ctc-onnx)（FP16） | 全言語のタイミング | 1.16 GB | MIT |
 | [Japanese HuBERT v4](https://huggingface.co/air-air/japanese-hubert-base-phoneme-ctc-v4-ONNX/tree/a36617c5fbf7cfde02caa067716961c03cf4d87e)（Q4） | 日本語音素、CPU | 63.0 MB | Apache-2.0 |
 | [MMS 300M](https://huggingface.co/romara-labs/mms-300m-1130-forced-aligner-ONNX/tree/f515b917cf1f4f14d12a4768940cd8b4eb3e2119)（Q8） | ラテン文字と日本語のローマ字読み、CPU | 356.3 MB | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)、非営利利用のみ |
+| [TIFA 1.0-ST](tifa-singing.md)（ONNX、試験機能） | 日本語歌唱の境界補正、CPU。w2v-BERT と併用 | 146.9 MB（追加分） | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)、非営利利用のみ |
 
-「設定 → AI → 歌詞のタイミング」で、取得済みの行を押すと選択が保存される。別のモデルを追加しても、取得済みの重みやダウンロード途中のファイルは消えない。選択したモデルが使えない場合は、導入済みの w2v-BERT、HuBERT の順で使う。MMS は明示的に選んだ場合のみ使い、代替として自動選択しない。いずれも未導入なら、歌詞ツールでは w2v-BERT の入手を案内する。
+「設定 → AI → 歌詞のタイミング」で、取得済みの行を押すと選択が保存される。別のモデルを追加しても、取得済みの重みやダウンロード途中のファイルは消えない。選択したモデルが使えない場合は、導入済みの w2v-BERT、HuBERT の順で使う。MMS と TIFA は明示的に選んだ場合のみ使い、代替として自動選択しない。いずれも未導入なら、歌詞ツールでは w2v-BERT の入手を案内する。
+
+Linux の対応ビルドでは、追加のモデルを個別に取得すると、日本語の歌声に合わせて区間ごとの境界を補正できる。[TIFA の使い方・利用条件・制限](tifa-singing.md)を参照。「手動」で TIFA を選んだ状態でも、歌詞の自動同期や先読みは利用できる。
 
 歌唱用に学習した w2v-BERT は GPU と CPU に対応する。HuBERT と MMS は「実行する装置」の設定によらず CPU で動く。いずれも話し声向けで、歌声や伴奏、発音により精度が変わる。日本語以外の文字をすべて発音できるわけではない。これらの 2 モデルには w2v-BERT 用の 70 ms の時刻補正や歌声検出を適用しない。評価方法と採用判断は[同期モデル比較](lyrics-timing-evaluation.md)を参照。
 
