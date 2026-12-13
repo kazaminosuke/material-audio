@@ -15,7 +15,7 @@
 | 部分 | 担当 |
 | --- | --- |
 | `ai/src/ear.rs`・`sound.rs` | 歌声の聴き取り（w2v-BERT 2.0、ggml、Vulkan または CPU） |
-| `ai/src/speech.rs` | 日本語音素・ローマ字・英字・日本語の表記による CTC（HuBERT v4 / MMS / Wav2Vec2、RTen、CPU） |
+| `ai/src/speech.rs` | 日本語音素・ローマ字による CTC（HuBERT v4 / MMS、RTen、CPU） |
 | `ai/src/timing.rs`・`lattice.rs`・`scores.rs`・`kana.rs` | 歌詞との CTC 強制アライメント、既存の時刻の補正 |
 | `ai/src/language.rs` | 翻訳（llama.cpp、Vulkan または CPU） |
 | `ai/src/reading.rs` | ふりがなとローマ字（Lindera と IPADIC） |
@@ -38,16 +38,11 @@
 | [w2v-BERT 2.0 Music Lyrics](https://huggingface.co/aurare/w2v-bert-music-lyrics-ctc-onnx)（FP16） | 全言語のタイミング | 1.16 GB | MIT |
 | [Japanese HuBERT v4](https://huggingface.co/air-air/japanese-hubert-base-phoneme-ctc-v4-ONNX/tree/a36617c5fbf7cfde02caa067716961c03cf4d87e)（Q4） | 日本語音素、CPU | 63.0 MB | Apache-2.0 |
 | [MMS 300M](https://huggingface.co/romara-labs/mms-300m-1130-forced-aligner-ONNX/tree/f515b917cf1f4f14d12a4768940cd8b4eb3e2119)（Q8） | ラテン文字と日本語のローマ字読み、CPU | 356.3 MB | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)、非営利利用のみ |
-| [Wav2Vec2 Base 960h](https://huggingface.co/Xenova/wav2vec2-base-960h/tree/a19f851b3d42865797e410752b4c570c871e4825)（Q4） | 英語の歌詞の時刻合わせ、CPU | 89.8 MB | [元モデルは Apache-2.0](https://huggingface.co/facebook/wav2vec2-base-960h)、変換版に個別の表記なし |
-| [Wav2Vec2 XLSR-53 Japanese](https://huggingface.co/LooNuH/loom-wav2vec2-ja-onnx/tree/5ed6b2a8f57420cfca2d3b8f0cd0869bb300af9c)（INT8、試験的） | 語彙内の日本語表記の時刻合わせ、CPU、9 分まで | 357.4 MB | Apache-2.0 |
 
-「設定 → AI → 歌詞のタイミング」で、取得済みの行を押すと選択が保存される。別のモデルを追加しても、取得済みの重みやダウンロード途中のファイルは消えない。選択したモデルが使えない場合は、導入済みの w2v-BERT、HuBERT の順で使う。MMS と 2 種類の Wav2Vec2 は明示的に選んだ場合のみ使い、代替として自動選択しない。いずれも未導入なら、歌詞ツールでは w2v-BERT の入手を案内する。
+「設定 → AI → 歌詞のタイミング」で、取得済みの行を押すと選択が保存される。別のモデルを追加しても、取得済みの重みやダウンロード途中のファイルは消えない。選択したモデルが使えない場合は、導入済みの w2v-BERT、HuBERT の順で使う。MMS は明示的に選んだ場合のみ使い、代替として自動選択しない。いずれも未導入なら、歌詞ツールでは w2v-BERT の入手を案内する。
 
-歌唱用に学習した w2v-BERT は GPU と CPU に対応する。HuBERT・MMS・Wav2Vec2 は「実行する装置」の設定によらず CPU で動く。いずれも話し声向けで、歌声や伴奏、発音により精度が変わる。日本語以外の文字をすべて発音できるわけではない。この 4 モデルには w2v-BERT 用の 70 ms の時刻補正や歌声検出を適用しない。評価方法と採用判断は[同期モデル比較](lyrics-timing-evaluation.md)を参照。
+歌唱用に学習した w2v-BERT は GPU と CPU に対応する。HuBERT と MMS は「実行する装置」の設定によらず CPU で動く。いずれも話し声向けで、歌声や伴奏、発音により精度が変わる。日本語以外の文字をすべて発音できるわけではない。これらの 2 モデルには w2v-BERT 用の 70 ms の時刻補正や歌声検出を適用しない。評価方法と採用判断は[同期モデル比較](lyrics-timing-evaluation.md)を参照。
 
-Wav2Vec2 Base 960h は**既知の英語歌詞を音に合わせる**機能で、音源だけから歌詞を書き起こすわけではない。数字や英字に置き換えられない文字を含む歌詞は、無理に読みを割り当てず処理を断る。表記の検査だけでは言語を判定できない。取得元・制約は[同期モデルの追加調査](timing-model-compatibility.md)を参照。
-
-Wav2Vec2 XLSR-53 Japanese は辞書に収録されたかな・漢字と照合する。英数字や語彙にない漢字を含む歌詞は受け付けない。9 分の曲では、モデルの読み込みや推論に必要なメモリに加え、スコアの保持だけで約 241 MiB を使う。長い曲や混在する表記には別のモデルを使う。
 
 読みがなと表記の補正はモデルを必要としない。
 

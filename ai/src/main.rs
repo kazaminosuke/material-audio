@@ -129,14 +129,9 @@ impl Helper {
                     None | Some("w2v-bert-lyrics") => None,
                     Some("hubert-ja") => Some(speech::Voice::Hubert),
                     Some("mms-300m") => Some(speech::Voice::Mms),
-                    Some("wav2vec2-en-960h") => Some(speech::Voice::Wav2vecEnglish),
-                    Some("wav2vec2-ja-xlsr") => Some(speech::Voice::Wav2vecJapanese),
                     Some(_) => return Err("model: unknown timing model".into()),
                 };
                 let scores = if let Some(voice) = speech {
-                    if !speech::supports_lyrics(voice, &lines) {
-                        return Err("no-words".into());
-                    }
                     // Release the music model before opening another model.
                     self.ear = None;
                     say(&json!({"id": id, "progress": 0.1, "device": null}));

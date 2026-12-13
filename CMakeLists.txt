@@ -267,7 +267,6 @@ if(SWIFTIFY_WITH_AI)
         ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/llama.cpp.LICENSE
         ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/mecab-ipadic.NOTICE
         ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/w2v-bert-lyrics.LICENSE
-        ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/wav2vec2-ja.LICENSE
         ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/opencc.LICENSE)
 endif()
 include(cmake/BuildProvenance.cmake)

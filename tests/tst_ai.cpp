@@ -180,8 +180,7 @@ struct Rig {
         auto fixtures = absent.translation() + QList{absent.ear()};
         for (auto *model : absent.timing()) {
             if ((includeJapanese && model->modelId() == "hubert-ja"_L1)
-                || (includeManualOnly && (model->modelId() == "mms-300m"_L1
-                                          || model->modelId() == "wav2vec2-ja-xlsr"_L1))) fixtures.append(model);
+                || (includeManualOnly && model->modelId() == "mms-300m"_L1)) fixtures.append(model);
         }
         for (auto *model : fixtures) {
             QFile file(model->path());
@@ -361,7 +360,7 @@ private slots:
         QVERIFY(QDir().mkpath(directory));
         {
             AiModels empty(&settings, directory);
-            QCOMPARE(empty.timing().size(), 5);
+            QCOMPARE(empty.timing().size(), 3);
             QCOMPARE(empty.ear()->modelId(), u"w2v-bert-lyrics"_s);
             empty.chooseEar(empty.timing().at(2)); // not downloaded
             for (auto *model : empty.timing()) {
@@ -393,30 +392,37 @@ private slots:
         models.ear()->remove();
         // No implicit use of language-specific experimental or non-commercial weights.
         QVERIFY(!models.ear()->isReady());
-        auto *english = models.timing().at(3);
-        QCOMPARE(english->modelId(), u"wav2vec2-en-960h"_s);
-        QCOMPARE(english->size(), qreal(89'834'049));
-        QCOMPARE(english->page(), u"https://huggingface.co/Xenova/wav2vec2-base-960h"_s);
-        QVERIFY(english->isReady());
-        models.chooseEar(english);
-        QCOMPARE(models.ear(), english);
-        english->remove();
-        QVERIFY(!models.ear()->isReady());
-        auto *japanese = models.timing().at(4);
-        QCOMPARE(japanese->modelId(), u"wav2vec2-ja-xlsr"_s);
-        QCOMPARE(japanese->size(), qreal(357'436'007));
-        QCOMPARE(japanese->page(), u"https://huggingface.co/LooNuH/loom-wav2vec2-ja-onnx"_s);
-        QVERIFY(japanese->isReady());
-        models.chooseEar(japanese);
-        QCOMPARE(models.ear(), japanese);
-        japanese->remove();
-        QVERIFY(!models.ear()->isReady());
         QVERIFY(models.timing().at(2)->isReady());
         models.chooseEar(models.timing().at(2));
         QCOMPARE(models.ear()->modelId(), u"mms-300m"_s);
         models.ear()->remove();
         QCOMPARE(models.ear(), models.timing().first());
         QVERIFY(!models.ear()->isReady());
+    }
+
+    void retiredTimingSelectionsFallBackWithoutDeletingLocalFiles()
+    {
+        QTemporaryDir directory;
+        Settings settings(directory.filePath(u"settings.conf"_s));
+        const auto modelsPath = directory.filePath(u"models"_s);
+        const AiModels initial(&settings, modelsPath);
+        QVERIFY(QDir().mkpath(modelsPath));
+        const auto *hubert = initial.timing().at(1);
+        QFile retained(hubert->path());
+        QVERIFY(retained.open(QIODevice::WriteOnly));
+        QVERIFY(retained.resize(qint64(hubert->size())));
+        retained.close();
+        for (const QString &retired : {u"wav2vec2-en-960h"_s, u"wav2vec2-ja-xlsr"_s}) {
+            const auto path = QDir(modelsPath).filePath(retired + u".onnx"_s);
+            QFile previous(path);
+            QVERIFY(previous.open(QIODevice::WriteOnly));
+            QCOMPARE(previous.write("keep"), 4);
+            previous.close();
+            settings.setValue("aiTimingModel"_L1, retired);
+            const AiModels models(&settings, modelsPath);
+            QCOMPARE(models.ear()->modelId(), u"hubert-ja"_s);
+            QVERIFY(QFile::exists(path));
+        }
     }
 
     void installingAModelPreservesOtherModelsAndPartials()
@@ -653,43 +659,6 @@ private slots:
         QVERIFY(!rig.tools.isPreviewing());
         QTRY_VERIFY(rig.core.heard.size() == 4 && !rig.tools.isPreparing());
         QVERIFY(!rig.tools.isPreviewing());
-    }
-
-    void xlsrDurationIsCheckedBeforeAnyAudioRetrieval()
-    {
-        Rig rig(false, false, true);
-        for (auto *model : rig.models.timing()) {
-            if (model->modelId() == "wav2vec2-ja-xlsr"_L1) rig.models.chooseEar(model);
-        }
-        QCOMPARE(rig.models.ear()->modelId(), u"wav2vec2-ja-xlsr"_s);
-        rig.settings.setLyricsLookahead(3);
-        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
-        auto current = rig.song(u"Current"_s, "君の歌");
-        auto longNext = rig.song(u"Long"_s, "君の歌");
-        auto shortNext = rig.song(u"Short"_s, "君の歌");
-        auto limit = rig.song(u"Limit"_s, "君の歌");
-        current.durationMs = 540'001;
-        longNext.durationMs = 600'000;
-        shortNext.durationMs = 999;
-        limit.durationMs = 540'000;
-        rig.player.play(current, {current, longNext, shortNext, limit});
-        const auto play = rig.core.take(u"playFile"_s);
-        QVERIFY(play);
-        play->succeed();
-        QTRY_VERIFY(rig.player.hasLyrics());
-        QVERIFY(!rig.tools.canTime());
-        rig.tools.timeLyrics();
-        rig.tools.timeAnew();
-        QTRY_VERIFY(!rig.core.heard.isEmpty() && !rig.tools.isPreparing());
-        QCOMPARE(rig.core.heard, QStringList{limit.localPath()});
-        QCOMPARE(rig.timingTargets(), QStringList{u"wav2vec2-ja-xlsr cpu"_s});
-        QVERIFY(!rig.tools.isPreviewing());
-        rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
-        rig.play(limit);
-        QVERIFY(rig.tools.canTime());
-        rig.tools.timeLyrics();
-        QTRY_VERIFY(rig.tools.isPreviewing());
-        QCOMPARE(rig.core.heard, (QStringList{limit.localPath(), limit.localPath()}));
     }
 
     void automaticAbstentionSkipsOnlyTheUnsupportedSong()

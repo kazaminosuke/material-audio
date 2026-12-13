@@ -207,14 +207,7 @@ int LyricsTools::timingDuration() const
 
 AiModel *LyricsTools::timingModelFor(const Lyrics &lyrics, int durationMs) const
 {
-    auto *model = m_models->timingFor(lyrics, durationMs);
-    // Match speech.rs's Japanese XLSR score budget before retrieving any
-    // audio. Unknown lengths wait for the playback clock; the helper still
-    // enforces the limit against the actual samples.
-    constexpr int xlsrLongestMs = 9 * 60 * 1000;
-    if (model && model->modelId() == "wav2vec2-ja-xlsr"_L1 && (durationMs < 1000 || durationMs > xlsrLongestMs))
-        return nullptr;
-    return model;
+    return m_models->timingFor(lyrics, durationMs);
 }
 
 AiModel *LyricsTools::selectedTimingModel() const

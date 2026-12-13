@@ -60,12 +60,6 @@ ContentSection {
                 case "mms-300m":
                     return qsTr("Latin letters and romanized Japanese. CPU only. For non-commercial use only.")
                         + " " + qsTr("Manual selection only.")
-                case "wav2vec2-en-960h":
-                    return qsTr("Experimental CPU model for English lyrics only. It was trained on speech. Lyrics may appear well before or after the vocals.")
-                        + " " + qsTr("Manual selection only.")
-                case "wav2vec2-ja-xlsr":
-                    return qsTr("Experimental alignment of existing Japanese lyrics for songs up to 9 minutes. CPU only. Supports a limited set of kana and kanji, not Latin letters or digits.")
-                        + " " + qsTr("Manual selection only.")
                 default: return ""
                 }
             }

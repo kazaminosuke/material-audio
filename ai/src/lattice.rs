@@ -5,7 +5,6 @@
 //! what the lyrics' own times say weighed in.
 
 use crate::scores::{NOTHING, SPACE, Scores};
-use crate::speech::{Voice, WORD_BREAK};
 
 /// the most that is kept to find the way back by, in bytes
 const MOST_CELLS: usize = 1 << 30;
@@ -121,11 +120,9 @@ pub fn align(
     let mut steps = vec![0u8; frames * count];
     for t in 0..frames {
         let frame = scores.frame(t);
-        // A CTC word delimiter can separate two lyrics without belonging
-        // to either one. Its index depends on the model's vocabulary.
+        // Phoneme models use a CTC blank; the music model also has space.
         let blank = frame[usize::from(NOTHING)];
         let quiet = match scores.speech {
-            Some(Voice::Wav2vecEnglish | Voice::Wav2vecJapanese) => blank.max(frame[WORD_BREAK]),
             Some(_) => blank,
             None => blank.max(frame[usize::from(SPACE)]),
         };
@@ -204,7 +201,6 @@ pub fn confidence(scores: &Scores, letter: u16, span: (usize, usize)) -> f32 {
             let frame = scores.frame(t);
             // silence says nothing: between letters it always wins
             let first = match scores.speech {
-                Some(Voice::Wav2vecEnglish | Voice::Wav2vecJapanese) => WORD_BREAK + 1,
                 Some(_) => 1,
                 None => usize::from(SPACE) + 1,
             };

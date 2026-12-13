@@ -20,7 +20,6 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | `swiftify-ai` に組み込む辞書 | mecab-ipadic 2.7.0-20070801（Lindera 7.4.0 経由） | NAIST・ICOT の条件 | `packaging/licenses/mecab-ipadic.NOTICE` |
 | `swiftify-ai` に組み込む llama.cpp | llama-cpp-2 0.1.161 に同梱 | MIT | `packaging/licenses/llama.cpp.LICENSE`。ほかの crate は `ai-crates.LICENSE` |
 | `ai/src/ear.rs`・`sound.rs`（聴き取りモデルの推論と特徴量）、`ai/data/letters.txt`・`ear.bin`（語彙と小さな重み） | w2v-bert-2.0-music-lyrics-ctc `1be9145`（mrfakename）、構造は Hugging Face Transformers の Wav2Vec2-BERT | MIT（Transformers は Apache-2.0） | `letters.txt` の先頭、`packaging/licenses/w2v-bert-lyrics.LICENSE` |
-| `ai/data/wav2vec2-ja.txt`（日本語 CTC の語彙） | Jonatas Grosman, [Fine-tuned XLSR-53 large model for speech recognition in Japanese](https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-japanese/blob/cf031e020336460d15a417eba710bbc5bb43be9a/vocab.json)（2021）。[Loom 変換版](https://huggingface.co/LooNuH/loom-wav2vec2-ja-onnx/tree/5ed6b2a8f57420cfca2d3b8f0cd0869bb300af9c) と語彙は同一 | Apache-2.0 | 特殊記号を除き ID 順に連結。出典・変更点はデータの先頭、使用条件は `packaging/licenses/wav2vec2-ja.LICENSE` |
 
 同期の音素変換は Swiftify 自身の `b3b0c7d` を再利用した（`ai/src/speech.rs`）。[RTen](https://github.com/robertknight/rten) 0.28.0 は MIT / Apache-2.0、依存一覧は `packaging/licenses/ai-crates.LICENSE`。HuBERT・MMS・Wav2Vec2 の重みは同梱・再配布せず、[取得元と個別の利用条件](ai-features.md#モデル)を表示する。MMS の非営利条件はプログラム本体のライセンスとは別。
 
@@ -30,7 +29,6 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 
 | 機能 | コミット | 参考元 |
 | --- | --- | --- |
-| 英語 CTC のラベル番号、サンプリング周波数、正規化 | 2026-12-13 | [元の語彙](https://huggingface.co/facebook/wav2vec2-base-960h/blob/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/vocab.json)（Apache-2.0）と [ONNX の語彙](https://huggingface.co/Xenova/wav2vec2-base-960h/blob/a19f851b3d42865797e410752b4c570c871e4825/vocab.json) のラベル順に合わせ、英字を小文字で照合。コードやモデルファイルはコピーしていない |
 | 同期モデルの取得・処理方式の比較（移植なし） | 2026-12-13 | [MusicBeatSP `cad0f8c`](https://github.com/Kdroidwin/MusicBeatSP/tree/cad0f8ce503b194fe64426c7b28bc84e91f1e8d7/app/src/main/java/com/music/bitchord/data/lyrics)、`CtcModelStore.kt` と `CtcForcedLyricsAligner.kt` |
 | 歌詞の冒頭・末尾のクレジット行を除く処理 | 2026-12-11 | Lyricify Lyrics Helper、SPlayer |
 | A-B リピート、シークバーのホバー歌詞 | `3ce1e4e` | Audacious、fooyin、MusicBeatSP、SPlayer |

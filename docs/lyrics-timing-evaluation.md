@@ -18,8 +18,6 @@
 | [MusicBeatSP](https://github.com/Kdroidwin/MusicBeatSP/tree/cad0f8ce503b194fe64426c7b28bc84e91f1e8d7/app/src/main/java/com/music/bitchord/data/lyrics) | `CtcModelStore.kt` は MMS FP32（1.26 GB）を別途取得し SHA-256 を照合。`CtcForcedLyricsAligner.kt` は 20 秒窓に前後 2 秒の文脈。今回の Swiftify は旧版の Q8 と 12 秒窓・前後 1 秒、現行の補正処理を組み合わせる。コードの移植はない。 |
 | [Qwen3-ForcedAligner-0.6B](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B) | Apache-2.0、日本語を含む 11 言語で最長 5 分の音声。日本語歌唱の誤差は ASR の認識率からは判断できない。別のランタイム・モデル形式が必要で、今回の比較実行には含めない。 |
 | [SOFA](https://github.com/qiuqiao/SOFA)、[NextFire MMS Karaoke](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn) | 歌唱向け。SOFA のコードは MIT だが、日本語対応の辞書・重みは別の確認が必要。NextFire は日本語ローマ字向けで CC BY-NC-SA 4.0。性能と採用条件は未確定。 |
-| [Wav2Vec2 Base 960h](https://huggingface.co/Xenova/wav2vec2-base-960h/tree/a19f851b3d42865797e410752b4c570c871e4825) | 英語の発話向け。Q4、32 ラベル。区間ごとに正規化し英字と照合する。英語歌唱では数秒外れる例があるため、手動の比較用。 |
-| [Loom wav2vec2 JA](https://huggingface.co/LooNuH/loom-wav2vec2-ja-onnx/tree/5ed6b2a8f57420cfca2d3b8f0cd0869bb300af9c) | Apache-2.0 の日本語 XLSR-53 の INT8 版。出力は 2,341 ラベルの `log_probs`。語彙内の日本語表記と照合し、入力は 9 分まで。読みを照合する HuBERT とは異なる。 |
 | [Echora Kara](https://huggingface.co/hcxlabs/echora-kara-300m) | 伴奏込みで学習され、言語別の発音正規化と専用のテキスト処理が必要。重みは CC BY-NC 4.0、コードは AGPL-3.0。日本語の公表検証は一部の聴感比較にとどまる。 |
 | [ytm-lyrics-aligner](https://huggingface.co/redbaty/ytm-lyrics-aligner) | MIT。現行の w2v-BERT と同じ学習済み重みの別形式・量子化であり、精度の独立した候補には数えない。 |
 | [WhisperX](https://github.com/m-bain/whisperX)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp) | ASR による文字列と既知歌詞の照合が別に必要。音声認識・歌唱向けモデルのその他の候補と過去の測定は[旧比較](history/lyrics-alignment-models-2026-11.md)に記載。 |
@@ -51,9 +49,9 @@ python3 -B tools/benchmark_lyrics.py ./build/swiftify-ai /path/to/manifest.json 
   --model hubert-ja=/path/to/model_q4.onnx --threads 1
 ```
 
-英語用は `--model wav2vec2-en-960h=/path/to/english.onnx`、日本語 XLSR は `--model wav2vec2-ja-xlsr=/path/to/japanese.onnx` を追加する。MMS は利用条件を満たす場合に限り `--model mms-300m=/path/to/model.q8.onnx` を追加する。
+英語 Wav2Vec2 Base 960h と日本語 XLSR は製品から削除した。以前の数値を再現する場合は、下記の旧ワーカーと同じ入力を使用する。MMS は利用条件を満たす場合に限り、`--model mms-300m=/path/to/model.q8.onnx` を追加する。
 
-既定は CPU のみで、試行ごとに新しいプロセスを起動する。`--paired --device cpu --device nvidia` で、原音と分離済みの歌声をデバイス別に比較できる。NVIDIA での測定対象は w2v-BERT のみ。RTen を使う 4 モデルは CPU 専用であり、GPU 指定時の `cpu-only-model` は計測結果ではない。JSON Lines の各行は 1 ケース・1 モデル・1 処理・1 入力・1 デバイス。音声、曲名、ファイル名、歌詞は出力しない。
+既定は CPU のみで、試行ごとに新しいプロセスを起動する。`--paired --device cpu --device nvidia` で、原音と分離済みの歌声をデバイス別に比較できる。NVIDIA での測定対象は w2v-BERT のみ。RTen を使う HuBERT と MMSは CPU 専用であり、GPU 指定時の `cpu-only-model` は計測結果ではない。JSON Lines の各行は 1 ケース・1 モデル・1 処理・1 入力・1 デバイス。音声、曲名、ファイル名、歌詞は出力しない。
 
 - `line` と `word` は、開始時刻の絶対誤差の平均・中央値・P95（最近順位）・最大および 200 / 500 / 1,000 ms 超の件数。`bias_ms` のみ符号つき中央値。単語は先頭位置が対応したものだけで集計する。先頭の語も含め、対応数と総数を併記する。分割の違う語の時刻を近い時刻で代用しない。
 - `status` は成功、補正の棄却、処理失敗を区別する。失敗を誤差 0 と数えない。`unheard` はじかに聴き取れなかった行。`confidence_ge_085` と `confidence_lt_085` で、それ以外の行を信頼度別に比較する。補正では 100 ms を超えて改善した行・悪化した行も数える。

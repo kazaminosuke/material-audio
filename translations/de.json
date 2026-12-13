@@ -989,8 +989,6 @@
   "Manual selection only.": "Nur manuell auswählbar.",
   "Manual": "Manuell",
   "Automatic chooses a compatible model for each song from the ones already installed. It never downloads a model.": "Im automatischen Modus wird für jeden Song ein passendes installiertes Modell ausgewählt. Es werden keine Modelle heruntergeladen.",
-  "Experimental CPU model for English lyrics only. It was trained on speech. Lyrics may appear well before or after the vocals.": "Experimentelles CPU-Modell nur für englische Songtexte. Es wurde mit gesprochener Sprache trainiert. Bei Gesang kann das Timing stark abweichen.",
-  "Experimental alignment of existing Japanese lyrics for songs up to 9 minutes. CPU only. Supports a limited set of kana and kanji, not Latin letters or digits.": "Experimentelle Synchronisierung vorhandener japanischer Songtexte für Songs bis zu 9 Minuten. Nur auf der CPU. Unterstützt nur bestimmte Kana und Kanji, keine lateinischen Buchstaben oder Ziffern.",
   "No model could be selected for this song": "Für diesen Song konnte kein Modell ausgewählt werden",
   "In AI Settings, download a compatible model or switch to Manual.": "Lade in den KI-Einstellungen ein passendes Modell herunter oder wechsle zu „Manuell“.",
   "Model for this song: %1": "Modell für diesen Song: %1",
