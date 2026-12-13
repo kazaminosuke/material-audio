@@ -34,8 +34,10 @@ parentheses that only set it apart inside the line. When `ttm:agent` names
 more than one singer, lines led by a singer other than the first declared
 person are set from the far side; a `group` agent is never set apart. Edited
 sidecars keep both. LyricsPlus word timing derived from Apple Music keeps its
-backing vocals and duet singers the same way. External timed lyrics gain music notes at a long
-intro or a gap with a known end to the previous vocal cue.
+backing vocals and duet singers the same way. Both views show ♪ for instrumental intros, breaks
+and outros in timed lyrics, regardless of source. Where no end is given, Swiftify
+estimates it from the words and the pace of the song. It does not add cues to
+untimed lyrics or save inferred cues as part of an edit.
 
 External lookups can read song and artist credits from music video titles and
 creditless anime opening or ending titles. TV edits, live recordings and

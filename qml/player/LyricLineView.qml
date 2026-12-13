@@ -22,7 +22,7 @@ import QtQuick.Effects
 import Swiftify
 
 // a line of lyrics: what is sung, the backing vocal under it, how it reads
-// and what it means, or the dots of a rest. the line being sung is bright and
+// and what it means, or the note of a rest. the line being sung is bright and
 // at its full size, and the others fade the further they are from it. in the
 // immersive player (grand) it is larger, and glows on a scalloped pill.
 // a click seeks to it.
@@ -74,7 +74,7 @@ Item {
     component Fade: NumberAnimation { duration: Appearance.duration(300); easing.type: Easing.InOutQuad }
 
     width: list ? Math.max(0, list.width - list.leftMargin - list.rightMargin) : 0
-    height: 2 * padding + (rest ? dots.implicitHeight : label.implicitHeight)
+    height: 2 * padding + (rest ? restNote.implicitHeight : label.implicitHeight)
             + (backing.visible ? backing.implicitHeight + 3 : 0)
             + (notes.visible ? notes.implicitHeight + 5 : 0)
 
@@ -116,7 +116,7 @@ Item {
     // the sung line sits on a scalloped pill
     Loader {
         active: line.grand
-        width: line.rest ? Math.min(parent.width, dots.implicitWidth + 2 * line.inset + 12) : parent.width
+        width: line.rest ? Math.min(parent.width, restNote.implicitWidth + 2 * line.inset + 12) : parent.width
         height: parent.height
         sourceComponent: WavyPill {
             objectName: "lyricHighlight"
@@ -141,16 +141,12 @@ Item {
     }
 
     LyricRest {
-        id: dots
+        id: restNote
         objectName: "lyricRest"
         visible: line.rest
-        x: line.inset + (line.grand ? 6 : 1)
+        x: line.inset + (line.grand ? 6 : 0)
         y: line.padding
-        size: line.grand ? 13 : 10
-        active: line.rest && line.active
-        watched: line.inViewport
-        startMs: line.startTimeMs
-        endMs: line.endTimeMs
+        font.pixelSize: line.textSize
         color: line.ink
         opacity: line.presence
 

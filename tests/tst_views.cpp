@@ -4832,7 +4832,10 @@ private slots:
             Rig::settle();
             auto *end = lineAt(3);
             QVERIFY(end);
-            QVERIFY(end->findChild<QQuickItem *>(QStringLiteral("lyricRest"))->isVisible());
+            auto *note = end->findChild<QQuickItem *>(QStringLiteral("lyricRest"));
+            QVERIFY(note && note->isVisible());
+            QCOMPARE(note->property("text").toString(), QStringLiteral("♪"));
+            QVERIFY(note->implicitWidth() > 0 && note->implicitHeight() > 0);
             QVERIFY(!end->findChild<QQuickItem *>(QStringLiteral("lyricText"))->isVisible());
             QVERIFY(!first->findChild<QQuickItem *>(QStringLiteral("lyricRest"))->isVisible());
         }

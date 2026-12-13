@@ -1740,6 +1740,30 @@ private slots:
         QCOMPARE(rests(*slow), Rests{});
     }
 
+    void instrumentalCuesAreIndependentOfTheLyricsSource()
+    {
+        for (auto lyrics : {
+                Lyrics::fromYoutubeMusic(R"({"timed":true,"lines":[{"text":"one","startMs":6000},{"text":"two","startMs":24000}]})"),
+                Lyrics::fromJson(R"({"syncType":"lineSynced","lines":[{"words":"one","startTimeMs":6000},{"words":"two","startTimeMs":24000}]})"),
+                Lyrics::fromLrclib(R"({"syncedLyrics":"[00:06]one\n[00:24]two"})", 42'000),
+                Lyrics::fromLrc(QStringLiteral("[00:06]<00:06.00>one<00:07.00>\n[00:24]<00:24.00>two<00:25.00>")),
+                Lyrics::fromTtml(QStringLiteral("<tt><body><p begin=\"6s\" end=\"7s\">one</p>"
+                                                "<p begin=\"24s\" end=\"25s\">two</p></body></tt>"))}) {
+            QVERIFY(lyrics && lyrics->synchronized);
+            lyrics->markRests(42'000);
+            QCOMPARE(lyrics->lines.size(), 5);
+            for (int i = 0; i < 5; ++i) QCOMPARE(lyrics->lines.at(i).rest, i % 2 == 0);
+            QCOMPARE(lyrics->lineIndex(2000), 0);
+            QCOMPARE(lyrics->lineIndex(20'000), 2);
+            QCOMPARE(lyrics->lineIndex(40'000), 4);
+        }
+        auto plain = Lyrics::fromLrclib(R"({"plainLyrics":"one\ntwo"})", 42'000);
+        QVERIFY(plain && !plain->synchronized);
+        plain->markRests(42'000);
+        QCOMPARE(plain->lines.size(), 2);
+        QVERIFY(!plain->lines.first().rest && !plain->lines.last().rest);
+    }
+
     void linesSungOverOneAnotherAreSungTogether()
     {
         auto lyrics = Lyrics::fromTtml(QStringLiteral(
