@@ -23,6 +23,8 @@
 #include "spotify/SpotifyTypes.h"
 
 #include <QCache>
+#include <QDeadlineTimer>
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QQmlEngine>
@@ -60,6 +62,8 @@ class LyricsTools : public QObject {
     /// which are in the language they would be translated into
     Q_PROPERTY(bool alreadyTranslated READ isAlreadyTranslated NOTIFY lyricsChanged FINAL)
 
+    /// Local, in-memory status for the current song and the active queue window.
+    Q_PROPERTY(QVariantList preparationStatus READ preparationStatus NOTIFY preparationChanged FINAL)
     Q_PROPERTY(Job job READ job NOTIFY jobChanged FINAL)
     Q_PROPERTY(qreal progress READ progress NOTIFY jobChanged FINAL)
     /// why the last job came to nothing, to be shown
@@ -98,6 +102,7 @@ public:
 
     bool isAvailable() const;
     bool isPreparing() const { return m_preparing.isRunning(); }
+    QVariantList preparationStatus() const;
     bool hasLyrics() const;
     bool isJapanese() const { return m_language == QLatin1StringView("ja"); }
     bool isAlreadyTranslated() const { return m_language == translationLanguage(); }
@@ -165,6 +170,7 @@ public:
 signals:
     void lyricsChanged();
     void jobChanged();
+    void preparationChanged();
     void displayChanged();
 
 protected:
@@ -191,6 +197,13 @@ private:
     AiModel *timingModelFor(const Lyrics &lyrics, int durationMs) const;
     AiModel *selectedTimingModel() const;
     TimingTarget timingTarget(const AiModel *model) const;
+    struct Plan {
+        QString state;
+        QByteArray key;
+        TimingTarget target;
+    };
+    Plan plan(const Song &song, const Lyrics &lyrics, bool current) const;
+    bool previewPrepared();
     void watchPreparation();
     void schedulePreparation();
     void stopPreparation();
@@ -239,6 +252,18 @@ private:
     // Automatic timing is transient. Only the explicit Keep action ever writes a sidecar.
     TaskSlot m_preparing;
     QTimer m_prepareLater;
+    QTimer m_prepareWatchdog;
+    QString m_preparingState;
+    bool m_underLoad = false;
+    struct Attempt {
+        QByteArray key;
+        QString state;
+        QDeadlineTimer retry;
+        int durationMs = 0;
+    };
+    // Only for the current play window. A deterministic rejection and a
+    // temporary service failure are neither a preview nor a successful hit.
+    QHash<QString, Attempt> m_attempts;
     QString m_preparingUri;
     // A preview on the current song can coexist with work for a different song.
     TimingTarget m_currentTarget;

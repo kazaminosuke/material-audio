@@ -99,12 +99,17 @@ class HearingCore : public FakeCore {
 public:
     QStringList heard;
     std::function<void()> onHear;
+    QString unavailableOnce;
     QByteArray sound = QByteArray(32'000, '\0');
 
     QCoro::Task<QByteArray> hear(QString song, CancelToken token) override
     {
         heard.append(song);
         if (onHear) onHear();
+        if (song == unavailableOnce) {
+            unavailableOnce.clear();
+            throw SpotifyError(SpotifyError::Kind::Core, u"Could not communicate with YouTube Music."_s);
+        }
         throwIfCancelled(token);
         // qcoro would move it out
         co_return QByteArray(sound);
@@ -784,6 +789,155 @@ private slots:
         QTest::qWait(600);
         QVERIFY(!rig.tools.isPreviewing());
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+    }
+
+    void automaticLineTimingSurvivesLookaheadFailuresAndAdvancesTwice()
+    {
+        Rig rig(true);
+        rig.player.setLyricsDirectory(rig.directory.filePath(u"lyrics"_s));
+        rig.settings.setLyricsLookahead(2);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.models.setDevice(u"cpu"_s);
+        rig.models.setAutomaticTimingModel(true);
+        QList<Song> queue;
+        for (int i = 1; i <= 3; ++i) {
+            Song song;
+            song.name = u"Recording %1"_s.arg(i);
+            song.durationMs = 8000;
+            song.uri = u"youtube:track:track00000%1"_s.arg(i);
+            queue.append(song);
+        }
+        const auto stage = [&](int index) {
+            return rig.tools.preparationStatus().value(index).toMap().value(u"state"_s).toString();
+        };
+        QSet<QString> seen;
+        const QObject observer;
+        connect(&rig.tools, &LyricsTools::preparationChanged, &observer, [&] {
+            for (int i = 0; i < 3; ++i) seen.insert(stage(i));
+        });
+        // Fail the first audio read for the current song. A failure in the
+        // first queued lyrics lookup must not block the second queued song.
+        rig.core.unavailableOnce = queue.at(0).uri;
+        rig.player.play(queue.first(), queue);
+        const auto play = rig.core.take(u"playTrack"_s);
+        const auto active = rig.core.take(u"youtubeRequest"_s);
+        QVERIFY(play && active);
+        play->succeed();
+        const auto lrc = uR"({"lines":[{"startMs":1000,"text":"きみのうた"},{"startMs":2000,"text":"again"}],"timed":true})"_s;
+        active->succeed(lrc);
+        std::shared_ptr<PendingCall> request;
+        QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"youtubeRequest"_s)) != nullptr; }));
+        QVERIFY(request->argument.contains(queue.at(1).spotifyId()));
+        request->fail(u"Could not communicate with YouTube Music."_s);
+        QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"youtubeRequest"_s)) != nullptr; }));
+        QVERIFY(request->argument.contains(queue.at(2).spotifyId()));
+        request->succeed(lrc);
+        QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"youtubeRequest"_s)) != nullptr; }, 5000));
+        QVERIFY(request->argument.contains(queue.at(1).spotifyId()));
+        request->succeed(lrc);
+        QTRY_VERIFY_WITH_TIMEOUT(stage(0) == "applied"_L1 && stage(1) == "ready"_L1 && stage(2) == "ready"_L1, 8000);
+        for (const auto &state : {"lyrics"_L1, "audio"_L1, "inference"_L1, "audioRetry"_L1, "lookupRetry"_L1})
+            QVERIFY2(seen.contains(state.toString()), state.data());
+        QCOMPARE(rig.core.heard.size(), 4);
+        QCOMPARE(rig.core.heard.at(1), queue.at(2).uri);
+        QCOMPARE(rig.timingTargets().size(), 3);
+        for (int i = 1; i <= 2; ++i) {
+            rig.core.endOfTrack = true;
+            QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"playTrack"_s)) != nullptr; }));
+            QCOMPARE(rig.player.currentSong().uri, queue.at(i).uri);
+            request->succeed();
+            QTRY_VERIFY(rig.player.isPlaying());
+            QCOMPARE(stage(0), u"applied"_s);
+            QVERIFY(rig.tools.isPreviewing());
+            QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+            QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
+            QVERIFY(!rig.player.keptLyrics(queue.at(i)));
+        }
+        QCOMPARE(rig.core.heard.size(), 4);
+        QCOMPARE(rig.timingTargets().size(), 3);
+        QVERIFY(!rig.core.take(u"youtubeRequest"_s));
+        rig.tools.discard();
+        QCOMPARE(stage(0), u"manual"_s);
+        rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
+        QVERIFY(rig.tools.preparationStatus().isEmpty());
+    }
+
+    void switchingMidBatchKeepsSuccessfulPreviewsAndCancelsStaleWork()
+    {
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.settings.setLyricsLookahead(2);
+        rig.player.setLyricsDirectory(rig.directory.filePath(u"lyrics"_s));
+        const auto a = rig.song(u"A"_s, "[00:01]first");
+        const auto b = rig.song(u"B"_s, "[00:01]second");
+        const auto c = rig.song(u"C"_s, "[00:01]third");
+        const auto stage = [&](int index) {
+            return rig.tools.preparationStatus().value(index).toMap().value(u"state"_s).toString();
+        };
+        bool wasReady = false;
+        rig.core.onHear = [&] {
+            if (rig.core.heard.size() == 3) {
+                // C is being read when B becomes current. The old token must
+                // not publish on B, and B must use its already prepared result.
+                wasReady = stage(1) == "ready"_L1 && stage(2) == "audio"_L1;
+                rig.player.skipForward();
+                return;
+            }
+            if (rig.core.heard.size() == 4) rig.core.unavailableOnce = c.localPath();
+        };
+        rig.player.play(a, {a, b, c});
+        const auto first = rig.core.take(u"playFile"_s);
+        QVERIFY(first);
+        first->succeed();
+        std::shared_ptr<PendingCall> call;
+        QVERIFY(QTest::qWaitFor([&] { return (call = rig.core.take(u"playFile"_s)) != nullptr; }));
+        QVERIFY(wasReady);
+        call->succeed();
+        QTRY_COMPARE(stage(1), u"audioRetry"_s);
+        QCOMPARE(rig.player.currentSong().uri, b.uri);
+        QCOMPARE(stage(0), u"applied"_s);
+        QCOMPARE(rig.timingTargets().size(), 2);
+        QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+        QTRY_COMPARE(stage(1), u"ready"_s);
+        QCOMPARE(rig.timingTargets().size(), 3);
+        rig.play(c);
+        QTRY_COMPARE(stage(0), u"applied"_s);
+        rig.play(b);
+        QTRY_COMPARE(stage(0), u"applied"_s);
+        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.core.heard.count(b.localPath()), 1);
+        QCOMPARE(rig.core.heard.count(c.localPath()), 3); // cancelled, transient, completed
+        QVERIFY(!rig.player.keptLyrics(b));
+        QVERIFY(!rig.player.keptLyrics(c));
+    }
+
+    void skippedAndRefusedPreparationsExplainWhyAndNeverRetry()
+    {
+        Rig rig(true);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.player.setLyricsDirectory(rig.directory.filePath(u"lyrics"_s));
+        Song next;
+        next.uri = u"youtube:track:track001234"_s;
+        next.name = u"Denied"_s;
+        next.durationMs = 8000;
+        const auto current = rig.song(u"Word timed"_s, "[00:01]<00:01>one <00:01.50>two<00:02>");
+        rig.player.play(current, {current, next});
+        auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        std::shared_ptr<PendingCall> request;
+        QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"youtubeRequest"_s)) != nullptr; }));
+        request->fail(u"YouTube Music refused this request."_s);
+        const auto stage = [&](int index) {
+            return rig.tools.preparationStatus().value(index).toMap().value(u"state"_s).toString();
+        };
+        QTRY_COMPARE(stage(1), u"lookupFailed"_s);
+        QCOMPARE(stage(0), u"word"_s);
+        QTest::qWait(2300);
+        QVERIFY(!rig.core.take(u"youtubeRequest"_s));
+        QVERIFY(rig.core.heard.isEmpty());
+        QVERIFY(!rig.tools.isPreviewing());
     }
 
     void lyricsAreTranslatedOnceAndRemembered()

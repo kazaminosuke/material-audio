@@ -188,6 +188,14 @@ public:
     bool hasLyrics() const { return m_lyrics.has_value(); }
     bool lyricsSynchronized() const { return m_lyrics && m_lyrics->synchronized; }
     QString lyricsProvider() const { return m_lyrics ? m_lyrics->provider : QString(); }
+    struct LyricsLookup {
+        enum State { Waiting, Fetching, Retrying, Missing, Failed, Saved, Ready };
+        Song song;
+        State state = Waiting;
+    };
+    const QList<LyricsLookup> &lyricsLookups() const { return m_lyricsLookups; }
+    bool lyricsRequestFailed() const { return m_lyricsRequestFailed; }
+    static bool transientLyricsError(const SpotifyError &error);
     struct PreparedLyrics {
         Song song;
         Lyrics lyrics;
@@ -377,6 +385,7 @@ signals:
     /// An explicit edit supersedes a pending request to replace this queue.
     void queueEdited();
     void preparedLyricsChanged();
+    void lyricsLookupsChanged();
     void youtubeLyricsSessionChanged();
     void lyricsChanged();
     void activeLyricIndexChanged();
@@ -421,13 +430,15 @@ private:
         QByteArray reply;
         /// everyone who was asked answered
         bool settled = true;
+        bool retryable = false;
     };
     /// `early` is given YouTube Music's own while better ones are looked for
     QCoro::Task<YoutubeLyrics> fetchYoutubeLyrics(Song song, int durationMs, QStringList providers,
                                                   CancelToken token, bool useCurrentDuration,
                                                   std::function<void(const YoutubeLyrics &)> early = {});
     void showLyrics(YoutubeLyrics found, int durationMs);
-    QCoro::Task<> runPrefetchLyrics(QList<Song> window, CancelToken token);
+    QCoro::Task<> runPrefetchLyrics(QList<Song> window, CancelToken token, bool retry = false);
+    void updateLyricsLookup(const Song &song, LyricsLookup::State state);
     void rememberYoutubeLyrics(const QString &key, const Song &song, const YoutubeLyrics &found);
     /// the lyrics kept under a key, from memory or the disk
     std::optional<YoutubeLyrics> rememberedLyrics(const QString &key, int durationMs);
@@ -583,6 +594,8 @@ private:
     TaskSlot m_lyricsPrefetchRequest;
     QStringList m_lyricsPrefetchKeys;
     QList<PreparedLyrics> m_preparedLyrics;
+    QList<LyricsLookup> m_lyricsLookups;
+    bool m_lyricsRequestFailed = false;
     bool m_loadingLyrics = false;
     QString m_lyricsMessage;
     int m_activeLyricIndex = -1;

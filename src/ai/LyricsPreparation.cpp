@@ -32,6 +32,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QThread>
+#include <QScopeGuard>
 #include <QtConcurrent>
 
 #include <algorithm>
@@ -75,6 +76,14 @@ bool hasHeadroom(bool useGpu)
     return true;
 }
 
+bool sungLine(const LyricLine &line)
+{
+    // Match the foreground path: punctuation and instrumental cues have no
+    // sounds to align. Asking the model to hear them can reject a whole song.
+    return !line.rest && std::any_of(line.words.cbegin(), line.words.cend(),
+                                    [](QChar c) { return c.isLetterOrNumber(); });
+}
+
 /// Never infer from another recording, a manually kept edit, an annotated
 /// duet, or word timings. Bound the input even for an unusually large file.
 QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, const QString &path, const QString &device,
@@ -95,7 +104,7 @@ QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, 
     if (song.isYoutubeMusic()) stream << generation;
     int sung = 0;
     for (const auto &line : lyrics.lines) {
-        if (line.rest || line.words.trimmed().isEmpty()) continue;
+        if (!sungLine(line)) continue;
         if (!line.timings.isEmpty() || !line.backgroundTimings.isEmpty() || !line.background.isEmpty()
             || line.alternate || line.words.size() > 1024) return {};
         stream << line.words << line.startTimeMs << line.endTimeMs << line.hasKnownEnd;
@@ -171,12 +180,22 @@ void LyricsTools::watchPreparation()
 {
     m_prepareLater.setSingleShot(true);
     connect(&m_prepareLater, &QTimer::timeout, this, &LyricsTools::prepareNext);
+    connect(m_player, &PlaybackController::lyricsLookupsChanged, this, &LyricsTools::preparationChanged);
+    connect(m_player, &PlaybackController::currentSongChanged, this, &LyricsTools::preparationChanged);
+    m_prepareWatchdog.setSingleShot(true);
+    connect(&m_prepareWatchdog, &QTimer::timeout, this, [this] {
+        if (!m_preparing.isRunning()) return;
+        m_attempts.insert(m_preparingUri, {m_preparingKey, u"timeout"_s, QDeadlineTimer::Forever, m_preparingDuration});
+        stopPreparation();
+        schedulePreparation();
+    });
     for (const auto signal : {&PlaybackController::playingChanged, &PlaybackController::loadingChanged,
                               &PlaybackController::preparedLyricsChanged, &PlaybackController::lyricsDelayChanged})
         connect(m_player, signal, this, &LyricsTools::schedulePreparation);
     connect(this, &LyricsTools::jobChanged, this, &LyricsTools::schedulePreparation);
     connect(m_player, &PlaybackController::youtubeLyricsSessionChanged, this, [this] {
         if (m_preparingUri.startsWith("youtube:track:"_L1)) stopPreparation();
+        m_attempts.removeIf([](auto it) { return it.key().startsWith("youtube:track:"_L1); });
         for (const auto &key : m_preparedTimings.keys()) {
             if (key.startsWith('Y')) m_preparedTimings.remove(key);
         }
@@ -265,67 +284,157 @@ void LyricsTools::watchPreparation()
 void LyricsTools::stopPreparation()
 {
     m_prepareLater.stop();
+    m_prepareWatchdog.stop();
+    m_underLoad = false;
     m_preparingUri.clear();
     m_preparing.cancel();
 }
 
+LyricsTools::Plan LyricsTools::plan(const Song &song, const Lyrics &lyrics, bool current) const
+{
+    const auto scope = m_settings->automaticLyricsTiming();
+    if (current && isPreviewing()) return {m_automaticPreviewScope ? u"applied"_s : u"manual"_s};
+    if (current && (m_skipCurrent || m_player->lyricsDelayMs())) return {u"manual"_s};
+    if (current && m_player->hasLocalLyrics()) return {u"saved"_s};
+    if (song.isYoutubeMusic() && !m_player->canRequestLyricsFor(song)) return {u"offline"_s};
+    if (lyrics.synchronized && scope != Settings::IncludeLineTiming) return {u"line"_s};
+    if (song.durationMs <= 0 || song.durationMs > 900'000) return {u"duration"_s};
+    if (lyrics.originalVersion) return {u"version"_s};
+    if (lyrics.lines.size() > 512) return {u"size"_s};
+    for (const auto &line : lyrics.lines) {
+        if (!sungLine(line)) continue;
+        if (!line.timings.isEmpty()) return {u"word"_s};
+        if (!line.backgroundTimings.isEmpty() || !line.background.isEmpty() || line.alternate)
+            return {u"duet"_s};
+    }
+    if (song.isLocalFile() && QFileInfo::exists(Lyrics::editedPath(song.localPath()))) return {u"saved"_s};
+    const auto *model = timingModelFor(lyrics, song.durationMs);
+    if (!model || !model->isReady()) return {u"model"_s};
+    const auto target = timingTarget(model);
+    const auto key = keyFor(song, lyrics, target.modelId, target.path, target.device, scope,
+                            m_player->youtubeSessionGeneration());
+    if (key.isEmpty()) return {u"size"_s};
+    if (const auto *known = m_preparedTimings.object(key); known
+        && closeDuration(known->durationMs, song.durationMs) && fitsRecording(known->lyrics, song.durationMs))
+        return {u"ready"_s, key, target};
+    if (m_preparing.isRunning() && m_preparingKey == key) return {m_preparingState, key, target};
+    if (const auto it = m_attempts.constFind(song.uri);
+        it != m_attempts.cend() && it->key == key && closeDuration(it->durationMs, song.durationMs)
+        && !it->retry.hasExpired()) return {it->state, key, target};
+    return {u"waiting"_s, key, target};
+}
+
+QVariantList LyricsTools::preparationStatus() const
+{
+    QVariantList list;
+    if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !m_player->hasSong()) return list;
+    const auto add = [&](const Song &song, QString state) {
+        if (state == "waiting"_L1) {
+            if (!m_player->isPlaying()) state = u"paused"_s;
+            else if (m_underLoad) state = u"busy"_s;
+            else if (m_job != None || m_readingTask.isRunning() || m_spelling.isRunning()) state = u"foreground"_s;
+        }
+        list.append(QVariantMap{{u"song"_s, song.name}, {u"state"_s, state}});
+    };
+    Song current = m_player->currentSong();
+    current.durationMs = timingDuration();
+    if (m_player->lyricsPending()) add(current, u"lyrics"_s);
+    else if (m_player->lyricsRequestFailed()) add(current, u"lookupFailed"_s);
+    else if (!m_player->shownLyrics()) add(current, m_player->lyricsAwaitPlay() ? u"waiting"_s : u"missing"_s);
+    else add(current, plan(current, *m_player->shownLyrics(), true).state);
+    using Lookup = PlaybackController::LyricsLookup;
+    for (const auto &lookup : m_player->lyricsLookups()) {
+        switch (lookup.state) {
+        case Lookup::Waiting: add(lookup.song, u"waiting"_s); break;
+        case Lookup::Fetching: add(lookup.song, u"lyrics"_s); break;
+        case Lookup::Retrying: add(lookup.song, u"lookupRetry"_s); break;
+        case Lookup::Missing: add(lookup.song, u"missing"_s); break;
+        case Lookup::Failed: add(lookup.song, u"lookupFailed"_s); break;
+        case Lookup::Saved: add(lookup.song, u"saved"_s); break;
+        case Lookup::Ready:
+            for (const auto &entry : m_player->preparedLyrics()) {
+                if (entry.song.uri == lookup.song.uri) {
+                    add(entry.song, plan(entry.song, entry.lyrics, false).state);
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    return list;
+}
+
+bool LyricsTools::previewPrepared()
+{
+    if (isPreviewing() || m_skipCurrent || m_job == Timing || !m_player->shownLyrics()) return false;
+    Song current = m_song;
+    current.durationMs = timingDuration();
+    const auto route = plan(current, *m_player->shownLyrics(), true);
+    if (route.state != "ready"_L1) return false;
+    const auto *known = m_preparedTimings.object(route.key);
+    m_previewKey = route.key;
+    m_previewDuration = known->durationMs;
+    m_currentTarget = route.target;
+    m_automaticPreviewScope = m_player->shownLyrics()->synchronized ? Settings::IncludeLineTiming : Settings::UntimedOnly;
+    m_skipCurrent = true;
+    m_delayBehindPreview = m_player->lyricsDelayMs();
+    Lyrics preview = known->lyrics;
+    if (known->durationMs != current.durationMs) preview.markRests(quint32(current.durationMs));
+    m_player->previewLyrics(std::move(preview));
+    return true;
+}
+
 void LyricsTools::schedulePreparation()
 {
+    const auto notify = qScopeGuard([this] { emit preparationChanged(); });
+    const auto &window = m_player->preparedLyrics();
+    m_attempts.removeIf([this, &window](auto it) {
+        return it.key() != m_song.uri && std::none_of(window.cbegin(), window.cend(), [&](const auto &entry) {
+            return entry.song.uri == it.key();
+        });
+    });
     if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !isAvailable()
-        || !m_player->isPlaying() || m_player->isLoading() || m_player->lyricsPending()
-        || m_job != None || m_readingTask.isRunning() || m_spelling.isRunning()) {
+        || !m_player->isPlaying() || m_player->isLoading() || m_player->lyricsPending()) {
+        stopPreparation();
+        return;
+    }
+    // An already-prepared preview doesn't need a helper or a second read.
+    // In particular, don't hide it behind translations or readings on this play.
+    if (previewPrepared()) return; // previewLyrics emits lyricsChanged and schedules the remaining window
+    if (m_job != None || m_readingTask.isRunning() || m_spelling.isRunning()) {
         stopPreparation();
         return;
     }
     if (m_preparing.isRunning()) {
         if (m_preparingUri == m_song.uri && !isPreviewing() && !m_skipCurrent && !m_player->lyricsDelayMs()) return;
-        const auto &window = m_player->preparedLyrics();
         if (std::any_of(window.cbegin(), window.cend(), [this](const auto &entry) {
                 return entry.song.uri == m_preparingUri;
             })) return;
         stopPreparation();
     }
-    // Let playback and visible text settle after a seek, skip or queue edit.
-    m_prepareLater.start(400);
+    // A trickle of independent lookup completions must not postpone this forever.
+    if (!m_prepareLater.isActive() || m_prepareLater.remainingTime() > 400) m_prepareLater.start(400);
 }
 
 void LyricsTools::prepareNext()
 {
-    const auto scope = m_settings->automaticLyricsTiming();
-    if (scope == Settings::NoTiming || !isAvailable() || !m_player->isPlaying()
-        || m_player->isLoading() || m_player->lyricsPending() || m_job != None || m_preparing.isRunning()) return;
-    const auto trySong = [this, scope](const Song &song, const Lyrics &lyrics, bool current) {
-        if (song.isYoutubeMusic() && !m_player->canRequestLyricsFor(song)) return false;
-        const auto *selected = timingModelFor(lyrics, song.durationMs);
-        if (!selected || !selected->isReady()) return false;
-        const auto target = timingTarget(selected);
-        const auto key = keyFor(song, lyrics, target.modelId, target.path, target.device, scope,
-                                m_player->youtubeSessionGeneration());
-        if (key.isEmpty()) return false;
-        if (const auto *known = m_preparedTimings.object(key); known &&
-            (known->durationMs == song.durationMs || (!known->lyrics.lines.isEmpty()
-                && closeDuration(known->durationMs, song.durationMs) && fitsRecording(known->lyrics, song.durationMs)))) {
-            if (!current || known->lyrics.lines.isEmpty()) return false;
-            m_previewKey = key;
-            m_previewDuration = known->durationMs;
-            m_currentTarget = target;
-            m_automaticPreviewScope = lyrics.synchronized ? Settings::IncludeLineTiming : Settings::UntimedOnly;
-            m_skipCurrent = true;
-            m_delayBehindPreview = m_player->lyricsDelayMs();
-            Lyrics preview = known->lyrics;
-            if (known->durationMs != song.durationMs) preview.markRests(quint32(song.durationMs));
-            m_player->previewLyrics(std::move(preview));
-            return true;
-        }
+    if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !isAvailable() || !m_player->isPlaying()
+        || m_player->isLoading() || m_player->lyricsPending() || m_job != None || m_preparing.isRunning()
+        || m_readingTask.isRunning() || m_spelling.isRunning()) return;
+    m_underLoad = false;
+    if (previewPrepared()) return;
+    const auto trySong = [this](const Song &song, const Lyrics &lyrics, bool current) {
+        const auto route = plan(song, lyrics, current);
+        if (route.state != "waiting"_L1) return false;
         m_preparingUri = song.uri;
-        m_preparingTarget = target;
-        m_preparingKey = key;
+        m_preparingTarget = route.target;
+        m_preparingKey = route.key;
         m_preparingDuration = song.durationMs;
-        detach(prepareTiming(song, lyrics, target, key, m_preparing.renew()));
+        m_preparingState = u"waiting"_s;
+        detach(prepareTiming(song, lyrics, route.target, route.key, m_preparing.renew()));
         return true;
     };
-    if (!m_skipCurrent && !isPreviewing() && !m_player->hasLocalLyrics() && m_player->lyricsDelayMs() == 0
-        && m_player->shownLyrics()) {
+    if (m_player->shownLyrics()) {
         Song current = m_song;
         current.durationMs = timingDuration();
         if (trySong(current, *m_player->shownLyrics(), true)) return;
@@ -338,48 +447,91 @@ void LyricsTools::prepareNext()
 QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget target, QByteArray key, CancelToken token)
 {
     Lyrics prepared;
+    QString state = u"unsafe"_s;
+    bool transient = false;
     try {
         const bool ready = co_await QtConcurrent::run(preparationGuard(target.device != "cpu"_L1));
         throwIfCancelled(token);
         if (!ready) {
             m_preparing.finish(token);
+            m_preparingUri.clear();
+            m_underLoad = true;
             m_prepareLater.start(15'000);
+            emit preparationChanged();
             co_return;
         }
+        m_preparingState = u"audio"_s;
+        m_prepareWatchdog.start(90'000);
+        emit preparationChanged();
+        throwIfCancelled(token);
         QByteArray heard = co_await m_core->hear(song.isLocalFile() ? song.localPath() : song.uri, token);
         throwIfCancelled(token);
         QList<int> rows;
         QJsonArray words, known;
         for (qsizetype row = 0; row < lyrics.lines.size(); ++row) {
             const auto &line = lyrics.lines.at(row);
-            if (line.rest || line.words.trimmed().isEmpty()) continue;
+            if (!sungLine(line)) continue;
             rows.append(int(row));
             words.append(line.words);
             known.append(qint64(line.startTimeMs));
         }
         auto request = target.request();
+        // Leave headroom for the actual player even on large hosts.
+        request.insert(u"threads"_s, std::clamp(QThread::idealThreadCount() / 2, 1, 3));
         request.insert(u"lines"_s, words);
         request.insert(u"samples"_s, heard.size() / 2);
         if (lyrics.synchronized) request.insert(u"known"_s, known);
-        const QJsonObject result = co_await m_helper->run(request, std::move(heard), token);
+        if (heard.isEmpty() || heard.size() % 2) throw AiError(u"too-short"_s);
+        m_preparingState = u"inference"_s;
+        m_prepareWatchdog.start(120'000);
+        emit preparationChanged();
         throwIfCancelled(token);
-        if (plausible(lyrics, rows, result, song.durationMs)) {
+        const QJsonObject result = co_await m_helper->run(request, std::move(heard), token,
+            [this, token](const QJsonObject &) {
+                if (!isCancelled(token)) m_prepareWatchdog.start(120'000);
+            });
+        throwIfCancelled(token);
+        if (result.value("confidence"_L1).toDouble() < 0.5) state = u"weak"_s;
+        else if (lyrics.synchronized && (!result.value("anchored"_L1).toBool()
+                 || result.value("agreement"_L1).toDouble() < 0.75)) state = u"mismatch"_s;
+        else if (plausible(lyrics, rows, result, song.durationMs)) {
             auto candidate = timed(lyrics, rows, result, quint32(song.durationMs), lyrics.synchronized);
-            if (candidate && (!lyrics.synchronized || candidate->isAnyBetter())
-                && fitsRecording(candidate->lyrics, song.durationMs)) prepared = std::move(candidate->lyrics);
+            if (candidate && lyrics.synchronized && !candidate->isAnyBetter()) state = u"unchanged"_s;
+            else if (candidate && fitsRecording(candidate->lyrics, song.durationMs))
+                prepared = std::move(candidate->lyrics);
         }
     } catch (const Cancelled &) {
         if (isCancelled(token)) co_return;
-    } catch (const AiError &) {
-        // No prompt, no retries and no changes to the displayed source on failure.
-    } catch (const SpotifyError &) {
+        state = u"audioFailed"_s;
+    } catch (const AiError &error) {
+        transient = error.reason() == "helper"_L1;
+        if (error.reason() == "no-gpu"_L1) state = u"gpu"_s;
+        else if (error.reason() == "too-short"_L1) state = u"audioFailed"_s;
+        else if (error.reason() == "no-words"_L1 || error.reason() == "too-many-words"_L1) state = u"unsupported"_s;
+        else state = u"aiFailed"_s;
+    } catch (const SpotifyError &error) {
+        transient = PlaybackController::transientLyricsError(error);
+        state = u"audioFailed"_s;
     }
     if (isCancelled(token)) co_return;
+    m_prepareWatchdog.stop();
     m_preparing.finish(token);
     m_preparingUri.clear();
-    // Keep failures too. A new recording, source, edit or model has a different
-    // key. Re-select the current input before any preview is applied.
-    m_preparedTimings.insert(key, new PreparedTiming{song.durationMs, std::move(prepared)});
+    if (!prepared.lines.isEmpty()) {
+        m_attempts.remove(song.uri);
+        m_preparedTimings.insert(key, new PreparedTiming{song.durationMs, std::move(prepared)});
+    } else {
+        // A temporary failure yields to other songs, then gets one delayed retry.
+        // Never use an empty success-cache entry or repeat a denial.
+        const auto previous = m_attempts.value(song.uri);
+        const bool retry = transient && (previous.key != key || !closeDuration(previous.durationMs, song.durationMs));
+        if (retry) {
+            state = state == "audioFailed"_L1 ? u"audioRetry"_s : u"aiRetry"_s;
+            QTimer::singleShot(2'100, this, &LyricsTools::schedulePreparation);
+        }
+        const auto expiry = retry ? QDeadlineTimer(2'000) : QDeadlineTimer(QDeadlineTimer::Forever);
+        m_attempts.insert(song.uri, {key, state, expiry, song.durationMs});
+    }
     schedulePreparation();
 }
 

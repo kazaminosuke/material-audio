@@ -2150,8 +2150,18 @@ void PlaybackController::handleEndOfTrack()
 
 // --- lyrics -------------------------------------------------------------------------
 
+bool PlaybackController::transientLyricsError(const SpotifyError &error)
+{
+    // RustCore reports service errors as Core. Retry only positively identified
+    // transport errors, never authentication, refusal, unavailability or 429.
+    return error.kind() == SpotifyError::Kind::Core
+        && (error.message().contains(QLatin1StringView("Could not communicate with YouTube Music"))
+            || error.message().contains(QLatin1StringView("returned HTTP 5")));
+}
+
 void PlaybackController::clearLyrics(bool loading)
 {
+    m_lyricsRequestFailed = false;
     if (!m_lyrics && m_lyricsMessage.isEmpty() && m_loadingLyrics == loading) return;
     m_lyrics.reset();
     if (std::exchange(m_lyricsBehindPreview, std::nullopt)) restoreLyricsDelay();
@@ -2203,7 +2213,8 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
             throwIfCancelled(token);
             found.reply = response.toUtf8();
             found.lyrics = Lyrics::fromYoutubeMusic(found.reply);
-        } catch (const SpotifyError &) {
+        } catch (const SpotifyError &error) {
+            found.retryable = (found.settled || found.retryable) && transientLyricsError(error);
             found.settled = false;
         }
     }
@@ -2236,7 +2247,8 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
                 found.reply = std::move(reply);
                 found.fromExternal = true;
             }
-        } catch (const SpotifyError &) {
+        } catch (const SpotifyError &error) {
+            found.retryable = (found.settled || found.retryable) && transientLyricsError(error);
             found.settled = false;
         }
     }
@@ -2255,9 +2267,12 @@ QString PlaybackController::lyricsKey(const Song &song, const QStringList &provi
 
 void PlaybackController::rememberYoutubeLyrics(const QString &key, const Song &song, const YoutubeLyrics &found)
 {
+    // A partial reply may be useful for display, but isn't a settled source.
+    // Don't let it prevent the next lookup from seeking a better one.
+    if (!found.settled) return;
     if (!found.lyrics || found.lyrics->lines.isEmpty()) {
         // a song without any isn't asked about each time it is played
-        if (found.settled) m_lyricsStore.store(key, song, {"{}", true, found.durationMs});
+        m_lyricsStore.store(key, song, {"{}", true, found.durationMs});
         return;
     }
     const qsizetype bytes = lyricsStorageBytes(*found.lyrics) + key.capacity() * sizeof(QChar);
@@ -2267,7 +2282,7 @@ void PlaybackController::rememberYoutubeLyrics(const QString &key, const Song &s
         kept->reply.clear();
         m_lyricsCache.insert(key, kept, cost);
     }
-    if (found.settled) m_lyricsStore.store(key, song, {found.reply, found.fromExternal, found.durationMs});
+    m_lyricsStore.store(key, song, {found.reply, found.fromExternal, found.durationMs});
 }
 
 std::optional<PlaybackController::YoutubeLyrics> PlaybackController::rememberedLyrics(const QString &key,
@@ -2287,9 +2302,12 @@ void PlaybackController::cancelLyricsPrefetch()
 {
     m_lyricsPrefetchKeys.clear();
     m_lyricsPrefetchRequest.cancel();
-    if (m_preparedLyrics.isEmpty()) return;
+    const bool hadLyrics = !m_preparedLyrics.isEmpty();
+    const bool hadLookups = !m_lyricsLookups.isEmpty();
     m_preparedLyrics.clear();
-    emit preparedLyricsChanged();
+    m_lyricsLookups.clear();
+    if (hadLyrics) emit preparedLyricsChanged();
+    if (hadLookups) emit lyricsLookupsChanged();
 }
 
 void PlaybackController::prefetchNextLyrics()
@@ -2325,18 +2343,37 @@ void PlaybackController::prefetchNextLyrics()
     cancelLyricsPrefetch();
     if (window.isEmpty()) return;
     m_lyricsPrefetchKeys = keys;
+    if (automatic) {
+        for (const auto &song : std::as_const(window)) m_lyricsLookups.append({song});
+    }
     detach(runPrefetchLyrics(std::move(window), m_lyricsPrefetchRequest.renew()));
 }
 
-QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelToken token)
+void PlaybackController::updateLyricsLookup(const Song &song, LyricsLookup::State state)
 {
+    for (auto &lookup : m_lyricsLookups) {
+        if (lookup.song.uri != song.uri) continue;
+        lookup.state = state;
+        emit lyricsLookupsChanged();
+        return;
+    }
+}
+
+QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelToken token, bool retry)
+{
+    QList<Song> again;
     for (const Song &song : std::as_const(window)) {
+        if (isCancelled(token)) co_return;
+        updateLyricsLookup(song, LyricsLookup::Fetching);
         if (isCancelled(token)) co_return;
         const bool local = song.isLocalFile();
         const QStringList providers = lyricProvidersFor(song);
         // Saved edits always win. Do not search the network for lyrics when
         // a file already supplies them, or read a recording on the UI thread.
-        if (Lyrics::besideFile(ownLyricsBase(song))) continue;
+        if (Lyrics::besideFile(ownLyricsBase(song))) {
+            updateLyricsLookup(song, LyricsLookup::Saved);
+            continue;
+        }
         YoutubeLyrics found;
         std::optional<Lyrics> inside;
         if (local) {
@@ -2359,6 +2396,7 @@ QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelTo
                     rememberYoutubeLyrics(key, song, found);
                 } catch (const Cancelled &) {
                     if (isCancelled(token)) co_return;
+                    updateLyricsLookup(song, LyricsLookup::Failed);
                     continue;
                 }
             }
@@ -2367,13 +2405,32 @@ QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelTo
                 found.fromExternal = false;
             }
         }
-        if (!found.lyrics || m_settings->automaticLyricsTiming() == Settings::NoTiming) continue;
+        if (m_settings->automaticLyricsTiming() == Settings::NoTiming) continue;
+        if (!found.lyrics) {
+            if (!retry && found.retryable) {
+                again.append(song);
+                updateLyricsLookup(song, LyricsLookup::Retrying);
+            } else {
+                updateLyricsLookup(song, found.settled ? LyricsLookup::Missing : LyricsLookup::Failed);
+            }
+            continue;
+        }
         if (found.fromExternal) found.lyrics->dropCredits(song.name, song.artists);
         found.lyrics->markRests(quint32(song.durationMs));
         m_preparedLyrics.append(PreparedLyrics{song, std::move(*found.lyrics)});
-        emit preparedLyricsChanged();
+        updateLyricsLookup(song, LyricsLookup::Ready);
+        if (!isCancelled(token)) emit preparedLyricsChanged();
     }
-    if (!isCancelled(token)) m_lyricsPrefetchRequest.finish(token);
+    if (isCancelled(token)) co_return;
+    if (!again.isEmpty()) {
+        // Finish the rest of the window before the one delayed retry. The
+        // same token guards queue changes, pause, logout and feature opt-out.
+        QTimer::singleShot(2000, this, [this, token, again = std::move(again)]() mutable {
+            if (!isCancelled(token)) detach(runPrefetchLyrics(std::move(again), token, true));
+        });
+    } else {
+        m_lyricsPrefetchRequest.finish(token);
+    }
 }
 
 QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
@@ -2407,6 +2464,7 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
                         });
                 } catch (const Cancelled &) {
                     if (isCancelled(token) || !isCurrent(song)) co_return;
+                    found.settled = false;
                 }
                 if (isCancelled(token) || !isCurrent(song)) co_return;
                 rememberYoutubeLyrics(lyricsKey(song, providers, found.durationMs), song, found);
@@ -2440,6 +2498,7 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
 void PlaybackController::showLyrics(YoutubeLyrics found, int durationMs)
 {
     m_loadingLyrics = false;
+    m_lyricsRequestFailed = !found.settled && !found.lyrics;
     m_lyricsFromExternal = found.fromExternal;
     if (found.lyrics) {
         m_lyrics = std::move(found.lyrics);
