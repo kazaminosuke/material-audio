@@ -187,11 +187,12 @@ def panel(folder):
             yield folder / ('%s-%02d-%s.json' % (source,index,MODES[index-8]))
 
 
-def run(name, root, worker, count):
+def run(name, root, worker, count, all_human=False):
     started = time.monotonic()
     with engine(name, root, worker) as infer:
         load = time.monotonic()-started
-        for idx, path in enumerate(panel(root/'private')):
+        paths = sorted((root/'private').glob('human-*.json')) if all_human else panel(root/'private')
+        for idx, path in enumerate(paths):
             if idx == count:
                 break
             if not path.exists():
@@ -224,7 +225,8 @@ if __name__ == '__main__':
     cli.add_argument('engine', choices=MODELS)
     cli.add_argument('--worker', type=Path)
     cli.add_argument('--count', type=int, default=-1)
+    cli.add_argument('--all-human', action='store_true', help='run every NIT clip, not the panel')
     args = cli.parse_args()
     if args.engine == 'tifa' and not args.worker:
         cli.error('TIFA requires --worker')
-    run(args.engine, args.root, args.worker, args.count)
+    run(args.engine, args.root, args.worker, args.count, args.all_human)
