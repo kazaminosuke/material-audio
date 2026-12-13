@@ -2,6 +2,8 @@
 """Portable archive tests; no signing keys, personal data or iOS SDK needed."""
 import plistlib
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +17,32 @@ def macho(platform=2, cpu=0x0100000C, signed=False):
     if signed:
         command += struct.pack("<4I", 0x1D, 16, 0, 0)
     return struct.pack("<8I", 0xFEEDFACF, cpu, 0, 2, 1 + signed, len(command), 0, 0) + command
+
+
+class SourceTests(unittest.TestCase):
+    def test_sources_include_both_localized_privacy_prompts(self):
+        receiver = Path(__file__).resolve().parent
+        plist = plistlib.loads((receiver / "Info.plist").read_bytes())
+        localized = (receiver / "ja.lproj/InfoPlist.strings").read_text(encoding="utf-8")
+        for key in ("NSCameraUsageDescription", "NSLocalNetworkUsageDescription"):
+            self.assertTrue(plist[key].strip())
+            self.assertRegex(localized, rf'(?m)^"{key}"\s*=\s*"[^"]*[^\s"][^"]*";$')
+
+    def test_archive_keeps_playgrounds_manual_and_xcode_sources_in_sync(self):
+        script = Path(__file__).resolve().with_name("package-source.py")
+        with tempfile.TemporaryDirectory() as directory:
+            archives = [Path(directory) / name for name in ("a.zip", "b.zip")]
+            for archive in archives:
+                subprocess.run([sys.executable, "-B", str(script), str(archive)], check=True)
+            self.assertEqual(archives[0].read_bytes(), archives[1].read_bytes())
+            with ZipFile(archives[0]) as source:
+                combined = b"\n".join(source.read(f"Xcode/{unit}.swift")
+                                      for unit in ("Clock", "Pairing", "SwiftifyReceiver"))
+                self.assertEqual(combined.count(b"@main"), 1)
+                for name in ("Manual/SwiftifyReceiver.swift", "Manual/SwiftifyReceiver.swift.txt",
+                             "SwiftifyReceiver.swiftpm/SwiftifyReceiver.swift"):
+                    self.assertEqual(source.read(name), combined)
+                self.assertIn(b"Pairing.swift", source.read("Xcode/SwiftifyReceiver.xcodeproj/project.pbxproj"))
 
 
 class PackageTests(unittest.TestCase):
