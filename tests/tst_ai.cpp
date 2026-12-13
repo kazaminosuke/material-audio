@@ -342,7 +342,7 @@ private slots:
         QVERIFY(QDir().mkpath(directory));
         {
             AiModels empty(&settings, directory);
-            QCOMPARE(empty.timing().size(), 3);
+            QCOMPARE(empty.timing().size(), 4);
             QCOMPARE(empty.ear()->modelId(), u"w2v-bert-lyrics"_s);
             empty.chooseEar(empty.timing().at(2)); // not downloaded
             for (auto *model : empty.timing()) {
@@ -372,7 +372,16 @@ private slots:
         models.ear()->remove();
         QCOMPARE(models.ear()->modelId(), u"w2v-bert-lyrics"_s);
         models.ear()->remove();
-        // No implicit use of non-commercial weights.
+        // No implicit use of language-specific experimental or non-commercial weights.
+        QVERIFY(!models.ear()->isReady());
+        auto *english = models.timing().at(3);
+        QCOMPARE(english->modelId(), u"wav2vec2-en-960h"_s);
+        QCOMPARE(english->size(), qreal(89'834'049));
+        QCOMPARE(english->page(), u"https://huggingface.co/Xenova/wav2vec2-base-960h"_s);
+        QVERIFY(english->isReady());
+        models.chooseEar(english);
+        QCOMPARE(models.ear(), english);
+        english->remove();
         QVERIFY(!models.ear()->isReady());
         QVERIFY(models.timing().at(2)->isReady());
         models.chooseEar(models.timing().at(2));

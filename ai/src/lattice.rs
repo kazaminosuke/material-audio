@@ -5,6 +5,7 @@
 //! what the lyrics' own times say weighed in.
 
 use crate::scores::{NOTHING, SPACE, Scores};
+use crate::speech::{EN_WORD_BREAK, Voice};
 
 /// the most that is kept to find the way back by, in bytes
 const MOST_CELLS: usize = 1 << 30;
@@ -120,12 +121,13 @@ pub fn align(
     let mut steps = vec![0u8; frames * count];
     for t in 0..frames {
         let frame = scores.frame(t);
-        // The second speech label is "unknown", not the musical filler.
+        // A CTC word delimiter can separate two lyrics without belonging
+        // to either one. Its index depends on the model's vocabulary.
         let blank = frame[usize::from(NOTHING)];
-        let quiet = if scores.speech.is_some() {
-            blank
-        } else {
-            blank.max(frame[usize::from(SPACE)])
+        let quiet = match scores.speech {
+            Some(Voice::Wav2vecEnglish) => blank.max(frame[EN_WORD_BREAK]),
+            Some(_) => blank,
+            None => blank.max(frame[usize::from(SPACE)]),
         };
         let steps = &mut steps[t * count..(t + 1) * count];
         // from the last, so that what comes before is still of the frame before
@@ -201,10 +203,10 @@ pub fn confidence(scores: &Scores, letter: u16, span: (usize, usize)) -> f32 {
         .map(|t| {
             let frame = scores.frame(t);
             // silence says nothing: between letters it always wins
-            let first = if scores.speech.is_some() {
-                1
-            } else {
-                usize::from(SPACE) + 1
+            let first = match scores.speech {
+                Some(Voice::Wav2vecEnglish) => EN_WORD_BREAK + 1,
+                Some(_) => 1,
+                None => usize::from(SPACE) + 1,
             };
             let rival = frame[first..]
                 .iter()

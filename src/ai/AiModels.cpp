@@ -246,6 +246,10 @@ AiModels::AiModels(Settings *settings, QString directory, QObject *parent)
     add(m_timing, {u"mms-300m"_s, u"MMS 300M"_s, u"CC BY-NC 4.0"_s, u"romara-labs/mms-300m-1130-forced-aligner-ONNX"_s,
                    u"f515b917cf1f4f14d12a4768940cd8b4eb3e2119"_s, u"model.q8.onnx"_s, 356'289'622,
                    "bef3271b8f4496fd173da1d2392c4bc7d496e0245cf1e8700481f812795b4abe"});
+    add(m_timing, {u"wav2vec2-en-960h"_s, u"Wav2Vec2 Base 960h (English)"_s, u"Apache-2.0 (base)"_s,
+                   u"Xenova/wav2vec2-base-960h"_s, u"a19f851b3d42865797e410752b4c570c871e4825"_s,
+                   u"onnx/model_q4.onnx"_s, 89'834'049,
+                   "337db946188e4b3d0b4a2641dc30727a4792f70aeb1750f65a20fae471f9f217"});
     refreshEar();
     s_instance = this;
 }
@@ -271,8 +275,8 @@ void AiModels::refreshEar(AiModel *changed)
             next = model;
             break;
         }
-        // Never switch to a non-commercial model without explicit selection.
-        if (!next->isReady() && model->modelId() != "mms-300m"_L1) next = model;
+        // Never switch to a restricted or English-only model implicitly.
+        if (!next->isReady() && model->modelId() == "hubert-ja"_L1) next = model;
     }
     // A second local model becoming available can affect a queued song even
     // when the user's preferred manual selection has not changed.

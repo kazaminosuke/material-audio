@@ -31,16 +31,38 @@ pub enum Voice {
     Hubert,
     /// Meta's MMS, over romanized text
     Mms,
+    /// LibriSpeech Wav2Vec2 Base 960h: English letters, not Japanese readings.
+    Wav2vecEnglish,
 }
 
 const HUBERT: &str = "PAD UNK SOS EOS a i u e o I U k g s z t d n h b p m y r w f j v N cl sh ch ts ky gy hy by py my ny ry fy ty dy kw gw pau sil";
 const MMS: &str = "PAD UNK SOS EOS a i e n o u t s r m k l d g h y b p w c v j z f ' q x";
+
+// facebook/wav2vec2-base-960h vocab.json (Apache-2.0), lowercased to match
+// letters(). Blank is 0; the word delimiter is a pause, not a lyric character.
+const WAV2VEC_EN: &str = "PAD SOS EOS UNK | e t a o n i h s r d l u m w c f g y p b v k ' x j q z";
+pub const EN_WORD_BREAK: usize = 4;
+
+/// Reject unsupported lyrics before loading the weights. Never invent a reading
+/// for another script (including Japanese), or reinterpret numbers as kana.
+pub fn supports_english_lyrics(lines: &[String]) -> bool {
+    let mut seen = false;
+    for c in lines.iter().flat_map(|line| line.nfkd()) {
+        if c.is_ascii_alphabetic() {
+            seen = true;
+        } else if c.is_alphanumeric() {
+            return false;
+        }
+    }
+    seen
+}
 
 impl Voice {
     pub fn labels(self) -> usize {
         match self {
             Self::Hubert => 48,
             Self::Mms => 31,
+            Self::Wav2vecEnglish => 32,
         }
     }
 
@@ -48,6 +70,7 @@ impl Voice {
         let sounds = match self {
             Self::Hubert => HUBERT,
             Self::Mms => MMS,
+            Self::Wav2vecEnglish => WAV2VEC_EN,
         };
         sounds
             .split(' ')
@@ -59,6 +82,7 @@ impl Voice {
     /// the labels of one mora; `next` is the mora after it
     fn mora(self, mora: &kana::Mora, next: Option<&kana::Mora>) -> Vec<u16> {
         match self {
+            Self::Wav2vecEnglish => Vec::new(),
             Self::Hubert => [mora.onset, mora.vowel]
                 .iter()
                 .filter_map(|sound| self.label(sound))
@@ -88,7 +112,7 @@ impl Voice {
             .collect();
         let plain = plain.to_ascii_lowercase().replace('’', "'");
         match self {
-            Self::Mms => plain
+            Self::Mms | Self::Wav2vecEnglish => plain
                 .chars()
                 .filter_map(|c| self.label(c.encode_utf8(&mut [0; 4])))
                 .collect(),
@@ -161,6 +185,13 @@ fn english(word: &str) -> Vec<&'static str> {
 
 /// a line in the pieces it can be timed by: words, and a word in kana by its morae
 pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, String> {
+    if voice == Voice::Wav2vecEnglish
+        && line
+            .nfkd()
+            .any(|c| c.is_alphanumeric() && !c.is_ascii_alphabetic())
+    {
+        return Err("no-words".into());
+    }
     let words = reader.words(line)?;
     let utf16 = |from: usize, to: usize| line[from..to].encode_utf16().count();
     let sounds: Vec<Vec<kana::Mora>> = words.iter().map(|word| kana::morae(&word.sound)).collect();
@@ -235,7 +266,7 @@ pub fn listen(
     if pcm.len() < RATE {
         return Err("too-short".into());
     }
-    // Both are self-contained. Load from bytes: no unsafe mapping or
+    // The models are self-contained. Load from bytes: no unsafe mapping or
     // external model data files, even if a file was changed after download.
     let bytes = std::fs::read(model).map_err(|error| format!("model: {error}"))?;
     let model = ModelOptions::with_all_ops()
@@ -262,7 +293,7 @@ pub fn listen(
         if clip.len() < FIELD {
             break;
         }
-        if voice == Voice::Mms {
+        if matches!(voice, Voice::Mms | Voice::Wav2vecEnglish) {
             let mean = clip.iter().sum::<f32>() / clip.len() as f32;
             let spread =
                 clip.iter().map(|value| (value - mean).powi(2)).sum::<f32>() / clip.len() as f32;
@@ -307,7 +338,11 @@ mod tests {
 
     #[test]
     fn vocabularies_and_corrupt_output() {
-        for (voice, alphabet) in [(Voice::Hubert, HUBERT), (Voice::Mms, MMS)] {
+        for (voice, alphabet) in [
+            (Voice::Hubert, HUBERT),
+            (Voice::Mms, MMS),
+            (Voice::Wav2vecEnglish, WAV2VEC_EN),
+        ] {
             assert_eq!(voice.labels(), alphabet.split_whitespace().count());
             assert!(Scores::speech(voice, Vec::new()).is_err());
             assert!(Scores::speech(voice, vec![0.0; voice.labels() + 1]).is_err());
@@ -319,6 +354,49 @@ mod tests {
             let result = listen(Path::new("missing"), voice, &[], 1, |_| {});
             assert_eq!(result.err().as_deref(), Some("too-short"));
         }
+    }
+
+    #[test]
+    fn english_base_preserves_word_spans_and_rejects_unreadable_lyrics() {
+        let reader = Reader::new().unwrap();
+        let voice = Voice::Wav2vecEnglish;
+        assert!(supports_english_lyrics(&["🎵 Ｗe’ll Café".into()]));
+        assert!(!supports_english_lyrics(&["🎵".into()]));
+        assert!(!supports_english_lyrics(&["hello".into(), "世界".into()]));
+        assert!(pieces(&reader, voice, "song 2026").is_err());
+        assert!(pieces(&reader, voice, "hello 世界").is_err());
+        assert!(pieces(&reader, voice, "♪").unwrap().is_empty());
+        let words = pieces(&reader, voice, "🎵 Ｗe’ll Café").unwrap();
+        assert_eq!(words.len(), 2);
+        assert_eq!((words[0].at, words[0].length), (3, 5));
+        assert_eq!(words[0].ways[0], [18, 5, 27, 15, 15]);
+        assert_eq!((words[1].at, words[1].length), (9, 4));
+        assert_eq!(words[1].ways[0], [19, 7, 20, 5]);
+        assert_eq!(voice.label("|"), Some(EN_WORD_BREAK as u16));
+    }
+
+    #[test]
+    fn english_base_handles_a_ctc_boundary_between_repeated_letters() {
+        let reader = Reader::new().unwrap();
+        let voice = Voice::Wav2vecEnglish;
+        // Two "I" tokens, separated only by the vocabulary's word boundary.
+        let ids: Vec<usize> = [0; 50]
+            .into_iter()
+            .chain([10; 5])
+            .chain([EN_WORD_BREAK; 15])
+            .chain([10; 5])
+            .chain([0; 50])
+            .collect();
+        let mut rows = vec![-20.0; ids.len() * voice.labels()];
+        for (frame, id) in ids.iter().enumerate() {
+            rows[frame * voice.labels() + *id] = 0.0;
+        }
+        let scores = Scores::speech(voice, rows).unwrap();
+        let result = timing::lay(&reader, &scores, &["I I".into()], None).unwrap();
+        assert_eq!(result.lines[0].start, 1_000);
+        assert_eq!(result.lines[0].words.len(), 2);
+        assert_eq!(result.lines[0].words[1].at, 2);
+        assert!(result.confidence > 0.99);
     }
 
     #[test]
