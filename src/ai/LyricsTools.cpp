@@ -147,7 +147,7 @@ void LyricsTools::look()
 {
     const Song song = m_player->hasSong() ? m_player->currentSong() : Song();
     if (song.uri != m_song.uri) {
-        stopPreparation();
+        if (!m_handoff.isActive()) stopPreparation();
         m_skipCurrent = false;
         m_undo.reset();
         if (!m_error.isEmpty() || !m_outcome.isEmpty()) dismiss();
@@ -369,6 +369,7 @@ void LyricsTools::setReading(Reading reading)
     if (reading == this->reading()) return;
     m_settings->setValue(kReadingKey, reading == Furigana ? u"furigana"_s : reading == Romaji ? u"romaji"_s : QString());
     refresh();
+    schedulePreparation();
     emit displayChanged();
 }
 

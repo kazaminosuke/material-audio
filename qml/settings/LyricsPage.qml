@@ -130,6 +130,7 @@ SettingsPage {
             readonly property var statuses: LyricsTools.preparationStatus
             available: LyricsTools.available && statuses.length > 0
             text: qsTr("Automatic timing status")
+            searchableNote: "" // Song names are display-only, never settings search terms.
             note: statuses.map((entry, index) => {
                 const name = index === 0 ? qsTr("Now: %1").arg(entry.song)
                                          : qsTr("Next %1: %2").arg(index).arg(entry.song)

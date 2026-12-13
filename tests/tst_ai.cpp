@@ -46,7 +46,7 @@ using namespace Qt::StringLiterals;
 namespace {
 
 constexpr auto kHelper = R"(#!/usr/bin/env python3
-import json, sys, time
+import json, os, sys, time
 
 def say(**what):
     print(json.dumps(what), flush=True)
@@ -61,6 +61,11 @@ for line in sys.stdin.buffer:
             continue
         with open(sys.argv[0] + ".targets", "a", encoding="utf-8") as log:
             print(job.get("modelId"), job.get("device"), file=log)
+        if "hold-queue" in lines:
+            for _ in range(500):
+                if os.path.isfile(sys.argv[0] + ".release"):
+                    break
+                time.sleep(0.01)
         if "device" in lines and job.get("device") == "gpu":
             say(id=id, error="no-gpu")
             continue
@@ -83,6 +88,8 @@ for line in sys.stdin.buffer:
             say(id=id, line=row, text=job["to"] + ":" + words, progress=(row + 1) / len(lines))
         say(id=id, result={})
     elif name == "readings":
+        if "よみまち" in lines:
+            time.sleep(30)
         say(id=id, result=dict(lines=[dict(romaji="r:" + words, ruby=[dict(at=0, length=1, kana="k")]) for words in lines]))
     elif name == "spelling":
         say(id=id, result=dict(changes=[dict(line=row, text=words.replace("见", "見"))
@@ -907,6 +914,142 @@ private slots:
         QTRY_COMPARE(stage(0), u"applied"_s);
         QCOMPARE(rig.core.heard.count(songs.first().uri), 1);
         QCOMPARE(rig.timingTargets().size(), 3);
+    }
+
+    void unfinishedInferenceCrossesOnlyCompatibleNaturalAdvances_data()
+    {
+        QTest::addColumn<QString>("change");
+        QTest::newRow("same recording and model") << u"same"_s;
+        QTest::newRow("different device") << u"device"_s;
+        QTest::newRow("source replaced") << u"source"_s;
+    }
+
+    void unfinishedInferenceCrossesOnlyCompatibleNaturalAdvances()
+    {
+        QFETCH(QString, change);
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.settings.setLyricsLookahead(2);
+        rig.models.setDevice(u"cpu"_s);
+        const auto a = rig.song(u"A"_s, "[00:01]first");
+        const auto b = rig.song(u"B"_s, "[00:01]second");
+        const auto c = rig.song(u"C"_s, "[00:01]hold-queue");
+        const auto stage = [&](int index) {
+            return rig.tools.preparationStatus().value(index).toMap().value(u"state"_s).toString();
+        };
+        rig.player.play(a, {a, b, c});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_COMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(stage(2), u"inference"_s);
+        rig.core.endOfTrack = true;
+        std::shared_ptr<PendingCall> call;
+        QVERIFY(QTest::qWaitFor([&] { return (call = rig.core.take(u"playFile"_s)) != nullptr; }));
+        QCOMPARE(rig.player.currentSong().uri, b.uri);
+        QVERIFY(rig.tools.isPreparing()); // still working on C during the handoff
+        if (change == "device"_L1) {
+            rig.models.setDevice(u"gpu"_s);
+            QVERIFY(!rig.tools.isPreparing());
+        }
+        if (change == "source"_L1) rig.song(u"C"_s, "[00:01]new recording");
+        call->succeed();
+        QTRY_VERIFY(rig.player.isPlaying());
+        if (change == "same"_L1) {
+            QTRY_COMPARE(stage(0), u"applied"_s);
+            QTRY_COMPARE(stage(1), u"inference"_s);
+        }
+        QFile gate(rig.directory.filePath(u"helper.release"_s));
+        QVERIFY(gate.open(QIODevice::WriteOnly));
+        gate.close();
+        QTRY_COMPARE(stage(1), u"ready"_s);
+        const auto hits = change == "same"_L1 ? 1 : 2;
+        QCOMPARE(rig.core.heard.count(c.localPath()), hits);
+        const auto calls = rig.timingTargets();
+        if (change == "same"_L1) QCOMPARE(calls.size(), 3);
+        if (change == "device"_L1) QVERIFY(calls.last().endsWith(" gpu"_L1));
+        rig.play(c);
+        QTRY_COMPARE(stage(0), u"applied"_s);
+        QCOMPARE(rig.timingTargets(), calls);
+        QCOMPARE(rig.player.sourceLyrics()->lines.first().words,
+                 change == "source"_L1 ? u"new recording"_s : u"hold-queue"_s);
+    }
+
+    void cancellingReadingsResumesTheEntirePreparedWindow()
+    {
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.settings.setLyricsLookahead(2);
+        rig.tools.setReading(LyricsTools::Furigana);
+        const auto a = rig.song(u"A"_s, "[00:01]よみまち");
+        const auto b = rig.song(u"B"_s, "[00:01]second");
+        const auto c = rig.song(u"C"_s, "[00:01]third");
+        rig.player.play(a, {a, b, c});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.player.isPlaying() && rig.helper.isRunning() && rig.player.preparedLyrics().size() == 2);
+        const auto stage = [&](int index) {
+            return rig.tools.preparationStatus().value(index).toMap().value(u"state"_s).toString();
+        };
+        QCOMPARE(stage(1), u"foreground"_s);
+        QVERIFY(rig.core.heard.isEmpty());
+        rig.tools.setReading(LyricsTools::NoReading);
+        QTRY_VERIFY(stage(0) == "applied"_L1 && stage(1) == "ready"_L1 && stage(2) == "ready"_L1);
+        QCOMPARE(rig.timingTargets().size(), 3);
+        rig.settings.setWordLyrics(!rig.settings.wordLyrics());
+        QTRY_COMPARE(stage(2), u"ready"_s);
+        QCOMPARE(rig.timingTargets().size(), 3);
+    }
+
+    void queuedManualOffsetIsSkippedBeforeReadingAudio()
+    {
+        Rig rig;
+        const auto a = rig.song(u"A"_s, "[00:01]first");
+        const auto b = rig.song(u"B"_s, "[00:01]second");
+        const auto c = rig.song(u"C"_s, "[00:01]third");
+        rig.play(b);
+        rig.player.setLyricsDelayMs(300);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.settings.setLyricsLookahead(2);
+        rig.player.play(a, {a, b, c});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        const auto stage = [&](int index) {
+            return rig.tools.preparationStatus().value(index).toMap().value(u"state"_s).toString();
+        };
+        QTRY_COMPARE(stage(2), u"ready"_s);
+        QCOMPARE(stage(1), u"manual"_s);
+        QCOMPARE(rig.core.heard, (QStringList{a.localPath(), c.localPath()}));
+        rig.play(b);
+        QTRY_COMPARE(stage(0), u"manual"_s);
+        QCOMPARE(rig.player.lyricsDelayMs(), 300);
+        QVERIFY(!rig.tools.isPreviewing());
+    }
+
+    void currentLyricsRetryOnlyOnceWhileStillPlaying()
+    {
+        Rig rig(true);
+        rig.player.setLyricsDirectory(rig.directory.filePath(u"lyrics"_s));
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        Song song;
+        song.uri = u"youtube:track:retry000001"_s;
+        song.durationMs = 60'000;
+        rig.player.play(song, {song});
+        const auto play = rig.core.take(u"playTrack"_s);
+        const auto active = rig.core.take(u"youtubeRequest"_s);
+        QVERIFY(play && active);
+        play->succeed();
+        active->fail(u"YouTube Music returned HTTP 503."_s);
+        QTRY_VERIFY(rig.player.lyricsRetrying());
+        std::shared_ptr<PendingCall> request;
+        QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"youtubeRequest"_s)) != nullptr; }));
+        request->fail(u"YouTube Music returned HTTP 503."_s);
+        QTRY_VERIFY(rig.player.lyricsRequestFailed());
+        QTest::qWait(2300);
+        QVERIFY(!rig.core.take(u"youtubeRequest"_s));
+        QVERIFY(rig.core.heard.isEmpty());
     }
 
     void switchingMidBatchKeepsSuccessfulPreviewsAndCancelsStaleWork()

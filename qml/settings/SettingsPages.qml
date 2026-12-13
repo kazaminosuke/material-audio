@@ -125,7 +125,7 @@ Item {
                     }
                     const name = inner["settingSection"] === true ? inner.title : section
                     if (inner["settingRow"] === true) {
-                        const where = folded([page.title, name, inner.text, inner.note, inner.keywords].join(" "))
+                        const where = folded([page.title, name, inner.text, inner.searchableNote, inner.keywords].join(" "))
                         if (inner.text.length > 0 && words.every((word) => where.includes(word))) {
                             const title = folded(inner.text)
                             found.push({ page: page.name, title: inner.text,

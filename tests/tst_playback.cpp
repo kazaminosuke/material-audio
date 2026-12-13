@@ -2518,6 +2518,47 @@ private slots:
         QVERIFY(!rig.player.isPlaying());
     }
 
+    void disablingFallbackWhilePrimaryIsVisibleRevokesTheOldRequest_data()
+    {
+        QTest::addColumn<bool>("duringSignal");
+        QTest::newRow("while publishing primary") << true;
+        QTest::newRow("while awaiting fallback") << false;
+    }
+
+    void disablingFallbackWhilePrimaryIsVisibleRevokesTheOldRequest()
+    {
+        QFETCH(bool, duringSignal);
+        RadioRig rig;
+        rig.settings.setExternalLyricsEnabled(true);
+        rig.settings.setWordLyrics(true);
+        const auto song = youtubeSong(1);
+        const auto words = QStringLiteral(R"({"lines":[{"text":"primary","startMs":500}],"timed":true,"source":"Primary"})");
+        const QObject observer;
+        if (duringSignal) connect(&rig.player, &PlaybackController::lyricsChanged, &observer, [&] {
+            if (rig.player.hasLyrics()) rig.settings.setExternalLyricsEnabled(false);
+        });
+        rig.player.play(song, {song});
+        const auto initial = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(initial);
+        initial->succeed(words);
+        Rig::settle();
+        if (!duringSignal) {
+            QCOMPARE(rig.player.lyricsProvider(), QStringLiteral("Primary"));
+            const auto late = rig.core.take(QStringLiteral("youtubeRequest"));
+            QVERIFY(late && late->argument.contains(QStringLiteral("fallback_lyrics")));
+            rig.settings.setExternalLyricsEnabled(false);
+            late->succeed(QStringLiteral(R"({"syncedLyrics":"[00:00.50]stale","provider":"Kugou"})"));
+        }
+        Rig::settle();
+        const auto onlyNative = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(onlyNative && !onlyNative->argument.contains(QStringLiteral("fallback_lyrics")));
+        onlyNative->succeed(words);
+        Rig::settle();
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+        QCOMPARE(rig.player.lyricsProvider(), QStringLiteral("Primary"));
+        QVERIFY(!rig.player.lyricsPending());
+    }
+
     void lateYoutubeLyricsFallbackDoesNotReplaceTheNextTrack()
     {
         RadioRig rig;

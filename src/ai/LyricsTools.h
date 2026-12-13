@@ -254,6 +254,7 @@ private:
     TaskSlot m_preparing;
     QTimer m_prepareLater;
     QTimer m_prepareWatchdog;
+    QTimer m_handoff;
     QString m_preparingState;
     bool m_underLoad = false;
     struct Attempt {

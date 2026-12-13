@@ -194,6 +194,8 @@ public:
         State state = Waiting;
     };
     const QList<LyricsLookup> &lyricsLookups() const { return m_lyricsLookups; }
+    QList<Song> lyricsWindow() const;
+    bool lyricsRetrying() const { return m_lyricsRetrying; }
     bool lyricsRequestFailed() const { return m_lyricsRequestFailed; }
     static bool transientLyricsError(const SpotifyError &error);
     struct PreparedLyrics {
@@ -214,6 +216,7 @@ public:
     /// the synchronized line sung at `positionMs` of the song, offsets
     /// applied; empty between lines and for unsynchronized lyrics
     Q_INVOKABLE QString lyricLineTextAt(int positionMs) const;
+    int savedLyricsDelay(const Song &song) const;
     int lyricsDelayMs() const { return m_lyricsDelayMs; }
     int lyricsOffsetMs() const;
     void setLyricsDelayMs(int delayMs);
@@ -597,6 +600,7 @@ private:
     QList<PreparedLyrics> m_preparedLyrics;
     QList<LyricsLookup> m_lyricsLookups;
     bool m_lyricsRequestFailed = false;
+    bool m_lyricsRetrying = false;
     bool m_loadingLyrics = false;
     QString m_lyricsMessage;
     int m_activeLyricIndex = -1;

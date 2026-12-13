@@ -228,7 +228,7 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     const auto reloadExternalLyrics = [this] {
         cancelLyricsPrefetch();
         if (m_currentSong && (m_currentSong->isYoutubeMusic() || m_currentSong->isLocalFile()) && !hasLocalLyrics()
-            && (!m_lyrics || !m_lyrics->synchronized || m_lyricsFromExternal)) {
+            && (m_lyricsRequest.isRunning() || !m_lyrics || !m_lyrics->synchronized || m_lyricsFromExternal)) {
             loadLyrics(*m_currentSong);
         } else {
             prefetchNextLyrics();
@@ -240,6 +240,7 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(m_settings, &Settings::wordLyricsChanged, this, [this] {
         cancelLyricsPrefetch();
         if (m_currentSong && m_currentSong->isYoutubeMusic() && !hasLocalLyrics()) loadLyrics(*m_currentSong);
+        else prefetchNextLyrics();
     });
     connect(m_session, &SpotifySession::playbackConnected, this, [this] {
         try {
@@ -2163,6 +2164,7 @@ bool PlaybackController::transientLyricsError(const SpotifyError &error)
 
 void PlaybackController::clearLyrics(bool loading)
 {
+    m_lyricsRetrying = false;
     m_lyricsRequestFailed = false;
     if (!m_lyrics && m_lyricsMessage.isEmpty() && m_loadingLyrics == loading) return;
     m_lyrics.reset();
@@ -2239,7 +2241,11 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
         if (found.lyrics) {
             // what others have is held up to these
             fallback.insert(QStringLiteral("known"), QJsonDocument::fromJson(found.reply).object());
-            if (timed && early) early(found);
+            if (timed && early) {
+                early(found);
+                // A display callback can revoke the provider preference.
+                throwIfCancelled(token);
+            }
         }
         try {
             const QString alternate = co_await m_core->youtubeRequest(
@@ -2315,26 +2321,20 @@ void PlaybackController::cancelLyricsPrefetch()
     if (hadLookups) emit lyricsLookupsChanged();
 }
 
-void PlaybackController::prefetchNextLyrics()
+QList<Song> PlaybackController::lyricsWindow() const
 {
     const bool automatic = m_settings->automaticLyricsTiming() != Settings::NoTiming;
     int count = m_settings->lyricsLookahead();
     if (m_sleepAtSongEnd) count = std::min(count, m_sleepSongsLeft - 1);
-    if (count <= 0 || !m_playing || m_loading || !m_currentSong || isLoopActive()
-        || (lyricsPending() && (!automatic || m_lyricsPriority.isActive()))
-        || m_repeatMode == RepeatMode::One
+    if (count <= 0 || !m_currentSong || isLoopActive() || m_repeatMode == RepeatMode::One
         || (!automatic && (!m_currentSong->isYoutubeMusic() || !m_settings->externalLyricsEnabled()
-                           || m_settings->activeExternalLyricsProviders().isEmpty()))) {
-        cancelLyricsPrefetch();
-        return;
-    }
+                           || m_settings->activeExternalLyricsProviders().isEmpty()))) return {};
 
     // Window in actual play order, including shuffle, skipping disabled rows.
     // Never wrap more than once or start two requests for the same recording.
     const auto &queue = activeQueue();
     const int start = currentQueueIndex() + 1;
     QList<Song> window;
-    QStringList keys;
     QSet<QString> seen{m_currentSong->uri};
     for (qsizetype step = 0; step < queue.size() && window.size() < count; ++step) {
         if (start + step >= queue.size() && m_repeatMode != RepeatMode::All) break;
@@ -2342,9 +2342,21 @@ void PlaybackController::prefetchNextLyrics()
         if (!song.isPlayable || song.durationMs <= 0 || seen.contains(song.uri)
             || !((m_youtubeMusic && song.isYoutubeMusic()) || (automatic && song.isLocalFile()))) continue;
         seen.insert(song.uri);
-        keys.append(song.uri + u'|' + QString::number(song.durationMs));
         window.append(song);
     }
+    return window;
+}
+
+void PlaybackController::prefetchNextLyrics()
+{
+    const bool automatic = m_settings->automaticLyricsTiming() != Settings::NoTiming;
+    if (!m_playing || m_loading || (lyricsPending() && (!automatic || m_lyricsPriority.isActive()))) {
+        cancelLyricsPrefetch();
+        return;
+    }
+    auto window = lyricsWindow();
+    QStringList keys;
+    for (const auto &song : std::as_const(window)) keys.append(song.uri + u'|' + QString::number(song.durationMs));
     if (keys == m_lyricsPrefetchKeys) return;
     cancelLyricsPrefetch();
     if (window.isEmpty()) return;
@@ -2468,6 +2480,20 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
                             shown = true;
                             showLyrics(early, duration);
                         });
+                    if (isCancelled(token) || !isCurrent(song)) co_return;
+                    if (found.retryable && !found.lyrics && !inside
+                        && m_settings->automaticLyricsTiming() != Settings::NoTiming) {
+                        m_lyricsRetrying = true;
+                        emit lyricsLookupsChanged();
+                        co_await QCoro::sleepFor(std::chrono::seconds(2));
+                        if (isCancelled(token) || !isCurrent(song)) co_return;
+                        m_lyricsRetrying = false;
+                        emit lyricsLookupsChanged();
+                        if (!isCancelled(token) && m_playing && !m_loading
+                            && m_settings->automaticLyricsTiming() != Settings::NoTiming && providers == lyricProvidersFor(song)) {
+                            found = co_await fetchYoutubeLyrics(song, duration, providers, token, true, {});
+                        }
+                    }
                 } catch (const Cancelled &) {
                     if (isCancelled(token) || !isCurrent(song)) co_return;
                     found.settled = false;
@@ -2534,13 +2560,17 @@ void PlaybackController::invalidateLyricsCache(const QString &uri)
     }
 }
 
+int PlaybackController::savedLyricsDelay(const Song &song) const
+{
+    const auto fallback = m_settings->value(kLyricsDelayKey, 0);
+    return std::clamp(m_settings->value(trackLyricsDelayKey(song), fallback).toInt(),
+                      -kLyricsDelayLimitMs, kLyricsDelayLimitMs);
+}
+
 void PlaybackController::restoreLyricsDelay()
 {
-    const QVariant fallback = m_settings->value(kLyricsDelayKey, 0);
-    const int saved = m_currentSong
-        ? m_settings->value(trackLyricsDelayKey(*m_currentSong), fallback).toInt()
-        : fallback.toInt();
-    const int delay = std::clamp(saved, -kLyricsDelayLimitMs, kLyricsDelayLimitMs);
+    const int delay = m_currentSong ? savedLyricsDelay(*m_currentSong)
+        : std::clamp(m_settings->value(kLyricsDelayKey, 0).toInt(), -kLyricsDelayLimitMs, kLyricsDelayLimitMs);
     if (m_lyricsDelayMs != delay) {
         m_lyricsDelayMs = delay;
         emit lyricsDelayChanged();

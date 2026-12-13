@@ -104,9 +104,9 @@ QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, 
     if (song.isYoutubeMusic()) stream << generation;
     int sung = 0;
     for (const auto &line : lyrics.lines) {
-        if (!sungLine(line)) continue;
         if (!line.timings.isEmpty() || !line.backgroundTimings.isEmpty() || !line.background.isEmpty()
             || line.alternate || line.words.size() > 1024) return {};
+        if (!sungLine(line)) continue;
         stream << line.words << line.startTimeMs << line.endTimeMs << line.hasKnownEnd;
         if (source.size() > 64 * 1024) return {};
         ++sung;
@@ -181,7 +181,25 @@ void LyricsTools::watchPreparation()
     m_prepareLater.setSingleShot(true);
     connect(&m_prepareLater, &QTimer::timeout, this, &LyricsTools::prepareNext);
     connect(m_player, &PlaybackController::lyricsLookupsChanged, this, &LyricsTools::preparationChanged);
-    connect(m_player, &PlaybackController::currentSongChanged, this, &LyricsTools::preparationChanged);
+    m_handoff.setSingleShot(true);
+    connect(&m_handoff, &QTimer::timeout, this, &LyricsTools::schedulePreparation);
+    connect(m_player, &PlaybackController::currentSongChanged, this, [this] {
+        m_handoff.stop();
+        // Playback briefly clears its window and toggles playing off during
+        // an advance. Carry only an already-running inference for a song
+        // still ahead. No audio read is started or retained in this gap.
+        if (m_preparing.isRunning() && m_preparingState == "inference"_L1) {
+            const auto next = m_player->lyricsWindow();
+            for (const auto &song : next) {
+                if (song.uri != m_preparingUri || !closeDuration(song.durationMs, m_preparingDuration)) continue;
+                for (const auto &entry : m_player->preparedLyrics()) {
+                    if (entry.song.uri == song.uri && plan(song, entry.lyrics, false).key == m_preparingKey)
+                        m_handoff.start(1000);
+                }
+            }
+        }
+        emit preparationChanged();
+    });
     m_prepareWatchdog.setSingleShot(true);
     connect(&m_prepareWatchdog, &QTimer::timeout, this, [this] {
         if (!m_preparing.isRunning()) return;
@@ -284,6 +302,7 @@ void LyricsTools::watchPreparation()
 void LyricsTools::stopPreparation()
 {
     m_prepareLater.stop();
+    m_handoff.stop();
     m_prepareWatchdog.stop();
     m_underLoad = false;
     m_preparingUri.clear();
@@ -294,7 +313,8 @@ LyricsTools::Plan LyricsTools::plan(const Song &song, const Lyrics &lyrics, bool
 {
     const auto scope = m_settings->automaticLyricsTiming();
     if (current && isPreviewing()) return {m_automaticPreviewScope ? u"applied"_s : u"manual"_s};
-    if (current && (m_skipCurrent || m_player->lyricsDelayMs())) return {u"manual"_s};
+    if (current ? (m_skipCurrent || m_player->lyricsDelayMs()) : m_player->savedLyricsDelay(song) != 0)
+        return {u"manual"_s};
     if (current && m_player->hasLocalLyrics()) return {u"saved"_s};
     if (song.isYoutubeMusic() && !m_player->canRequestLyricsFor(song)) return {u"offline"_s};
     if (lyrics.synchronized && scope != Settings::IncludeLineTiming) return {u"line"_s};
@@ -302,7 +322,6 @@ LyricsTools::Plan LyricsTools::plan(const Song &song, const Lyrics &lyrics, bool
     if (lyrics.originalVersion) return {u"version"_s};
     if (lyrics.lines.size() > 512) return {u"size"_s};
     for (const auto &line : lyrics.lines) {
-        if (!sungLine(line)) continue;
         if (!line.timings.isEmpty()) return {u"word"_s};
         if (!line.backgroundTimings.isEmpty() || !line.background.isEmpty() || line.alternate)
             return {u"duet"_s};
@@ -338,7 +357,8 @@ QVariantList LyricsTools::preparationStatus() const
     };
     Song current = m_player->currentSong();
     current.durationMs = timingDuration();
-    if (m_player->lyricsPending()) add(current, u"lyrics"_s);
+    if (m_player->lyricsRetrying()) add(current, u"lookupRetry"_s);
+    else if (m_player->lyricsPending()) add(current, u"lyrics"_s);
     else if (m_player->lyricsRequestFailed()) add(current, u"lookupFailed"_s);
     else if (!m_player->shownLyrics()) add(current, m_player->lyricsAwaitPlay() ? u"waiting"_s : u"missing"_s);
     else add(current, plan(current, *m_player->shownLyrics(), true).state);
@@ -396,6 +416,7 @@ void LyricsTools::schedulePreparation()
     });
     if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !isAvailable()
         || !m_player->isPlaying() || m_player->isLoading()) {
+        if (m_handoff.isActive() && m_settings->automaticLyricsTiming() != Settings::NoTiming && isAvailable()) return;
         stopPreparation();
         return;
     }
@@ -409,9 +430,16 @@ void LyricsTools::schedulePreparation()
     if (m_preparing.isRunning()) {
         if (m_preparingUri == m_song.uri && !m_player->lyricsPending()
             && !isPreviewing() && !m_skipCurrent && !m_player->lyricsDelayMs()) return;
-        if (std::any_of(window.cbegin(), window.cend(), [this](const auto &entry) {
-                return entry.song.uri == m_preparingUri;
-            })) return;
+        for (const auto &entry : window) {
+            if (entry.song.uri != m_preparingUri) continue;
+            m_handoff.stop();
+            // A fresh provider response, manual offset, device or model may
+            // supersede this work even when the URI is identical.
+            if (closeDuration(entry.song.durationMs, m_preparingDuration)
+                && plan(entry.song, entry.lyrics, false).key == m_preparingKey) return;
+            break;
+        }
+        if (m_handoff.isActive()) return;
         stopPreparation();
     }
     // Preserve both the short debounce and the 15 s resource backoff.
@@ -519,6 +547,7 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
     }
     if (isCancelled(token)) co_return;
     m_prepareWatchdog.stop();
+    m_handoff.stop();
     m_preparing.finish(token);
     m_preparingUri.clear();
     if (!prepared.lines.isEmpty()) {

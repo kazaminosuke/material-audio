@@ -28,6 +28,7 @@ Item {
 
     property string text
     property string note
+    property string searchableNote: note
     property string symbol
     /// other words the settings' search finds it by
     property string keywords
