@@ -10,3 +10,5 @@
 - [TIFA](https://github.com/openvpi/TIFA/releases/tag/v1.0.0) は英語・日本語などの歌唱と発話、伴奏、雑音、残響を含む訓練を明示した約 40M パラメーターのモデル。26/09 に 1.0、[26/10 に 1.0.1](https://github.com/openvpi/TIFA/releases/tag/v1.0.1) で呼吸等の検出モデルを追加。推奨文脈は約 1 分まで。コードは MIT、モデルは CC BY-NC-SA 4.0。日本語・英語の両方の音素語彙があり、[独立した C++ 実験器](../tools/tifa-boundaries/README.md)を実装して比較した。2 つの ONNX グラフと語彙は合計 160,137,553 B。辞書とランタイムは別。CPU のみで実行し、GPU 推論・VRAM は未計測。CUDA 用プロバイダーの利用や [ggml ベース実装](https://github.com/KakaruHayate/tifa.cpp)は別の検証が必要。本体の Vulkan 対応は TIFA が実 GPU で動いたことを意味しない。
 
 BFA・SOFA・HubertFA の Swiftify 上での時間・精度・RAM・VRAM は未計測。学習時の GPU 容量を推論時の必要量としては使わない。音声合成ソフトや音域ごとの優劣は、条件をそろえた実測のない組み合わせには外挿しない。
+
+[独立した TIFA 補助ツールの 28 区間・PJS 音素診断の結果](history/tifa-native-2026-12-13.md)。重音テトでは平均誤差が小さくなった一方で最も大きなずれは悪化し、英語では 1 秒以上ずれたため、既定の同期処理には採用していない。
