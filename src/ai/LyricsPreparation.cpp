@@ -77,7 +77,8 @@ bool hasHeadroom(bool useGpu)
 
 /// Never infer from another recording, a manually kept edit, an annotated
 /// duet, or word timings. Bound the input even for an unusually large file.
-QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, int scope, quint64 generation)
+QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, const QString &device,
+                  int scope, quint64 generation)
 {
     if ((!song.isLocalFile() && !song.isYoutubeMusic()) || song.durationMs <= 0 || song.durationMs > 900'000
         || lyrics.originalVersion || lyrics.lines.isEmpty() || lyrics.lines.size() > 512
@@ -85,7 +86,7 @@ QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, 
 
     QByteArray source;
     QDataStream stream(&source, QIODevice::WriteOnly);
-    stream << song.uri << song.durationMs << model << lyrics.provider << lyrics.language << lyrics.synchronized;
+    stream << song.uri << song.durationMs << model << device << lyrics.provider << lyrics.language << lyrics.synchronized;
     if (song.isLocalFile()) {
         const QFileInfo file(song.localPath());
         if (QFileInfo::exists(Lyrics::editedPath(song.localPath()))) return {};
@@ -139,11 +140,9 @@ bool plausible(const Lyrics &lyrics, const QList<int> &rows, const QJsonObject &
 
 } // namespace
 
-std::function<bool()> LyricsTools::preparationGuard() const
+std::function<bool()> LyricsTools::preparationGuard(bool useGpu) const
 {
-    // Only the music model uses the GPU. HuBERT and MMS use the CPU path.
-    const bool gpu = m_models->device() != "cpu"_L1 && ear()->modelId() == "w2v-bert-lyrics"_L1;
-    return [gpu] { return hasHeadroom(gpu); };
+    return [useGpu] { return hasHeadroom(useGpu); };
 }
 
 void LyricsTools::watchPreparation()
@@ -172,18 +171,23 @@ void LyricsTools::watchPreparation()
         }
         schedulePreparation();
     });
-    connect(m_models, &AiModels::deviceChanged, this, [this] {
-        stopPreparation();
-        // Failures such as an unavailable device need not apply on the new
-        // backend. Successful previews are still valid.
-        for (const auto &key : m_preparedTimings.keys()) {
-            if (m_preparedTimings.object(key)->lines.isEmpty()) m_preparedTimings.remove(key);
-        }
-        schedulePreparation();
-    });
-    connect(m_models, &AiModels::earChanged, this, [this] {
+    const auto selectionChanged = [this] {
         stopPreparation();
         if (m_job == Timing) cancel();
+        if (m_automaticPreviewScope != Settings::NoTiming) {
+            discard();
+            m_skipCurrent = false;
+        }
+        emit lyricsChanged();
+        schedulePreparation();
+    };
+    connect(m_models, &AiModels::deviceChanged, this, selectionChanged);
+    connect(m_models, &AiModels::earChanged, this, selectionChanged);
+    connect(m_player, &PlaybackController::durationChanged, this, [this] {
+        // Revisit a provisional duration without changing an explicit job
+        // that's already using its chosen model.
+        if (!m_player->hasLyrics()) return;
+        stopPreparation();
         if (m_automaticPreviewScope != Settings::NoTiming) {
             discard();
             m_skipCurrent = false;
@@ -203,7 +207,7 @@ void LyricsTools::stopPreparation()
 
 void LyricsTools::schedulePreparation()
 {
-    if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !isAvailable() || !ear()->isReady()
+    if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !isAvailable()
         || !m_player->isPlaying() || m_player->isLoading() || m_player->lyricsPending()
         || m_job != None || m_readingTask.isRunning() || m_spelling.isRunning()) {
         stopPreparation();
@@ -224,11 +228,14 @@ void LyricsTools::schedulePreparation()
 void LyricsTools::prepareNext()
 {
     const auto scope = m_settings->automaticLyricsTiming();
-    if (scope == Settings::NoTiming || !ear()->isReady() || !m_player->isPlaying()
+    if (scope == Settings::NoTiming || !isAvailable() || !m_player->isPlaying()
         || m_player->isLoading() || m_player->lyricsPending() || m_job != None || m_preparing.isRunning()) return;
     const auto trySong = [this, scope](const Song &song, const Lyrics &lyrics, bool current) {
         if (song.isYoutubeMusic() && !m_player->canRequestLyricsFor(song)) return false;
-        const auto key = keyFor(song, lyrics, ear()->modelId(), scope, m_player->youtubeSessionGeneration());
+        const auto *selected = m_models->timingFor(lyrics, song.durationMs);
+        if (!selected || !selected->isReady()) return false;
+        const auto target = timingTarget(selected);
+        const auto key = keyFor(song, lyrics, target.modelId, target.device, scope, m_player->youtubeSessionGeneration());
         if (key.isEmpty()) return false;
         if (const Lyrics *known = m_preparedTimings.object(key)) {
             if (!current || known->lines.isEmpty()) return false;
@@ -239,21 +246,25 @@ void LyricsTools::prepareNext()
             return true;
         }
         m_preparingUri = song.uri;
-        detach(prepareTiming(song, lyrics, key, m_preparing.renew()));
+        detach(prepareTiming(song, lyrics, target, key, m_preparing.renew()));
         return true;
     };
     if (!m_skipCurrent && !isPreviewing() && !m_player->hasLocalLyrics() && m_player->lyricsDelayMs() == 0
-        && m_player->shownLyrics() && trySong(m_song, *m_player->shownLyrics(), true)) return;
+        && m_player->shownLyrics()) {
+        Song current = m_song;
+        current.durationMs = timingDuration();
+        if (trySong(current, *m_player->shownLyrics(), true)) return;
+    }
     for (const auto &entry : m_player->preparedLyrics()) {
         if (trySong(entry.song, entry.lyrics, false)) return;
     }
 }
 
-QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, QByteArray key, CancelToken token)
+QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget target, QByteArray key, CancelToken token)
 {
     Lyrics prepared;
     try {
-        const bool ready = co_await QtConcurrent::run(preparationGuard());
+        const bool ready = co_await QtConcurrent::run(preparationGuard(target.device != "cpu"_L1));
         throwIfCancelled(token);
         if (!ready) {
             m_preparing.finish(token);
@@ -271,9 +282,9 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, QByteArray ke
             words.append(line.words);
             known.append(qint64(line.startTimeMs));
         }
-        QJsonObject request{{u"job"_s, u"timing"_s}, {u"model"_s, ear()->path()},
-                            {u"modelId"_s, ear()->modelId()}, {u"device"_s, m_models->device()},
-                            {u"lines"_s, words}, {u"samples"_s, heard.size() / 2}};
+        auto request = target.request();
+        request.insert(u"lines"_s, words);
+        request.insert(u"samples"_s, heard.size() / 2);
         if (lyrics.synchronized) request.insert(u"known"_s, known);
         const QJsonObject result = co_await m_helper->run(request, std::move(heard), token);
         throwIfCancelled(token);

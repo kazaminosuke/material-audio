@@ -65,6 +65,15 @@ an A–B loop or the configured last song of a sleep timer. Lookups run one at a
 time after the current source has settled. Provider replies use the normal
 lyrics cache. Changing the queue cancels obsolete work.
 
+Automatic **model selection** is separate from automatic **preparation**.
+When enabled it considers each song independently, including queued songs
+and requests started by hand. If no installed model supports the lyrics,
+duration and device, Swiftify leaves that song alone, does not fetch the audio
+for inference and never downloads a model or substitutes the manual choice.
+Other eligible songs can still be prepared. Returning to manual selection
+restores the preferred model. Model and effective device are part of the cache
+key; CPU-only models do not trigger GPU admission checks.
+
 Automatic timing is off by default. It needs an installed timing model and may
 fetch **additional audio** from YouTube Music. Inference runs locally and no
 audio is saved. “Untimed only” leaves existing timings alone. “Also line timings”

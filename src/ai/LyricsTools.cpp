@@ -196,16 +196,52 @@ bool LyricsTools::hasLyrics() const
     return m_player->hasLyrics();
 }
 
+int LyricsTools::timingDuration() const
+{
+    const int measured = m_player->durationMs();
+    return measured > 0 ? measured : m_song.durationMs;
+}
+
+AiModel *LyricsTools::selectedTimingModel() const
+{
+    const auto &lyrics = m_player->shownLyrics();
+    return lyrics ? m_models->timingFor(*lyrics, timingDuration()) : nullptr;
+}
+
 AiModel *LyricsTools::ear() const
 {
+    // The UI's download control always has a model. Never infer using this
+    // fallback: Auto abstention must leave the source and the audio alone.
+    if (auto *selected = selectedTimingModel()) return selected;
     return m_models->ear();
+}
+
+bool LyricsTools::timingEligible() const
+{
+    return isAvailable() && m_player->hasLyrics()
+        && (m_song.isLocalFile() || (m_song.isYoutubeMusic() && m_player->canRequestLyricsFor(m_song)))
+        && timingDuration() <= kLongestMs
+        && std::any_of(m_lines.cbegin(), m_lines.cend(), [](const auto &line) { return !isRest(line); });
 }
 
 bool LyricsTools::canTime() const
 {
-    return isAvailable() && m_player->hasLyrics() && (m_song.isLocalFile() || (m_song.isYoutubeMusic() && m_player->canRequestLyricsFor(m_song)))
-        && m_song.durationMs <= kLongestMs
-        && std::any_of(m_lines.cbegin(), m_lines.cend(), [](const auto &line) { return !isRest(line); });
+    return timingEligible() && selectedTimingModel();
+}
+
+bool LyricsTools::timingAbstained() const
+{
+    return timingEligible() && m_models->automaticTimingModel() && !selectedTimingModel();
+}
+
+LyricsTools::TimingTarget LyricsTools::timingTarget(const AiModel *model) const
+{
+    return {model->modelId(), model->path(), m_models->timingDevice(model)};
+}
+
+QJsonObject LyricsTools::TimingTarget::request() const
+{
+    return {{u"job"_s, u"timing"_s}, {u"model"_s, path}, {u"modelId"_s, modelId}, {u"device"_s, device}};
 }
 
 bool LyricsTools::isPreviewing() const
@@ -545,16 +581,23 @@ void LyricsTools::timeAnew()
 
 void LyricsTools::hear(bool anew)
 {
-    if (!canTime() || !ear()->isReady()) return;
+    if (!timingEligible()) return;
+    auto *model = selectedTimingModel();
+    if (!model || !model->isReady()) return;
+    if (isPreviewing()) {
+        discard();
+        model = selectedTimingModel();
+        if (!model || !model->isReady()) return;
+    }
     m_skipCurrent = true;
-    discard();
     begin(Timing);
-    detach(runHear(anew, m_hearing.renew()));
+    detach(runHear(anew, timingTarget(model), m_hearing.renew()));
 }
 
-QCoro::Task<> LyricsTools::runHear(bool anew, CancelToken token)
+QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken token)
 {
     const Song song = m_song;
+    const auto duration = quint32(std::max(0, timingDuration()));
     Lyrics lyrics = *m_player->shownLyrics();
     const bool correcting = lyrics.synchronized && !anew;
     if (correcting) {
@@ -570,6 +613,7 @@ QCoro::Task<> LyricsTools::runHear(bool anew, CancelToken token)
     QString error, outcome;
     try {
         QByteArray heard = co_await m_core->hear(song.isLocalFile() ? song.localPath() : song.uri, token);
+        throwIfCancelled(token);
         advance(0.15);
         QList<int> rows;
         QJsonArray words, known;
@@ -580,12 +624,9 @@ QCoro::Task<> LyricsTools::runHear(bool anew, CancelToken token)
             words.append(line.words);
             known.append(qint64(line.startTimeMs));
         }
-        QJsonObject request{{u"job"_s, u"timing"_s},
-                            {u"model"_s, ear()->path()},
-                            {u"modelId"_s, ear()->modelId()},
-                            {u"device"_s, m_models->device()},
-                            {u"lines"_s, words},
-                            {u"samples"_s, heard.size() / 2}};
+        auto request = target.request();
+        request.insert(u"lines"_s, words);
+        request.insert(u"samples"_s, heard.size() / 2);
         if (correcting) request.insert(u"known"_s, known);
         const QJsonObject result =
             co_await m_helper->run(request, std::move(heard), token, [this, token](const QJsonObject &said) {
@@ -593,7 +634,7 @@ QCoro::Task<> LyricsTools::runHear(bool anew, CancelToken token)
             });
         if (correcting && !result.value("anchored"_L1).toBool()) {
             error = u"other-times"_s;
-        } else if (auto better = timed(lyrics, rows, result, quint32(std::max(0, song.durationMs)), correcting)) {
+        } else if (auto better = timed(lyrics, rows, result, duration, correcting)) {
             if (correcting && !better->isAnyBetter()) {
                 outcome = tr("The lyrics were right already.");
             } else {

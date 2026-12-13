@@ -70,6 +70,7 @@ class LyricsTools : public QObject {
     /// the model this song's lyrics are timed with, here or not
     Q_PROPERTY(swiftify::AiModel *ear READ ear NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool canTime READ canTime NOTIFY lyricsChanged FINAL)
+    Q_PROPERTY(bool timingAbstained READ timingAbstained NOTIFY lyricsChanged FINAL)
     /// a new timing is being tried out
     Q_PROPERTY(bool previewing READ isPreviewing NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY lyricsChanged FINAL)
@@ -106,6 +107,7 @@ public:
     QString outcome() const { return m_outcome; }
     AiModel *ear() const;
     bool canTime() const;
+    bool timingAbstained() const;
     bool isPreviewing() const;
     bool canUndo() const;
     QVariantList corrections() const { return m_corrections; }
@@ -167,7 +169,7 @@ signals:
 
 protected:
     /// Optional admission policy, replaceable for deterministic offline tests.
-    virtual std::function<bool()> preparationGuard() const;
+    virtual std::function<bool()> preparationGuard(bool useGpu) const;
 
 private:
     struct Undo {
@@ -176,17 +178,28 @@ private:
         int delayMs = 0;
     };
 
+    /// One immutable routing decision per inference, made before the first await.
+    struct TimingTarget {
+        QString modelId;
+        QString path;
+        QString device;
+        QJsonObject request() const;
+    };
+    int timingDuration() const;
+    bool timingEligible() const;
+    AiModel *selectedTimingModel() const;
+    TimingTarget timingTarget(const AiModel *model) const;
     void watchPreparation();
     void schedulePreparation();
     void stopPreparation();
     void prepareNext();
-    QCoro::Task<> prepareTiming(Song song, Lyrics lyrics, QByteArray key, CancelToken token);
+    QCoro::Task<> prepareTiming(Song song, Lyrics lyrics, TimingTarget target, QByteArray key, CancelToken token);
     void look();
     void refresh();
     void showReadings();
     void showTranslations();
     void hear(bool anew);
-    QCoro::Task<> runHear(bool anew, CancelToken token);
+    QCoro::Task<> runHear(bool anew, TimingTarget target, CancelToken token);
     QCoro::Task<> runReadings(QString key, QStringList lines, CancelToken token);
     QCoro::Task<> runTranslate(QString key, QStringList lines, CancelToken token);
     QCoro::Task<> runSpelling(QStringList lines, CancelToken token);

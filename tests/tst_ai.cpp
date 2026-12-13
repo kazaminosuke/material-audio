@@ -59,6 +59,8 @@ for line in sys.stdin.buffer:
         if not heard:
             say(id=id, error="too-short")
             continue
+        with open(sys.argv[0] + ".targets", "a", encoding="utf-8") as log:
+            print(job.get("modelId"), job.get("device"), file=log)
         if "device" in lines and job.get("device") == "gpu":
             say(id=id, error="no-gpu")
             continue
@@ -112,10 +114,12 @@ public:
     using LyricsTools::LyricsTools;
     bool ready = true;
     mutable int checks = 0;
+    mutable QList<bool> gpuChecks;
 
 protected:
-    std::function<bool()> preparationGuard() const override
+    std::function<bool()> preparationGuard(bool useGpu) const override
     {
+        gpuChecks.append(useGpu);
         ++checks;
         return [available = ready] { return available; };
     }
@@ -135,11 +139,11 @@ struct Rig {
     TestTools tools;
     QObject view;
 
-    explicit Rig(bool youtube = false)
+    explicit Rig(bool youtube = false, bool includeJapanese = false)
         : session(&core, &credentials, &network, &errors, nullptr, !youtube)
         , player(&core, &session, &settings, &errors, nullptr, youtube)
         , helper(writeHelper())
-        , models(&settings, withModels())
+        , models(&settings, withModels(includeJapanese))
         , tools(&player, &core, &settings, &models, &helper, directory.filePath(u"translations"_s))
     {
         tools.setAppLanguage(u"en"_s);
@@ -157,14 +161,27 @@ struct Rig {
         return path;
     }
 
-    /// every model there is, in name and size
-    QString withModels()
+    QStringList timingTargets() const
+    {
+        QFile log(directory.filePath(u"helper.targets"_s));
+        if (!log.open(QIODevice::ReadOnly)) return {};
+        return QString::fromUtf8(log.readAll()).split(u'\n', Qt::SkipEmptyParts);
+    }
+
+    /// Only the selected fake models, in name and size, in a temporary directory.
+    QString withModels(bool includeJapanese)
     {
         const QString path = directory.filePath(u"models"_s);
         QDir().mkpath(path);
         Settings none(directory.filePath(u"none.conf"_s));
         const AiModels absent(&none, path);
-        for (auto *model : absent.translation() + QList{absent.ear()}) {
+        auto fixtures = absent.translation() + QList{absent.ear()};
+        if (includeJapanese) {
+            for (auto *model : absent.timing()) {
+                if (model->modelId() == "hubert-ja"_L1) fixtures.append(model);
+            }
+        }
+        for (auto *model : fixtures) {
             QFile file(model->path());
             if (file.open(QIODevice::WriteOnly)) file.resize(qint64(model->size()));
         }
@@ -466,6 +483,70 @@ private slots:
         QVERIFY(!rig.tools.isPreviewing());
         QVERIFY(!rig.player.lyricsSynchronized());
         QVERIFY(!rig.player.keptLyrics(next));
+    }
+
+    void timingDispatchUsesEachSongsModelAndEffectiveDevice()
+    {
+        Rig rig(false, true);
+        auto *japanese = rig.models.timing().at(1);
+        QCOMPARE(japanese->modelId(), u"hubert-ja"_s);
+        rig.models.chooseEar(japanese);
+        rig.models.setDevice(u"cpu"_s);
+        rig.models.setAutomaticTimingModel(true);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto current = rig.song(u"First"_s, "English words");
+        auto next = rig.song(u"Long"_s, "きみのうた");
+        next.durationMs = 400'000;
+        rig.player.play(current, {current, next});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.tools.ear()->modelId(), u"w2v-bert-lyrics"_s);
+        QTRY_VERIFY(rig.core.heard.size() == 2 && !rig.tools.isPreparing());
+        QCOMPARE(rig.timingTargets(), (QStringList{u"w2v-bert-lyrics cpu"_s, u"hubert-ja cpu"_s}));
+        QCOMPARE(rig.tools.gpuChecks, (QList<bool>{false, false}));
+
+        rig.play(next);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.tools.ear(), japanese);
+        QCOMPARE(rig.core.heard.size(), 2); // the prepared result was reused
+        rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
+        rig.models.setAutomaticTimingModel(false);
+        rig.models.setDevice(u"gpu"_s);
+        QCOMPARE(rig.tools.ear(), japanese); // Auto did not overwrite the manual preference
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().last(), u"hubert-ja cpu"_s); // CPU-only backend
+    }
+
+    void automaticAbstentionSkipsOnlyTheUnsupportedSong()
+    {
+        Rig rig(false, true);
+        rig.models.timing().first()->remove(); // only the temporary Japanese model remains
+        rig.models.setAutomaticTimingModel(true);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto current = rig.song(u"English"_s, "English words");
+        const auto next = rig.song(u"Japanese"_s, "きみのうた");
+        rig.player.play(current, {current, next});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.tools.timingAbstained());
+        QVERIFY(!rig.tools.canTime());
+        QVERIFY(rig.tools.ear()); // non-null for QML, never a dispatch fallback
+        rig.tools.timeLyrics();
+        rig.tools.timeAnew();
+        QTRY_VERIFY(!rig.core.heard.isEmpty() && !rig.tools.isPreparing());
+        QCOMPARE(rig.core.heard, QStringList{next.localPath()});
+        QCOMPARE(rig.timingTargets(), QStringList{u"hubert-ja cpu"_s});
+        QCOMPARE(rig.tools.gpuChecks, QList<bool>{false});
+        QVERIFY(!rig.tools.isPreviewing());
+        rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
+        rig.models.setAutomaticTimingModel(false);
+        QVERIFY(!rig.tools.timingAbstained());
+        QVERIFY(rig.tools.canTime());
     }
 
     void aYoutubeAccountChangeOnlyForgetsStreamingTimings()
