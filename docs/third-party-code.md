@@ -84,3 +84,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 ## 研究用ツール
 
 - `tools/pyshiro/model.rs`: [wavtechyukky/pyshiro](https://github.com/wavtechyukky/pyshiro/tree/49851cd4701d300eaf310b274f7c3b3e594d3824) の GPL-3.0-only 実装を Rust へ移植した研究用コード（2026-12-13）。本体の配布物には含めず、重みも同梱しない。詳細は [NOTICE](../tools/pyshiro/NOTICE.md) を参照。
+
+- `tools/phonsa/`: [YatingMusic/Phonsa](https://github.com/YatingMusic/Phonsa/tree/8c6abaa82a77a71738698bce745243121484654a)（© 2026 Hsuan-Yu, Yeh、MIT）の日本語歌唱境界処理を元にした評価用の再実装（2026-12-13）。[許諾文](../tools/phonsa/LICENSE.reference)を参照。アプリと重みには同梱しない。
+- `ai/tifa/`: Swiftifyの独自実装。任意の補助プログラムだけが、システムのONNX Runtime（MIT）、libarchive、FFmpegのlibswresample/libavutilにリンクする。上流コード・実行環境・重みは内蔵しない。モデルの利用条件は[歌唱境界候補](singing-boundary-candidates.md)を参照。
+- `tools/tifa-ggml/`: [tifa.cpp](https://github.com/KakaruHayate/tifa.cpp) とggmlを別に用意して評価する開発用ツール。通常のSwiftifyにはリンクせず、上流コード・ライブラリ・重みを同梱しない。バージョンと実行条件は[評価手順](../tools/tifa-ggml/README.md)を参照。
