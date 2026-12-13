@@ -314,6 +314,8 @@ void PlaybackController::restorePlaybackState()
     m_queue = state->queue;
     m_shuffledQueue = state->shuffled;
     m_history = state->history;
+    m_suggestions = state->suggestions;
+    m_radioQueue = state->radio;
     const auto unsupported = [&](const Song &song) { return !supported(song); };
     m_queue.removeIf(unsupported);
     m_shuffledQueue.removeIf(unsupported);
@@ -445,7 +447,7 @@ void PlaybackController::savePlaybackState()
         return;
     }
     const QByteArray state = playbackstate::encode(m_queue, m_shuffledQueue, m_history, *m_currentSong,
-        m_livePositionMs, m_durationMs, m_shuffle, int(m_repeatMode));
+        m_livePositionMs, m_durationMs, m_shuffle, int(m_repeatMode), m_suggestions, m_radioQueue);
     // Debug loading tests and unsupported URIs must not replace a real song.
     if (state.isEmpty() || state == m_settings->value(playbackStateKey()).toByteArray()) return;
     m_settings->setValue(playbackStateKey(), state);
@@ -493,6 +495,8 @@ void PlaybackController::adoptRemoteSong(const Song &song)
     // what comes next is up to whoever started it; swiftify's own up next
     // would only be wrong about it
     ++m_queueRevision;
+    m_suggestions.clear();
+    m_radioQueue = false;
     ++m_playInstanceSerial;
     m_youtubeHistoryRecorded = false;
     m_youtubeHistoryInFlight = false;
@@ -745,6 +749,10 @@ bool PlaybackController::canSkipForward() const
 void PlaybackController::rebuildShuffledQueue(const std::optional<Song> &startingWith)
 {
     QList<Song> remaining = shuffledSongs(m_queue);
+    if (!m_suggestions.isEmpty()) {
+        std::stable_partition(remaining.begin(), remaining.end(),
+                              [this](const Song &item) { return !m_suggestions.contains(item.instanceId); });
+    }
     if (startingWith) {
         const auto found = std::find_if(remaining.begin(), remaining.end(),
                                          [&](const Song &song) { return song.isSameInstance(*startingWith); });
@@ -947,10 +955,19 @@ void PlaybackController::playFrom(const Song &song, int positionMs)
     beginPlayback(song, {song}, false, quint32(std::max(0, positionMs)));
 }
 
+void PlaybackController::playRadio(const QList<Song> &tracks)
+{
+    if (tracks.isEmpty()) return;
+    setPlayingCollection(nullptr);
+    beginPlayback(tracks.first(), tracks, false, 0, true);
+}
+
 void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch,
-                                       quint32 initialPositionMs)
+                                       quint32 initialPositionMs, bool radio)
 {
     ++m_queueRevision;
+    m_suggestions.clear();
+    m_radioQueue = radio;
     const bool inQueue = std::any_of(queue.begin(), queue.end(), [&](const Song &item) { return item.isSameInstance(song); });
     m_queue = inQueue ? queue : QList<Song> {song};
     m_history.clear();
@@ -971,6 +988,17 @@ void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queu
     startPlayback(song, true, fromSearch, 0, initialPositionMs);
 }
 
+void PlaybackController::removeOtherOccurrences(const Song &song)
+{
+    const auto duplicate = [&](const Song &item) {
+        if (item.uri != song.uri || item.isSameInstance(*m_currentSong)) return false;
+        m_suggestions.remove(item.instanceId);
+        return true;
+    };
+    m_queue.removeIf(duplicate);
+    if (m_shuffle) m_shuffledQueue.removeIf(duplicate);
+}
+
 void PlaybackController::playNext(const Song &song)
 {
     m_resumeQueueAtTail = false;
@@ -984,7 +1012,7 @@ void PlaybackController::playNext(const Song &song)
         return;
     }
 
-    m_queue.removeIf([&](const Song &item) { return item.uri == song.uri && !item.isSameInstance(current); });
+    removeOtherOccurrences(song);
     const auto at = std::find_if(m_queue.begin(), m_queue.end(), [&](const Song &item) { return item.isSameInstance(current); });
     if (at == m_queue.end()) {
         return;
@@ -992,7 +1020,6 @@ void PlaybackController::playNext(const Song &song)
     m_queue.insert(std::distance(m_queue.begin(), at) + 1, song);
 
     if (m_shuffle) {
-        m_shuffledQueue.removeIf([&](const Song &item) { return item.isSameInstance(song); });
         const auto shuffledAt = std::find_if(m_shuffledQueue.begin(), m_shuffledQueue.end(),
                                              [&](const Song &item) { return item.isSameInstance(current); });
         if (shuffledAt != m_shuffledQueue.end()) {
@@ -1017,12 +1044,17 @@ void PlaybackController::playLast(const Song &song)
     if (song.isSameInstance(current)) {
         return;
     }
-    m_queue.removeIf([&](const Song &item) { return item.uri == song.uri && !item.isSameInstance(current); });
-    m_queue.append(song);
-    if (m_shuffle) {
-        m_shuffledQueue.removeIf([&](const Song &item) { return item.isSameInstance(song); });
-        m_shuffledQueue.append(song);
-    }
+    removeOtherOccurrences(song);
+    const auto insert = [&](QList<Song> &queue) {
+        const auto at = std::find(queue.cbegin(), queue.cend(), current);
+        const auto first = at == queue.cend() ? at : std::next(at);
+        const auto next = std::find_if(first, queue.cend(), [&](const Song &item) {
+            return m_suggestions.contains(item.instanceId);
+        });
+        queue.insert(std::distance(queue.cbegin(), next), song);
+    };
+    insert(m_queue);
+    if (m_shuffle) insert(m_shuffledQueue);
     queueDidChange();
     syncMediaSession();
 }
@@ -1053,6 +1085,7 @@ void PlaybackController::moveQueuedSong(const Song &song, int direction)
     const qsizetype at = upcomingQueueIndex(song);
     // Edits to the visible shuffled order keep the original order intact.
     auto &queue = m_shuffle && !m_shuffledQueue.isEmpty() ? m_shuffledQueue : m_queue;
+    m_suggestions.remove(song.instanceId);
     queue.move(at, at + direction);
     m_resumeQueueAtTail = false;
     queueDidChange();
@@ -1079,6 +1112,7 @@ void PlaybackController::moveQueuedSongTo(const Song &song, int upcomingIndex)
     const qsizetype target = std::clamp<qsizetype>(current + 1 + qsizetype(upcomingIndex),
                                                    current + 1, queue.size() - 1);
     if (target == at) return;
+    m_suggestions.remove(song.instanceId);
     queue.move(at, target);
     m_resumeQueueAtTail = false;
     queueDidChange();
@@ -1090,6 +1124,7 @@ void PlaybackController::removeQueuedSong(const Song &song)
     if (upcomingQueueIndex(song) < 0) return;
     const quint64 instanceId = song.instanceId;
     const auto remove = [instanceId](const Song &item) { return item.instanceId == instanceId; };
+    m_suggestions.remove(instanceId);
     m_queue.removeIf(remove);
     m_shuffledQueue.removeIf(remove);
     m_resumeQueueAtTail = false;
@@ -1097,7 +1132,30 @@ void PlaybackController::removeQueuedSong(const Song &song)
     syncMediaSession();
 }
 
-void PlaybackController::appendRadioTracks(quint64 queueRevision, const QList<Song> &tracks)
+void PlaybackController::removeSuggestions(const QSet<quint64> &ids)
+{
+    if (ids.isEmpty()) return;
+    const auto remove = [&ids](const Song &item) { return ids.contains(item.instanceId); };
+    m_suggestions.subtract(ids);
+    m_queue.removeIf(remove);
+    m_shuffledQueue.removeIf(remove);
+    m_history.removeIf(remove);
+}
+
+void PlaybackController::discardUpcomingSuggestions()
+{
+    if (m_suggestions.isEmpty()) return;
+    QSet<quint64> remove;
+    for (const Song &item : upNextSongs()) {
+        if (m_suggestions.contains(item.instanceId)) remove.insert(item.instanceId);
+    }
+    if (remove.isEmpty()) return;
+    removeSuggestions(remove);
+    queueDidChange();
+    syncMediaSession();
+}
+
+void PlaybackController::appendQueueTracks(quint64 queueRevision, const QList<Song> &tracks)
 {
     if (queueRevision != m_queueRevision || m_remote || currentQueueIndex() < 0) {
         return;
@@ -1116,10 +1174,19 @@ void PlaybackController::appendRadioTracks(quint64 queueRevision, const QList<So
     if (additions.isEmpty()) {
         return;
     }
-    m_queue.append(additions);
-    if (m_shuffle) {
-        m_shuffledQueue.append(shuffledSongs(additions));
+    if (!m_radioQueue) {
+        // Keep a rolling window of past suggestions, never trimming the user's own queue.
+        QSet<quint64> expired;
+        const auto &order = activeQueue();
+        for (int i = currentQueueIndex() - 32; i >= 0; --i) {
+            if (m_suggestions.contains(order.at(i).instanceId)) expired.insert(order.at(i).instanceId);
+        }
+        removeSuggestions(expired);
+        for (const Song &item : additions) m_suggestions.insert(item.instanceId);
     }
+    m_queue.append(additions);
+    // Autoplay has already spread the artists out, even in shuffled playback.
+    if (m_shuffle) m_shuffledQueue.append(m_radioQueue ? shuffledSongs(additions) : additions);
     if (m_resumeQueueAtTail && m_repeatMode == RepeatMode::Off) {
         if (const auto next = nextQueueSong(false)) {
             startPlayback(*next);
@@ -3007,6 +3074,8 @@ void PlaybackController::youtubeSessionChanged(bool explicitChange)
     m_history.removeIf(streamingSong);
     m_resumeQueueAtTail = false;
     ++m_queueRevision;
+    m_suggestions.clear();
+    m_radioQueue = false;
     queueDidChange();
     syncMediaSession();
     savePlaybackState();
@@ -3015,6 +3084,8 @@ void PlaybackController::youtubeSessionChanged(bool explicitChange)
 void PlaybackController::reset()
 {
     ++m_queueRevision;
+    m_suggestions.clear();
+    m_radioQueue = false;
     ++m_playInstanceSerial;
     m_youtubeHistoryRecorded = false;
     m_youtubeHistoryInFlight = false;

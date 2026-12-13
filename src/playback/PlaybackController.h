@@ -271,8 +271,12 @@ public:
     Q_INVOKABLE bool canMoveQueuedSongTo(const swiftify::Song &song, int upcomingIndex) const;
     Q_INVOKABLE void moveQueuedSongTo(const swiftify::Song &song, int upcomingIndex);
     Q_INVOKABLE void removeQueuedSong(const swiftify::Song &song);
-    /// Extend the radio queue only while it is still the queue that requested the page.
-    void appendRadioTracks(quint64 queueRevision, const QList<Song> &tracks);
+    void playRadio(const QList<Song> &tracks);
+    bool isRadioQueue() const { return m_radioQueue; }
+    bool awaitingQueueExtension() const { return m_resumeQueueAtTail; }
+    /// Only extend the queue that requested this page.
+    void appendQueueTracks(quint64 queueRevision, const QList<Song> &tracks);
+    void discardUpcomingSuggestions();
     /// songs of one's own whose files now say something else (an edit of
     /// their tags): the ones queued, playing or played take it on, each
     /// staying the occurrence it was
@@ -386,7 +390,10 @@ signals:
 
 private:
     qsizetype upcomingQueueIndex(const Song &song) const;
-    void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch, quint32 initialPositionMs = 0);
+    void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch,
+                       quint32 initialPositionMs = 0, bool radio = false);
+    void removeOtherOccurrences(const Song &song);
+    void removeSuggestions(const QSet<quint64> &ids);
     void setPlayingCollection(const SongListModel *model);
     /// `songs` in the order the shuffle mode in the settings draws
     QList<Song> shuffledSongs(const QList<Song> &songs) const;
@@ -499,6 +506,8 @@ private:
     QList<Song> m_shuffledQueue;
     QList<Song> m_history;
     quint64 m_queueRevision = 0;
+    bool m_radioQueue = false;
+    QSet<quint64> m_suggestions;
     bool m_resumeQueueAtTail = false;
     std::optional<Song> m_currentSong;
     SongListModel *m_upNext;

@@ -2383,10 +2383,10 @@ QCoro::Task<> LibraryStore::runYoutubeRadio(YoutubeRadio radio, quint64 currentS
         }
         if (!tracks.isEmpty()) {
             if (starting) {
-                player->play(tracks.first(), tracks);
+                player->playRadio(tracks);
                 radio.queueRevision = player->queueRevision();
             } else {
-                player->appendRadioTracks(radio.queueRevision, tracks);
+                player->appendQueueTracks(radio.queueRevision, tracks);
             }
         }
         throwIfCancelled(token);

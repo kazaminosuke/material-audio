@@ -51,7 +51,8 @@ quint32 milliseconds(const QJsonValue &value)
 
 QByteArray encode(const QList<Song> &queue, const QList<Song> &shuffled,
                   const QList<Song> &history, const Song &current,
-                  quint32 positionMs, quint32 durationMs, bool shuffle, int repeat)
+                  quint32 positionMs, quint32 durationMs, bool shuffle, int repeat,
+                  const QSet<quint64> &suggestions, bool radio)
 {
     if (!restorable(current)) return {};
     auto found = std::find_if(queue.cbegin(), queue.cend(), [&](const Song &song) { return song.isSameInstance(current); });
@@ -65,7 +66,9 @@ QByteArray encode(const QList<Song> &queue, const QList<Song> &shuffled,
     for (const Song &song : kept) {
         if (!restorable(song)) return {};
         indices.insert(song.instanceId, int(items.size()));
-        items.append(song.toJson());
+        auto item = song.toJson();
+        if (suggestions.contains(song.instanceId)) item.insert(QStringLiteral("suggested"), true);
+        items.append(item);
     }
     QJsonArray order;
     QSet<int> seen;
@@ -88,7 +91,7 @@ QByteArray encode(const QList<Song> &queue, const QList<Song> &shuffled,
     }
     const quint32 duration = durationMs > 0 ? durationMs : quint32(std::max(0, current.durationMs));
     const auto state = QJsonObject {
-        {QStringLiteral("version"), 1}, {QStringLiteral("queue"), items},
+        {QStringLiteral("version"), 1}, {QStringLiteral("queue"), items}, {QStringLiteral("radio"), radio},
         {QStringLiteral("currentIndex"), originalIndex < 0 ? 0 : originalIndex - start},
         {QStringLiteral("shuffledOrder"), order}, {QStringLiteral("history"), previous},
         {QStringLiteral("positionMs"), qint64(duration > 0 ? std::min(positionMs, duration) : positionMs)},
@@ -111,9 +114,12 @@ std::optional<Snapshot> decode(const QByteArray &bytes)
     if (items.isEmpty() || items.size() > maximumQueue || currentIndex < 0 || currentIndex >= items.size()) return {};
     Snapshot state;
     state.currentIndex = currentIndex;
+    state.radio = object.value(QStringLiteral("radio")).toBool();
     for (const auto &value : items) {
         const Song song = Song::fromJson(value.toObject());
         if (!restorable(song)) return {};
+        if (!state.radio && song.isYoutubeMusic() && value.toObject().value(QStringLiteral("suggested")).toBool())
+            state.suggestions.insert(song.instanceId);
         state.queue.append(song);
     }
     const auto order = object.value(QStringLiteral("shuffledOrder")).toArray();

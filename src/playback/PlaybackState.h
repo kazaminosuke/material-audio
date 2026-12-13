@@ -20,6 +20,7 @@
 
 #include "spotify/SpotifyTypes.h"
 #include <QByteArray>
+#include <QSet>
 #include <optional>
 
 namespace swiftify::playbackstate {
@@ -30,6 +31,8 @@ struct Snapshot {
     QList<Song> queue;
     QList<Song> shuffled;
     QList<Song> history;
+    QSet<quint64> suggestions;
+    bool radio = false;
     int currentIndex = -1;
     quint32 positionMs = 0;
     quint32 durationMs = 0;
@@ -40,7 +43,8 @@ struct Snapshot {
 // The index identifies an occurrence, not a URI: duplicates are legitimate.
 QByteArray encode(const QList<Song> &queue, const QList<Song> &shuffled,
                   const QList<Song> &history, const Song &current,
-                  quint32 positionMs, quint32 durationMs, bool shuffle, int repeat);
+                  quint32 positionMs, quint32 durationMs, bool shuffle, int repeat,
+                  const QSet<quint64> &suggestions = {}, bool radio = false);
 std::optional<Snapshot> decode(const QByteArray &bytes);
 
 } // namespace swiftify::playbackstate
