@@ -77,7 +77,7 @@ bool hasHeadroom(bool useGpu)
 
 /// Never infer from another recording, a manually kept edit, an annotated
 /// duet, or word timings. Bound the input even for an unusually large file.
-QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, const QString &device,
+QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, const QString &path, const QString &device,
                   int scope, quint64 generation)
 {
     if ((!song.isLocalFile() && !song.isYoutubeMusic()) || song.durationMs <= 0 || song.durationMs > 900'000
@@ -86,7 +86,7 @@ QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, 
 
     QByteArray source;
     QDataStream stream(&source, QIODevice::WriteOnly);
-    stream << song.uri << song.durationMs << model << device << lyrics.provider << lyrics.language << lyrics.synchronized;
+    stream << song.uri << model << path << device << lyrics.provider << lyrics.language << lyrics.synchronized;
     if (song.isLocalFile()) {
         const QFileInfo file(song.localPath());
         if (QFileInfo::exists(Lyrics::editedPath(song.localPath()))) return {};
@@ -104,6 +104,28 @@ QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, 
     }
     if (!sung) return {};
     return QByteArray(1, song.isYoutubeMusic() ? 'Y' : 'L') + QCryptographicHash::hash(source, QCryptographicHash::Sha256);
+}
+
+// Catalogue lengths may be rounded to seconds. Compare against the original
+// observation, not the preceding clock tick, so the tolerance cannot drift.
+bool closeDuration(int from, int to)
+{
+    if (from <= 0 || to <= 0) return false;
+    return std::abs(from - to) <= std::min(1000, std::min(from, to) / 10);
+}
+
+bool fitsRecording(const Lyrics &lyrics, int duration)
+{
+    if (duration <= 0) return false;
+    for (const auto &line : lyrics.lines) {
+        // Synthetic rests are derived from the duration, not model output.
+        if (line.rest) continue;
+        if (line.startTimeMs >= quint32(duration) || line.endTimeMs > quint32(duration)) return false;
+        for (const auto &word : line.timings) {
+            if (word.startTimeMs >= quint32(duration) || word.endTimeMs > quint32(duration)) return false;
+        }
+    }
+    return true;
 }
 
 /// A confidence score alone cannot establish that the recording matches.
@@ -179,7 +201,7 @@ void LyricsTools::watchPreparation()
             return model && model->isReady() && target == timingTarget(model);
         };
         const auto currentMatches = [this, &matches](const TimingTarget &target) {
-            const auto &source = m_player->shownLyrics();
+            const auto &source = m_player->sourceLyrics();
             return source && matches(target, *source, timingDuration());
         };
         if (m_preparing.isRunning()) {
@@ -204,13 +226,35 @@ void LyricsTools::watchPreparation()
     connect(m_models, &AiModels::deviceChanged, this, selectionChanged);
     connect(m_models, &AiModels::earChanged, this, selectionChanged);
     connect(m_player, &PlaybackController::durationChanged, this, [this] {
-        // Revisit a provisional duration without changing an explicit job
-        // that's already using its chosen model.
+        // A measured length belongs only to the current recording. Neither
+        // the next song nor an explicit user job is superseded by this tick.
         if (!m_player->hasLyrics()) return;
-        stopPreparation();
-        if (m_automaticPreviewScope != Settings::NoTiming) {
-            discard();
-            m_skipCurrent = false;
+        const bool preparingHere = m_preparing.isRunning() && m_preparingUri == m_song.uri;
+        if (preparingHere || m_automaticPreviewScope != Settings::NoTiming) {
+            const auto &source = *m_player->sourceLyrics();
+            Song current = m_song;
+            current.durationMs = timingDuration();
+            const auto *model = m_models->timingFor(source, current.durationMs);
+            QByteArray key;
+            if (model && model->isReady()) {
+                const auto target = timingTarget(model);
+                key = keyFor(current, source, target.modelId, target.path, target.device,
+                             m_settings->automaticLyricsTiming(), m_player->youtubeSessionGeneration());
+            }
+            if (preparingHere && (key != m_preparingKey || !closeDuration(m_preparingDuration, current.durationMs)))
+                stopPreparation();
+            if (m_automaticPreviewScope != Settings::NoTiming) {
+                if (key != m_previewKey || !closeDuration(m_previewDuration, current.durationMs)
+                    || !fitsRecording(*m_player->shownLyrics(), current.durationMs)) {
+                    discard();
+                    m_skipCurrent = false;
+                } else if (m_player->lyricsDelayMs() == 0) {
+                    // Keep the preview active, only resizing inferred silence.
+                    Lyrics revised = *m_player->shownLyrics();
+                    revised.markRests(quint32(current.durationMs));
+                    m_player->previewLyrics(std::move(revised));
+                }
+            }
         }
         emit lyricsChanged();
         schedulePreparation();
@@ -255,19 +299,28 @@ void LyricsTools::prepareNext()
         const auto *selected = m_models->timingFor(lyrics, song.durationMs);
         if (!selected || !selected->isReady()) return false;
         const auto target = timingTarget(selected);
-        const auto key = keyFor(song, lyrics, target.modelId, target.device, scope, m_player->youtubeSessionGeneration());
+        const auto key = keyFor(song, lyrics, target.modelId, target.path, target.device, scope,
+                                m_player->youtubeSessionGeneration());
         if (key.isEmpty()) return false;
-        if (const Lyrics *known = m_preparedTimings.object(key)) {
-            if (!current || known->lines.isEmpty()) return false;
+        if (const auto *known = m_preparedTimings.object(key); known &&
+            (known->durationMs == song.durationMs || (!known->lyrics.lines.isEmpty()
+                && closeDuration(known->durationMs, song.durationMs) && fitsRecording(known->lyrics, song.durationMs)))) {
+            if (!current || known->lyrics.lines.isEmpty()) return false;
+            m_previewKey = key;
+            m_previewDuration = known->durationMs;
             m_currentTarget = target;
             m_automaticPreviewScope = lyrics.synchronized ? Settings::IncludeLineTiming : Settings::UntimedOnly;
             m_skipCurrent = true;
             m_delayBehindPreview = m_player->lyricsDelayMs();
-            m_player->previewLyrics(*known);
+            Lyrics preview = known->lyrics;
+            if (known->durationMs != song.durationMs) preview.markRests(quint32(song.durationMs));
+            m_player->previewLyrics(std::move(preview));
             return true;
         }
         m_preparingUri = song.uri;
         m_preparingTarget = target;
+        m_preparingKey = key;
+        m_preparingDuration = song.durationMs;
         detach(prepareTiming(song, lyrics, target, key, m_preparing.renew()));
         return true;
     };
@@ -312,7 +365,8 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
         throwIfCancelled(token);
         if (plausible(lyrics, rows, result, song.durationMs)) {
             auto candidate = timed(lyrics, rows, result, quint32(song.durationMs), lyrics.synchronized);
-            if (candidate && (!lyrics.synchronized || candidate->isAnyBetter())) prepared = std::move(candidate->lyrics);
+            if (candidate && (!lyrics.synchronized || candidate->isAnyBetter())
+                && fitsRecording(candidate->lyrics, song.durationMs)) prepared = std::move(candidate->lyrics);
         }
     } catch (const Cancelled &) {
         if (isCancelled(token)) co_return;
@@ -325,7 +379,7 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
     m_preparingUri.clear();
     // Keep failures too. A new recording, source, edit or model has a different
     // key. Re-select the current input before any preview is applied.
-    m_preparedTimings.insert(key, new Lyrics(std::move(prepared)));
+    m_preparedTimings.insert(key, new PreparedTiming{song.durationMs, std::move(prepared)});
     schedulePreparation();
 }
 

@@ -245,7 +245,15 @@ private:
     bool m_skipCurrent = false;
     // Lowest Settings::TimingScope that permits the current automatic preview.
     int m_automaticPreviewScope = 0;
-    QCache<QByteArray, Lyrics> m_preparedTimings{12};
+    struct PreparedTiming {
+        int durationMs;
+        Lyrics lyrics;
+    };
+    QByteArray m_preparingKey;
+    int m_preparingDuration = 0;
+    QByteArray m_previewKey;
+    int m_previewDuration = 0;
+    QCache<QByteArray, PreparedTiming> m_preparedTimings{12};
     TaskSlot m_hearing;
     TaskSlot m_readingTask;
     TaskSlot m_translating;

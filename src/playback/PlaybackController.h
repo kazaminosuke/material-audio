@@ -316,6 +316,7 @@ public:
     bool canRequestLyricsFor(const Song &song) const;
     bool hasLocalLyrics() const;
     const std::optional<Lyrics> &shownLyrics() const { return m_lyrics; }
+    const std::optional<Lyrics> &sourceLyrics() const { return m_lyricsBehindPreview ? m_lyricsBehindPreview : m_lyrics; }
     /// lyrics to try out in place of those shown, until they are kept, let go
     /// of, or another song comes
     Q_PROPERTY(bool previewingLyrics READ isPreviewingLyrics NOTIFY lyricsChanged FINAL)

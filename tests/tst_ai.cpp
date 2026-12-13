@@ -585,6 +585,75 @@ private slots:
         QVERIFY(!rig.tools.isPreviewing());
     }
 
+    void preparationToleratesClockRoundingButNotNewRecordingsOrLyrics()
+    {
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto lead = rig.song(u"Lead"_s, "[00:01]already timed");
+        const auto next = rig.song(u"Next"_s, "same source");
+        rig.core.onHear = [&] {
+            if (rig.core.heard.size() == 1) rig.player.durationChanged(); // unrelated to the queued job
+        };
+        rig.player.play(lead, {lead, next});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.core.heard.size() == 1 && !rig.tools.isPreparing());
+        QCOMPARE(rig.core.heard, QStringList{next.localPath()});
+        rig.core.duration = 8250;
+        rig.play(next);
+        QTRY_COMPARE(rig.player.durationMs(), 8250);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 1);
+        QCOMPARE(rig.player.shownLyrics()->lines.last().endTimeMs, 8250u);
+        rig.core.duration = 7800;
+        QTRY_COMPARE(rig.player.durationMs(), 7800);
+        QVERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.last().endTimeMs, 7800u);
+        QCOMPARE(rig.core.heard.size(), 1);
+
+        rig.core.duration = 12000;
+        QTRY_VERIFY(rig.core.heard.size() == 2 && rig.tools.isPreviewing());
+        rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
+        rig.play(lead);
+        auto revised = rig.song(u"Next"_s, "different source");
+        revised.durationMs = 12000;
+        rig.play(revised);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 3);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().words, u"different source"_s);
+    }
+
+    void durationRoundingCannotCrossThePolicyOrLastSungWord()
+    {
+        Rig rig(false, true);
+        rig.models.setDevice(u"cpu"_s);
+        rig.models.setAutomaticTimingModel(true);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        auto song = rig.song(u"Long"_s, "きみのうた");
+        // The last 20 ms frame within the music model's soft score budget.
+        song.durationMs = (64 * 1024 * 1024 / (921 * 4)) * 20;
+        rig.play(song);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.timingTargets(), QStringList{u"w2v-bert-lyrics cpu"_s});
+        rig.core.duration = quint32(song.durationMs + 1);
+        QTRY_VERIFY(rig.core.heard.size() == 2 && rig.tools.isPreviewing());
+        QCOMPARE(rig.timingTargets().last(), u"hubert-ja cpu"_s);
+
+        auto brief = rig.song(u"Brief"_s, "one\ntwo");
+        brief.durationMs = 1950;
+        rig.core.duration = 1950;
+        rig.play(brief);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.last().endTimeMs, 1900u);
+        rig.core.duration = 1850; // Only 100 ms shorter, but the last word no longer fits.
+        QTRY_COMPARE(rig.player.durationMs(), 1850);
+        QVERIFY(!rig.tools.isPreviewing());
+        QTRY_VERIFY(rig.core.heard.size() == 4 && !rig.tools.isPreparing());
+        QVERIFY(!rig.tools.isPreviewing());
+    }
+
     void automaticAbstentionSkipsOnlyTheUnsupportedSong()
     {
         Rig rig(false, true);
