@@ -38,13 +38,20 @@ private slots:
     void menuPositionStaysStableDuringEntry() {
         QFETCH(int, windowHeight);
         testing::ViewRig rig;
-        rig.window->resize(1280, windowHeight);
+        // A tiling compositor otherwise changes the initial client size
+        // during menu entry, which correctly moves a viewport-clamped popup.
+        const QSize viewport(1280, windowHeight);
+        rig.window->setMinimumSize(viewport);
+        rig.window->setMaximumSize(viewport);
+        rig.window->resize(viewport);
         QQmlComponent component(&rig.engine);
         component.setData("import QtQuick\nimport Swiftify\nItem { width: 1280; height: 400; property alias loader: loader; ToolbarButton { id: anchor; x: 1220; y: 24; size: 40; effect: ToolbarButton.Spin; onClicked: loader.popupAt(anchor, 0, height) } function openMenu() { anchor.clicked() } MenuLoader { id: loader; sourceComponent: PlaybackMenu {} } }", QUrl());
         std::unique_ptr<QObject> root(component.create());
         QVERIFY2(root, qPrintable(component.errorString()));
         qobject_cast<QQuickItem *>(root.get())->setParentItem(rig.window->contentItem());
         rig.window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(rig.window.get()));
+        QCOMPARE(rig.window->size(), viewport);
         for (int opening = 0; opening < 3; ++opening) {
             QVERIFY(QMetaObject::invokeMethod(root.get(), "openMenu"));
             auto *loader = root->property("loader").value<QObject *>();
