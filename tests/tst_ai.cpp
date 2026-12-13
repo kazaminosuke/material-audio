@@ -1848,6 +1848,34 @@ private slots:
         QCOMPARE(rig.player.shownLyrics()->lines.first().words, u"なに见てはねる"_s);
     }
 
+    void helperQueuesWorkWhileAnIdleProcessReleasesItsModels()
+    {
+        QTemporaryDir directory;
+        QFile script(directory.filePath(u"helper"_s));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write(R"(#!/usr/bin/env python3
+import json, sys, time
+for line in sys.stdin:
+    job = json.loads(line)
+    print(json.dumps(dict(id=job["id"], result=dict(number=job["id"]))), flush=True)
+# Simulate a model that hangs while unloading after stdin closes.
+time.sleep(60)
+)");
+        script.close();
+        QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        AiHelper helper(script.fileName());
+        auto first = helper.run({}, {}, {});
+        QTRY_VERIFY(first.isReady());
+        QCOMPARE(QCoro::waitFor(first).value(u"number"_s).toInt(), 1);
+
+        // Exercise the same timeout slot without waiting for the 45 s idle period.
+        QVERIFY(QMetaObject::invokeMethod(&helper, "retireIdle", Qt::DirectConnection));
+        QVERIFY(helper.isRunning());
+        auto second = helper.run({}, {}, {});
+        QTRY_VERIFY_WITH_TIMEOUT(second.isReady(), 8'000);
+        QCOMPARE(QCoro::waitFor(second).value(u"number"_s).toInt(), 2);
+    }
+
 private:
     QTemporaryDir m_data;
 };

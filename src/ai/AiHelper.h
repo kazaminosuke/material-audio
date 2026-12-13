@@ -79,6 +79,9 @@ public:
     QCoro::Task<QJsonObject> run(QJsonObject job, QByteArray payload, CancelToken token,
                                  std::function<void(const QJsonObject &)> said = {});
 
+private slots:
+    void retireIdle();
+
 private:
     void next();
     void read();

@@ -50,9 +50,7 @@ AiHelper::AiHelper(QString program, QObject *parent)
     , m_program(std::move(program))
 {
     m_idle.setSingleShot(true);
-    m_idle.setInterval(kIdleMs);
-    // it ends with its input
-    connect(&m_idle, &QTimer::timeout, &m_process, &QProcess::closeWriteChannel);
+    connect(&m_idle, &QTimer::timeout, this, &AiHelper::retireIdle);
     m_process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
     connect(&m_process, &QProcess::readyReadStandardOutput, this, &AiHelper::read);
     connect(&m_process, &QProcess::finished, this, &AiHelper::ended);
@@ -181,8 +179,25 @@ void AiHelper::read()
     if (m_read.size() > kMostRead) m_process.kill();
 }
 
+void AiHelper::retireIdle()
+{
+    if (m_job || !isRunning()) return;
+    if (m_stopping) {
+        // Do not leave queued work waiting indefinitely for model teardown.
+        m_process.kill();
+        return;
+    }
+    if (!m_waiting.empty()) return;
+    // EOF is irreversible. The old process can still be running while it
+    // releases its models. Keep new requests queued until ended() restarts it.
+    m_stopping = true;
+    m_process.closeWriteChannel();
+    m_idle.start(2'000);
+}
+
 void AiHelper::ended()
 {
+    m_idle.stop();
     if (std::exchange(m_stopping, false)) {
         m_read.clear();
         QMetaObject::invokeMethod(this, &AiHelper::next, Qt::QueuedConnection);
@@ -194,7 +209,7 @@ void AiHelper::ended()
 void AiHelper::finish(bool ok, const QJsonObject &result)
 {
     const auto job = std::exchange(m_job, {});
-    m_idle.start();
+    m_idle.start(kIdleMs);
     if (!m_waiting.empty()) QMetaObject::invokeMethod(this, &AiHelper::next, Qt::QueuedConnection);
     emit job->finished(ok, result);
 }
