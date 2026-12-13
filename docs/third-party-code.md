@@ -21,12 +21,15 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | `swiftify-ai` に組み込む llama.cpp | llama-cpp-2 0.1.161 に同梱 | MIT | `packaging/licenses/llama.cpp.LICENSE`。ほかの crate は `ai-crates.LICENSE` |
 | `ai/src/ear.rs`・`sound.rs`（聴き取りモデルの推論と特徴量）、`ai/data/letters.txt`・`ear.bin`（語彙と小さな重み） | w2v-bert-2.0-music-lyrics-ctc `1be9145`（mrfakename）、構造は Hugging Face Transformers の Wav2Vec2-BERT | MIT（Transformers は Apache-2.0） | `letters.txt` の先頭、`packaging/licenses/w2v-bert-lyrics.LICENSE` |
 
+同期の音素変換は Swiftify 自身の `b3b0c7d` を再利用した（`ai/src/speech.rs`）。[RTen](https://github.com/robertknight/rten) 0.28.0 は MIT / Apache-2.0、依存一覧は `packaging/licenses/ai-crates.LICENSE`。HuBERT と MMS の重みは同梱・再配布せず、[取得元と個別の利用条件](ai-features.md#モデル)を表示する。MMS の非営利条件はプログラム本体のライセンスとは別。
+
 ## アイデアだけを参考にした機能
 
 実装コードは複製せず、Swiftify の構造に合わせて書いた。ライセンス上の義務はないが、出典をコミットとここに残す。
 
 | 機能 | コミット | 参考元 |
 | --- | --- | --- |
+| 同期モデルの取得・処理方式の比較（移植なし） | 2026-12-13 | [MusicBeatSP `cad0f8c`](https://github.com/Kdroidwin/MusicBeatSP/tree/cad0f8ce503b194fe64426c7b28bc84e91f1e8d7/app/src/main/java/com/music/bitchord/data/lyrics)、`CtcModelStore.kt` と `CtcForcedLyricsAligner.kt` |
 | 歌詞の冒頭・末尾のクレジット行を除く処理 | 2026-12-11 | Lyricify Lyrics Helper、SPlayer |
 | A-B リピート、シークバーのホバー歌詞 | `3ce1e4e` | Audacious、fooyin、MusicBeatSP、SPlayer |
 | 歌詞タイミングダイアログ、全曲共通オフセット | `aef9488` | SPlayer、MusicBeatSP |
