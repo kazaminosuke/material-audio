@@ -43,10 +43,11 @@ Item {
         anchors.fill: parent
         anchors.bottomMargin: settingsButton.height + 16
         clip: true
-        boundsBehavior: Flickable.StopAtBounds
         spacing: 2
         model: Settings.allPlaylistsExpanded ? Library.playlists : null
         ScrollBar.vertical: StyledScrollBar {}
+
+        OverscrollStretch { target: list }
 
         header: Column {
             width: list.width
@@ -360,6 +361,7 @@ Item {
         }
 
         TapHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             acceptedButtons: Qt.RightButton
             onTapped: (point) => {
                 root.menuPlaylist = item.playlist

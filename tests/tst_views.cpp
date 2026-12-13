@@ -60,6 +60,7 @@
 #include <QQmlListReference>
 #include <QQmlProperty>
 #include <QPointer>
+#include <QPointingDevice>
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickRenderControl>
@@ -832,6 +833,171 @@ private slots:
         // the switcher's last segment, Sound, on the right of the bar
         click(switcher->mapToScene(QPointF(switcher->width() - 14, switcher->height() / 2)));
         QTRY_COMPARE(player->property("panel").toString(), QStringLiteral("audio"));
+    }
+
+    // Adapted 2026-12-13 from Swiftify (GPL-3.0-or-later)
+    // https://github.com/swiftify-org/swiftify/commit/70e387d5c19d7c252660a2735d48f55fb9e148b6
+    /// touching buttons built on RippleButton (including the immersive top bar's
+    /// panel switcher and close button) clicks them instead of being swallowed
+    /// by the right/middle-click TapHandler or the top bar's drag handler
+    void immersiveTopBarAndButtonsAcceptTouchInput()
+    {
+        Rig rig;
+        rig.settings.setPerformanceMode(true);
+        rig.settings.setImmersivePlayerPanel(QStringLiteral("artwork"));
+        rig.playSomething();
+
+        const auto player = rig.show(QStringLiteral("ImmersivePlayer"));
+        QVERIFY(player);
+        auto *close = player->findChild<QQuickItem *>(QStringLiteral("immersiveCloseButton"));
+        auto *switcher = player->findChild<QQuickItem *>(QStringLiteral("immersiveSwitcher"));
+        QVERIFY(close && switcher);
+
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen));
+        const auto tap = [&](QPoint start, QPoint end) {
+            QTest::touchEvent(rig.window.get(), touch.get()).press(0, start);
+            Rig::settle();
+            if (end != start) {
+                QTest::touchEvent(rig.window.get(), touch.get()).move(0, end);
+                Rig::settle();
+            }
+            QTest::touchEvent(rig.window.get(), touch.get()).release(0, end);
+            Rig::settle();
+        };
+
+        // tap the switcher's last segment (Sound)
+        const QPoint soundPoint = switcher->mapToScene(QPointF(switcher->width() - 14, switcher->height() / 2)).toPoint();
+        tap(soundPoint, soundPoint);
+        QTRY_COMPARE(player->property("panel").toString(), QStringLiteral("audio"));
+
+        // tap the close button with slight finger drift past the drag threshold
+        QSignalSpy closing(player.get(), SIGNAL(closeRequested()));
+        QSignalSpy middleClicked(close, SIGNAL(middleClicked()));
+        QSignalSpy secondaryClicked(close, SIGNAL(secondaryClicked(QPointF)));
+        const QPoint closeStart = close->mapToScene(QPointF(10, close->height() / 2)).toPoint();
+        const QPoint closeEnd = close->mapToScene(QPointF(24, close->height() / 2)).toPoint();
+        tap(closeStart, closeEnd);
+        QCOMPARE(closing.count(), 1);
+        QCOMPARE(middleClicked.count(), 0);
+        QCOMPARE(secondaryClicked.count(), 0);
+    }
+
+    /// dragging a reorderable playlist with touch scrolls it instead of
+    /// activating mouse-only reordering, and pulling past an end stretches
+    /// contentItem while staying anchored at the bound
+    void touchScrollsReorderableSongListAndStretchesAtBounds()
+    {
+        Rig rig;
+        rig.settings.setPerformanceMode(false);
+        rig.settings.setReduceMotion(false);
+
+        QList<Song> songs;
+        for (int index = 0; index < 30; ++index) {
+            Song song;
+            song.uri = QUrl::fromLocalFile(QStringLiteral("/music/scroll%1.flac").arg(index)).toString();
+            song.name = QStringLiteral("Track %1").arg(index);
+            song.artists = QStringLiteral("Artist");
+            song.albumName = QStringLiteral("Album");
+            song.durationMs = 180'000;
+            songs.append(song);
+        }
+        SongListModel model;
+        model.setSongs(songs);
+
+        const auto page = rig.show(QStringLiteral("SongListPage"));
+        QVERIFY(page);
+        page->setProperty("songs", QVariant::fromValue(&model));
+        page->setProperty("reorderable", true);
+        Rig::settle();
+        rig.render();
+
+        auto *dropMarker = page->findChild<QQuickItem *>(QStringLiteral("reorderDropMarker"));
+        auto *overscroll = page->findChild<QObject *>(QStringLiteral("overscrollStretch"));
+        QVERIFY(dropMarker && overscroll);
+        auto *stretchTransform = overscroll->property("stretchTransform").value<QObject *>();
+        QVERIFY(stretchTransform);
+
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen));
+        const qreal startY = page->property("contentY").toReal();
+        // ViewRig drives an unshown QQuickRenderControl window with no automatic
+        // render loop, so polishItems() is needed each step to flush compressed
+        // TouchUpdate events the way a live frame tick would.
+        const auto flushTouchFrame = [&] {
+            if (rig.control) {
+                rig.control->polishItems();
+            }
+            QTest::qWait(16);
+        };
+
+        // drag upward with touch over the song rows: should scroll, not reorder
+        QTest::touchEvent(rig.window.get(), touch.get()).press(0, QPoint(400, 520));
+        flushTouchFrame();
+        for (int y = 480; y >= 220; y -= 60) {
+            QTest::touchEvent(rig.window.get(), touch.get()).move(0, QPoint(400, y));
+            flushTouchFrame();
+            QVERIFY(!dropMarker->isVisible());
+        }
+        QTest::touchEvent(rig.window.get(), touch.get()).release(0, QPoint(400, 220));
+        if (rig.control) {
+            rig.control->polishItems();
+        }
+        Rig::settle();
+        QVERIFY(page->property("contentY").toReal() > startY + 20.0);
+
+        // return to the top bound and pull downward past it: content stretches
+        QMetaObject::invokeMethod(page.get(), "cancelFlick");
+        const qreal topBound = page->property("originY").toReal() - page->property("topMargin").toReal();
+        page->setProperty("contentY", topBound);
+        Rig::settle();
+        QTest::touchEvent(rig.window.get(), touch.get()).press(0, QPoint(400, 220));
+        flushTouchFrame();
+        for (int y = 260; y <= 460; y += 50) {
+            QTest::touchEvent(rig.window.get(), touch.get()).move(0, QPoint(400, y));
+            flushTouchFrame();
+        }
+        QVERIFY(page->property("verticalOvershoot").toReal() < 0.0);
+        auto *content = page->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        QVERIFY(qAbs(content->y() + topBound) < 1.);
+        QVERIFY(stretchTransform->property("yScale").toReal() > 1.0);
+        QVERIFY(stretchTransform->property("yScale").toReal() <= 1.07);
+        QCOMPARE(stretchTransform->property("xScale").toReal(), 1.);
+        QTest::touchEvent(rig.window.get(), touch.get()).release(0, QPoint(400, 460));
+        if (rig.control) {
+            rig.control->polishItems();
+        }
+        QTRY_COMPARE(page->property("verticalOvershoot").toReal(), 0.0);
+        QTRY_COMPARE(stretchTransform->property("yScale").toReal(), 1.0);
+        QTRY_VERIFY(!page->property("moving").toBool());
+        QVERIFY(qAbs(page->property("contentY").toReal() - topBound) < 1.);
+
+        // Either accessibility preference disables the effect. The list
+        // still scrolls and a mouse can reorder even when scrolled down.
+        rig.settings.setReduceMotion(true);
+        QVERIFY(!overscroll->property("active").toBool());
+        rig.settings.setReduceMotion(false);
+        QVERIFY(overscroll->property("active").toBool());
+        rig.settings.setPerformanceMode(true);
+        QVERIFY(!overscroll->property("active").toBool());
+        page->setProperty("contentY", topBound + 192.);
+        Rig::settle();
+        rig.render();
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY(QMetaObject::invokeMethod(page.get(), "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 7)) && row);
+        const auto start = row->mapToScene({row->width() / 2, row->height() / 2}).toPoint();
+        const auto end = row->mapToScene({row->width() / 2, row->height() * 0.9}).toPoint();
+        QTest::mousePress(rig.window.get(), Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(rig.window.get(), start + QPoint(0, 10));
+        QTest::mouseMove(rig.window.get(), end);
+        const bool markerVisible = dropMarker->isVisible();
+        const auto markerY = dropMarker->mapToScene({0, 0}).y();
+        const auto rowEndY = row->mapToScene({0, row->height()}).y();
+        const int slot = dropMarker->property("to").toInt();
+        QTest::mouseRelease(rig.window.get(), Qt::LeftButton, Qt::NoModifier, end);
+        QVERIFY(markerVisible);
+        QCOMPARE(slot, 8);
+        QVERIFY(qAbs(markerY - rowEndY) < 1.);
+        QVERIFY(!dropMarker->isVisible());
     }
 
     /// in a short window the settings rail scrolls to its last destinations,

@@ -58,7 +58,7 @@ GridView {
     bottomMargin: Appearance.sizes.playerBarClearance
     cellWidth: available / columns
     cellHeight: tile + 86
-    boundsBehavior: Flickable.StopAtBounds
+    OverscrollStretch { target: root }
     reuseItems: true
     ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
 

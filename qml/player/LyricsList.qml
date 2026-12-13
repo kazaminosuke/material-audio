@@ -32,7 +32,7 @@ ListView {
     Reveal.shown: !Player.loadingLyrics && Player.hasLyrics
     clip: true
     flickableDirection: Flickable.VerticalFlick
-    boundsBehavior: Flickable.DragAndOvershootBounds
+    OverscrollStretch { target: list }
     activeFocusOnTab: count > 0
     keyNavigationEnabled: false
 

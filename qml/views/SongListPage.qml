@@ -54,11 +54,15 @@ ListView {
     readonly property real margin: Appearance.sizes.pageMargin
 
     model: loading || rowsSuspended ? null : songs
-    boundsBehavior: Flickable.StopAtBounds
     reuseItems: true
     cacheBuffer: deferOffscreenArtwork ? 160 : 600
     bottomMargin: Appearance.sizes.playerBarClearance
     ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
+
+    OverscrollStretch {
+        objectName: "overscrollStretch"
+        target: root
+    }
 
     onCountChanged: if (restorePending) Qt.callLater(restoreScrollPosition)
     onLoadingChanged: if (restorePending) Qt.callLater(restoreScrollPosition)
@@ -184,10 +188,13 @@ ListView {
         ListView.onPooled: inReusePool = true
         ListView.onReused: inReusePool = false
 
-        // reordering: hold and drag a row; a line shows where it will land
+        // reordering: drag a row with the mouse; a line shows where it will
+        // land. touch drags go straight to the list to scroll the playlist.
         DragHandler {
             id: drag
             enabled: root.reorderable
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            grabPermissions: PointerHandler.CanTakeOverFromItems
             target: null
             yAxis.enabled: true
             xAxis.enabled: false
@@ -195,6 +202,8 @@ ListView {
             onActiveChanged: {
                 if (active) {
                     dropMarker.from = row.index
+                    dropMarker.to = row.index
+                    dropMarker.y = row.mapToItem(root, 0, 0).y
                 } else if (dropMarker.from >= 0) {
                     const to = dropMarker.to
                     const from = dropMarker.from
@@ -214,7 +223,7 @@ ListView {
                 if (target >= 0 && targetItem) {
                     const local = point.y - targetItem.y
                     dropMarker.to = local > targetItem.height / 2 ? target + 1 : target
-                    dropMarker.y = (dropMarker.to > target ? targetItem.y + targetItem.height : targetItem.y) - root.contentY + root.originY
+                    dropMarker.y = targetItem.mapToItem(root, 0, dropMarker.to > target ? targetItem.height : 0).y
                 }
             }
         }
@@ -222,11 +231,15 @@ ListView {
 
     Rectangle {
         id: dropMarker
+        objectName: "reorderDropMarker"
+        // mapToItem(root, ...) gives viewport coordinates, not content coordinates.
+        parent: root
 
         property int from: -1
         property int to: -1
 
         x: root.margin
+        z: 2
         width: root.width - 2 * root.margin
         height: 2
         radius: 1

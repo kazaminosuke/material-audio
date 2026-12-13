@@ -125,6 +125,7 @@ T.AbstractButton {
     }
 
     TapHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.RightButton | Qt.MiddleButton
         gesturePolicy: TapHandler.WithinBounds
         onTapped: (eventPoint, button) => {

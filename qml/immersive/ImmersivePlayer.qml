@@ -417,19 +417,24 @@ FocusScope {
         enabled: opacity > 0
 
         HoverHandler { id: topBarHover }
-        DragHandler {
-            target: null
-            grabPermissions: PointerHandler.CanTakeOverFromAnything
-            onActiveChanged: if (active) root.Window.window.startSystemMove()
-        }
-        TapHandler {
-            acceptedButtons: Qt.LeftButton
-            onDoubleTapped: {
-                if (root.distractionFree) {
-                    root.setDistractionFree(false)
-                } else {
-                    const window = root.Window.window
-                    window.visibility === Window.Maximized ? window.showNormal() : window.showMaximized()
+        // behind the buttons so presses on controls never reach the drag handler
+        Item {
+            anchors.fill: parent
+
+            DragHandler {
+                target: null
+                grabPermissions: PointerHandler.TakeOverForbidden
+                onActiveChanged: if (active) root.Window.window.startSystemMove()
+            }
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                onDoubleTapped: {
+                    if (root.distractionFree) {
+                        root.setDistractionFree(false)
+                    } else {
+                        const window = root.Window.window
+                        window.visibility === Window.Maximized ? window.showNormal() : window.showMaximized()
+                    }
                 }
             }
         }

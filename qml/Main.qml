@@ -326,6 +326,7 @@ ApplicationWindow {
 
             DragHandler {
                 target: null
+                grabPermissions: PointerHandler.TakeOverForbidden
                 onActiveChanged: if (active) window.startSystemMove()
             }
             TapHandler {
@@ -1098,6 +1099,7 @@ ApplicationWindow {
         onActivated: Library.goBack()
     }
     TapHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.BackButton
         enabled: Library.canGoBack && !UiState.immersiveOpen
         onTapped: Library.goBack()

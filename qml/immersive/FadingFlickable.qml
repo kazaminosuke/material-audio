@@ -28,7 +28,7 @@ Flickable {
 
     property real fade: 36
 
-    boundsBehavior: Flickable.StopAtBounds
+    OverscrollStretch { target: root }
     clip: true
 
     ScrollBar.vertical: StyledScrollBar {}

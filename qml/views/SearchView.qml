@@ -57,7 +57,7 @@ Flickable {
     }
 
     contentHeight: column.implicitHeight + 24 + Appearance.sizes.playerBarClearance
-    boundsBehavior: Flickable.StopAtBounds
+    OverscrollStretch { target: root }
     ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
 
     /// whether something `top` down the page and `height` tall is in sight,

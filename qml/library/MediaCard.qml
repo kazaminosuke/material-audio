@@ -145,6 +145,7 @@ T.AbstractButton {
         cursorShape: Qt.PointingHandCursor
     }
     TapHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.RightButton
         onTapped: root.secondaryClicked()
     }

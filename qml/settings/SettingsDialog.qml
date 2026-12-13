@@ -115,7 +115,7 @@ T.Popup {
             width: root.narrow ? 56 : 216
             height: parent.height - 32
             contentHeight: rail.implicitHeight
-            boundsBehavior: Flickable.StopAtBounds
+            OverscrollStretch { target: railScroller }
             interactive: contentHeight > height
             clip: true
 
@@ -210,7 +210,7 @@ T.Popup {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 1
             contentHeight: (root.query.length > 0 ? found.implicitHeight : pages.implicitHeight) + 32
-            boundsBehavior: Flickable.StopAtBounds
+            OverscrollStretch { target: scroller }
             clip: true
 
             ScrollBar.vertical: StyledScrollBar {}
