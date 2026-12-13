@@ -156,6 +156,10 @@ for folder in wayland-shell-integration wayland-decoration-client wayland-graphi
     fi
 done
 
+# linuxdeploy scans *all* ELF files under usr/lib recursively. Keep the
+# private helpers outside its scan until Qt is deployed: ORT is not on the
+# build host's search path and worker codecs must not leak into Qt's lib/.
+mv "$APPDIR/usr/lib/swiftify" "$APPDIR/.ai-helpers"
 export APPIMAGE_EXTRACT_AND_RUN=1
 export QMAKE="$QT/bin/qmake"
 export QML_SOURCES_PATHS="$SOURCE/qml"
@@ -170,6 +174,7 @@ PATH="$WORK/tools:$PATH" "$WORK/tools/linuxdeploy-x86_64.AppImage" \
     --appdir "$APPDIR" --executable "$APPDIR/usr/bin/swiftify" \
     "${deploy_libraries[@]}" \
     "${wayland[@]}" --plugin qt
+mv "$APPDIR/.ai-helpers" "$APPDIR/usr/lib/swiftify"
 
 # the tarball is the usr tree: bin, lib, plugins, qml and share. the fonts are
 # found from bin/../share and qt from bin/qt.conf, so it runs from anywhere
