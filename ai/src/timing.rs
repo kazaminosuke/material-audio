@@ -15,7 +15,7 @@ use crate::{
     lattice::{self, Anchor, Lattice, Spans, Unaligned},
     reading::Reader,
     scores::{LETTERS, Scores, UNKNOWN, letters},
-    sound,
+    sound, speech,
 };
 
 const FRAME_MS: f32 = 20.0;
@@ -54,11 +54,11 @@ const TAIL_MS: u32 = 300;
 
 /// a stretch of a line, and the ways it may be heard
 #[derive(Debug, PartialEq, Eq)]
-struct Piece {
+pub(crate) struct Piece {
     /// in UTF-16 units, as Qt counts
-    at: usize,
-    length: usize,
-    ways: Vec<Vec<u16>>,
+    pub at: usize,
+    pub length: usize,
+    pub ways: Vec<Vec<u16>>,
 }
 
 /// the ways some kana may be heard: as they are, as hiragana, and in romaji
@@ -270,7 +270,7 @@ impl Laid {
     }
 
     fn find(&self, scores: &Scores, spans: &Spans) -> Vec<Found> {
-        let ms = |frame: usize| (frame as f32 * FRAME_MS - LATE_MS).max(0.0);
+        let ms = |frame: usize| (frame as f32 * FRAME_MS - latency(scores)).max(0.0);
         self.places
             .iter()
             .map(|pieces| {
@@ -332,6 +332,15 @@ fn offset(found: &[Found], known: &[u32]) -> (f32, f32) {
     (middle, all / apart.iter().map(|each| each.1).sum::<f32>())
 }
 
+// The measured 70 ms delay belongs only to the music model.
+fn latency(scores: &Scores) -> f32 {
+    if scores.speech.is_some() {
+        0.0
+    } else {
+        LATE_MS
+    }
+}
+
 /// lays `lines` along what was heard. `known` has when each line starts where
 /// the lyrics already say so, in milliseconds.
 pub fn lay(
@@ -342,7 +351,10 @@ pub fn lay(
 ) -> Result<Timed, String> {
     let lines: Vec<Vec<Piece>> = lines
         .iter()
-        .map(|line| pieces(reader, line))
+        .map(|line| match scores.speech {
+            Some(voice) => speech::pieces(reader, voice, line),
+            None => pieces(reader, line),
+        })
         .collect::<Result<_, _>>()?;
     let laid = Laid::new(&lines);
     if laid.lattice.len() == 0 {
@@ -369,7 +381,7 @@ pub fn lay(
             moved = Some(by);
             let expected: Vec<f32> = known.iter().map(|&at| at as f32 + by).collect();
             let anchor = |at: f32| Anchor {
-                at: (at + LATE_MS) / FRAME_MS,
+                at: (at + latency(scores)) / FRAME_MS,
                 slack: SLACK_MS / FRAME_MS,
                 cost: COST_PER_MS * FRAME_MS,
                 most: MOST_COST,
@@ -482,10 +494,15 @@ fn hold(lines: &mut [TimedLine], length: u32, voice: &[f32]) {
         }
         let mut until = next;
         for word in line.words.iter_mut().rev() {
-            let held = falls_silent(voice, word.end)
-                .clamp(word.end, word.end + 4 * HELD_MS)
-                .min(until)
-                .max(until.min(word.end + HELD_MS / 4));
+            let held = if voice.is_empty() {
+                // No vocal-activity head: cap the hold instead of inferring silence.
+                word.end + HELD_MS
+            } else {
+                falls_silent(voice, word.end)
+                    .clamp(word.end, word.end + 4 * HELD_MS)
+                    .min(until)
+                    .max(until.min(word.end + HELD_MS / 4))
+            };
             word.end = held.min(until).max(word.start);
             until = word.start;
         }

@@ -315,6 +315,77 @@ private slots:
         QCOMPARE(AiModels(&rig.settings, rig.models.directory()).ear()->state(), AiModel::Absent);
     }
 
+    void timingModelsCoexistAndRememberTheSelection()
+    {
+        QTemporaryDir dir;
+        Settings settings(dir.filePath(u"settings.conf"_s));
+        const auto directory = dir.filePath(u"models"_s);
+        QVERIFY(QDir().mkpath(directory));
+        {
+            AiModels empty(&settings, directory);
+            QCOMPARE(empty.timing().size(), 3);
+            QCOMPARE(empty.ear()->modelId(), u"w2v-bert-lyrics"_s);
+            empty.chooseEar(empty.timing().at(2)); // not downloaded
+            for (auto *model : empty.timing()) {
+                QFile file(model->path());
+                QVERIFY(file.open(QIODevice::WriteOnly));
+                QVERIFY(file.resize(qint64(model->size())));
+            }
+        }
+        {
+            AiModels models(&settings, directory);
+            const auto timing = models.timing();
+            QCOMPARE(models.ear(), timing.first());
+            QSignalSpy changed(&models, &AiModels::earChanged);
+            QSignalSpy translation(&models, &AiModels::translatorChanged);
+            models.chooseEar(models.translation().first());
+            models.chooseEar(nullptr);
+            QCOMPARE(changed.count(), 0);
+            models.chooseEar(timing.at(1));
+            QCOMPARE(models.ear()->modelId(), u"hubert-ja"_s);
+            QCOMPARE(changed.count(), 1);
+            models.chooseEar(timing.at(1));
+            QCOMPARE(changed.count(), 1);
+            QCOMPARE(translation.count(), 0);
+        }
+        AiModels models(&settings, directory);
+        QCOMPARE(models.ear()->modelId(), u"hubert-ja"_s);
+        models.ear()->remove();
+        QCOMPARE(models.ear()->modelId(), u"w2v-bert-lyrics"_s);
+        models.ear()->remove();
+        // No implicit use of non-commercial weights.
+        QVERIFY(!models.ear()->isReady());
+        QVERIFY(models.timing().at(2)->isReady());
+        models.chooseEar(models.timing().at(2));
+        QCOMPARE(models.ear()->modelId(), u"mms-300m"_s);
+        models.ear()->remove();
+        QCOMPARE(models.ear(), models.timing().first());
+        QVERIFY(!models.ear()->isReady());
+    }
+
+    void installingAModelPreservesOtherModelsAndPartials()
+    {
+        QTemporaryDir dir;
+        Settings settings(dir.filePath(u"settings.conf"_s));
+        AiModels models(&settings, dir.path());
+        for (const auto &file : {u"hubert-ja.onnx"_s, u"mms-300m.onnx.part"_s, u"fixture.data.part"_s}) {
+            QFile saved(dir.filePath(file));
+            QVERIFY(saved.open(QIODevice::WriteOnly));
+            QCOMPARE(saved.write("abc"), 3);
+        }
+        // A complete resumable download goes through the actual verification
+        // and promotion logic, without a network request or real model files.
+        AiModel fixture({u"fixture"_s, {}, {}, {}, {}, u"test.data"_s, 3,
+                         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}, &models);
+        fixture.download();
+        QTRY_VERIFY(fixture.isReady());
+        for (const auto &file : {u"hubert-ja.onnx"_s, u"mms-300m.onnx.part"_s, u"fixture.data"_s}) {
+            QFile saved(dir.filePath(file));
+            QVERIFY(saved.open(QIODevice::ReadOnly));
+            QCOMPARE(saved.readAll(), "abc");
+        }
+    }
+
     void helperIsStoppedAndStartedAgain()
     {
         Rig rig;

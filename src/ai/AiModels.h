@@ -66,8 +66,6 @@ public:
         QString file;
         qint64 size = 0;
         QByteArray sha256;
-        /// files of models it takes the place of, which go when it comes
-        QStringList replaced;
     };
 
     AiModel(Source source, AiModels *models);
@@ -118,7 +116,8 @@ class AiModels : public QObject {
     QML_SINGLETON
 
     Q_PROPERTY(QList<swiftify::AiModel *> translation READ translation CONSTANT FINAL)
-    Q_PROPERTY(swiftify::AiModel *ear READ ear CONSTANT FINAL)
+    Q_PROPERTY(QList<swiftify::AiModel *> timing READ timing CONSTANT FINAL)
+    Q_PROPERTY(swiftify::AiModel *ear READ ear NOTIFY earChanged FINAL)
     /// the one lyrics are translated with; none if there is none here
     Q_PROPERTY(swiftify::AiModel *translator READ translator NOTIFY translatorChanged FINAL)
     /// "auto", "gpu" or "cpu"
@@ -131,8 +130,9 @@ public:
 
     QList<AiModel *> translation() const { return m_translation; }
     QList<AiModel *> timing() const { return m_timing; }
-    /// the one that hears when lyrics are sung
-    AiModel *ear() const { return m_timing.value(0); }
+    /// Always present. Without a suitable download, offers the music model.
+    AiModel *ear() const { return m_ear; }
+    Q_INVOKABLE void chooseEar(swiftify::AiModel *model);
     AiModel *translator() const;
     Q_INVOKABLE void choose(swiftify::AiModel *translator);
     QString device() const;
@@ -143,14 +143,18 @@ public:
 
 signals:
     void translatorChanged();
+    void earChanged();
     void deviceChanged();
 
 private:
+    void refreshEar(AiModel *changed = nullptr);
+
     Settings *m_settings;
     QString m_directory;
     QNetworkAccessManager m_network;
     QList<AiModel *> m_translation;
     QList<AiModel *> m_timing;
+    AiModel *m_ear = nullptr;
 };
 
 } // namespace swiftify

@@ -12,6 +12,9 @@ lindera = { version = "=7.4.0", default-features = false, features = ["embed-ipa
 llama-cpp-2 = { version = "=0.1.161", default-features = false }
 # lyric timing, over the ggml in that
 llama-cpp-sys-2 = { version = "=0.1.161", default-features = false }
+# CPU-only ONNX phoneme and Latin CTC models
+rten = { version = "=0.28.0", default-features = false, features = ["onnx_format", "contrib"] }
+rten-tensor = "=0.28.0"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

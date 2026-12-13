@@ -120,7 +120,13 @@ pub fn align(
     let mut steps = vec![0u8; frames * count];
     for t in 0..frames {
         let frame = scores.frame(t);
-        let quiet = frame[usize::from(NOTHING)].max(frame[usize::from(SPACE)]);
+        // The second speech label is "unknown", not the musical filler.
+        let blank = frame[usize::from(NOTHING)];
+        let quiet = if scores.speech.is_some() {
+            blank
+        } else {
+            blank.max(frame[usize::from(SPACE)])
+        };
         let steps = &mut steps[t * count..(t + 1) * count];
         // from the last, so that what comes before is still of the frame before
         for k in (0..count).rev() {
@@ -195,7 +201,12 @@ pub fn confidence(scores: &Scores, letter: u16, span: (usize, usize)) -> f32 {
         .map(|t| {
             let frame = scores.frame(t);
             // silence says nothing: between letters it always wins
-            let rival = frame[usize::from(SPACE) + 1..]
+            let first = if scores.speech.is_some() {
+                1
+            } else {
+                usize::from(SPACE) + 1
+            };
+            let rival = frame[first..]
                 .iter()
                 .copied()
                 .fold(f32::NEG_INFINITY, f32::max);

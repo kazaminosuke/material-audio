@@ -1063,6 +1063,8 @@
   "Listens to the song, and sets each word to where it is sung.": "曲を聴き取って、単語ごとに歌声に合わせます。",
   "Time from scratch by AI": "AIで最初から合わせ直す",
   "For lyrics timed to another version of the song. Their own times are not used.": "別のバージョンに合わせた歌詞に使います。いまのタイミングは参考にしません。",
+  "Compact model for Japanese phonemes. Runs on the CPU.": "日本語の発音に特化した軽量モデルです。CPU で動作します。",
+  "Latin letters and romanized Japanese. CPU only. For non-commercial use only.": "欧文とローマ字に変換した日本語に対応します。CPU 専用で、非営利目的に限り利用できます。",
   "For songs in any language. A graphics card makes it many times faster.": "どの言語の曲にも使えます。GPUがあると大幅に速くなります。",
   "The times of these lyrics do not fit this song. Try timing them from scratch.": "この歌詞のタイミングは曲と合っていません。「最初から合わせ直す」を試してください。",
   "%1 s later": "%1秒遅らせる",

@@ -84,8 +84,27 @@ SettingsPage {
 
         ModelRow {
             objectName: "modelTiming"
-            model: AiModels.ear
+            model: AiModels.timing[0]
             about: qsTr("For songs in any language. A graphics card makes it many times faster.")
+            selectable: true
+            selected: AiModels.ear === model
+            onPicked: AiModels.chooseEar(model)
+        }
+        ModelRow {
+            objectName: "modelTimingJapanese"
+            model: AiModels.timing[1]
+            about: qsTr("Compact model for Japanese phonemes. Runs on the CPU.")
+            selectable: true
+            selected: AiModels.ear === model
+            onPicked: AiModels.chooseEar(model)
+        }
+        ModelRow {
+            objectName: "modelTimingLatin"
+            model: AiModels.timing[2]
+            about: qsTr("Latin letters and romanized Japanese. CPU only. For non-commercial use only.")
+            selectable: true
+            selected: AiModels.ear === model
+            onPicked: AiModels.chooseEar(model)
         }
     }
 }

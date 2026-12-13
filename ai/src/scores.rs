@@ -6,6 +6,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use unicode_normalization::UnicodeNormalization;
 
+use crate::speech::Voice;
+
 /// how many are told apart
 pub const LETTERS: usize = 921;
 /// no letter at all
@@ -80,6 +82,7 @@ pub fn letters(text: &str) -> Vec<u16> {
 /// whether anything is sung
 pub struct Scores {
     letters: Vec<f32>,
+    pub speech: Option<Voice>,
     /// 0 to 1
     pub voice: Vec<f32>,
 }
@@ -88,8 +91,26 @@ impl Scores {
     pub fn new(frames: usize) -> Self {
         Self {
             letters: Vec::with_capacity(frames * LETTERS),
+            speech: None,
             voice: Vec::with_capacity(frames),
         }
+    }
+
+    /// ONNX speech models have their own CTC vocabulary but no vocal activity head.
+    pub fn speech(voice: Voice, letters: Vec<f32>) -> Result<Self, String> {
+        if letters.iter().any(|value| !value.is_finite()) {
+            return Err("model: not a number".into());
+        }
+        Self {
+            letters,
+            speech: Some(voice),
+            voice: Vec::new(),
+        }
+        .finish()
+    }
+
+    fn width(&self) -> usize {
+        self.speech.map_or(LETTERS, Voice::labels)
     }
 
     /// adds frames as the model gives them
@@ -101,7 +122,11 @@ impl Scores {
 
     /// makes logarithms of probabilities of what the model gave
     pub fn finish(mut self) -> Result<Self, String> {
-        for frame in self.letters.as_chunks_mut::<LETTERS>().0 {
+        let width = self.width();
+        if self.letters.is_empty() || !self.letters.len().is_multiple_of(width) {
+            return Err("model: incomplete output".into());
+        }
+        for frame in self.letters.chunks_exact_mut(width) {
             let most = frame.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             let total: f32 = frame.iter().map(|value| (value - most).exp()).sum();
             let log = most + total.ln();
@@ -114,11 +139,12 @@ impl Scores {
     }
 
     pub fn frames(&self) -> usize {
-        self.letters.len() / LETTERS
+        self.letters.len() / self.width()
     }
 
     pub fn frame(&self, index: usize) -> &[f32] {
-        &self.letters[index * LETTERS..(index + 1) * LETTERS]
+        let width = self.width();
+        &self.letters[index * width..(index + 1) * width]
     }
 }
 

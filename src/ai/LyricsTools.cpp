@@ -573,6 +573,7 @@ QCoro::Task<> LyricsTools::runHear(bool anew, CancelToken token)
         }
         QJsonObject request{{u"job"_s, u"timing"_s},
                             {u"model"_s, ear()->path()},
+                            {u"modelId"_s, ear()->modelId()},
                             {u"device"_s, m_models->device()},
                             {u"lines"_s, words},
                             {u"samples"_s, heard.size() / 2}};

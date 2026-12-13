@@ -17,6 +17,7 @@ mod lattice;
 mod reading;
 mod scores;
 mod sound;
+mod speech;
 mod spelling;
 mod timing;
 
@@ -48,6 +49,9 @@ enum Job {
     /// when each word of `lines` is sung in the song that follows
     Timing {
         model: PathBuf,
+        // Older clients only send the w2v-BERT data file.
+        #[serde(rename = "modelId")]
+        model_id: Option<String>,
         #[serde(default)]
         device: cards::Device,
         lines: Vec<String>,
@@ -100,6 +104,7 @@ impl Helper {
             Job::About => self.about(),
             Job::Timing {
                 model,
+                model_id,
                 device,
                 lines,
                 known,
@@ -119,15 +124,28 @@ impl Helper {
                     .map(|pair| i16::from_le_bytes(*pair))
                     .collect();
                 drop(bytes);
-                let ear = match self.ear.take().filter(|ear| ear.is(&model, device)) {
-                    Some(ear) => ear,
-                    None => ear::Ear::load(&model, device, threads)?,
+                let progress = |part: f32| say(&json!({"id": id, "progress": 0.1 + 0.85 * part}));
+                let speech = match model_id.as_deref() {
+                    None | Some("w2v-bert-lyrics") => None,
+                    Some("hubert-ja") => Some(speech::Voice::Hubert),
+                    Some("mms-300m") => Some(speech::Voice::Mms),
+                    Some(_) => return Err("model: unknown timing model".into()),
                 };
-                say(&json!({"id": id, "progress": 0.1, "device": ear.card}));
-                let scores = ear.hear(&pcm, |part| {
-                    say(&json!({"id": id, "progress": 0.1 + 0.85 * part}))
-                })?;
-                self.ear = Some(ear);
+                let scores = if let Some(voice) = speech {
+                    // Release the music model before opening another model.
+                    self.ear = None;
+                    say(&json!({"id": id, "progress": 0.1, "device": null}));
+                    speech::listen(&model, voice, &pcm, threads, progress)?
+                } else {
+                    let ear = match self.ear.take().filter(|ear| ear.is(&model, device)) {
+                        Some(ear) => ear,
+                        None => ear::Ear::load(&model, device, threads)?,
+                    };
+                    say(&json!({"id": id, "progress": 0.1, "device": ear.card}));
+                    let scores = ear.hear(&pcm, progress)?;
+                    self.ear = Some(ear);
+                    scores
+                };
                 let timed = timing::lay(self.reader()?, &scores, &lines, known.as_deref())?;
                 serde_json::to_value(timed).map_err(|error| error.to_string())
             }

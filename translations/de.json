@@ -1036,6 +1036,8 @@
   "Listens to the song, and sets each word to where it is sung.": "Hört den Song an und setzt jedes Wort dorthin, wo es gesungen wird.",
   "Time from scratch by AI": "Per KI neu abstimmen",
   "For lyrics timed to another version of the song. Their own times are not used.": "Für Texte, die zu einer anderen Version des Songs gehören. Ihr eigenes Timing wird nicht verwendet.",
+  "Compact model for Japanese phonemes. Runs on the CPU.": "Kompaktes Modell für japanische Laute. Läuft auf der CPU.",
+  "Latin letters and romanized Japanese. CPU only. For non-commercial use only.": "Lateinische Buchstaben und japanische Umschrift. Nur CPU. Nur für nichtkommerzielle Zwecke.",
   "For songs in any language. A graphics card makes it many times faster.": "Für Songs in jeder Sprache. Mit einer Grafikkarte geht es um ein Vielfaches schneller.",
   "The times of these lyrics do not fit this song. Try timing them from scratch.": "Das Timing dieses Textes passt nicht zum Song. Stimme ihn neu ab.",
   "%1 s later": "%1 s später",

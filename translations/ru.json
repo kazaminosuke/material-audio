@@ -1048,6 +1048,8 @@
   "Listens to the song, and sets each word to where it is sung.": "Слушает песню и ставит каждое слово туда, где оно поётся.",
   "Time from scratch by AI": "Синхронизировать заново с помощью ИИ",
   "For lyrics timed to another version of the song. Their own times are not used.": "Для текста, синхронизированного с другой версией песни. Его собственные метки не используются.",
+  "Compact model for Japanese phonemes. Runs on the CPU.": "Компактная модель для японских фонем. Работает на процессоре.",
+  "Latin letters and romanized Japanese. CPU only. For non-commercial use only.": "Латиница и японский в латинской транскрипции. Только на процессоре. Только для некоммерческого использования.",
   "For songs in any language. A graphics card makes it many times faster.": "Для песен на любом языке. С видеокартой работает во много раз быстрее.",
   "The times of these lyrics do not fit this song. Try timing them from scratch.": "Тайминг этого текста не подходит к песне. Попробуйте синхронизировать заново.",
   "%1 s later": "на %1 с позже",
