@@ -75,8 +75,10 @@ class LyricsTools : public QObject {
     Q_PROPERTY(swiftify::AiModel *ear READ ear NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool canTime READ canTime NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool timingAbstained READ timingAbstained NOTIFY lyricsChanged FINAL)
-    /// a new timing is being tried out
+    /// Any timing overlay protects the underlying lyrics from unrelated edits.
     Q_PROPERTY(bool previewing READ isPreviewing NOTIFY lyricsChanged FINAL)
+    /// Only a user-initiated timing requires a decision in the playback UI.
+    Q_PROPERTY(bool manualPreview READ isManualPreview NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY lyricsChanged FINAL)
     /// lines spelled with Chinese forms of kanji, as {before, after}, each
     /// once however often it is sung, and how many lines that is in all
@@ -114,6 +116,7 @@ public:
     bool canTime() const;
     bool timingAbstained() const;
     bool isPreviewing() const;
+    bool isManualPreview() const;
     bool canUndo() const;
     QVariantList corrections() const { return m_corrections; }
     int correctionCount() const { return int(m_corrected.size()); }
@@ -272,6 +275,7 @@ private:
     // A preview on the current song can coexist with work for a different song.
     TimingTarget m_currentTarget;
     TimingTarget m_preparingTarget;
+    // Explicit user actions only; an automatic overlay is not a rejection.
     bool m_skipCurrent = false;
     // Lowest Settings::TimingScope that permits the current automatic preview.
     int m_automaticPreviewScope = 0;

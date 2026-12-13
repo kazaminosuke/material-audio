@@ -401,7 +401,8 @@ bool LyricsTools::previewPrepared()
     m_previewDuration = known->durationMs;
     m_currentTarget = route.target;
     m_automaticPreviewScope = m_player->shownLyrics()->synchronized ? Settings::IncludeLineTiming : Settings::UntimedOnly;
-    m_skipCurrent = true;
+    // isPreviewing() already excludes this overlay from preparation. If the
+    // same song reloads, recheck the source and reapply a matching cache hit.
     m_delayBehindPreview = m_player->lyricsDelayMs();
     Lyrics preview = known->lyrics;
     if (known->durationMs != current.durationMs) preview.markRests(quint32(current.durationMs));

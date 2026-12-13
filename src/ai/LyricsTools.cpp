@@ -261,6 +261,11 @@ bool LyricsTools::isPreviewing() const
     return m_player->isPreviewingLyrics();
 }
 
+bool LyricsTools::isManualPreview() const
+{
+    return isPreviewing() && m_automaticPreviewScope == Settings::NoTiming;
+}
+
 bool LyricsTools::canUndo() const
 {
     return m_undo && m_undo->song.uri == m_song.uri && !isPreviewing();
@@ -784,7 +789,7 @@ bool LyricsTools::keepShown(const Lyrics &lyrics)
 
 void LyricsTools::keep()
 {
-    if (!isPreviewing() || !m_player->shownLyrics()) return;
+    if (!isManualPreview() || !m_player->shownLyrics()) return;
     const Lyrics lyrics = *m_player->shownLyrics();
     const int delay = m_player->lyricsDelayMs();
     if (!keepShown(lyrics)) return;
