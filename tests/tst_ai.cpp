@@ -1058,6 +1058,14 @@ private slots:
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
         QCOMPARE(rig.timingTargets().size(), 1);
 
+        // Pressing the ordinary offset control must not silently lose a manual
+        // adjustment just because an automatic overlay happens to be visible.
+        rig.player.setLyricsDelayMs(100);
+        QCOMPARE(rig.player.lyricsDelayMs(), 100);
+        QCOMPARE(rig.player.savedLyricsDelay(source), 100);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+
         const auto weak = rig.song(u"Low confidence"_s, "[00:01]よわいうた\n[00:02]weak");
         rig.play(weak);
         QTRY_COMPARE(state(), u"weak"_s);
@@ -1065,6 +1073,10 @@ private slots:
         QVERIFY(!rig.tools.isPreviewing());
         QCOMPARE(rig.timingTargets().size(), 2);
         rig.play(source);
+        QTRY_COMPARE(state(), u"manual"_s);
+        QCOMPARE(rig.player.lyricsDelayMs(), 100);
+        QCOMPARE(rig.timingTargets().size(), 2);
+        rig.player.setLyricsDelayMs(0);
         QTRY_COMPARE(state(), u"applied"_s);
         QCOMPARE(rig.timingTargets().size(), 2);
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);

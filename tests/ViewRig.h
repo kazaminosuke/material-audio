@@ -99,7 +99,18 @@ struct ViewRig {
     SongAnalysis songAnalysis {&player, &core, &settings, directory.filePath(QStringLiteral("waveforms"))};
     AiModels aiModels {&settings, directory.filePath(QStringLiteral("models"))};
     AiHelper aiHelper;
-    LyricsTools lyricsTools {&player, &core, &settings, &aiModels, &aiHelper,
+    class ViewLyricsTools : public LyricsTools {
+    public:
+        using LyricsTools::LyricsTools;
+        bool timingFixture = false;
+    protected:
+        std::function<bool()> preparationGuard(bool useGpu) const override
+        {
+            if (timingFixture) return [] { return true; };
+            return LyricsTools::preparationGuard(useGpu);
+        }
+    };
+    ViewLyricsTools lyricsTools {&player, &core, &settings, &aiModels, &aiHelper,
                              directory.filePath(QStringLiteral("translations"))};
     LyricsEditor lyricsEditor {&player, &lyricsTools};
     LocalLibrary localFiles {&settings, nullptr, directory.path()};
@@ -181,6 +192,7 @@ for line in sys.stdin.buffer:
         , aiHelper(viewTimingHelper(directory, timingFixture))
     {
         core.timingFixture = timingFixture;
+        lyricsTools.timingFixture = timingFixture;
         // the tray's menu is native, and the platform tests run on has none
         settings.setTrayIcon(false);
         // Fallback sleeves use the same image provider as ordinary covers.
