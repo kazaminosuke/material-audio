@@ -726,12 +726,43 @@ fn search_albums_fallback(response: &Value, continuing: bool) -> Result<Value, Y
     Ok(json!({ "items": items, "continuation": next }))
 }
 
+// Typed catalogue rows can lose the live badge even if the parser accepts
+// the whole page. Match by video ID, not by index: other rows can be skipped.
+fn mark_live_rows<'a>(songs: &mut [Song], rows: impl Iterator<Item = &'a Value>) {
+    let live: HashSet<_> = rows
+        .filter_map(media_card)
+        .filter(|item| is_live(item))
+        .filter_map(playable_media_id)
+        .collect();
+    if !live.is_empty() {
+        for song in songs {
+            song.is_playable &= !live.contains(song.id.as_str());
+        }
+    }
+}
+
+fn browse_media_rows(raw: &Value) -> impl Iterator<Item = &Value> {
+    browse_sections(raw)
+        .flat_map(|section| {
+            section
+                .pointer("/itemSectionRenderer/contents")
+                .and_then(Value::as_array)
+                .map_or_else(|| std::slice::from_ref(section), Vec::as_slice)
+        })
+        .filter_map(|section| section.get("musicShelfRenderer"))
+        .chain(raw.pointer("/continuationContents/musicShelfContinuation"))
+        .filter_map(|shelf| shelf.get("contents").and_then(Value::as_array))
+        .flatten()
+}
+
 fn enrich_search_songs(songs: &mut [Song], response: &Value, continuing: bool) {
     let Some(shelf) = find_search_shelf(response, continuing) else {
         return;
     };
+    let rows = shelf.get("contents").and_then(Value::as_array).into_iter().flatten();
+    mark_live_rows(songs, rows.clone());
     let mut artist_map: HashMap<&str, Vec<ArtistLink>> = HashMap::new();
-    for item in shelf.get("contents").and_then(Value::as_array).into_iter().flatten() {
+    for item in rows {
         let Some(mrlir) = item.get("musicResponsiveListItemRenderer") else {
             continue;
         };
@@ -980,6 +1011,9 @@ fn add_mixed_search_videos(raw: &Value, tracks: Vec<Song>) -> Vec<Song> {
     }
     top.extend(tracks);
     top.extend(videos);
+    // A duplicate from the filtered songs query may have arrived without
+    // the badge present on the mixed results' MV card.
+    mark_live_rows(&mut top, search_section_rows(raw));
     top
 }
 
@@ -1211,7 +1245,13 @@ fn parse_history_row(row: &Value) -> Option<Song> {
 
 fn parse_history_page(raw: Value) -> Result<Value, YoutubeError> {
     if let Ok(periods) = parse_query(&GetHistoryQuery, raw.clone()) {
-        return Ok(rows(periods.into_iter().flat_map(|period| period.items).filter_map(history_song), None));
+        let mut songs: Vec<_> = periods
+            .into_iter()
+            .flat_map(|period| period.items)
+            .filter_map(history_song)
+            .collect();
+        mark_live_rows(&mut songs, browse_media_rows(&raw));
+        return Ok(rows(songs.into_iter(), None));
     }
     let shelves = browse_sections(&raw).filter_map(|section| {
         section.pointer("/musicShelfRenderer/contents").and_then(Value::as_array)
@@ -1933,7 +1973,9 @@ impl Session {
                 let query = GetLibrarySongsQuery::default();
                 let raw = self.catalogue_response(&query, continuation).await?;
                 if let Ok((items, next)) = parse_page(&query, raw.clone(), continuation.is_some()) {
-                    Ok(rows(items.into_iter().filter_map(library_song), next))
+                    let mut songs: Vec<_> = items.into_iter().filter_map(library_song).collect();
+                    mark_live_rows(&mut songs, browse_media_rows(&raw));
+                    Ok(rows(songs.into_iter(), next))
                 } else {
                     parse_library_songs_fallback(&raw, continuation.is_some())
                 }
@@ -2253,6 +2295,61 @@ mod tests {
         println!("Creator: {} videos, {} releases; recording artist: {} songs, {} releases, {} videos",
             videos.len(), albums.len(), artist["items"].as_array().unwrap().len(),
             artist["albums"].as_array().unwrap().len(), artist["videos"].as_array().unwrap().len());
+    }
+
+    #[test]
+    fn typed_search_history_and_library_keep_live_station_badges() {
+        let live = "h4hy2Gn-FVE";
+        let archive = "abcdefgh123";
+        let rows = json!([
+            {"musicResponsiveListItemRenderer": {
+                "playlistItemData": {"videoId": live},
+                "subtitleBadges": [{"liveBadgeRenderer": {}}]
+            }},
+            {"musicResponsiveListItemRenderer": {
+                "playlistItemData": {"videoId": archive}
+            }}
+        ]);
+        let tracks = || vec![
+            Song::new(archive, "MV STATION archive".into()).unwrap(),
+            Song::new(live, "MV STATION".into()).unwrap(),
+        ];
+        let assert_playability = |songs: &[Song]| {
+            assert_eq!(songs.len(), 2);
+            assert!(songs[0].is_playable);
+            assert!(!songs[1].is_playable);
+        };
+
+        let continuation = json!({"continuationContents": {"musicShelfContinuation": {"contents": rows}}});
+        let mut found = tracks();
+        enrich_search_songs(&mut found, &continuation, true);
+        assert_playability(&found);
+        let mut library = tracks();
+        mark_live_rows(&mut library, browse_media_rows(&continuation));
+        assert_playability(&library);
+        let history = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [
+            {"tabRenderer": {"content": {"sectionListRenderer": {"contents": [
+                {"musicShelfRenderer": {"contents": rows}}
+            ]}}}}
+        ]}}});
+        let mut previous = tracks();
+        mark_live_rows(&mut previous, browse_media_rows(&history));
+        assert_playability(&previous);
+
+        let mixed = json!({"contents": {"tabbedSearchResultsRenderer": {"tabs": [
+            {"tabRenderer": {"content": {"sectionListRenderer": {"contents": [
+                {"musicCardShelfRenderer": {
+                    "title": {"simpleText": "MV STATION"},
+                    "navigationEndpoint": {"watchEndpoint": {
+                        "videoId": live, "watchEndpointMusicSupportedConfigs": {
+                            "watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_OMV"}
+                        }
+                    }},
+                    "badges": [{"liveBadge": {}}]
+                }}
+            ]}}}}
+        ]}}});
+        assert_playability(&add_mixed_search_videos(&mixed, tracks()));
     }
 
     #[test]

@@ -391,7 +391,8 @@ signals:
 private:
     qsizetype upcomingQueueIndex(const Song &song) const;
     void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch,
-                       quint32 initialPositionMs = 0, bool radio = false);
+                       quint32 initialPositionMs = 0, bool radio = false,
+                       const SongListModel *collection = nullptr);
     void removeOtherOccurrences(const Song &song);
     void removeSuggestions(const QSet<quint64> &ids);
     void setPlayingCollection(const SongListModel *model);

@@ -858,7 +858,6 @@ void PlaybackController::syncMediaSession()
 
 void PlaybackController::play(const Song &song, const QList<Song> &queue, bool fromSearch)
 {
-    setPlayingCollection(nullptr);
     beginPlayback(song, queue, fromSearch);
 }
 
@@ -895,8 +894,7 @@ void PlaybackController::playFromModel(SongListModel *model, int index, bool fro
     if (!model || index < 0 || index >= model->count()) {
         return;
     }
-    setPlayingCollection(fromSearch ? nullptr : model);
-    beginPlayback(model->songs().at(index), model->songs(), fromSearch);
+    beginPlayback(model->songs().at(index), model->songs(), fromSearch, 0, false, fromSearch ? nullptr : model);
 }
 
 void PlaybackController::shufflePlay(SongListModel *model)
@@ -909,8 +907,7 @@ void PlaybackController::shufflePlay(SongListModel *model)
         emit shuffleChanged();
     }
     const int index = int(QRandomGenerator::global()->bounded(model->count()));
-    setPlayingCollection(model);
-    beginPlayback(model->songs().at(index), model->songs(), false);
+    beginPlayback(model->songs().at(index), model->songs(), false, 0, false, model);
 }
 
 void PlaybackController::playInOrder(SongListModel *model)
@@ -922,13 +919,11 @@ void PlaybackController::playInOrder(SongListModel *model)
         m_shuffle = false;
         emit shuffleChanged();
     }
-    setPlayingCollection(model);
-    beginPlayback(model->songs().at(0), model->songs(), false);
+    beginPlayback(model->songs().at(0), model->songs(), false, 0, false, model);
 }
 
 void PlaybackController::playSong(const Song &song)
 {
-    setPlayingCollection(nullptr);
     beginPlayback(song, {song}, false);
 }
 
@@ -940,7 +935,6 @@ void PlaybackController::playLoadingTest()
     song.albumName = QStringLiteral("Debugging");
     song.uri = QString::fromLatin1(kLoadingTestUri);
     song.durationMs = 180'000;
-    setPlayingCollection(nullptr);
     beginPlayback(song, {song}, false);
 }
 
@@ -951,24 +945,33 @@ void PlaybackController::playFrom(const Song &song, int positionMs)
         if (!m_playing) resume();
         return;
     }
-    setPlayingCollection(nullptr);
     beginPlayback(song, {song}, false, quint32(std::max(0, positionMs)));
 }
 
 void PlaybackController::playRadio(const QList<Song> &tracks)
 {
     if (tracks.isEmpty()) return;
-    setPlayingCollection(nullptr);
     beginPlayback(tracks.first(), tracks, false, 0, true);
 }
 
 void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch,
-                                       quint32 initialPositionMs, bool radio)
+                                       quint32 initialPositionMs, bool radio, const SongListModel *collection)
 {
+    const auto selected = std::find(queue.cbegin(), queue.cend(), song);
+    const bool inQueue = selected != queue.cend();
+    if (song.isYoutubeMusic() && !song.isPlayable) {
+        // A live station may still be visible in a playlist or a direct link.
+        // With no playable successor, do not replace an already playing queue.
+        const auto first = m_shuffle || m_repeatMode == RepeatMode::All ? queue.cbegin() : selected;
+        if (!inQueue || std::none_of(first, queue.cend(), [](const Song &item) { return item.isPlayable; })) {
+            m_errors->show(tr("This song cannot be played."));
+            return;
+        }
+    }
+    setPlayingCollection(collection);
     ++m_queueRevision;
     m_suggestions.clear();
     m_radioQueue = radio;
-    const bool inQueue = std::any_of(queue.begin(), queue.end(), [&](const Song &item) { return item.isSameInstance(song); });
     m_queue = inQueue ? queue : QList<Song> {song};
     m_history.clear();
     if (m_shuffle) {
@@ -1003,7 +1006,6 @@ void PlaybackController::playNext(const Song &song)
 {
     m_resumeQueueAtTail = false;
     if (!m_currentSong || currentQueueIndex() < 0) {
-        setPlayingCollection(nullptr);
         beginPlayback(song, {song}, false);
         return;
     }
@@ -1036,7 +1038,6 @@ void PlaybackController::playLast(const Song &song)
 {
     m_resumeQueueAtTail = false;
     if (!m_currentSong) {
-        setPlayingCollection(nullptr);
         beginPlayback(song, {song}, false);
         return;
     }
@@ -1204,6 +1205,10 @@ void PlaybackController::playFromQueue(const Song &song)
     const bool known = std::any_of(queue.begin(), queue.end(), matches)
         || std::any_of(m_history.begin(), m_history.end(), matches);
     if (!known) {
+        return;
+    }
+    if (song.isYoutubeMusic() && !song.isPlayable) {
+        m_errors->show(tr("This song cannot be played."));
         return;
     }
     // jumping back to a played song takes it out of the history it came from,

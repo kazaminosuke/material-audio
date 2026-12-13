@@ -832,6 +832,40 @@ private slots:
         QVERIFY(radio && radio->radio);
     }
 
+    void aDisabledStationDoesNotReplaceWhatIsPlaying()
+    {
+        RadioRig rig;
+        const Song current = youtubeSong(1);
+        Song station = youtubeSong(2);
+        station.name = QStringLiteral("MV STATION");
+        station.isPlayable = false;
+        const Song next = youtubeSong(3);
+        const QList<Song> queue {current, station};
+        rig.player.play(current, queue);
+        rig.finishTrack();
+        const auto revision = rig.player.queueRevision();
+        rig.player.play(station, queue);
+        rig.player.playSong(station);
+        rig.player.playFromQueue(station);
+        Rig::settle();
+        QCOMPARE(rig.player.currentSong(), current);
+        QCOMPARE(rig.player.activeQueue(), queue);
+        QCOMPARE(rig.player.queueRevision(), revision);
+        QVERIFY(!rig.core.take(QStringLiteral("playTrack")));
+        QVERIFY(rig.player.isPlaying());
+        QVERIFY(!rig.errors.message().isEmpty());
+
+        rig.player.play(station, {station, next});
+        rig.finishTrack();
+        QCOMPARE(rig.player.currentSong(), next);
+        // An ordinary recording with a similar title is not a live stream.
+        Song recording = youtubeSong(4);
+        recording.name = station.name;
+        rig.player.playSong(recording);
+        rig.finishTrack();
+        QCOMPARE(rig.player.currentSong(), recording);
+    }
+
     void aRadioPassesOverWhatCannotBePlayed()
     {
         RadioRig rig;
