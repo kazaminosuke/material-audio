@@ -90,9 +90,34 @@ QList<float> RustCore::equalizerFrequencies()
     return QList<float>(frequencies, frequencies + count);
 }
 
+QString RustCore::startTablet(quint32 ip, bool ipadOnly)
+{
+    const auto invitation = takeString(swiftify_core_speaker_start(m_core, ip, ipadOnly));
+    if (!invitation.isEmpty()) m_tabletOnly = ipadOnly;
+    return invitation;
+}
+
+void RustCore::stopTablet()
+{
+    m_tabletOnly = false;
+    swiftify_core_speaker_stop(m_core, false);
+}
+
+void RustCore::adjustTablet(bool ipadOnly, int pc, int ipad, int offset)
+{
+    m_tabletOnly = ipadOnly;
+    swiftify_core_speaker_adjust(m_core, ipadOnly ? 0 : pc, ipad, offset);
+}
+
+int RustCore::tabletStatus() const
+{
+    return int(swiftify_core_speaker_status(m_core));
+}
+
 void RustCore::open()
 {
     m_core = swiftify_core_new();
+    if (m_tabletOnly) swiftify_core_speaker_stop(m_core, true);
     if (!m_core) {
         qFatal("spotify-core could not start");
     }

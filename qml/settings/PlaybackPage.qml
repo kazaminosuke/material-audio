@@ -157,6 +157,8 @@ SettingsPage {
         }
     }
 
+    TabletOutput {}
+
     ContentSection {
         // freedesktop notifications, on the session bus
         available: !App.macOS && !App.windows

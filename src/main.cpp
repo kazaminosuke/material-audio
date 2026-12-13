@@ -34,6 +34,7 @@
 #include "stats/HistoryPause.h"
 #include "playback/SongAnalysis.h"
 #include "core/RustCore.h"
+#include "audio/TabletSpeaker.h"
 #include "library/LibraryStore.h"
 #include "library/LyricsSearch.h"
 #include "library/SmartPlaylists.h"
@@ -346,6 +347,7 @@ int main(int argc, char *argv[])
     ErrorCenter errors(nullptr);
     QNetworkAccessManager network;
     RustCore rustCore;
+    if (!spotifyEnabled) TabletSpeaker::attach(&rustCore);
     YouTubeMusicSession youtubeSession(rustCore);
 #ifdef SWIFTIFY_HAS_SOLOIST
     // spotify's songs through soloist when it is installed and has a key, with

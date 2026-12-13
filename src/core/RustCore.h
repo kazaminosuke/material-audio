@@ -41,6 +41,11 @@ public:
 
     static QList<float> equalizerFrequencies();
 
+    QString startTablet(quint32 ip, bool ipadOnly);
+    void stopTablet();
+    void adjustTablet(bool ipadOnly, int pc, int ipad, int offset);
+    int tabletStatus() const;
+
     QCoro::Task<QString> connectSession(QString accessToken, QString clientId) override;
     QCoro::Task<QString> connectStoredSession(QString login, QString clientId) override;
     void disconnectSession() override;
@@ -121,6 +126,7 @@ private:
     QHash<quint64, std::shared_ptr<CoreRequest>> m_pending;
     quint64 m_nextRequestId = 0;
     bool m_closing = false;
+    bool m_tabletOnly = false;
     quint64 m_generation = 0;
     /// given again to each core opened (a reset makes a fresh one)
     int m_streamKbps = 0;
