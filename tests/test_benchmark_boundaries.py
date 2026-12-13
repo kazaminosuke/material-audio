@@ -113,6 +113,28 @@ class TestBoundaries(unittest.TestCase):
         self.assertNotIn("あめ", out)
         self.assertNotIn(__file__, out)
 
+    def test_correction_consequence_keeps_missed_rows_in_denominator(self):
+        rows = refs() * 4
+        result = bb.correction_impact(rows, {"line_start": {0: 30, 1: None, 2: -450, 3: -350}})
+        self.assertEqual(result["kept_on_missing"], 1)
+        self.assertEqual(result["original"]["mean_ms"], 350)
+        self.assertEqual(result["with_fallback"]["mean_ms"], 295)
+        self.assertEqual(result["improved"], 1)
+        self.assertEqual(result["harmed"], 1)
+        self.assertEqual(result["harmed_ge_100_ms"], 1)
+        self.assertEqual(result["unchanged"], 2)
+        with self.assertRaises(ValueError):
+            bb.correction_impact(rows, {"line_start": {0: 30}})
+
+    def test_unknown_device_and_malformed_output_are_not_successes(self):
+        for output, status in [({"result": {"lines": prediction()}}, "device-mismatch"),
+                               ({"result": [1]}, "failed"), ({"error": "no-words"}, "unsupported")]:
+            with patch.object(bb, "infer", return_value=(output, 1, None)):
+                row, diffs = bb.trial("worker", "echora-kara-300m", Path(__file__), "cpu",
+                                      bytes(32_000), refs(), False, 1, 10)
+            self.assertEqual(row["status"], status)
+            self.assertIsNone(diffs["line_end"][0])
+
     def test_refinement_keeps_original_and_all_starts(self):
         original = prediction()
         other = prediction()

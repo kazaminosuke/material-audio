@@ -8,7 +8,6 @@ from collections import defaultdict
 import json
 from pathlib import Path
 import statistics
-import sys
 
 from benchmark_lyrics import infer, inputs, nvidia_status
 
@@ -149,6 +148,21 @@ def paired(baseline, candidate):
     return report
 
 
+def correction_impact(reference, diffs):
+    """Estimate a keep-original fallback, not an assertion about UI behaviour."""
+    starts = diffs["line_start"]
+    if set(starts) != set(range(len(reference))):
+        raise ValueError("unpaired correction")
+    before = [checked_integer(line["known_ms"]) - checked_integer(line["start_ms"])
+              for line in reference]
+    after = [original if starts[i] is None else starts[i] for i, original in enumerate(before)]
+    gains = [abs(a) - abs(b) for a, b in zip(before, after)]
+    return dict(original=stats(before, len(before)), with_fallback=stats(after, len(after)),
+                kept_on_missing=sum(d is None for d in starts.values()),
+                improved=sum(d > 0 for d in gains), unchanged=sum(d == 0 for d in gains),
+                harmed=sum(d < 0 for d in gains), harmed_ge_100_ms=sum(d <= -100 for d in gains))
+
+
 def terminal_refinement(baseline, candidate=None, *, remove_tail=False):
     """Pre-registered endpoint experiment only, not a production model selector.
 
@@ -259,8 +273,10 @@ def trial(helper, model, path, device, pcm, lines, correction, threads, timeout)
                 model == "echora-kara-300m" and status == "no-words"):
             return refuse("unsupported")
         return refuse("timeout" if status == "timeout" else "failed")
+    if not isinstance(result, dict):
+        return refuse("failed")
     if ((device == "nvidia" and actual != "nvidia-vulkan")
-            or (device == "cpu" and actual not in ("cpu", "unknown"))):
+            or (device == "cpu" and actual != "cpu")):
         return refuse("device-mismatch")
     if correction and result.get("anchored") is not True:
         return refuse("rejected")
@@ -307,6 +323,8 @@ def main():
             for name, path in models.items():
                 row, diffs = trial(args.helper.resolve(), name, path, args.device, pcm,
                                    lines, args.correct, args.threads, args.timeout)
+                if args.correct:
+                    row["correction_impact"] = correction_impact(lines, diffs)
                 groups[source][name].append((row, diffs))
                 print(json.dumps(dict(case=index, source=source, correction=args.correct, **row,
                                       boundaries=summaries(diffs)), allow_nan=False), flush=True)
