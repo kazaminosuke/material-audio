@@ -658,15 +658,21 @@ private slots:
         QCOMPARE(store.page(), LibraryStore::Page::Search);
         QCOMPARE(store.searchQuery(), QStringLiteral("Quiet test"));
         QVERIFY(!takeOperation(QLatin1StringView("home")));
-        guest->succeed(QStringLiteral(R"({"items":[{"kind":"song","song":{"name":"Stale","uri":"youtube:track:NPdgPZ0u3zQ"}}]})"));
-        QCOMPARE(store.searchSongs()->count(), 0);
+        QList<QString> visibleResults;
+        connect(store.searchSongs(), &SongListModel::countChanged, &store, [&] {
+            if (store.searchSongs()->count() > 0) visibleResults.append(store.searchSongs()->at(0).name);
+        });
+        guest->succeed(QStringLiteral(R"({"items":[{"name":"Stale","uri":"youtube:track:dQw4w9WgXcQ"}]})"));
 
         auto current = takeOperation(QLatin1StringView("search"));
         QTRY_VERIFY(current || (current = takeOperation(QLatin1StringView("search"))));
         QCOMPARE(QJsonDocument::fromJson(current->argument.toUtf8()).object().value(QStringLiteral("query")).toString(),
                  QStringLiteral("Quiet test"));
-        current->succeed(QStringLiteral(R"({"items":[{"kind":"song","song":{"name":"Current","uri":"youtube:track:NPdgPZ0u3zQ"}}]})"));
+        QCOMPARE(store.searchSongs()->count(), 0);
+        QVERIFY(visibleResults.isEmpty());
+        current->succeed(QStringLiteral(R"({"items":[{"name":"Current","uri":"youtube:track:NPdgPZ0u3zQ"}]})"));
         QTRY_COMPARE(store.searchSongs()->count(), 1);
+        QCOMPARE(visibleResults, QList<QString> {QStringLiteral("Current")});
         store.goBack();
         QCOMPARE(store.page(), LibraryStore::Page::Home);
         const auto home = takeOperation(QLatin1StringView("home"));
