@@ -27,7 +27,7 @@ MAX_MS = 30_000
 
 
 @contextmanager
-def session(worker, archive):
+def session(worker, archive, *, threads=3):
     """Talk to the local digest-verified ST worker, reusing one ORT per song."""
     import json
 
@@ -76,7 +76,7 @@ def session(worker, archive):
                           stderr=subprocess.DEVNULL) as child:
         try:
             with deadline():
-                child.stdin.write(struct.pack("<II", MAGIC, 3))
+                child.stdin.write(struct.pack("<II", MAGIC, threads))
                 with Path(archive).open("rb") as source:
                     shutil.copyfileobj(source, child.stdin)
                 child.stdin.flush()
