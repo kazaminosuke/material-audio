@@ -188,6 +188,7 @@ private:
     };
     int timingDuration() const;
     bool timingEligible() const;
+    AiModel *timingModelFor(const Lyrics &lyrics, int durationMs) const;
     AiModel *selectedTimingModel() const;
     TimingTarget timingTarget(const AiModel *model) const;
     void watchPreparation();

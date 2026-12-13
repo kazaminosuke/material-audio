@@ -197,7 +197,7 @@ void LyricsTools::watchPreparation()
         // earChanged reports changes to the entire pool. An unrelated file
         // arriving or leaving cannot invalidate a song's actual routing.
         const auto matches = [this](const TimingTarget &target, const Lyrics &lyrics, int duration) {
-            const auto *model = m_models->timingFor(lyrics, duration);
+            const auto *model = timingModelFor(lyrics, duration);
             return model && model->isReady() && target == timingTarget(model);
         };
         const auto currentMatches = [this, &matches](const TimingTarget &target) {
@@ -234,7 +234,7 @@ void LyricsTools::watchPreparation()
             const auto &source = *m_player->sourceLyrics();
             Song current = m_song;
             current.durationMs = timingDuration();
-            const auto *model = m_models->timingFor(source, current.durationMs);
+            const auto *model = timingModelFor(source, current.durationMs);
             QByteArray key;
             if (model && model->isReady()) {
                 const auto target = timingTarget(model);
@@ -296,7 +296,7 @@ void LyricsTools::prepareNext()
         || m_player->isLoading() || m_player->lyricsPending() || m_job != None || m_preparing.isRunning()) return;
     const auto trySong = [this, scope](const Song &song, const Lyrics &lyrics, bool current) {
         if (song.isYoutubeMusic() && !m_player->canRequestLyricsFor(song)) return false;
-        const auto *selected = m_models->timingFor(lyrics, song.durationMs);
+        const auto *selected = timingModelFor(lyrics, song.durationMs);
         if (!selected || !selected->isReady()) return false;
         const auto target = timingTarget(selected);
         const auto key = keyFor(song, lyrics, target.modelId, target.path, target.device, scope,

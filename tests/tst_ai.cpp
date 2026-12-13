@@ -180,7 +180,8 @@ struct Rig {
         auto fixtures = absent.translation() + QList{absent.ear()};
         for (auto *model : absent.timing()) {
             if ((includeJapanese && model->modelId() == "hubert-ja"_L1)
-                || (includeManualOnly && model->modelId() == "mms-300m"_L1)) fixtures.append(model);
+                || (includeManualOnly && (model->modelId() == "mms-300m"_L1
+                                          || model->modelId() == "wav2vec2-ja-xlsr"_L1))) fixtures.append(model);
         }
         for (auto *model : fixtures) {
             QFile file(model->path());
@@ -652,6 +653,43 @@ private slots:
         QVERIFY(!rig.tools.isPreviewing());
         QTRY_VERIFY(rig.core.heard.size() == 4 && !rig.tools.isPreparing());
         QVERIFY(!rig.tools.isPreviewing());
+    }
+
+    void xlsrDurationIsCheckedBeforeAnyAudioRetrieval()
+    {
+        Rig rig(false, false, true);
+        for (auto *model : rig.models.timing()) {
+            if (model->modelId() == "wav2vec2-ja-xlsr"_L1) rig.models.chooseEar(model);
+        }
+        QCOMPARE(rig.models.ear()->modelId(), u"wav2vec2-ja-xlsr"_s);
+        rig.settings.setLyricsLookahead(3);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        auto current = rig.song(u"Current"_s, "君の歌");
+        auto longNext = rig.song(u"Long"_s, "君の歌");
+        auto shortNext = rig.song(u"Short"_s, "君の歌");
+        auto limit = rig.song(u"Limit"_s, "君の歌");
+        current.durationMs = 540'001;
+        longNext.durationMs = 600'000;
+        shortNext.durationMs = 999;
+        limit.durationMs = 540'000;
+        rig.player.play(current, {current, longNext, shortNext, limit});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.player.hasLyrics());
+        QVERIFY(!rig.tools.canTime());
+        rig.tools.timeLyrics();
+        rig.tools.timeAnew();
+        QTRY_VERIFY(!rig.core.heard.isEmpty() && !rig.tools.isPreparing());
+        QCOMPARE(rig.core.heard, QStringList{limit.localPath()});
+        QCOMPARE(rig.timingTargets(), QStringList{u"wav2vec2-ja-xlsr cpu"_s});
+        QVERIFY(!rig.tools.isPreviewing());
+        rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
+        rig.play(limit);
+        QVERIFY(rig.tools.canTime());
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard, (QStringList{limit.localPath(), limit.localPath()}));
     }
 
     void automaticAbstentionSkipsOnlyTheUnsupportedSong()
