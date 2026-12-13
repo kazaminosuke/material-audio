@@ -4911,6 +4911,17 @@ private slots:
         QVERIFY(!dock->property("open").toBool());
         QVERIFY(dock->property("message").toString().isEmpty());
 
+        const auto checkStatus = [&](const QString &page, const QString &rowName) {
+            const auto settings = rig.show(page);
+            QVERIFY(settings);
+            const auto *status = settings->findChild<QQuickItem *>(rowName);
+            QVERIFY(status);
+            QVERIFY(status->property("note").toString().contains(song.name));
+            QVERIFY(status->property("searchableNote").toString().isEmpty());
+        };
+        checkStatus(QStringLiteral("AiPage"), QStringLiteral("aiLyricsPreparationStatus"));
+        checkStatus(QStringLiteral("LyricsPage"), QStringLiteral("lyricsPreparationStatus"));
+
         rig.lyricsTools.timeAnew();
         QVERIFY(dock->property("working").toBool());
         QVERIFY(dock->property("open").toBool());
