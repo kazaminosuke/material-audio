@@ -83,6 +83,7 @@ class PlaybackController : public QObject {
     Q_PROPERTY(bool canSkipBackward READ canSkipBackward NOTIFY queueChanged FINAL)
     Q_PROPERTY(bool canSkipForward READ canSkipForward NOTIFY queueChanged FINAL)
     Q_PROPERTY(swiftify::SongListModel *upNext READ upNext CONSTANT FINAL)
+    Q_PROPERTY(int manualQueueCount READ manualQueueCount NOTIFY queueChanged FINAL)
     Q_PROPERTY(swiftify::SongListModel *previouslyPlayed READ previouslyPlayed CONSTANT FINAL)
 
     Q_PROPERTY(swiftify::LyricsModel *lyrics READ lyrics CONSTANT FINAL)
@@ -276,7 +277,11 @@ public:
     /// the never-loading song's uri
     static constexpr auto kLoadingTestUri = "swiftify:debug:loading";
     Q_INVOKABLE void playNext(const swiftify::Song &song);
+    Q_INVOKABLE void addToQueue(const swiftify::Song &song);
     Q_INVOKABLE void playLast(const swiftify::Song &song);
+    int manualQueueCount() const;
+    Q_INVOKABLE bool isManuallyQueued(const swiftify::Song &song) const { return m_manual.contains(song.instanceId); }
+    Q_INVOKABLE void clearManualQueue();
     Q_INVOKABLE bool canMoveQueuedSong(const swiftify::Song &song, int direction) const;
     Q_INVOKABLE void moveQueuedSong(const swiftify::Song &song, int direction);
     Q_INVOKABLE bool canMoveQueuedSongTo(const swiftify::Song &song, int upcomingIndex) const;
@@ -292,7 +297,7 @@ public:
     /// their tags): the ones queued, playing or played take it on, each
     /// staying the occurrence it was
     void refreshSongDetails(const QList<Song> &fresh);
-    Q_INVOKABLE void playFromQueue(const swiftify::Song &song);
+    Q_INVOKABLE void playFromQueue(swiftify::Song song);
     Q_INVOKABLE void togglePlayback();
     Q_INVOKABLE void pause();
     /// play from where it is, rebuilding the output or reloading as needed
@@ -412,12 +417,15 @@ private:
     void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch,
                        quint32 initialPositionMs = 0, QueueMode mode = QueueMode::Keep,
                        const SongListModel *collection = nullptr);
-    void removeOtherOccurrences(const Song &song);
-    void removeSuggestions(const QSet<quint64> &ids);
+    enum class QueuePosition { Next, Manual, Last };
+    void enqueue(Song song, QueuePosition position);
+    QList<Song> pendingManual() const;
+    void anchorManual(const Song &anchor, const QList<Song> &pending, bool keepPlayed = false);
+    void removeOccurrences(const QSet<quint64> &ids);
     void setPlayingCollection(const SongListModel *model);
     /// `songs` in the order the shuffle mode in the settings draws
     QList<Song> shuffledSongs(const QList<Song> &songs) const;
-    void startPlayback(const Song &song, bool recordHistory = true, bool fromSearch = false,
+    void startPlayback(Song song, bool recordHistory = true, bool fromSearch = false,
                        quint32 crossfadeDurationMs = 0, quint32 initialPositionMs = 0);
     QCoro::Task<> runStartPlayback(Song song, CancelToken token, bool fromSearch, bool steppingBack,
                                    quint32 crossfadeDurationMs, quint32 initialPositionMs);
@@ -532,6 +540,9 @@ private:
     quint64 m_queueRevision = 0;
     bool m_radioQueue = false;
     QSet<quint64> m_suggestions;
+    // Manual entries are tagged in the actual play order. The cursor, lyric
+    // window, transport, sleep timer and media session all see the same rows.
+    QSet<quint64> m_manual;
     bool m_resumeQueueAtTail = false;
     std::optional<Song> m_currentSong;
     SongListModel *m_upNext;

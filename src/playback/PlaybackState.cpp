@@ -52,7 +52,8 @@ quint32 milliseconds(const QJsonValue &value)
 QByteArray encode(const QList<Song> &queue, const QList<Song> &shuffled,
                   const QList<Song> &history, const Song &current,
                   quint32 positionMs, quint32 durationMs, bool shuffle, int repeat,
-                  const QSet<quint64> &suggestions, bool radio)
+                  const QSet<quint64> &suggestions, bool radio,
+                  const QSet<quint64> &manual)
 {
     if (!restorable(current)) return {};
     auto found = std::find_if(queue.cbegin(), queue.cend(), [&](const Song &song) { return song.isSameInstance(current); });
@@ -67,7 +68,9 @@ QByteArray encode(const QList<Song> &queue, const QList<Song> &shuffled,
         if (!restorable(song)) return {};
         indices.insert(song.instanceId, int(items.size()));
         auto item = song.toJson();
-        if (suggestions.contains(song.instanceId)) item.insert(QStringLiteral("suggested"), true);
+        // Optional v1 marker: old readers still see the complete playback order.
+        if (manual.contains(song.instanceId)) item.insert(QStringLiteral("manual"), true);
+        else if (suggestions.contains(song.instanceId)) item.insert(QStringLiteral("suggested"), true);
         items.append(item);
     }
     QJsonArray order;
@@ -118,7 +121,9 @@ std::optional<Snapshot> decode(const QByteArray &bytes)
     for (const auto &value : items) {
         const Song song = Song::fromJson(value.toObject());
         if (!restorable(song)) return {};
-        if (!state.radio && song.isYoutubeMusic() && value.toObject().value(QStringLiteral("suggested")).toBool())
+        if (value.toObject().value(QStringLiteral("manual")).toBool())
+            state.manual.insert(song.instanceId);
+        else if (!state.radio && song.isYoutubeMusic() && value.toObject().value(QStringLiteral("suggested")).toBool())
             state.suggestions.insert(song.instanceId);
         state.queue.append(song);
     }

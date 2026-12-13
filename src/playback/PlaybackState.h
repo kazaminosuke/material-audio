@@ -32,6 +32,7 @@ struct Snapshot {
     QList<Song> shuffled;
     QList<Song> history;
     QSet<quint64> suggestions;
+    QSet<quint64> manual;
     bool radio = false;
     int currentIndex = -1;
     quint32 positionMs = 0;
@@ -44,7 +45,8 @@ struct Snapshot {
 QByteArray encode(const QList<Song> &queue, const QList<Song> &shuffled,
                   const QList<Song> &history, const Song &current,
                   quint32 positionMs, quint32 durationMs, bool shuffle, int repeat,
-                  const QSet<quint64> &suggestions = {}, bool radio = false);
+                  const QSet<quint64> &suggestions = {}, bool radio = false,
+                  const QSet<quint64> &manual = {});
 std::optional<Snapshot> decode(const QByteArray &bytes);
 
 } // namespace swiftify::playbackstate

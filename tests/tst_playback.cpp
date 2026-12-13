@@ -683,11 +683,13 @@ private slots:
         rig.player.toggleShuffle();
         const Song next = youtubeSong(55);
         rig.player.playNext(next);
-        QCOMPARE(rig.player.upNextSongs().first(), next);
+        const Song queuedNext = rig.player.upNextSongs().first();
+        QCOMPARE(queuedNext.uri, next.uri);
+        QVERIFY(rig.player.isManuallyQueued(queuedNext));
         rig.settings.setYoutubeAutoplay(false);
         Rig::settle();
         rig.player.toggleShuffle();
-        QCOMPARE(rig.player.activeQueue(), (QList<Song>{current, next, manual, later}));
+        QCOMPARE(rig.player.activeQueue(), (QList<Song>{current, queuedNext, manual, later}));
         QVERIFY(rig.player.isPlaying());
     }
 
@@ -1090,14 +1092,15 @@ private slots:
 
     void youtubeRadioInitialLoadCannotReplaceManualEdits_data()
     {
-        QTest::addColumn<bool>("next");
-        QTest::newRow("play next") << true;
-        QTest::newRow("play last") << false;
+        QTest::addColumn<int>("where");
+        QTest::newRow("play next") << 0;
+        QTest::newRow("manual queue") << 1;
+        QTest::newRow("play last") << 2;
     }
 
     void youtubeRadioInitialLoadCannotReplaceManualEdits()
     {
-        QFETCH(bool, next);
+        QFETCH(int, where);
         RadioRig rig;
         const Song current = youtubeSong(1);
         rig.player.play(current, {current, youtubeSong(2)});
@@ -1105,7 +1108,8 @@ private slots:
         rig.library.startRadio(youtubeSong(3));
         const auto initial = rig.takeRadio();
         QVERIFY(initial);
-        if (next) rig.player.playNext(youtubeSong(4));
+        if (where == 0) rig.player.playNext(youtubeSong(4));
+        else if (where == 1) rig.player.addToQueue(youtubeSong(4));
         else rig.player.playLast(youtubeSong(4));
         const auto edited = rig.player.activeQueue();
         QCOMPARE(edited.size(), 3);
@@ -1378,21 +1382,275 @@ private slots:
         QVERIFY(rig.player.previouslyPlayedSongs().isEmpty() || !rig.player.previouslyPlayedSongs().first().isSameInstance(history.first()));
     }
 
-    void playNextAndPlayLastDoNotDuplicate()
+    void manualQueueDeduplicatesRequestsNotPlaylistOrHistory()
     {
         Rig rig;
-        const QList<Song> queue = makeQueue(3);
-        rig.player.play(queue[0], queue);
+        auto list = makeQueue(5);
+        list[0].uri = list[2].uri;
+        list[4].uri = list[2].uri;
+        rig.player.play(list[1], list);
         rig.finishLoading();
-        const Song again = queue[2].freshInstance();
-        rig.player.playNext(again);
-        QList<Song> upNext = rig.player.upNextSongs();
-        QCOMPARE(upNext.size(), 2);
-        QVERIFY(upNext.first().isSameInstance(again));
-        rig.player.playLast(queue[1].freshInstance());
-        upNext = rig.player.upNextSongs();
-        QCOMPARE(upNext.size(), 2);
-        QCOMPARE(upNext.last().uri, queue[1].uri);
+        rig.player.playNext(list[2]);
+        const auto stale = rig.player.upNext()->at(0);
+        QVERIFY(!stale.isSameInstance(list[2]));
+        rig.player.addToQueue(list[2]);
+        rig.player.playNext(list[3]);
+        QCOMPARE(rig.player.manualQueueCount(), 2);
+        QCOMPARE(rig.player.upNext()->at(0).uri, list[3].uri);
+        QCOMPARE(rig.player.upNext()->at(1).uri, list[2].uri);
+        QCOMPARE(rig.player.upNextSongs().mid(2), list.mid(2));
+        rig.player.removeQueuedSong(stale);
+        rig.player.moveQueuedSongTo(stale, 0);
+        QCOMPARE(rig.player.manualQueueCount(), 2);
+        const Song moving = rig.player.upNext()->at(1);
+        rig.player.moveQueuedSongTo(moving, 0);
+        QCOMPARE(rig.player.upNext()->at(0), moving);
+        QVERIFY(!rig.player.canMoveQueuedSong(moving, -1));
+        QSignalSpy reset(rig.player.upNext(), &QAbstractListModel::modelReset);
+        rig.player.clearManualQueue();
+        QCOMPARE(reset.size(), 0);
+        QCOMPARE(rig.player.activeQueue(), list);
+        QCOMPARE(rig.player.currentSong(), list[1]);
+        QCOMPARE(rig.player.previouslyPlayedSongs(), list.mid(0, 1));
+        QCOMPARE(rig.player.manualQueueCount(), 0);
+    }
+
+    void manualQueueCarriesIntoMatchingContextAndShuffle()
+    {
+        Rig rig;
+        const auto list = makeQueue(4);
+        rig.player.playSong(makeSong(u"elsewhere"_s));
+        rig.finishLoading();
+        rig.player.addToQueue(list[1]);
+        rig.player.addToQueue(list[2]);
+        rig.player.play(list[0], list);
+        rig.finishLoading();
+        const auto requests = rig.player.upNextSongs().mid(0, 2);
+        QCOMPARE(requests.size(), 2);
+        QCOMPARE(requests[0].uri, list[1].uri);
+        QVERIFY(!requests[0].isSameInstance(list[1]));
+        QCOMPARE(rig.player.upNextSongs().mid(2), list.mid(1));
+        rig.player.toggleShuffle();
+        rig.player.reshuffle();
+        QCOMPARE(rig.player.upNextSongs().mid(0, 2), requests);
+        rig.player.moveQueuedSong(requests[1], -1);
+        rig.player.toggleShuffle();
+        QCOMPARE(rig.player.upNextSongs().mid(0, 2), (QList<Song>{requests[1], requests[0]}));
+        rig.player.playFromQueue(rig.player.activeQueue().at(4));
+        rig.finishLoading();
+        QCOMPARE(rig.player.currentSong(), list[2]);
+        QCOMPARE(rig.player.upNextSongs(), (QList<Song>{requests[1], requests[0], list[3]}));
+        rig.player.skipForward();
+        rig.finishLoading();
+        QCOMPARE(rig.player.currentSong(), requests[1]);
+        QCOMPARE(rig.player.currentQueueIndex(), 3);
+        rig.player.clearManualQueue();
+        QCOMPARE(rig.player.upNextSongs(), (QList<Song>{list[3]}));
+        QCOMPARE(rig.player.currentSong(), requests[1]);
+        rig.player.skipForward();
+        rig.finishLoading();
+        QCOMPARE(rig.player.currentSong(), list[3]);
+        rig.player.skipToPreviousSong();
+        rig.finishLoading();
+        QCOMPARE(rig.player.currentSong(), requests[1]);
+    }
+
+    void manualQueueKeepsHistoryReachableAfterShuffleJump()
+    {
+        Rig rig;
+        const auto list = makeQueue(5);
+        rig.player.play(list[0], list);
+        rig.finishLoading();
+        rig.player.toggleShuffle();
+        rig.player.addToQueue(makeSong(u"request"_s));
+        const auto request = rig.player.upNext()->at(0);
+        rig.player.skipForward();
+        rig.finishLoading();
+        QCOMPARE(rig.player.currentSong(), request);
+        const auto target = rig.player.upNext()->at(1);
+        rig.player.playFromQueue(target);
+        rig.finishLoading();
+        rig.player.skipToPreviousSong();
+        rig.finishLoading();
+        QCOMPARE(rig.player.currentSong(), request);
+        QVERIFY(rig.player.currentQueueIndex() >= 0);
+        QVERIFY(rig.player.canSkipForward());
+        QCOMPARE(rig.player.upcomingSong().value(), rig.player.upNext()->at(0));
+        rig.player.skipToPreviousSong();
+        rig.finishLoading();
+        QCOMPARE(rig.player.currentSong(), list[0]);
+    }
+
+    void manualQueueHasThreeDistinctInsertionPositions()
+    {
+        RadioRig rig;
+        const auto first = youtubeSong(0);
+        const auto context = youtubeSong(1);
+        const auto automatic = youtubeSong(2);
+        rig.player.play(first, {first, context});
+        rig.finishTrack();
+        rig.player.appendQueueTracks(rig.player.queueRevision(), {automatic});
+        rig.player.addToQueue(youtubeSong(3));
+        rig.player.playLast(youtubeSong(4));
+        rig.player.addToQueue(youtubeSong(5));
+        rig.player.playNext(youtubeSong(6));
+        const auto order = rig.player.upNextSongs();
+        QCOMPARE(order.size(), 6);
+        int row = 0;
+        for (int id : {6, 3, 5, 1, 4, 2}) {
+            QCOMPARE(order[row].uri, youtubeSong(id).uri);
+            ++row;
+        }
+        rig.player.clearManualQueue();
+        QCOMPARE(rig.player.upNext()->count(), 3);
+        QCOMPARE(rig.player.upNext()->at(0), context);
+        QCOMPARE(rig.player.upNext()->at(1).uri, youtubeSong(4).uri);
+        QCOMPARE(rig.player.upNext()->at(2), automatic);
+    }
+
+    void manualQueueSurvivesPausedRestoreWithoutChangingV1()
+    {
+        QTemporaryDir directory;
+        const auto path = directory.filePath(u"queue.ini"_s);
+        const auto list = makeQueue(3);
+        const auto legacy = playbackstate::encode(list, {}, {}, list[0], 0, 0, false, 0);
+        const auto old = playbackstate::decode(legacy);
+        QVERIFY(old && old->manual.isEmpty());
+        QVERIFY(!legacy.contains("manual"));
+        {
+            Rig rig(path);
+            rig.player.play(list[0], list);
+            rig.finishLoading();
+            rig.player.addToQueue(list[1]);
+            rig.player.addToQueue(list[2]);
+            rig.player.toggleShuffle();
+            rig.player.skipForward();
+            rig.finishLoading();
+            rig.core.duration = 200'000;
+            rig.player.seek(25'000);
+            QTRY_COMPARE(rig.player.positionMs(), 25'000);
+        }
+        Rig restored(path);
+        const auto bytes = restored.settings.value(restored.playbackKey()).toByteArray();
+        QCOMPARE(QJsonDocument::fromJson(bytes).object().value(u"version"_s).toInt(), 1);
+        QVERIFY(!restored.player.isPlaying());
+        QVERIFY(!restored.core.sounding);
+        QVERIFY(restored.player.isShuffleEnabled());
+        QCOMPARE(restored.player.positionMs(), 25'000);
+        QCOMPARE(restored.player.currentSong().uri, list[1].uri);
+        QVERIFY(restored.player.isManuallyQueued(restored.player.currentSong()));
+        QCOMPARE(restored.player.manualQueueCount(), 1);
+        const auto queued = restored.player.upNext()->at(0);
+        QCOMPARE(queued.uri, list[2].uri);
+        QVERIFY(restored.player.isManuallyQueued(queued));
+        restored.player.toggleShuffle();
+        restored.player.clearManualQueue();
+        QCOMPARE(restored.player.upNext()->count(), 2);
+        QCOMPARE(restored.player.upNext()->at(0).uri, list[1].uri);
+        QCOMPARE(restored.player.upNext()->at(1).uri, list[2].uri);
+        QVERIFY(!restored.player.isManuallyQueued(restored.player.upNext()->at(1)));
+    }
+
+    void manualQueueNaturalEndAndOneShotRepeat()
+    {
+        Rig rig;
+        const auto list = makeQueue(2);
+        rig.player.play(list[0], list);
+        rig.finishLoading();
+        auto disabled = makeSong(u"disabled"_s);
+        disabled.isPlayable = false;
+        rig.player.addToQueue(disabled);
+        QCOMPARE(rig.player.manualQueueCount(), 0);
+        rig.player.addToQueue(makeSong(u"one"_s));
+        rig.player.addToQueue(makeSong(u"two"_s));
+        const auto requests = rig.player.upNextSongs();
+        auto finish = [&] {
+            rig.core.duration = 200'000;
+            rig.core.position = 199'500;
+            rig.core.endOfTrack = true;
+            QTRY_VERIFY_WITH_TIMEOUT(rig.player.isLoading(), 2000);
+            rig.finishLoading();
+        };
+        finish();
+        QCOMPARE(rig.player.currentSong(), requests[0]);
+        rig.player.cycleRepeatMode();
+        rig.player.cycleRepeatMode();
+        finish();
+        QCOMPARE(rig.player.currentSong(), requests[0]);
+        QCOMPARE(rig.player.manualQueueCount(), 1);
+        rig.player.cycleRepeatMode();
+        rig.player.cycleRepeatMode();
+        finish();
+        QCOMPARE(rig.player.currentSong(), requests[1]);
+        finish();
+        QCOMPARE(rig.player.currentSong(), list[1]);
+        QCOMPARE(rig.player.manualQueueCount(), 0);
+        finish();
+        QCOMPARE(rig.player.currentSong(), list[0]);
+        QCOMPARE(rig.player.activeQueue(), list);
+    }
+
+    void manualQueueLyricsWindowHonoursSleepAndRepeatedRecordings()
+    {
+        Rig rig;
+        auto list = makeQueue(4);
+        list[1].isPlayable = false;
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.settings.setLyricsLookahead(2);
+        rig.player.play(list[0], list);
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        rig.core.position = 100'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.positionMs(), 100'000, 2000);
+        rig.player.addToQueue(list[2]);
+        const auto request = rig.player.upNext()->at(0);
+        QCOMPARE(rig.player.lyricsWindow(), (QList<Song>{request, list[3]}));
+        rig.player.startSleepTimerAfterSongs(3, u"none"_s);
+        QCOMPARE(rig.player.sleepTimerDuration(), 500.0);
+        QCOMPARE(rig.player.lyricsWindow(), (QList<Song>{request}));
+        rig.player.clearManualQueue();
+        QCOMPARE(rig.player.lyricsWindow(), (QList<Song>{list[2], list[3]}));
+        rig.player.startSleepTimerAtSongEnd(u"none"_s);
+        rig.player.playNext(list[3]);
+        QVERIFY(rig.player.lyricsWindow().isEmpty());
+        rig.core.position = 199'800;
+        rig.core.endOfTrack = true;
+        QTRY_VERIFY_WITH_TIMEOUT(!rig.player.isSleepTimerRunning(), 2000);
+        QVERIFY(!rig.player.isPlaying());
+        QCOMPARE(rig.player.currentSong().uri, list[3].uri);
+        QVERIFY(rig.player.isManuallyQueued(rig.player.currentSong()));
+        QCOMPARE(rig.player.manualQueueCount(), 0);
+        QVERIFY(!rig.player.awaitingQueueExtension());
+    }
+
+    void manualQueueStillWinsOverALateAutoplayPage()
+    {
+        RadioRig rig;
+        rig.providePlaylists();
+        rig.settings.setYoutubeAutoplay(true);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.settings.setLyricsLookahead(2);
+        const auto first = youtubeSong(0);
+        rig.player.playSong(first);
+        rig.finishTrack();
+        const auto page = rig.takePage(u"playlist"_s);
+        QVERIFY(page);
+        const auto manual = youtubeSong(1);
+        rig.player.addToQueue(manual);
+        const auto request = rig.player.upNext()->at(0);
+        page->succeed(radioPage({manual, youtubeSong(2)}));
+        Rig::settle();
+        QCOMPARE(rig.player.upNext()->count(), 2);
+        QCOMPARE(rig.player.upNext()->at(0), request);
+        QCOMPARE(rig.player.upNext()->at(1).uri, youtubeSong(2).uri);
+        QCOMPARE(rig.player.lyricsWindow(), rig.player.upNextSongs());
+        rig.player.clearManualQueue();
+        QCOMPARE(rig.player.upNext()->count(), 1);
+        rig.settings.setYoutubeAutoplay(false);
+        Rig::settle();
+        QVERIFY(!rig.player.canSkipForward());
+        QVERIFY(rig.player.lyricsWindow().isEmpty());
+        QCOMPARE(rig.player.currentSong(), first);
     }
 
     void backRestartsAfterThreeSeconds()
