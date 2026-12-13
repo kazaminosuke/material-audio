@@ -591,6 +591,7 @@ private:
     std::optional<Lyrics> m_lyrics;
     std::optional<Lyrics> m_lyricsBehindPreview;
     TaskSlot m_lyricsRequest;
+    QTimer m_lyricsPriority;
     TaskSlot m_lyricsPrefetchRequest;
     QStringList m_lyricsPrefetchKeys;
     QList<PreparedLyrics> m_preparedLyrics;

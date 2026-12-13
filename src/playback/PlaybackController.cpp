@@ -158,6 +158,8 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
         s_instance = this;
     }
 
+    m_lyricsPriority.setSingleShot(true);
+    connect(&m_lyricsPriority, &QTimer::timeout, this, &PlaybackController::prefetchNextLyrics);
     m_pollTimer.setInterval(250);
     connect(&m_pollTimer, &QTimer::timeout, this, &PlaybackController::pollPlayback);
     m_ytHistoryTimer.setSingleShot(true);
@@ -2178,6 +2180,9 @@ void PlaybackController::loadLyrics(const Song &song)
 {
     cancelLyricsPrefetch();
     const CancelToken token = m_lyricsRequest.renew();
+    // Give the foreground lookup a head start. Once playback is stable a
+    // stalled provider must not prevent the rest of the window from starting.
+    m_lyricsPriority.start(1500);
     clearLyrics(true);
     detach(runLoadLyrics(song, token));
 }
@@ -2315,7 +2320,8 @@ void PlaybackController::prefetchNextLyrics()
     const bool automatic = m_settings->automaticLyricsTiming() != Settings::NoTiming;
     int count = m_settings->lyricsLookahead();
     if (m_sleepAtSongEnd) count = std::min(count, m_sleepSongsLeft - 1);
-    if (count <= 0 || !m_playing || !m_currentSong || lyricsPending() || isLoopActive()
+    if (count <= 0 || !m_playing || m_loading || !m_currentSong || isLoopActive()
+        || (lyricsPending() && (!automatic || m_lyricsPriority.isActive()))
         || m_repeatMode == RepeatMode::One
         || (!automatic && (!m_currentSong->isYoutubeMusic() || !m_settings->externalLyricsEnabled()
                            || m_settings->activeExternalLyricsProviders().isEmpty()))) {
@@ -2487,6 +2493,7 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
     if (isCancelled(token) || !isCurrent(song)) {
         co_return;
     }
+    m_lyricsPriority.stop();
     m_lyricsRequest.finish(token);
     // those shown meanwhile stay when nothing better was found, or while a
     // new timing of them is being tried out

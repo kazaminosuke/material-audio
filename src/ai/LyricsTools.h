@@ -204,6 +204,7 @@ private:
     };
     Plan plan(const Song &song, const Lyrics &lyrics, bool current) const;
     bool previewPrepared();
+    void rememberFailure(const QString &uri, const QByteArray &key, int durationMs, QString state, bool transient);
     void watchPreparation();
     void schedulePreparation();
     void stopPreparation();

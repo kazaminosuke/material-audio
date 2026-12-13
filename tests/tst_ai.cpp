@@ -731,6 +731,11 @@ private slots:
         rig.play(rig.song(u"Under load"_s, "wait"));
         QTRY_VERIFY(rig.tools.checks > 0 && !rig.tools.isPreparing());
         QVERIFY(rig.core.heard.isEmpty());
+        const auto checks = rig.tools.checks;
+        rig.player.durationChanged();
+        rig.player.preparedLyricsChanged();
+        QTest::qWait(700);
+        QCOMPARE(rig.tools.checks, checks); // notifications do not shorten the 15 s backoff
         rig.tools.ready = true;
         rig.play(rig.song(u"Uncertain"_s, "weak"));
         QTRY_COMPARE(rig.core.heard.size(), 1);
@@ -860,6 +865,48 @@ private slots:
         QCOMPARE(stage(0), u"manual"_s);
         rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
         QVERIFY(rig.tools.preparationStatus().isEmpty());
+    }
+
+    void stalledCurrentLyricsDoNotBlockEitherQueuedSong()
+    {
+        Rig rig(true);
+        rig.player.setLyricsDirectory(rig.directory.filePath(u"lyrics"_s));
+        rig.settings.setLyricsLookahead(2);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        QList<Song> songs;
+        for (int i = 1; i <= 3; ++i) {
+            Song song;
+            song.uri = u"youtube:track:radio00000%1"_s.arg(i);
+            song.durationMs = 60'000;
+            songs.append(song);
+        }
+        rig.player.play(songs.first(), songs);
+        const auto play = rig.core.take(u"playTrack"_s);
+        const auto active = rig.core.take(u"youtubeRequest"_s);
+        QVERIFY(play && active);
+        play->succeed();
+        QTRY_VERIFY(rig.player.isPlaying());
+        QVERIFY(!rig.core.take(u"youtubeRequest"_s)); // foreground starts first
+        const auto words = uR"({"lines":[{"startMs":1000,"text":"hold"}],"timed":true})"_s;
+        for (int i = 1; i <= 2; ++i) {
+            std::shared_ptr<PendingCall> request;
+            QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"youtubeRequest"_s)) != nullptr; }));
+            QVERIFY(request->argument.contains(songs.at(i).spotifyId()));
+            request->succeed(words);
+        }
+        const auto stage = [&](int index) {
+            return rig.tools.preparationStatus().value(index).toMap().value(u"state"_s).toString();
+        };
+        QTRY_COMPARE(stage(2), u"ready"_s);
+        QCOMPARE(stage(1), u"ready"_s);
+        QCOMPARE(stage(0), u"lyrics"_s);
+        QVERIFY(rig.player.lyricsPending());
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard, (QStringList{songs.at(1).uri, songs.at(2).uri}));
+        active->succeed(words);
+        QTRY_COMPARE(stage(0), u"applied"_s);
+        QCOMPARE(rig.core.heard.count(songs.first().uri), 1);
+        QCOMPARE(rig.timingTargets().size(), 3);
     }
 
     void switchingMidBatchKeepsSuccessfulPreviewsAndCancelsStaleWork()

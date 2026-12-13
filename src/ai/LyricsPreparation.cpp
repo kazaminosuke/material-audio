@@ -185,7 +185,7 @@ void LyricsTools::watchPreparation()
     m_prepareWatchdog.setSingleShot(true);
     connect(&m_prepareWatchdog, &QTimer::timeout, this, [this] {
         if (!m_preparing.isRunning()) return;
-        m_attempts.insert(m_preparingUri, {m_preparingKey, u"timeout"_s, QDeadlineTimer::Forever, m_preparingDuration});
+        rememberFailure(m_preparingUri, m_preparingKey, m_preparingDuration, u"timeout"_s, true);
         stopPreparation();
         schedulePreparation();
     });
@@ -366,7 +366,8 @@ QVariantList LyricsTools::preparationStatus() const
 
 bool LyricsTools::previewPrepared()
 {
-    if (isPreviewing() || m_skipCurrent || m_job == Timing || !m_player->shownLyrics()) return false;
+    if (m_player->lyricsPending() || isPreviewing() || m_skipCurrent || m_job == Timing || !m_player->shownLyrics())
+        return false;
     Song current = m_song;
     current.durationMs = timingDuration();
     const auto route = plan(current, *m_player->shownLyrics(), true);
@@ -394,7 +395,7 @@ void LyricsTools::schedulePreparation()
         });
     });
     if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !isAvailable()
-        || !m_player->isPlaying() || m_player->isLoading() || m_player->lyricsPending()) {
+        || !m_player->isPlaying() || m_player->isLoading()) {
         stopPreparation();
         return;
     }
@@ -406,20 +407,21 @@ void LyricsTools::schedulePreparation()
         return;
     }
     if (m_preparing.isRunning()) {
-        if (m_preparingUri == m_song.uri && !isPreviewing() && !m_skipCurrent && !m_player->lyricsDelayMs()) return;
+        if (m_preparingUri == m_song.uri && !m_player->lyricsPending()
+            && !isPreviewing() && !m_skipCurrent && !m_player->lyricsDelayMs()) return;
         if (std::any_of(window.cbegin(), window.cend(), [this](const auto &entry) {
                 return entry.song.uri == m_preparingUri;
             })) return;
         stopPreparation();
     }
-    // A trickle of independent lookup completions must not postpone this forever.
-    if (!m_prepareLater.isActive() || m_prepareLater.remainingTime() > 400) m_prepareLater.start(400);
+    // Preserve both the short debounce and the 15 s resource backoff.
+    if (!m_prepareLater.isActive()) m_prepareLater.start(400);
 }
 
 void LyricsTools::prepareNext()
 {
     if (m_settings->automaticLyricsTiming() == Settings::NoTiming || !isAvailable() || !m_player->isPlaying()
-        || m_player->isLoading() || m_player->lyricsPending() || m_job != None || m_preparing.isRunning()
+        || m_player->isLoading() || m_job != None || m_preparing.isRunning()
         || m_readingTask.isRunning() || m_spelling.isRunning()) return;
     m_underLoad = false;
     if (previewPrepared()) return;
@@ -434,7 +436,9 @@ void LyricsTools::prepareNext()
         detach(prepareTiming(song, lyrics, route.target, route.key, m_preparing.renew()));
         return true;
     };
-    if (m_player->shownLyrics()) {
+    // A provisional foreground source may still be upgraded. Don't align
+    // it or apply an old preview until that lookup has settled.
+    if (!m_player->lyricsPending() && m_player->shownLyrics()) {
         Song current = m_song;
         current.durationMs = timingDuration();
         if (trySong(current, *m_player->shownLyrics(), true)) return;
@@ -521,18 +525,26 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
         m_attempts.remove(song.uri);
         m_preparedTimings.insert(key, new PreparedTiming{song.durationMs, std::move(prepared)});
     } else {
-        // A temporary failure yields to other songs, then gets one delayed retry.
-        // Never use an empty success-cache entry or repeat a denial.
-        const auto previous = m_attempts.value(song.uri);
-        const bool retry = transient && (previous.key != key || !closeDuration(previous.durationMs, song.durationMs));
-        if (retry) {
-            state = state == "audioFailed"_L1 ? u"audioRetry"_s : u"aiRetry"_s;
-            QTimer::singleShot(2'100, this, &LyricsTools::schedulePreparation);
-        }
-        const auto expiry = retry ? QDeadlineTimer(2'000) : QDeadlineTimer(QDeadlineTimer::Forever);
-        m_attempts.insert(song.uri, {key, state, expiry, song.durationMs});
+        rememberFailure(song.uri, key, song.durationMs, state, transient);
     }
     schedulePreparation();
+}
+
+void LyricsTools::rememberFailure(const QString &uri, const QByteArray &key, int durationMs,
+                                  QString state, bool transient)
+{
+    // Yield to other songs before one delayed retry. Timeouts and helper
+    // errors share the same budget, even if the next attempt fails differently.
+    const auto previous = m_attempts.value(uri);
+    const bool retry = transient && (previous.key != key || !closeDuration(previous.durationMs, durationMs));
+    if (retry) {
+        const bool audio = state == "audioFailed"_L1
+            || (state == "timeout"_L1 && m_preparingState == "audio"_L1);
+        state = audio ? u"audioRetry"_s : u"aiRetry"_s;
+        QTimer::singleShot(2'100, this, &LyricsTools::schedulePreparation);
+    }
+    const auto expiry = retry ? QDeadlineTimer(2'000) : QDeadlineTimer(QDeadlineTimer::Forever);
+    m_attempts.insert(uri, {key, state, expiry, durationMs});
 }
 
 } // namespace swiftify
