@@ -19,6 +19,8 @@ mod scores;
 mod sound;
 mod speech;
 mod spelling;
+mod tifa;
+mod tifa_reading;
 mod timing;
 
 use std::{
@@ -52,6 +54,10 @@ enum Job {
         // Older clients only send the w2v-BERT data file.
         #[serde(rename = "modelId")]
         model_id: Option<String>,
+        /// Optional second-pass Japanese singing model, explicitly selected.
+        refiner: Option<PathBuf>,
+        #[serde(default)]
+        details: bool,
         #[serde(default)]
         device: cards::Device,
         lines: Vec<String>,
@@ -105,6 +111,8 @@ impl Helper {
             Job::Timing {
                 model,
                 model_id,
+                refiner,
+                details,
                 device,
                 lines,
                 known,
@@ -124,9 +132,11 @@ impl Helper {
                     .map(|pair| i16::from_le_bytes(*pair))
                     .collect();
                 drop(bytes);
-                let progress = |part: f32| say(&json!({"id": id, "progress": 0.1 + 0.85 * part}));
+                let singing = model_id.as_deref() == Some("tifa-ja-st");
+                let share = if singing { 0.65 } else { 0.85 };
+                let progress = |part: f32| say(&json!({"id": id, "progress": 0.1 + share * part}));
                 let speech = match model_id.as_deref() {
-                    None | Some("w2v-bert-lyrics") => None,
+                    None | Some("w2v-bert-lyrics" | "tifa-ja-st") => None,
                     Some("hubert-ja") => Some(speech::Voice::Hubert),
                     Some("mms-300m") => Some(speech::Voice::Mms),
                     Some(_) => return Err("model: unknown timing model".into()),
@@ -146,8 +156,33 @@ impl Helper {
                     self.ear = Some(ear);
                     scores
                 };
-                let timed = timing::lay(self.reader()?, &scores, &lines, known.as_deref())?;
-                serde_json::to_value(timed).map_err(|error| error.to_string())
+                let mut timed = timing::lay(self.reader()?, &scores, &lines, known.as_deref())?;
+                drop(scores);
+                let mut diagnostics = None;
+                if singing && (known.is_none() || timed.anchored) {
+                    // Keep inference sequential. Do not retain the coarse
+                    // weights while the CPU-only second pass runs.
+                    self.ear = None;
+                    let update =
+                        |part: f32| say(&json!({"id": id, "progress": 0.75 + 0.20 * part}));
+                    diagnostics = Some(tifa::apply(
+                        self.reader()?,
+                        &lines,
+                        &mut timed,
+                        &pcm,
+                        tifa::Options {
+                            archive: refiner.as_deref(),
+                            threads,
+                            details,
+                        },
+                        update,
+                    ));
+                }
+                let mut result = serde_json::to_value(timed).map_err(|error| error.to_string())?;
+                if let Some(info) = diagnostics {
+                    result["tifa"] = info;
+                }
+                Ok(result)
             }
             Job::Readings { lines } => {
                 let reader = self.reader()?;

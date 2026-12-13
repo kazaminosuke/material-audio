@@ -195,6 +195,7 @@ fn pieces(reader: &Reader, line: &str) -> Result<Vec<Piece>, String> {
     Ok(merged)
 }
 
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct TimedWord {
     pub at: usize,
@@ -203,6 +204,7 @@ pub struct TimedWord {
     pub end: u32,
 }
 
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct TimedLine {
     pub start: u32,

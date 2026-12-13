@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Optional, second-pass Japanese singing boundaries. Treat the music
+//! alignment as immutable evidence: never feed a refined clock back into
+//! planning the next clip. No result from a failed worker is committed.
+
+#[cfg(target_os = "linux")]
+mod worker;
+
+use crate::{
+    kana::{is_kana, is_kanji},
+    reading::Reader,
+    tifa_reading::{self, Prepared, Range},
+    timing::{Timed, TimedLine, TimedWord},
+};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const PAD: u32 = 700;
+const WINDOW: u32 = 30_000;
+const PHONES: usize = 512;
+const MAX_LINES: usize = 512;
+const MAX_WINDOWS: usize = 128;
+
+#[derive(Debug, Clone, Copy)]
+struct Span {
+    start: u32,
+    end: u32,
+    mean: f32,
+}
+
+#[derive(Debug, PartialEq)]
+struct Window {
+    first: usize,
+    after: usize,
+    start: u32,
+    end: u32,
+}
+
+fn plan(lines: &[TimedLine], counts: &[usize], duration: u32) -> Vec<Window> {
+    let mut result = Vec::new();
+    let mut i = 0;
+    while i < lines.len() && result.len() < MAX_WINDOWS {
+        let start = lines[i].start.saturating_sub(PAD);
+        let mut end = start;
+        let mut phones = 0;
+        let mut after = i;
+        while after < lines.len() {
+            let line = &lines[after];
+            let count = counts[after];
+            let next = line.end.saturating_add(PAD).min(duration);
+            if count == 0
+                || phones + count > PHONES
+                || !line.heard
+                || line.confidence < 0.4
+                || line.words.is_empty()
+                || line.start >= line.end
+                || line.end > duration
+                || next.saturating_sub(start) > WINDOW
+                || (after > i
+                    && (line.start <= lines[after - 1].start
+                        || line.end < lines[after - 1].end
+                        || line.start > end + 1800))
+            {
+                break;
+            }
+            phones += count;
+            end = next;
+            after += 1;
+        }
+        if after > i && end - start >= 100 && (end - start) as usize >= phones * 10 {
+            result.push(Window {
+                first: i,
+                after,
+                start,
+                end,
+            });
+        }
+        // Overlap by a complete occurrence, not by matching lyric strings.
+        // Never run a final singleton twice or get stuck at an invalid row.
+        let shares = after < lines.len()
+            && after >= i + 2
+            && counts[after] != 0
+            && counts[after] + counts[after - 1] <= PHONES
+            && lines[after].start <= end + 1800
+            && lines[after]
+                .end
+                .saturating_add(PAD)
+                .saturating_sub(lines[after - 1].start.saturating_sub(PAD))
+                <= WINDOW;
+        i = if shares { after - 1 } else { after.max(i + 1) };
+    }
+    result
+}
+
+fn project(ranges: &[Range], spans: &[Span]) -> Vec<TimedWord> {
+    ranges
+        .iter()
+        .map(|r| TimedWord {
+            at: r.at,
+            length: r.length,
+            start: spans[r.first].start,
+            end: spans[r.after - 1].end,
+        })
+        .collect()
+}
+
+struct Candidate {
+    line: TimedLine,
+    clarity: f32,
+    detail: Value,
+}
+
+fn candidate(
+    coarse: &TimedLine,
+    reading: &Prepared,
+    spans: &[Span],
+    details: bool,
+) -> Option<Candidate> {
+    let start = spans.first()?.start;
+    let end = spans.last()?.end;
+    // Forced paths can exist even over rests. Similarity isn't a calibrated
+    // confidence. Require acoustic support AND coarse clock agreement; keep
+    // the whole original row when a middle word or terminal vowel drifts.
+    let clarity = spans.iter().map(|s| s.mean).sum::<f32>() / spans.len() as f32;
+    if !coarse.heard
+        || coarse.confidence < 0.4
+        || start.abs_diff(coarse.start) > 250
+        || end.abs_diff(coarse.end) > 900
+        || end.saturating_sub(start) < 60
+        || !clarity.is_finite()
+        || clarity < 0.35
+        || spans
+            .iter()
+            .any(|s| s.end <= s.start || s.end - s.start > 3200)
+        || spans.iter().filter(|s| s.mean < 0.08).count() * 5 > spans.len()
+        || spans
+            .windows(2)
+            .any(|w| w[0].end > w[1].start || w[1].start - w[0].end > 2000)
+    {
+        return None;
+    }
+    // Preserve exact kana/mora resolution where available and whole grapheme
+    // ranges elsewhere. A dictionary reading does not locate individual kanji.
+    let mut units = Vec::new();
+    for word in &reading.words {
+        let exact = reading
+            .morae
+            .iter()
+            .filter(|m| m.first >= word.first && m.after <= word.after);
+        let before = units.len();
+        units.extend(exact.cloned());
+        if units.len() == before {
+            units.push(word.clone());
+        }
+    }
+    let words = project(&units, spans);
+    for word in &words {
+        if let Some(base) = coarse.words.iter().find(|w| w.at == word.at)
+            && word.start.abs_diff(base.start) > 400
+        {
+            return None;
+        }
+    }
+    let detail = if details {
+        json!({
+            "spans": spans.iter().map(|s| [s.start, s.end]).collect::<Vec<_>>(),
+            "morae":project(&reading.morae, spans),
+            "words":project(&reading.words, spans),
+        })
+    } else {
+        Value::Null
+    };
+    Some(Candidate {
+        line: TimedLine {
+            start,
+            end,
+            words,
+            ..coarse.clone()
+        },
+        clarity,
+        detail,
+    })
+}
+
+fn reconcile(left: Option<Candidate>, right: Option<Candidate>) -> Option<Candidate> {
+    let (a, b) = (left?, right?);
+    if a.line.words.len() != b.line.words.len()
+        || a.line
+            .words
+            .iter()
+            .zip(&b.line.words)
+            .any(|(a, b)| a.start.abs_diff(b.start) > 120 || a.end.abs_diff(b.end) > 120)
+    {
+        return None;
+    }
+    Some(if a.clarity >= b.clarity { a } else { b })
+}
+
+// Reject digital silence and very low-level noise before forced alignment.
+// An existing acoustic path by itself is not evidence for the supplied phones.
+fn audible(samples: &[i16]) -> bool {
+    let power: i64 = samples.iter().map(|s| i64::from(*s).pow(2)).sum();
+    power > 64 * samples.len() as i64
+}
+
+fn refine(
+    coarse: &mut [TimedLine],
+    readings: &[Option<Prepared>],
+    audio: &[i16],
+    details: bool,
+    mut infer: impl FnMut(&[i16], &[&str]) -> std::io::Result<Vec<Span>>,
+    progress: impl Fn(f32),
+) -> std::io::Result<Value> {
+    let counts: Vec<_> = readings
+        .iter()
+        .map(|r| r.as_ref().map_or(0, |r| r.phones.len()))
+        .collect();
+    let windows = plan(coarse, &counts, (audio.len() / 16) as u32);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+    let mut chosen: Vec<Option<Candidate>> = (0..coarse.len()).map(|_| None).collect();
+    let mut seen = vec![false; coarse.len()];
+    for (n, w) in windows.iter().enumerate() {
+        let names: Vec<_> = readings[w.first..w.after]
+            .iter()
+            .flatten()
+            .flat_map(|r| r.phones.iter().map(String::as_str))
+            .collect();
+        let samples = &audio[16 * w.start as usize..16 * w.end as usize];
+        if std::time::Instant::now() >= deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        if audible(samples) {
+            let mut spans = infer(samples, &names)?;
+            if spans.len() != names.len() {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            for span in &mut spans {
+                span.start += w.start;
+                span.end += w.start;
+            }
+            let mut cursor = 0;
+            for i in w.first..w.after {
+                let reading = readings[i]
+                    .as_ref()
+                    .ok_or(std::io::ErrorKind::InvalidData)?;
+                let next = cursor + counts[i];
+                let found =
+                    candidate(&coarse[i], reading, &spans[cursor..next], details).filter(|c| {
+                        audible(&audio[16 * c.line.start as usize..16 * c.line.end as usize])
+                    });
+                chosen[i] = if seen[i] {
+                    reconcile(chosen[i].take(), found)
+                } else {
+                    found
+                };
+                seen[i] = true;
+                cursor = next;
+            }
+        }
+        progress((n + 1) as f32 / windows.len() as f32);
+    }
+    let mut accepted = 0;
+    let mut rows = Vec::new();
+    for (i, proposal) in chosen.into_iter().enumerate() {
+        let mut detail = Value::Null;
+        if let Some(found) = proposal
+            && (i == 0 || coarse[i - 1].end <= found.line.start)
+            && coarse
+                .get(i + 1)
+                .is_none_or(|next| found.line.end <= next.start)
+        {
+            accepted += 1;
+            coarse[i] = found.line;
+            detail = found.detail;
+        }
+        if details {
+            rows.push(detail);
+        }
+    }
+    Ok(json!({"accepted":accepted, "windows":windows.len(), "lines":rows}))
+}
+
+pub struct Options<'a> {
+    pub archive: Option<&'a Path>,
+    pub threads: usize,
+    pub details: bool,
+}
+
+pub fn apply(
+    reader: &Reader,
+    text: &[String],
+    timed: &mut Timed,
+    audio: &[i16],
+    options: Options<'_>,
+    progress: impl Fn(f32),
+) -> Value {
+    let Options {
+        archive,
+        threads,
+        details,
+    } = options;
+    let ignored = || json!({"accepted":0, "windows":0, "lines":[], "state":"skipped"});
+    if text.is_empty()
+        || text.len() > MAX_LINES
+        || text.len() != timed.lines.len()
+        || timed.confidence < 0.4
+        || !text.iter().any(|line| line.chars().any(is_kana))
+    {
+        return ignored();
+    }
+    let readings = text
+        .iter()
+        .map(|line| {
+            if line.len() > 4096 || !line.chars().any(|c| is_kana(c) || is_kanji(c)) {
+                return None;
+            }
+            let parsed = tifa_reading::prepare(reader, line, &[]).ok()?;
+            (parsed.phones.len() <= PHONES && !parsed.words.is_empty()).then_some(parsed)
+        })
+        .collect::<Vec<_>>();
+    #[cfg(target_os = "linux")]
+    {
+        // Lazy: no worker, archive, or second model unless a window passes
+        // all input guards. Reuse one process for all windows of this song.
+        let mut worker = None;
+        let infer = |clip: &[i16], phones: &[&str]| {
+            if worker.is_none() {
+                let archive = archive.ok_or(std::io::ErrorKind::NotFound)?;
+                worker = Some(worker::Worker::new(archive, threads)?);
+            }
+            worker
+                .as_mut()
+                .ok_or(std::io::ErrorKind::NotFound)?
+                .infer(clip, phones)
+        };
+        refine(&mut timed.lines, &readings, audio, details, infer, progress)
+            .unwrap_or_else(|_| json!({"accepted":0, "windows":0, "lines":[], "state":"fallback"}))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (readings, audio, archive, threads, details, progress);
+        ignored()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(start: u32, end: u32) -> TimedLine {
+        TimedLine {
+            start,
+            end,
+            confidence: 0.8,
+            heard: true,
+            words: vec![TimedWord {
+                at: 0,
+                length: 1,
+                start,
+                end,
+            }],
+        }
+    }
+
+    fn vowel() -> Prepared {
+        Prepared {
+            phones: vec!["ja/a".into()],
+            words: vec![Range {
+                at: 0,
+                length: 1,
+                first: 0,
+                after: 1,
+            }],
+            ..Prepared::default()
+        }
+    }
+
+    fn span(start: u32, end: u32) -> Span {
+        Span {
+            start,
+            end,
+            mean: 0.65,
+        }
+    }
+
+    #[test]
+    fn splits_by_phones_time_and_rests_without_truncating_occurrences() {
+        let lines: Vec<_> = (0..72)
+            .map(|i| {
+                let start = 13_000 + 1200 * i + if i >= 36 { 25_000 } else { 0 };
+                line(start, start + 900)
+            })
+            .collect();
+        for count in [10, 34] {
+            let windows = plan(&lines, &[count; 72], 150_000);
+            assert!(windows.len() > 2);
+            assert!(windows.iter().all(|w| w.end - w.start <= WINDOW
+                && (w.after - w.first) * count <= PHONES
+                && !(w.first < 36 && w.after > 36)));
+            assert!(windows.iter().all(|w| w.start > 10_000 && w.end < 130_000));
+            assert!((0..72).all(|i| windows.iter().any(|w| (w.first..w.after).contains(&i))));
+            assert!(windows.windows(2).any(|w| w[0].after == w[1].first + 1));
+        }
+    }
+
+    #[test]
+    fn unsupported_weak_unheard_and_single_oversize_lines_are_skipped() {
+        let mut lines = vec![
+            line(0, 1000),
+            line(1200, 1900),
+            line(3000, 4000),
+            line(4100, 5000),
+            line(5100, 43_000),
+            line(43_500, 44_500),
+        ];
+        lines[0].heard = false;
+        lines[1].confidence = 0.25;
+        let plan = plan(&lines, &[1, 1, 513, 0, 20, 8], 45_000);
+        assert_eq!(
+            plan,
+            vec![Window {
+                first: 5,
+                after: 6,
+                start: 42_800,
+                end: 45_000
+            }]
+        );
+    }
+
+    #[test]
+    fn reject_low_support_and_disputed_edges() {
+        let baseline = line(550, 1100);
+        let row = vowel();
+        let result = |s| candidate(&baseline, &row, &[s], false);
+        assert!(result(span(0, 700)).is_none());
+        assert!(result(span(550, 560)).is_none());
+        assert!(result(span(550, 2030)).is_none());
+        assert!(
+            result(Span {
+                mean: 0.1,
+                ..span(550, 1100)
+            })
+            .is_none()
+        );
+        assert!(reconcile(result(span(390, 1100)), result(span(570, 1090))).is_none());
+        assert!(reconcile(result(span(550, 1100)), None).is_none());
+        assert!(reconcile(result(span(530, 1100)), result(span(570, 1090))).is_some());
+    }
+
+    #[test]
+    fn skip_silence_and_low_level_noise_before_opening_any_model() {
+        let baseline = vec![line(100, 500)];
+        for amplitude in [0, 1, 4] {
+            let mut lines = baseline.clone();
+            let info = refine(
+                &mut lines,
+                &[Some(vowel())],
+                &vec![amplitude; 16_000],
+                false,
+                |_, _| panic!("silent input cannot be evidence"),
+                |_| {},
+            )
+            .unwrap();
+            assert_eq!(info["accepted"], 0);
+            assert_eq!(lines, baseline);
+        }
+    }
+
+    #[test]
+    fn absolute_clock_keeps_repeated_lyrics_and_aborts_transaction_on_eof() {
+        let baseline = vec![line(1000, 1550), line(34_000, 34_550)];
+        let readings = vec![Some(vowel()), Some(vowel())];
+        let audio = vec![100; 16 * 36_000];
+        let mut lines = baseline.clone();
+        let mut n = 0;
+        let bad = refine(
+            &mut lines,
+            &readings,
+            &audio,
+            true,
+            |_, _| {
+                n += 1;
+                if n == 1 {
+                    Ok(vec![span(750, 1200)])
+                } else {
+                    Err(std::io::ErrorKind::UnexpectedEof.into())
+                }
+            },
+            |_| {},
+        );
+        assert!(bad.is_err());
+        assert_eq!(lines, baseline);
+        let good = refine(
+            &mut lines,
+            &readings,
+            &audio,
+            true,
+            |_, _| Ok(vec![span(750, 1200)]),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(good["accepted"], 2);
+        assert_eq!(good["lines"][0]["spans"][0], json!([1050, 1500]));
+        assert_eq!(good["lines"][1]["spans"][0], json!([34_050, 34_500]));
+    }
+
+    /// Offline benchmark only. Reuse a *predicted* first pass so the exact
+    /// same PCM and clock can be compared without rerunning the large model.
+    #[test]
+    #[ignore = "requires a precomputed alignment, model and PCM on stdin"]
+    fn replay() {
+        use std::io::{BufRead, Read};
+        #[derive(serde::Deserialize)]
+        struct Fixture {
+            coarse: Vec<TimedLine>,
+            lines: Vec<String>,
+            confidence: f32,
+            refiner: std::path::PathBuf,
+            samples: usize,
+        }
+        let mut input = std::io::stdin().lock();
+        let mut json = String::new();
+        input
+            .by_ref()
+            .take(8 * 1024 * 1024)
+            .read_line(&mut json)
+            .unwrap();
+        let f: Fixture = serde_json::from_str(&json).unwrap();
+        assert!(f.samples <= crate::timing::LONGEST);
+        let mut pcm = vec![0; 2 * f.samples];
+        input.read_exact(&mut pcm).unwrap();
+        let audio: Vec<i16> = pcm
+            .as_chunks()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b))
+            .collect();
+        let mut timed = Timed {
+            lines: f.coarse,
+            confidence: f.confidence,
+            agreement: 0.0,
+            anchored: false,
+            offset: None,
+        };
+        let opts = Options {
+            archive: Some(&f.refiner),
+            details: true,
+            threads: 3,
+        };
+        let info = apply(
+            &Reader::new().unwrap(),
+            &f.lines,
+            &mut timed,
+            &audio,
+            opts,
+            |_| {},
+        );
+        println!("\nREPLAY:{}", json!({"tifa":info,"lines":timed.lines}));
+    }
+}
