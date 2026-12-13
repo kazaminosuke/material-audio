@@ -11,13 +11,44 @@ ContentSection {
 
     SettingRow {
         available: TabletSpeaker.status <= 0
+        enabled: !TabletSpeaker.pairingBusy
+        text: qsTr("TCP port for new pairings")
+        note: !portField.valid ? qsTr("Enter a port number from 1024 to 65535.")
+            : qsTr("Resuming a saved pairing uses its original port. For a different port, save the new number and pair again.")
+        Flow {
+            width: parent.width
+            spacing: 8
+            OutlinedTextField {
+                id: portField
+                objectName: "tabletPort"
+                width: Math.min(116, parent.width)
+                placeholder: qsTr("TCP port")
+                text: String(TabletSpeaker.port)
+                inputItem.inputMethodHints: Qt.ImhDigitsOnly
+                readonly property bool valid: /^[1-9][0-9]{3,4}$/.test(text)
+                    && Number(text) >= 1024 && Number(text) <= 65535
+                readonly property bool pending: text !== String(TabletSpeaker.port)
+                onAccepted: if (valid) TabletSpeaker.setPort(Number(text))
+            }
+            TextButton {
+                objectName: "tabletSavePort"
+                variant: TextButton.Tonal
+                text: qsTr("Save port")
+                enabled: portField.valid && portField.pending
+                onClicked: TabletSpeaker.setPort(Number(portField.text))
+            }
+        }
+    }
+    SettingRow {
+        available: TabletSpeaker.status <= 0
         text: qsTr("Pair on a private network")
-        note: TabletSpeaker.status === -2 ? qsTr("No private IPv4 address found.")
+        note: TabletSpeaker.busyPort > 0 ? qsTr("TCP port %1 is in use. Free it or choose another port and pair again.").arg(TabletSpeaker.busyPort)
+            : TabletSpeaker.status === -2 ? qsTr("No private IPv4 address found.")
             : TabletSpeaker.status === -1 ? qsTr("Connection closed. Pair again or switch to PC.")
             : qsTr("Choose the PC’s Wi-Fi address to start encrypted audio. Requires the Swiftify receiver on iPad.")
         TextButton {
             id: choose
-            enabled: !TabletSpeaker.pairingBusy
+            enabled: !TabletSpeaker.pairingBusy && !portField.pending
             symbol: "wifi"
             text: qsTr("Choose address")
             onClicked: {
@@ -33,7 +64,7 @@ ContentSection {
                 delegate: StyledMenuItem {
                     required property string modelData
                     text: modelData
-                    enabled: !TabletSpeaker.pairingBusy
+                    enabled: !TabletSpeaker.pairingBusy && !portField.pending
                     onTriggered: TabletSpeaker.start(modelData)
                 }
                 onObjectAdded: (index, object) => addresses.insertItem(index, object as StyledMenuItem)
@@ -63,7 +94,7 @@ ContentSection {
             : qsTr("Waiting for iPad")
         note: showingCode
             ? qsTr("Scan in SwiftifyReceiver or enter the code below. Keep both private. They disappear after one minute.")
-            : qsTr("Switch to PC to stop sharing audio.")
+            : "TCP " + TabletSpeaker.activePort + " · " + qsTr("Switch to PC to stop sharing audio.")
         control: TextButton {
             objectName: "tabletRevealCode"
             text: link.showingCode ? qsTr("Hide code") : qsTr("Show QR code")

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "audio/TabletPairingQr.h"
+#include "audio/TabletSpeaker.h"
+#include "app/Settings.h"
+#include <QTemporaryDir>
 
 #include <QCryptographicHash>
 #include <QImage>
@@ -24,6 +27,34 @@ class TabletQrTest : public QObject {
     }
 
 private slots:
+    void portIsPersistentButNeverStartsAListener()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path = temp.filePath(QStringLiteral("speaker.ini"));
+        {
+            swiftify::Settings settings(path);
+            swiftify::TabletSpeaker speaker;
+            QCOMPARE(speaker.port(), 24863);
+            QSignalSpy changed(&speaker, &swiftify::TabletSpeaker::portChanged);
+            for (int bad : {-1, 0, 1023, 65536, 100000}) speaker.setPort(bad);
+            QCOMPARE(changed.size(), 0);
+            speaker.setPort(1024);
+            speaker.setPort(65535);
+            QCOMPARE(changed.size(), 2);
+            QCOMPARE(speaker.status(), 0);
+        }
+        swiftify::Settings settings(path);
+        swiftify::TabletSpeaker reopened;
+        QCOMPARE(reopened.port(), 65535);
+        QCOMPARE(reopened.status(), 0);
+        QCOMPARE(reopened.activePort(), 0);
+        QVERIFY(reopened.invitation().isEmpty());
+        settings.setValue(QStringLiteral("tabletSpeakerPort"), 65536);
+        swiftify::TabletSpeaker invalid;
+        QCOMPARE(invalid.port(), 24863);
+    }
+
     void invitationIsCompleteAndFramed()
     {
         TabletPairingQr qr;

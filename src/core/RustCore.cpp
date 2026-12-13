@@ -90,16 +90,22 @@ QList<float> RustCore::equalizerFrequencies()
     return QList<float>(frequencies, frequencies + count);
 }
 
-QString RustCore::startTablet(quint32 ip, bool ipadOnly)
+quint16 RustCore::defaultTabletPort()
 {
-    const auto invitation = takeString(swiftify_core_speaker_start(m_core, ip, ipadOnly));
+    return swiftify_core_speaker_default_port();
+}
+
+QString RustCore::startTablet(quint32 ip, quint16 port, bool ipadOnly, bool &busy)
+{
+    const auto invitation = takeString(swiftify_core_speaker_start_at(m_core, ip, port, ipadOnly, &busy));
     if (!invitation.isEmpty()) m_tabletOnly = ipadOnly;
     return invitation;
 }
 
-bool RustCore::resumeTablet(const QByteArray &invitation, bool ipadOnly)
+bool RustCore::resumeTablet(const QByteArray &invitation, bool ipadOnly, bool &busy)
 {
-    if (invitation.contains('\0') || !swiftify_core_speaker_resume(m_core, invitation.constData(), ipadOnly))
+    busy = false;
+    if (invitation.contains('\0') || !swiftify_core_speaker_resume_checked(m_core, invitation.constData(), ipadOnly, &busy))
         return false;
     m_tabletOnly = ipadOnly;
     return true;

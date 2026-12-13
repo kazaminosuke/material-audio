@@ -1181,6 +1181,11 @@ pub unsafe extern "C" fn swiftify_core_playback_clock(
     true
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn swiftify_core_speaker_default_port() -> u16 {
+    crate::lan_speaker::DEFAULT_PORT
+}
+
 /// Start only on a specific private IPv4 interface. Returns an ephemeral
 /// pairing invitation or null, never app credentials.
 ///
@@ -1188,9 +1193,24 @@ pub unsafe extern "C" fn swiftify_core_playback_clock(
 /// `core` is null or live. The caller frees the returned string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn swiftify_core_speaker_start(core: *const SwiftifyCore, ip: u32, ipad_only: bool) -> *mut c_char {
-    // SAFETY: forwarded from the caller.
-    let Some(handle) = (unsafe { handle(core) }) else { return ptr::null_mut() };
-    handle.core.speaker.start(ip.into(), ipad_only).map(into_raw).unwrap_or(ptr::null_mut())
+    // SAFETY: same contract, with no error out-parameter.
+    unsafe { swiftify_core_speaker_start_at(core, ip, swiftify_core_speaker_default_port(), ipad_only, ptr::null_mut()) }
+}
+
+/// # Safety
+/// Same as speaker_start; busy is null or a writable bool for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_speaker_start_at(
+    core: *const SwiftifyCore, ip: u32, port: u16, ipad_only: bool, busy: *mut bool,
+) -> *mut c_char {
+    // SAFETY: both pointers satisfy the caller contract.
+    let busy = unsafe { busy.as_mut() };
+    // SAFETY: core is null or live by contract.
+    let result = unsafe { handle(core) }.map(|h| h.core.speaker.start_at(ip.into(), port, ipad_only));
+    if let Some(busy) = busy {
+        *busy = matches!(&result, Some(Err(e)) if e.kind() == std::io::ErrorKind::AddrInUse);
+    }
+    result.and_then(Result::ok).map(into_raw).unwrap_or(ptr::null_mut())
 }
 
 /// Resume only on the exact saved private endpoint after explicit consent.
@@ -1199,12 +1219,29 @@ pub unsafe extern "C" fn swiftify_core_speaker_start(core: *const SwiftifyCore, 
 /// `core` is null or live; `offer` is null or a valid nul-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn swiftify_core_speaker_resume(core: *const SwiftifyCore, offer: *const c_char, ipad_only: bool) -> bool {
-    // SAFETY: both pointers satisfy the caller contract.
+    // SAFETY: same contract, with no error out-parameter.
+    unsafe { swiftify_core_speaker_resume_checked(core, offer, ipad_only, ptr::null_mut()) }
+}
+
+/// # Safety
+/// Same as speaker_resume; busy is null or a writable bool for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_speaker_resume_checked(
+    core: *const SwiftifyCore, offer: *const c_char, ipad_only: bool, busy: *mut bool,
+) -> bool {
+    // SAFETY: pointers satisfy the caller contract.
+    let mut busy = unsafe { busy.as_mut() };
+    if let Some(flag) = busy.as_deref_mut() { *flag = false; }
+    // SAFETY: core is null or live by contract.
     let Some(handle) = (unsafe { handle(core) }) else { return false };
     if offer.is_null() { return false; }
     // SAFETY: borrowed for this call; nothing is retained by the core.
     let Ok(offer) = (unsafe { CStr::from_ptr(offer) }).to_str() else { return false };
-    handle.core.speaker.resume(offer, ipad_only).is_ok()
+    let result = handle.core.speaker.resume(offer, ipad_only);
+    if let Some(flag) = busy {
+        *flag = matches!(&result, Err(e) if e.kind() == std::io::ErrorKind::AddrInUse);
+    }
+    result.is_ok()
 }
 
 /// # Safety

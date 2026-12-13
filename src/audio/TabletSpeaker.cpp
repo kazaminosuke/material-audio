@@ -3,6 +3,7 @@
 #include <libsecret/secret.h>
 #endif
 #include "audio/TabletSpeaker.h"
+#include "app/Settings.h"
 #include "core/RustCore.h"
 #include <QFutureWatcher>
 #include <QHostAddress>
@@ -16,6 +17,12 @@
 namespace swiftify {
 namespace {
 QPointer<RustCore> s_core;
+const auto portKey = QStringLiteral("tabletSpeakerPort");
+
+int invitationPort(const QByteArray &invitation)
+{
+    return invitation.split('/').first().split(':').last().toUShort();
+}
 
 QStringList privateAddresses()
 {
@@ -38,8 +45,12 @@ QStringList privateAddresses()
 }
 }
 
-TabletSpeaker::TabletSpeaker(QObject *parent) : QObject(parent)
+TabletSpeaker::TabletSpeaker(QObject *parent) : QObject(parent), m_port(RustCore::defaultTabletPort())
 {
+    if (const auto *settings = Settings::instance()) {
+        const auto saved = settings->value(portKey).toString().toUShort();
+        if (saved >= 1024) m_port = saved;
+    }
     m_show.setSingleShot(true);
     connect(&m_show, &QTimer::timeout, this, &TabletSpeaker::changed);
     connect(&m_poll, &QTimer::timeout, this, [this] {
@@ -97,6 +108,7 @@ void TabletSpeaker::runPairing(PairingAction action)
 #ifdef SWIFTIFY_YOUTUBE_HAS_SECRET_STORE
     if (m_pairingBusy) return;
     m_pairingBusy = true;
+    m_busyPort = 0;
     m_pairingResult = 0;
     m_pendingResume = action == PairingAction::Resume;
     const QPointer<RustCore> core = s_core;
@@ -123,19 +135,21 @@ void TabletSpeaker::runPairing(PairingAction action)
                 m_pairingResult = 0;
             } else if (result.status == 2) {
                 const auto address = QString::fromLatin1(result.offer).section(':', 0, 0);
-                if (privateAddresses().contains(address) && core->resumeTablet(result.offer, m_mode == 1)) {
+                bool busy = false;
+                if (privateAddresses().contains(address) && core->resumeTablet(result.offer, m_mode == 1, busy)) {
                     m_invitation = QString::fromLatin1(result.offer);
                     activate(true);
                     return;
                 }
-                m_pairingResult = -3;
+                if (busy) m_busyPort = invitationPort(result.offer);
+                m_pairingResult = busy ? 0 : -3;
             }
         }
         emit changed();
     });
 
-    // Separate from account credentials. The IP, port and key are all in
-    // the secret value, never in searchable attributes, QSettings or logs.
+    // Only the new-pairing port preference is public. Never copy the saved
+    // invitation into searchable attributes, QSettings or logs.
     QByteArray payload = action == PairingAction::Save ? m_invitation.toLatin1() : QByteArray{};
     watch->setFuture(QtConcurrent::run([action, cancel, payload = std::move(payload)]() mutable -> Result {
         static constexpr SecretSchema schema {
@@ -195,13 +209,31 @@ void TabletSpeaker::refresh()
     emit addressesChanged();
 }
 
+int TabletSpeaker::activePort() const
+{
+    return invitationPort(m_invitation.toLatin1());
+}
+
+void TabletSpeaker::setPort(int port)
+{
+    if (m_pairingBusy || !m_invitation.isEmpty() || port < 1024 || port > 65535 || port == m_port)
+        return;
+    m_port = port;
+    m_busyPort = 0;
+    if (auto *settings = Settings::instance()) settings->setValue(portKey, port);
+    emit portChanged();
+    emit changed();
+}
+
 void TabletSpeaker::start(const QString &address)
 {
     if (!s_core || m_pairingBusy || !m_invitation.isEmpty() || !privateAddresses().contains(address)) return;
     m_pairingResult = 0;
-    m_invitation = s_core->startTablet(QHostAddress(address).toIPv4Address(), m_mode == 1);
+    bool busy = false;
+    m_invitation = s_core->startTablet(QHostAddress(address).toIPv4Address(), quint16(m_port), m_mode == 1, busy);
+    m_busyPort = busy ? m_port : 0;
     if (m_invitation.isEmpty()) {
-        m_status = -1;
+        m_status = busy ? 0 : -1;
     } else {
         activate(false);
         return;
@@ -221,6 +253,7 @@ void TabletSpeaker::activate(bool resuming)
 void TabletSpeaker::stop(bool keepMuted)
 {
     m_pendingResume = false;
+    m_busyPort = 0;
     m_pairingResult = 0;
     if (s_core) s_core->stopTablet(keepMuted);
     // Forgetting credentials is not permission to unmute PC speakers.

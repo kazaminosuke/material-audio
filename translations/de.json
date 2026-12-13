@@ -1,5 +1,11 @@
 {
   "iPad speaker (experimental)": "iPad als Lautsprecher (experimentell)",
+  "TCP port for new pairings": "TCP-Port für neue Kopplungen",
+  "Enter a port number from 1024 to 65535.": "Eine Portnummer von 1024 bis 65535 eingeben.",
+  "Resuming a saved pairing uses its original port. For a different port, save the new number and pair again.": "Gespeicherte Kopplungen verwenden den ursprünglichen Port. Für einen anderen Port die neue Nummer speichern und erneut koppeln.",
+  "TCP port": "TCP-Port",
+  "Save port": "Port speichern",
+  "TCP port %1 is in use. Free it or choose another port and pair again.": "TCP-Port %1 wird bereits verwendet. Den Port freigeben oder einen anderen wählen und erneut koppeln.",
   "Pair on a private network": "Im privaten Netzwerk koppeln",
   "No private IPv4 address found.": "Keine private IPv4-Adresse gefunden.",
   "Connection closed. Pair again or switch to PC.": "Erneut koppeln oder zum PC wechseln.",

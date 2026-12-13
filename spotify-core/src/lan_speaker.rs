@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const DEFAULT_PORT: u16 = 24863;
 const LEAD: Duration = Duration::from_millis(160);
 const SAMPLES: usize = 1024; // interleaved f32 stereo
 const CAPACITY: usize = 48;
@@ -78,8 +79,18 @@ impl Speaker {
         }
     }
 
+    // Isolate concurrent loopback tests. Port 0 is never accepted at the
+    // production entry point, nor is one port silently replaced by another.
+    #[cfg(test)]
     pub(crate) fn start(&self, ip: Ipv4Addr, ipad_only: bool) -> io::Result<String> {
-        self.listen(ip, ipad_only, None)
+        self.listen(ip, 0, ipad_only, None)
+    }
+
+    pub(crate) fn start_at(&self, ip: Ipv4Addr, port: u16, ipad_only: bool) -> io::Result<String> {
+        if port < 1024 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.listen(ip, port, ipad_only, None)
     }
 
     /// Only the OS credential store may supply a saved invitation. Never fall
@@ -97,17 +108,18 @@ impl Speaker {
         {
             return Err(invalid());
         }
-        self.listen(*addr.ip(), ipad_only, Some((addr.port(), code)))?;
+        self.listen(*addr.ip(), addr.port(), ipad_only, Some(code))?;
         Ok(())
     }
 
     fn listen(
         &self,
         ip: Ipv4Addr,
+        port: u16,
         ipad_only: bool,
-        saved: Option<(u16, &str)>,
+        saved: Option<&str>,
     ) -> io::Result<String> {
-        if !(ip.is_private() || ip.is_loopback()) {
+        if !(ip.is_private() || (cfg!(test) && ip.is_loopback())) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let mut active = self
@@ -122,12 +134,11 @@ impl Speaker {
         {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        let port = saved.map_or(0, |(port, _)| port);
         let listener = TcpListener::bind((ip, port))?;
         listener.set_nonblocking(true)?;
         let mut secret = [0u8; 16];
         let mut offer = String::new();
-        if let Some((_, code)) = saved {
+        if let Some(code) = saved {
             // resume() checked the exact ASCII hex length before binding.
             for (byte, pair) in secret.iter_mut().zip(code.as_bytes().chunks_exact(2)) {
                 *byte = u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| invalid())?, 16)
@@ -625,6 +636,33 @@ mod tests {
         speaker.stop(true);
         speaker.render(&mut out, Instant::now(), None, |_, _| panic!("muted"));
         assert_eq!(out, [0.0; SAMPLES]);
+    }
+
+    #[test]
+    fn configured_port_rejects_privileged_and_occupied_then_pairs_on_exact_port() {
+        let speaker = Speaker::default();
+        let ip = Ipv4Addr::LOCALHOST;
+        assert_eq!(DEFAULT_PORT, 24863);
+        for port in [0, 80, 1023] {
+            assert_eq!(
+                speaker.start_at(ip, port, false).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+        let occupied = TcpListener::bind((ip, 0)).unwrap();
+        let addr = occupied.local_addr().unwrap();
+        assert_eq!(
+            speaker.start_at(ip, addr.port(), true).unwrap_err().kind(),
+            io::ErrorKind::AddrInUse
+        );
+        assert_eq!(speaker.status(), 0);
+        drop(occupied);
+        let offer = speaker.start_at(ip, addr.port(), true).unwrap();
+        assert_eq!(offer.split_once('/').unwrap().0, addr.to_string());
+        let (_tcp, _key, _) = authenticate(&offer);
+        wait_for(&speaker, 2);
+        speaker.stop(true);
+        assert_eq!(speaker.status(), 0);
     }
 
     #[test]

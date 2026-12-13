@@ -84,7 +84,15 @@ the callback. The fixed 48-block producer queue carries up to 512 frames
 per block. A blocked peer loses blocks, not the PC clock. TCP stalls can
 still be audible; after loss the receiver rejoins live, never from a backlog.
 
-One explicit private IPv4 address and an ephemeral TCP port are used. The
+A new pairing listens on the selected private IPv4 address and TCP 24863
+by default. A validated 1024–65535 port preference survives restarts. No
+listener opens at launch. A busy port fails without fallback. Resuming a
+saved pairing explicitly requests its original endpoint, including older
+ephemeral ports; pairing again issues a new random key. Only the port
+preference goes into settings. Never forward this service through a router.
+mDNS/Bonjour could simplify DHCP address changes, but unauthenticated
+advertisements cannot identify the paired desktop. This version neither
+broadcasts identifiers or credentials nor changes the firewall. The
 wire format is specific to this paired app. A fresh random 128-bit invitation
 is shown only on request. Both sides use fresh 16-byte nonces per connection.
 The sender challenges with SS01 plus its nonce. A receiver proves the shared

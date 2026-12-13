@@ -1,5 +1,11 @@
 {
   "iPad speaker (experimental)": "Динамик iPad (экспериментально)",
+  "TCP port for new pairings": "TCP-порт для новых сопряжений",
+  "Enter a port number from 1024 to 65535.": "Введите номер порта от 1024 до 65535.",
+  "Resuming a saved pairing uses its original port. For a different port, save the new number and pair again.": "Сохранённое сопряжение использует прежний порт. Для смены порта сохраните новый номер и повторите сопряжение.",
+  "TCP port": "TCP-порт",
+  "Save port": "Сохранить порт",
+  "TCP port %1 is in use. Free it or choose another port and pair again.": "TCP-порт %1 занят. Освободите его или выберите другой порт и повторите сопряжение.",
   "Pair on a private network": "Связать в частной сети",
   "No private IPv4 address found.": "Частный IPv4-адрес не найден.",
   "Connection closed. Pair again or switch to PC.": "Подключитесь заново или вернитесь к выводу на ПК.",

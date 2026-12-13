@@ -1,5 +1,11 @@
 {
   "iPad speaker (experimental)": "iPadをスピーカーにする（試験機能）",
+  "TCP port for new pairings": "新規ペアリング用TCPポート",
+  "Enter a port number from 1024 to 65535.": "1024～65535の範囲でポート番号を入力してください。",
+  "Resuming a saved pairing uses its original port. For a different port, save the new number and pair again.": "保存済みのペアリングを再開するときは元のポートを使います。変更するには、新しい番号を保存してから再度ペアリングしてください。",
+  "TCP port": "TCPポート",
+  "Save port": "ポートを保存",
+  "TCP port %1 is in use. Free it or choose another port and pair again.": "TCPポート%1は使用中です。ポートを空けるか、別のポートを選んで再度ペアリングしてください。",
   "Pair on a private network": "LAN内でペアリング",
   "No private IPv4 address found.": "プライベートIPv4アドレスが見つかりません。",
   "Connection closed. Pair again or switch to PC.": "接続できません。もう一度ペアリングするか、PC出力に戻してください。",

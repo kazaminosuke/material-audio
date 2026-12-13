@@ -15,6 +15,9 @@ class TabletSpeaker : public QObject {
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(bool available READ available CONSTANT FINAL)
+    Q_PROPERTY(int port READ port NOTIFY portChanged FINAL)
+    Q_PROPERTY(int activePort READ activePort NOTIFY changed FINAL)
+    Q_PROPERTY(int busyPort READ busyPort NOTIFY changed FINAL)
     Q_PROPERTY(int mode READ mode NOTIFY changed FINAL)
     Q_PROPERTY(int status READ status NOTIFY changed FINAL)
     Q_PROPERTY(bool awaitingReconnect READ awaitingReconnect NOTIFY changed FINAL)
@@ -30,6 +33,9 @@ public:
     explicit TabletSpeaker(QObject *parent = nullptr);
     static void attach(RustCore *core);
     bool available() const;
+    int port() const { return m_port; }
+    int activePort() const;
+    int busyPort() const { return m_busyPort; }
     int mode() const { return m_mode; }
     int status() const { return m_status; }
     bool awaitingReconnect() const { return m_status == 1 && m_authenticated; }
@@ -46,6 +52,7 @@ public:
     Q_INVOKABLE void resumePairing();
     Q_INVOKABLE void forgetPairing();
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE void setPort(int port);
     Q_INVOKABLE void start(const QString &address);
     Q_INVOKABLE void setMode(int mode);
     Q_INVOKABLE void adjust(int pc, int tablet, int offset);
@@ -53,6 +60,7 @@ public:
 signals:
     void changed();
     void addressesChanged();
+    void portChanged();
 private:
     enum class PairingAction { Save, Resume, Forget };
     void runPairing(PairingAction action);
@@ -67,6 +75,8 @@ private:
     QTimer m_show;
     QString m_invitation;
     QStringList m_addresses;
+    int m_port;
+    int m_busyPort = 0;
     int m_mode = 0;
     int m_status = 0;
     int m_pc = 100;
