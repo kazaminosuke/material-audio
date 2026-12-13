@@ -13,8 +13,8 @@ use std::{
 };
 
 use reqwest::{
-    Client, StatusCode, Url,
-    header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, HeaderMap, RANGE},
+    Client, Response, StatusCode, Url,
+    header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, HeaderMap, LOCATION, RANGE},
 };
 use swiftify_native_audio::media::{MediaCancellation, MediaInput, MediaProvider};
 use tokio::{runtime::Handle, time};
@@ -22,6 +22,8 @@ use tokio::{runtime::Handle, time};
 const BLOCK_BYTES: u64 = 64 * 1024;
 /// the first 24 seconds of a song at 256 kbps, and a little over
 const CACHED_BLOCKS: usize = 14;
+const MAX_REDIRECTS: usize = 3;
+const MAX_LOCATOR_BYTES: usize = 16 * 1024;
 const DEADLINE: Duration = Duration::from_secs(3);
 const CANCEL_POLL: Duration = Duration::from_millis(10);
 
@@ -31,7 +33,7 @@ pub(crate) struct HttpAudio {
 }
 
 impl HttpAudio {
-    /// The client must disable redirects, automatic decoding, retries, and
+    /// The client must disable automatic redirects, decoding, retries, and
     /// credential defaults. Session headers are applied to Music requests only.
     pub(crate) fn new(
         client: Client,
@@ -59,6 +61,7 @@ impl HttpAudio {
             object: Arc::new(RemoteObject {
                 client,
                 url,
+                allow_url: valid_cdn_url,
                 len,
                 extension,
                 handle,
@@ -91,7 +94,7 @@ pub(crate) fn valid_cdn_url(url: &Url) -> bool {
         && url.password().is_none()
         && url.fragment().is_none()
         && url.path() == "/videoplayback"
-        && url.as_str().len() <= 16 * 1024
+        && url.as_str().len() <= MAX_LOCATOR_BYTES
 }
 
 impl MediaProvider for HttpAudio {
@@ -100,12 +103,8 @@ impl MediaProvider for HttpAudio {
     }
 
     fn open_cancellable(&self, cancellation: MediaCancellation) -> io::Result<MediaInput> {
-        self.object.check(&cancellation)?;
-        if let Some((first, last)) = self.object.index_blocks {
-            for block in first..=last {
-                self.object.block(block, &cancellation)?;
-            }
-        }
+        // Verify the first audio block before probing its format.
+        self.prebuffer(&cancellation)?;
         let reader = HttpReader {
             object: Arc::clone(&self.object),
             position: 0,
@@ -123,6 +122,7 @@ impl MediaProvider for HttpAudio {
 struct RemoteObject {
     client: Client,
     url: Url,
+    allow_url: fn(&Url) -> bool,
     len: u64,
     extension: &'static str,
     handle: Handle,
@@ -188,14 +188,7 @@ impl RemoteObject {
         let start = index * BLOCK_BYTES;
         let end = start.saturating_add(BLOCK_BYTES - 1).min(self.len - 1);
         let wanted = (end - start + 1) as usize;
-        let mut response = self
-            .client
-            .get(self.url.clone())
-            .header(RANGE, format!("bytes={start}-{end}"))
-            .header(ACCEPT_ENCODING, "identity")
-            .send()
-            .await
-            .map_err(request_error)?;
+        let mut response = request_range(&self.client, &self.url, start, end, self.allow_url).await?;
 
         match response.status() {
             StatusCode::UNAUTHORIZED
@@ -203,26 +196,108 @@ impl RemoteObject {
             | StatusCode::PROXY_AUTHENTICATION_REQUIRED
             | StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS => {
                 self.denied.store(true, Ordering::Release);
-                return Err(io::ErrorKind::PermissionDenied.into());
+                return Err(fetch_error(io::ErrorKind::PermissionDenied, "CDN refused access"));
             }
             StatusCode::PARTIAL_CONTENT => {}
-            _ => return Err(io::ErrorKind::InvalidData.into()),
+            StatusCode::NO_CONTENT => {
+                return Err(fetch_error(io::ErrorKind::UnexpectedEof, "empty CDN response"));
+            }
+            _ => return Err(fetch_error(io::ErrorKind::InvalidData, "CDN did not return HTTP 206")),
+        }
+        if response.content_length() == Some(0) {
+            return Err(fetch_error(io::ErrorKind::UnexpectedEof, "empty CDN response"));
         }
         if !valid_response(response.headers(), start, end, self.len) {
-            return Err(io::ErrorKind::InvalidData.into());
+            return Err(fetch_error(io::ErrorKind::InvalidData, "CDN returned an invalid byte range"));
         }
 
         let mut block = Vec::with_capacity(wanted);
         while let Some(chunk) = response.chunk().await.map_err(request_error)? {
             if chunk.len() > wanted - block.len() {
-                return Err(io::ErrorKind::InvalidData.into());
+                return Err(fetch_error(io::ErrorKind::InvalidData, "CDN response exceeded the requested byte range"));
             }
             block.extend_from_slice(&chunk);
         }
         if block.len() != wanted {
-            return Err(io::ErrorKind::UnexpectedEof.into());
+            let reason = if block.is_empty() { "empty CDN response" } else { "incomplete CDN byte range" };
+            return Err(fetch_error(io::ErrorKind::UnexpectedEof, reason));
         }
         Ok(Arc::from(block))
+    }
+}
+
+/// Only these static reasons may be surfaced to the listener.
+#[derive(Debug)]
+pub(crate) struct AudioFetchError(&'static str);
+
+impl std::fmt::Display for AudioFetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for AudioFetchError {}
+
+fn fetch_error(kind: io::ErrorKind, reason: &'static str) -> io::Error {
+    io::Error::new(kind, AudioFetchError(reason))
+}
+
+fn redirect_target(
+    current: &Url,
+    headers: &HeaderMap,
+    allow: impl Fn(&Url) -> bool,
+) -> io::Result<Url> {
+    let invalid = || fetch_error(io::ErrorKind::InvalidData, "invalid CDN redirect target");
+    let mut locations = headers.get_all(LOCATION).iter();
+    let raw = locations.next().and_then(|h| h.to_str().ok()).ok_or_else(invalid)?;
+    if locations.next().is_some()
+        || raw.is_empty()
+        || raw.len() > MAX_LOCATOR_BYTES
+        || !raw.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+    {
+        return Err(invalid());
+    }
+    current.join(raw).ok().filter(allow).ok_or_else(invalid)
+}
+
+async fn request_range(
+    client: &Client,
+    initial: &Url,
+    start: u64,
+    end: u64,
+    allow: impl Fn(&Url) -> bool,
+) -> io::Result<Response> {
+    // The client never follows redirects automatically. Recreate the range
+    // request at each verified target with no Music cookies/auth or referrer.
+    if !allow(initial) {
+        return Err(fetch_error(io::ErrorKind::InvalidData, "invalid CDN audio locator"));
+    }
+    let range = format!("bytes={start}-{end}");
+    let mut visited = vec![initial.clone()];
+    loop {
+        let current = visited.last().expect("initial URL");
+        let response = client
+            .get(current.clone())
+            .header(RANGE, range.as_str())
+            .header(ACCEPT_ENCODING, "identity")
+            .send()
+            .await
+            .map_err(request_error)?;
+        if !matches!(
+            response.status(),
+            StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND | StatusCode::SEE_OTHER
+                | StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
+        ) {
+            return Ok(response);
+        }
+        let next = redirect_target(current, response.headers(), &allow)?;
+        if visited.contains(&next) {
+            return Err(fetch_error(io::ErrorKind::InvalidData, "CDN redirect loop"));
+        }
+        if visited.len() > MAX_REDIRECTS {
+            return Err(fetch_error(io::ErrorKind::InvalidData, "too many CDN redirects"));
+        }
+        visited.push(next);
     }
 }
 
@@ -381,6 +456,116 @@ mod tests {
     }
 
     #[test]
+    fn location_is_revalidated_and_not_merged_with_original_query() {
+        let from = Url::parse("https://r1.googlevideo.com/videoplayback?sig=old").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(LOCATION, "https://r2.googlevideo.com/videoplayback?sig=new".parse().unwrap());
+        assert_eq!(redirect_target(&from, &headers, valid_cdn_url).unwrap().query(), Some("sig=new"));
+        headers.append(LOCATION, "/videoplayback?sig=duplicate".parse().unwrap());
+        assert!(redirect_target(&from, &headers, valid_cdn_url).is_err());
+        headers.clear();
+        assert!(redirect_target(&from, &headers, valid_cdn_url).is_err());
+        for bad in [
+            "http://r2.googlevideo.com/videoplayback",
+            "https://r2.googlevideo.com:8443/videoplayback",
+            "https://example.invalid/videoplayback",
+            "https://127.0.0.1/videoplayback",
+            "https://[::1]/videoplayback",
+            "https://name@r2.googlevideo.com/videoplayback",
+            "https://music.youtube.com/videoplayback",
+            "/unsupported",
+            "/videoplayback#fragment",
+        ] {
+            headers.insert(LOCATION, bad.parse().unwrap());
+            assert!(redirect_target(&from, &headers, valid_cdn_url).is_err());
+        }
+    }
+
+    fn range_trace(responses: &[(&str, &str)]) -> io::Result<(StatusCode, String)> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let root = Url::parse(&format!("http://{}/media?hop=0", listener.local_addr().unwrap())).unwrap();
+        let responses: Vec<_> = responses.iter().map(|(path, reply)| (path.to_string(), reply.to_string())).collect();
+        let server = thread::spawn(move || {
+            for (path, reply) in responses {
+                let end = std::time::Instant::now() + DEADLINE;
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock && std::time::Instant::now() < end =>
+                            thread::sleep(Duration::from_millis(5)),
+                        Err(e) => panic!("expected {path}: {e}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(DEADLINE)).unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut headers = String::new();
+                loop {
+                    assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+                    if headers.ends_with("\r\n\r\n") { break; }
+                }
+                assert!(headers.starts_with(&format!("GET {path} HTTP/1.1\r\n")));
+                let headers = headers.to_ascii_lowercase();
+                assert_eq!(headers.matches("\r\nrange: bytes=0-7\r\n").count(), 1);
+                assert_eq!(headers.matches("\r\naccept-encoding: identity\r\n").count(), 1);
+                for marker in ["\r\ncookie:", "\r\nauthorization:", "\r\nreferer:"] {
+                    assert!(!headers.contains(marker));
+                }
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+            listener
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+        let result = runtime.block_on(async {
+            let response = time::timeout(DEADLINE, request_range(&client, &root, 0, 7, |url| {
+                url.origin() == root.origin() && url.path() == "/media"
+            })).await.expect("test server deadline")?;
+            let status = response.status();
+            if status == StatusCode::PARTIAL_CONTENT {
+                assert!(valid_response(response.headers(), 0, 7, 8));
+            }
+            Ok((status, response.text().await.unwrap()))
+        });
+        let listener = server.join().unwrap();
+        assert!(listener.accept().is_err(), "an unexpected extra request was made");
+        result
+    }
+
+    #[test]
+    fn redirect_retains_range_and_stops_on_loop_limit_or_unapproved_target() {
+        const BODY: &str = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-7/8\r\nContent-Length: 8\r\nConnection: close\r\n\r\nabcdefgh";
+        const H1: &str = "HTTP/1.1 302 Found\r\nLocation: ?hop=1\r\nSet-Cookie: ignored=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        const H2: &str = "HTTP/1.1 307 Temporary Redirect\r\nLocation: ?hop=2\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        const H3: &str = "HTTP/1.1 308 Permanent Redirect\r\nLocation: ?hop=3\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        const H4: &str = "HTTP/1.1 302 Found\r\nLocation: ?hop=4\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        const LOOP: &str = "HTTP/1.1 302 Found\r\nLocation: ?hop=0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        const OUTSIDE: &str = "HTTP/1.1 302 Found\r\nLocation: /outside\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        assert_eq!(range_trace(&[("/media?hop=0", BODY)]).unwrap().1, "abcdefgh");
+        let first = [("/media?hop=0", H1), ("/media?hop=1", H2), ("/media?hop=2", H3)];
+        assert_eq!(range_trace(&[&first[..], &[("/media?hop=3", BODY)]].concat()).unwrap().1, "abcdefgh");
+        assert_eq!(range_trace(&[&first[..], &[("/media?hop=3", H4)]].concat()).unwrap_err().to_string(), "too many CDN redirects");
+        assert_eq!(range_trace(&[("/media?hop=0", H1), ("/media?hop=1", LOOP)]).unwrap_err().to_string(), "CDN redirect loop");
+        assert_eq!(range_trace(&[("/media?hop=0", OUTSIDE)]).unwrap_err().to_string(), "invalid CDN redirect target");
+    }
+
+    #[test]
+    fn empty_audio_is_rejected_before_format_detection() {
+        for (reply, reason) in [
+            ("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-7/8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "empty CDN response"),
+            ("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-7/8\r\nConnection: close\r\n\r\n", "empty CDN response"),
+            ("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-7/8\r\nConnection: close\r\n\r\nabc", "incomplete CDN byte range"),
+        ] {
+            let (_runtime, source, server) = test_provider(move |mut stream| stream.write_all(reply.as_bytes()).unwrap());
+            let error = source.open().err().expect("must fail before decode");
+            server.join().unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+            assert_eq!(error.to_string(), reason);
+        }
+    }
+
+    #[test]
     fn ranges_reject_shifted_duplicate_and_encoded_responses() {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_RANGE, "bytes 65536-65635/65636".parse().unwrap());
@@ -449,6 +634,7 @@ mod tests {
                     .build()
                     .unwrap(),
                 url,
+                allow_url: |url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.path() == "/media",
                 len: 8,
                 extension: "m4a",
                 handle: runtime.handle().clone(),
@@ -490,11 +676,7 @@ mod tests {
                 )
                 .unwrap();
         });
-        let mut first = source.open().unwrap();
-        assert_eq!(
-            first.read(&mut [0; 1]).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
-        );
+        assert_eq!(source.open().err().unwrap().kind(), io::ErrorKind::PermissionDenied);
         server.join().unwrap();
         assert_eq!(
             source.open().err().unwrap().kind(),
@@ -511,10 +693,10 @@ mod tests {
             let _ = wait_to_close.recv_timeout(DEADLINE);
         });
         let cancellation = MediaCancellation::default();
-        let mut reader = source.open_cancellable(cancellation.clone()).unwrap();
+        let worker_token = cancellation.clone();
         let (send, receive) = mpsc::channel();
         let worker = thread::spawn(move || {
-            let result = reader.read(&mut [0; 1]).map_err(|error| error.kind());
+            let result = source.open_cancellable(worker_token).map(|_| ()).map_err(|error| error.kind());
             send.send(result).unwrap();
         });
         wait_for_request.recv_timeout(DEADLINE).unwrap();
