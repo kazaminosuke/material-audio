@@ -37,7 +37,8 @@ QtObject {
     property real amount: 0
     property bool endEdge: false
     property bool suppressFlick: false
-    property real lastVelocity: 0
+    property bool sampled: false
+    property real impactVelocity: 0
 
     // Do not bind the origin to contentX/Y during normal scrolling: an identity
     // scale has no pivot and must not dirty the scene graph for every pixel.
@@ -59,7 +60,8 @@ QtObject {
             impact.stop()
             release.stop()
             amount = 0
-            lastVelocity = 0
+            sampled = false
+            impactVelocity = 0
             suppressFlick = false
         }
     }
@@ -93,10 +95,30 @@ QtObject {
         }
     }
 
+    // With DragOverBounds Qt shortens a fling to end exactly at the
+    // boundary. The last reported speed then depends on frame cadence and
+    // can be zero even for a hard hit. Estimate remaining speed once, from
+    // a near-edge sample and the view's own free-flight deceleration. Only
+    // play the effect if the view actually reaches that edge.
+    function sampleFling(velocity: real) {
+        if (sampled || !target.flicking || target.dragging || velocity === 0) return
+        const atEnd = velocity > 0
+        const position = horizontal ? target.contentX - target.originX : target.contentY - target.originY
+        const extent = horizontal ? target.contentWidth + target.rightMargin - target.width
+                                  : target.contentHeight + target.bottomMargin - target.height
+        const distance = atEnd ? extent - position : position + (horizontal ? target.leftMargin : target.topMargin)
+        // Ignore the initial speed on a long coast. Only sample the final
+        // approach, at most 120 ms from the edge at this speed.
+        if (distance > Math.abs(velocity) * 0.12) return
+        sampled = true
+        const remaining = velocity * velocity - 2 * target.flickDeceleration * Math.max(0, distance)
+        impactVelocity = (atEnd ? 1 : -1) * Math.sqrt(Math.max(0, remaining))
+    }
+
     function hitEdge(atEnd: bool) {
-        const speed = atEnd ? lastVelocity : -lastVelocity
+        const speed = atEnd ? impactVelocity : -impactVelocity
         if (speed <= 120 || target.dragging) return
-        lastVelocity = 0
+        impactVelocity = 0
         release.stop()
         impact.stop()
         endEdge = atEnd
@@ -113,7 +135,7 @@ QtObject {
     }
 
     function clearVelocity() {
-        if (!target || !target.flicking) lastVelocity = 0
+        if (!target || !target.flicking) impactVelocity = 0
     }
 
     function clearSuppression() {
@@ -132,7 +154,7 @@ QtObject {
         function onDraggingChanged() {
             const distance = root.horizontal ? root.target.horizontalOvershoot : root.target.verticalOvershoot
             if (root.target.dragging) {
-                root.lastVelocity = 0
+                root.impactVelocity = 0
                 root.suppressFlick = false
                 if (distance !== 0) root.pull(distance)
                 else if (root.impact.running) root.springBack()
@@ -152,19 +174,20 @@ QtObject {
             if (!root.target.flicking) {
                 // atBeginning/atEnd may change later in the same frame.
                 Qt.callLater(root.clearVelocity)
-            } else if (root.suppressFlick) {
+            } else {
+                root.sampled = false
+                root.impactVelocity = 0
+                if (!root.suppressFlick) return
                 root.suppressFlick = false
                 root.target.cancelFlick()
                 root.target.returnToBounds()
             }
         }
         function onHorizontalVelocityChanged() {
-            if (root.horizontal && root.target.flicking && !root.target.dragging && root.target.horizontalVelocity !== 0)
-                root.lastVelocity = root.target.horizontalVelocity
+            if (root.horizontal && !root.sampled) root.sampleFling(root.target.horizontalVelocity)
         }
         function onVerticalVelocityChanged() {
-            if (!root.horizontal && root.target.flicking && !root.target.dragging && root.target.verticalVelocity !== 0)
-                root.lastVelocity = root.target.verticalVelocity
+            if (!root.horizontal && !root.sampled) root.sampleFling(root.target.verticalVelocity)
         }
         function onAtXBeginningChanged() {
             if (root.horizontal && root.target.atXBeginning) root.hitEdge(false)
