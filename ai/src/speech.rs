@@ -73,11 +73,21 @@ fn japanese_label(c: char) -> Option<u16> {
     japanese_vocab().get(&c).copied()
 }
 
+/// Reader treats some detached dakuten/handakuten as punctuation. Dropping
+/// one changes the sound and shortens its source span. Do not normalize
+/// independently of the UTF-16 positions used for the displayed lyrics.
+fn detached_voicing_mark(c: char) -> bool {
+    matches!(c, '\u{3099}'..='\u{309c}' | '\u{ff9e}' | '\u{ff9f}')
+}
+
 /// No guesses for missing kanji or mixed scripts: the user can explicitly
 /// choose a model that understands these instead. Retain the original UTF-16
 /// span of each dictionary word, not the byte length or a guessed reading.
 fn japanese_pieces(reader: &Reader, line: &str) -> Result<Vec<Piece>, String> {
     let mut result = Vec::new();
+    if line.chars().any(detached_voicing_mark) {
+        return Err("no-words".into());
+    }
     for word in reader.words(line)? {
         let text = &line[word.start..word.end];
         let labels = text
@@ -102,7 +112,7 @@ pub fn supports_lyrics(voice: Voice, lines: &[String]) -> bool {
             for c in lines.iter().flat_map(|line| line.chars()) {
                 if japanese_label(c).is_some() {
                     seen = true;
-                } else if c.is_alphanumeric() || kana::is_japanese(c) {
+                } else if c.is_alphanumeric() || kana::is_japanese(c) || detached_voicing_mark(c) {
                     return false;
                 }
             }
@@ -517,6 +527,30 @@ mod tests {
         assert_eq!((pieces[1].at, pieces[1].length), (5, 1));
         assert_eq!(pieces[0].ways[0], [466]);
         assert_eq!(pieces[1].ways[0], [1195]);
+    }
+
+    #[test]
+    fn xlsr_japanese_never_drops_detached_voicing_marks() {
+        let reader = Reader::new().unwrap();
+        let voice = Voice::Wav2vecJapanese;
+        for (base, composed, marks) in [
+            ('か', 'が', ['\u{3099}', '\u{309b}', '\u{ff9e}']),
+            ('は', 'ぱ', ['\u{309a}', '\u{309c}', '\u{ff9f}']),
+        ] {
+            for mark in marks {
+                let line = format!("🎵 {base}{mark}");
+                assert!(!supports_lyrics(voice, std::slice::from_ref(&line)));
+                assert_eq!(
+                    pieces(&reader, voice, &line).err().as_deref(),
+                    Some("no-words")
+                );
+            }
+            let line = format!("🎵 {composed}");
+            assert!(supports_lyrics(voice, std::slice::from_ref(&line)));
+            let output = pieces(&reader, voice, &line).unwrap();
+            assert_eq!((output[0].at, output[0].length), (3, 1));
+            assert_eq!(output[0].ways[0], [japanese_label(composed).unwrap()]);
+        }
     }
 
     #[test]
