@@ -86,6 +86,8 @@ for line in sys.stdin.buffer:
         result = dict(lines=timed, confidence=0.1 if "weak" in lines else 0.9, agreement=1)
         if job.get("modelId") == "tifa-ja-st":
             result["tifa"] = dict(state="fallback", accepted=0) if "失敗のうた" in lines else dict(accepted=len(lines))
+            if "時計のうた" in lines:
+                result["tifa"] = dict(state="unreliable",accepted=0)
         if job.get("known"):
             result.update(anchored="elsewhere" not in lines, offset=10 if lines == ["right"] else 1200)
         say(id=id, result=result)
@@ -604,6 +606,22 @@ private slots:
         rig.tools.discard();
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
         QVERIFY(!rig.player.keptLyrics(first));
+    }
+
+    void missingSingingAnchorsNeverStartAPreview()
+    {
+        Rig rig(false, true, true);
+        rig.models.chooseEar(rig.models.timing().last());
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto song = rig.song(u"Unknown"_s, "時計のうた");
+        rig.play(song);
+        QTRY_COMPARE(rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"weak"_s);
+        QVERIFY(!rig.tools.isPreviewing());
+        rig.tools.timeLyrics();
+        QTRY_COMPARE(rig.tools.job(), LyricsTools::None);
+        QVERIFY(!rig.tools.isPreviewing());
+        QVERIFY(!rig.player.keptLyrics(song));
+        QVERIFY(!rig.player.lyricsSynchronized());
     }
 
     void singingPreviewUsesBothModelsAndTwoSongLookahead()

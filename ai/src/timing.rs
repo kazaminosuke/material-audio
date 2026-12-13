@@ -34,7 +34,7 @@ const MOST_COST: f32 = 20.0;
 /// a line heard further from its time than this
 const NEARBY_MS: f32 = 500.0;
 /// must be heard as clearly as this to be believed
-const CLEAR: f32 = 0.85;
+pub(crate) const CLEAR: f32 = 0.85;
 /// and one heard less clearly than this, no further away than that
 const FAINT: f32 = 0.4;
 const FAINT_MS: f32 = 200.0;

@@ -529,7 +529,8 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
             // Keep the source and give interrupted helpers one delayed retry.
             state = u"singingUnavailable"_s;
             transient = true;
-        } else if (result.value("confidence"_L1).toDouble() < 0.5) state = u"weak"_s;
+        } else if (singing.value("state"_L1).toString() == "unreliable"_L1
+                   || result.value("confidence"_L1).toDouble() < 0.5) state = u"weak"_s;
         else if (lyrics.synchronized && (!result.value("anchored"_L1).toBool()
                  || result.value("agreement"_L1).toDouble() < 0.75)) state = u"mismatch"_s;
         else if (plausible(lyrics, rows, result, song.durationMs)) {

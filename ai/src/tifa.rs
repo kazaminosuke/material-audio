@@ -20,6 +20,8 @@ const WINDOW: u32 = 30_000;
 const PHONES: usize = 512;
 const MAX_LINES: usize = 512;
 const MAX_WINDOWS: usize = 128;
+// Same noticeable-change threshold as the preview in LyricsTools.
+const NOTICEABLE: u32 = 120;
 
 #[derive(Debug, Clone, Copy)]
 struct Span {
@@ -116,6 +118,23 @@ fn candidate(
     spans: &[Span],
     details: bool,
 ) -> Option<Candidate> {
+    // w2v marks onsets more directly than releases. Reuse a clear onset
+    // only where it leaves the first phone intact and both passes agree.
+    // Keep the displayed line, its first word and diagnostic spans in sync.
+    let mut anchored;
+    let spans = if coarse.confidence >= crate::timing::CLEAR {
+        let first = spans.first()?;
+        if first.start.abs_diff(coarse.start) > NOTICEABLE
+            || first.end.saturating_sub(coarse.start) < 10
+        {
+            return None;
+        }
+        anchored = spans.to_vec();
+        anchored[0].start = coarse.start;
+        &anchored[..]
+    } else {
+        spans
+    };
     let start = spans.first()?.start;
     let end = spans.last()?.end;
     // Forced paths can exist even over rests. Similarity isn't a calibrated
@@ -280,6 +299,23 @@ fn refine(
     Ok(json!({"accepted":accepted, "windows":windows.len(), "lines":rows}))
 }
 
+// A weak free alignment forced against both file edges provides no
+// independent evidence of the intro/outro. This is an abstention, not
+// an attempt to reconstruct those missing anchors from the same clock.
+fn suspect_clock(timed: &Timed, duration: u32) -> bool {
+    !timed.anchored
+        && timed.lines.len() >= 4
+        && timed.confidence < 0.6
+        && timed
+            .lines
+            .first()
+            .is_some_and(|line| line.start <= NOTICEABLE)
+        && timed
+            .lines
+            .last()
+            .is_some_and(|line| duration.saturating_sub(line.end) <= NOTICEABLE)
+}
+
 pub struct Options<'a> {
     pub archive: Option<&'a Path>,
     pub threads: usize,
@@ -307,6 +343,9 @@ pub fn apply(
         || !text.iter().any(|line| line.chars().any(is_kana))
     {
         return ignored();
+    }
+    if suspect_clock(timed, (audio.len() / 16) as u32) {
+        return json!({"accepted":0, "windows":0, "lines":[], "state":"unreliable"});
     }
     let readings = text
         .iter()
@@ -504,6 +543,44 @@ mod tests {
         assert_eq!(good["lines"][1]["spans"][0], json!([34_050, 34_500]));
     }
 
+    #[test]
+    fn keep_strong_initial_onset_without_losing_supported_release() {
+        let base = TimedLine {
+            confidence: 0.95,
+            ..line(500, 1300)
+        };
+        let accepted = candidate(&base, &vowel(), &[span(420, 950)], true).unwrap();
+        assert_eq!(accepted.line.start, 500);
+        assert_eq!(accepted.line.words[0].start, 500);
+        assert_eq!(accepted.detail["spans"][0], json!([500, 950]));
+        assert_eq!(accepted.line.end, 950);
+        assert!(candidate(&base, &vowel(), &[span(290, 950)], true).is_none());
+        assert!(candidate(&base, &vowel(), &[span(440, 500)], true).is_none());
+    }
+
+    #[test]
+    fn weak_free_alignment_filling_both_edges_has_no_reliable_clock() {
+        let mut clock = Timed {
+            lines: vec![
+                line(30, 1000),
+                line(1100, 2000),
+                line(2100, 3000),
+                line(3100, 3950),
+            ],
+            confidence: 0.55,
+            agreement: 0.0,
+            anchored: false,
+            offset: None,
+        };
+        assert!(suspect_clock(&clock, 4000));
+        assert!(!suspect_clock(&clock, 4500));
+        clock.anchored = true;
+        assert!(!suspect_clock(&clock, 4000));
+        clock.anchored = false;
+        clock.confidence = 0.85;
+        assert!(!suspect_clock(&clock, 4000));
+    }
+
     /// Offline benchmark only. Reuse a *predicted* first pass so the exact
     /// same PCM and clock can be compared without rerunning the large model.
     #[test]
@@ -515,6 +592,8 @@ mod tests {
             coarse: Vec<TimedLine>,
             lines: Vec<String>,
             confidence: f32,
+            #[serde(default)]
+            anchored: bool,
             refiner: std::path::PathBuf,
             samples: usize,
         }
@@ -539,7 +618,7 @@ mod tests {
             lines: f.coarse,
             confidence: f.confidence,
             agreement: 0.0,
-            anchored: false,
+            anchored: f.anchored,
             offset: None,
         };
         let opts = Options {

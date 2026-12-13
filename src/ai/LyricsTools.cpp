@@ -647,7 +647,9 @@ QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken t
                 if (!isCancelled(token)) advance(0.15 + 0.85 * said.value("progress"_L1).toDouble());
             });
         throwIfCancelled(token);
-        if (correcting && !result.value("anchored"_L1).toBool()) {
+        if (!target.refiner.isEmpty() && result.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1) {
+            error = u"no-path"_s;
+        } else if (correcting && !result.value("anchored"_L1).toBool()) {
             error = u"other-times"_s;
         } else if (auto better = timed(lyrics, rows, result, duration, correcting)) {
             if (correcting && !better->isAnyBetter()) {

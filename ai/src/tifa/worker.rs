@@ -8,7 +8,11 @@ use std::{
     io::{self, Read, Write},
     os::{
         fd::OwnedFd,
-        unix::{fs::MetadataExt, net::UnixStream, process::CommandExt},
+        unix::{
+            fs::{MetadataExt, OpenOptionsExt},
+            net::UnixStream,
+            process::CommandExt,
+        },
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -50,11 +54,14 @@ pub(super) struct Worker {
 
 impl Worker {
     pub(super) fn new(archive: &Path, threads: usize) -> io::Result<Self> {
-        if !fs::symlink_metadata(archive)?.is_file() {
-            return Err(invalid());
-        }
-        let model = File::open(archive)?;
-        if model.metadata()?.len() != ARCHIVE {
+        // Validate the opened descriptor itself. No symlink following or
+        // indefinitely blocking on a substituted FIFO between checks.
+        let model = File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(archive)?;
+        let info = model.metadata()?;
+        if !info.is_file() || info.len() != ARCHIVE {
             return Err(invalid());
         }
         let command = sibling(&std::env::current_exe()?.canonicalize()?)?;
