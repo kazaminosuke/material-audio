@@ -59,6 +59,15 @@ T.AbstractButton {
     leftPadding: 14
     rightPadding: 14
 
+    // A model can refresh the metadata of an existing occurrence without
+    // replacing the delegate's typed song. Never target a recycled index.
+    function openMenu(anchor: Item) {
+        const target = songs ? songs.at(index) : song
+        if (target.valid && target.instanceId === song.instanceId) {
+            SongMenus.openAt(target, allowsPlaylistRemoval, anchor)
+        }
+    }
+
     onClicked: Player.playFromModel(songs, index, fromSearch)
 
     background: Rectangle {
@@ -279,7 +288,7 @@ T.AbstractButton {
                 iconSize: 18
                 tooltip: qsTr("More")
                 Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Space
-                onClicked: SongMenus.openAt(root.song, root.allowsPlaylistRemoval, more)
+                onClicked: root.openMenu(more)
             }
 
             IconButton {
@@ -335,6 +344,6 @@ T.AbstractButton {
     TapHandler {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.RightButton
-        onTapped: SongMenus.open(root.song, root.allowsPlaylistRemoval)
+        onTapped: root.openMenu(null)
     }
 }

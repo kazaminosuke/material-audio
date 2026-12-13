@@ -145,7 +145,8 @@ private slots:
         tap();
         QTRY_VERIFY(menu->property("opened").toBool());
         QCOMPARE(menu->property("queueActions").toBool(), queue);
-        QCOMPARE(menu->property("canRemove").toBool(), !queue);
+        QCOMPARE(menu->property("allowsPlaylistRemoval").toBool(), !queue);
+        QVERIFY(!menu->property("canRemove").toBool()); // no selected playlist
         QCOMPARE(menu->property("song").value<Song>().instanceId, song.instanceId);
         auto *content = menu->property("contentItem").value<QQuickItem *>();
         QVERIFY(content);
@@ -174,6 +175,74 @@ private slots:
         host->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Space);
         QCOMPARE(paused.count(), 1);
+    }
+
+    void menuRefreshesMetadataOnReopen()
+    {
+        testing::ViewRig rig(false, true, testing::ViewRig::RenderMode::Window);
+        rig.settings.setPerformanceMode(true);
+        rig.library.setYoutubeSignedIn(true, false);
+        Playlist playlist;
+        playlist.id = QStringLiteral("PLmenu");
+        playlist.uri = QStringLiteral("youtube:playlist:PLmenu");
+        playlist.youtubeOwned = true;
+        rig.library.selectPlaylist(playlist);
+        QVERIFY(rig.library.isSelectedPlaylistEditable());
+        Song initial;
+        initial.name = QStringLiteral("Before");
+        initial.uri = QStringLiteral("youtube:track:abcdefghijk");
+        auto *songs = rig.library.playlistSongs();
+        songs->setSongs({initial});
+
+        QQmlComponent component(&rig.engine);
+        component.setData(R"QML(
+            import QtQuick
+            import Swiftify
+            Item {
+                property song initial
+                property alias menu: menu
+                SongRow { id: row; width: 520; index: 0; song: initial; songs: Library.playlistSongs; allowsPlaylistRemoval: true }
+                SongOptionsMenu { id: menu }
+                Connections {
+                    target: SongMenus
+                    function onRequested(song: song, allowsPlaylistRemoval: bool, fromQueue: bool, anchor: Item) {
+                        menu.openFor(song, allowsPlaylistRemoval, fromQueue, anchor)
+                    }
+                }
+                function showMenu() { row.openMenu(null) }
+                function closeMenu() { menu.close() }
+            }
+        )QML", QUrl());
+        std::unique_ptr<QObject> host(component.createWithInitialProperties({{QStringLiteral("initial"), QVariant::fromValue(initial)}}));
+        QVERIFY2(host, qPrintable(component.errorString()));
+        qobject_cast<QQuickItem *>(host.get())->setParentItem(rig.window->contentItem());
+        rig.window->show();
+        auto *menu = host->property("menu").value<QObject *>();
+        QVERIFY(menu);
+        auto *remove = menu->findChild<QQuickItem *>(QStringLiteral("removeFromPlaylistItem"));
+        QVERIFY(remove);
+        const auto reopen = [&](const Song &current, bool removable) {
+            QVERIFY(QMetaObject::invokeMethod(host.get(), "closeMenu"));
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            songs->setSongs({current});
+            QVERIFY(QMetaObject::invokeMethod(host.get(), "showMenu"));
+            QTRY_VERIFY(menu->property("opened").toBool());
+            QCOMPARE(menu->property("song").value<Song>().name, current.name);
+            QCOMPARE(menu->property("song").value<Song>().playlistItemId, current.playlistItemId);
+            QCOMPARE(menu->property("canRemove").toBool(), removable);
+            QCOMPARE(remove->isEnabled(), removable);
+        };
+        Song updated = initial;
+        updated.name = QStringLiteral("After");
+        updated.playlistItemId = QStringLiteral("known");
+        reopen(initial, false);
+        reopen(updated, true);
+        reopen(initial, false);
+        reopen(updated, true);
+        rig.library.showPlaylists();
+        QVERIFY(!menu->property("canRemove").toBool());
+        QVERIFY(!menu->property("allowsPlaylistRemoval").toBool());
+        QVERIFY(!remove->isEnabled());
     }
 
     void songQueueActionsHaveDistinctDestinations()

@@ -2899,7 +2899,8 @@ QCoro::Task<> LibraryStore::runRemove(Song song, Playlist playlist)
         if (!canEditPlaylist(playlist) || selectedPlaylistId() != playlist.id) co_return;
         const auto &songs = m_playlistSongs->songs();
         const auto occurrence = std::find_if(songs.cbegin(), songs.cend(), [&](const Song &item) {
-            return item.isSameInstance(song) && item.uri == song.uri && item.hasPlaylistOccurrence();
+            return item.isSameInstance(song) && item.uri == song.uri && item.hasPlaylistOccurrence()
+                && item.playlistItemId == song.playlistItemId;
         });
         if (occurrence == songs.cend()) co_return;
         const QJsonObject result = co_await youtubePlaylistWrite({

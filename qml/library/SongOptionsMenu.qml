@@ -29,25 +29,50 @@ StyledMenu {
     id: root
 
     property song song
+    property song emptySong
     property bool allowsPlaylistRemoval: false
+    property string removalPlaylistId: ""
     property bool queueActions: false
     property bool canMoveQueueUp: false
     property bool canMoveQueueDown: false
     readonly property bool saved: Library.savedRevision >= 0 && Library.isSaved(song.uri)
     property var editablePlaylists: []
     readonly property bool local: song.isLocalFile
-    readonly property bool canRemove: allowsPlaylistRemoval && (!song.youtubeMusic || song.playlistOccurrenceKnown)
+    readonly property bool canRemove: allowsPlaylistRemoval && removalPlaylistId.length > 0
+                                     && Library.selectedPlaylistId === removalPlaylistId && Library.selectedPlaylistEditable
+                                     && (!song.youtubeMusic || song.playlistOccurrenceKnown)
+
+    Connections {
+        target: Library
+        enabled: root.allowsPlaylistRemoval
+        function onDestinationChanged() {
+            if (Library.selectedPlaylistId !== root.removalPlaylistId) {
+                root.allowsPlaylistRemoval = false
+            }
+        }
+        function onSelectedPlaylistChanged() {
+            if (!Library.selectedPlaylistEditable) {
+                root.allowsPlaylistRemoval = false
+            }
+        }
+    }
 
     property Item currentAnchor
     readonly property Item popupAnchor: Item {}
     onClosed: currentAnchor = null
 
     function openFor(target: song, allowsRemoval: bool, fromQueue: bool, anchor: Item) {
-        if (anchor && visible && currentAnchor === anchor) {
+        if (anchor && visible && currentAnchor === anchor && song.instanceId === target.instanceId) {
             close()
             return
         }
+        // Song equality only considers the occurrence ID. A repeated open
+        // must still refresh tags and YouTube Music playlist permissions.
+        if (song.instanceId === target.instanceId) {
+            song = emptySong
+        }
         song = target
+        removalPlaylistId = allowsRemoval ? Library.selectedPlaylistId : ""
         allowsPlaylistRemoval = allowsRemoval
         queueActions = fromQueue
         canMoveQueueUp = fromQueue && Player.canMoveQueuedSong(target, -1)
@@ -265,11 +290,13 @@ StyledMenu {
         height: visible ? implicitHeight : 0
     }
     StyledMenuItem {
+        objectName: "removeFromPlaylistItem"
         visible: root.canRemove
+        enabled: root.canRemove
         height: visible ? implicitHeight : 0
         text: qsTr("Remove from Playlist")
         symbol: "delete"
         destructive: true
-        onTriggered: Library.removeFromSelectedPlaylist(root.song)
+        onTriggered: if (root.canRemove) Library.removeFromSelectedPlaylist(root.song)
     }
 }

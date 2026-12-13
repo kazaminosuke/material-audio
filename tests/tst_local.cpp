@@ -823,6 +823,15 @@ private slots:
         QCOMPARE(store.selectedPlaylist().youtubePrivacy, QStringLiteral("UNLISTED"));
 
         const Song second = store.playlistSongs()->at(1);
+        // Never substitute the current token for a missing or stale one
+        // captured by an older menu, even for the very same occurrence ID.
+        Song stale = second;
+        stale.playlistItemId.clear();
+        store.removeFromSelectedPlaylist(stale);
+        QVERIFY(!request(QLatin1StringView("playlistRemove")));
+        stale.playlistItemId = QStringLiteral("first");
+        store.removeFromSelectedPlaylist(stale);
+        QVERIFY(!request(QLatin1StringView("playlistRemove")));
         store.removeFromSelectedPlaylist(second);
         auto remove = request(QLatin1StringView("playlistRemove"));
         QVERIFY(remove);
