@@ -64,6 +64,22 @@ constexpr int kMaxWaiters = 32;
 constexpr qint64 kMaxRemoteBytes = 8 * 1024 * 1024;
 constexpr qint64 kMaxDecodingBytes = 64 * 1024 * 1024;
 
+// A whole album can share a download or decode. Don't let cancelled
+// delegates use up its waiter budget while the cover is still in flight.
+template<typename Request>
+void joinPending(QList<Request> &pending, Request request)
+{
+    if (pending.size() < kMaxWaiters) {
+        pending.append(std::move(request));
+        return;
+    }
+    const auto stale = std::ranges::find_if(pending, [](const Request &item) { return !item.wanted(); });
+    if (stale != pending.end()) std::swap(*stale, request);
+    // Complete the cancelled waiter (or reject the extra live waiter) last:
+    // the callback may synchronously ask the cache for another image.
+    request.deliver({});
+}
+
 QImage decode(const QByteArray &data, int pixels)
 {
     QBuffer buffer;
@@ -168,8 +184,7 @@ void ArtworkCache::requestBytes(const QUrl &url, DownloadRequest request)
         if (m_waiting.removeOne(url)) {
             m_waiting.enqueue(url);
         }
-        if (pending->size() >= kMaxWaiters) request.deliver({});
-        else pending->append(std::move(request));
+        joinPending(*pending, std::move(request));
         return;
     }
     if (m_downloads.size() >= kMaxPending) {
@@ -325,8 +340,7 @@ void ArtworkCache::image(const QUrl &url, int pixels, ImageCallback callback,
     }
     auto pending = m_decodes.find(key);
     if (pending != m_decodes.end()) {
-        if (pending->size() >= kMaxWaiters) request.deliver({});
-        else pending->append(std::move(request));
+        joinPending(*pending, std::move(request));
         return;
     }
     if (m_decodes.size() >= kMaxPending) {

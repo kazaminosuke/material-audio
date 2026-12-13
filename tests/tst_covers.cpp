@@ -218,6 +218,53 @@ private slots:
         QTRY_COMPARE(abandonedFinished, 300);
     }
 
+    void recycledRowsShareOneCover_data()
+    {
+        QTest::addColumn<bool>("sameSize");
+        QTest::addColumn<bool>("cancelled");
+        QTest::newRow("cancelled-decode") << true << true;
+        QTest::newRow("cancelled-download") << false << true;
+        QTest::newRow("live-decode-limit") << true << false;
+        QTest::newRow("live-download-limit") << false << false;
+    }
+
+    void recycledRowsShareOneCover()
+    {
+        QFETCH(bool, sameSize);
+        QFETCH(bool, cancelled);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath(QStringLiteral("album.png"));
+        QImage photo(64, 64, QImage::Format_RGB32);
+        photo.fill(Qt::darkGreen);
+        QVERIFY(photo.save(path));
+        const auto url = QUrl::fromLocalFile(path);
+        int finished = 0;
+        int loaded = 0;
+        int visibleAnswers = 0;
+        QImage visible;
+        QNetworkAccessManager network;
+        ArtworkCache cache(&network);
+        // Fill the per-image or per-URL limit before processing completions.
+        // Recycled delegates still need exactly one reply each.
+        for (int i = 1; i <= 32; ++i) {
+            const auto flag = std::make_shared<std::atomic_bool>(false);
+            cache.image(url, sameSize ? 64 : i * 32, [&](const QImage &image) {
+                ++finished;
+                if (!image.isNull()) ++loaded;
+            }, flag);
+            if (cancelled) flag->store(true);
+        }
+        cache.image(url, sameSize ? 64 : 33 * 32, [&](const QImage &image) {
+            ++visibleAnswers;
+            visible = image;
+        });
+        QTRY_COMPARE(finished, 32);
+        QTRY_COMPARE(visibleAnswers, 1);
+        QCOMPARE(loaded, cancelled ? 0 : 32);
+        QCOMPARE(!visible.isNull(), cancelled);
+    }
+
     void fallbackIsStableAndVaried()
     {
         QSet<QByteArray> sleeves;
