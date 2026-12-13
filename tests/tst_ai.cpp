@@ -572,6 +572,8 @@ private slots:
             QCOMPARE(models.timingFor(source, 5000), music);
             source.lines.first().words = u"未来"_s;
             QCOMPARE(models.timingFor(source, 5000), music);
+            source.lines.first().words = u"未来ー"_s;
+            QCOMPARE(models.timingFor(source, 5000), music);
             source.lines.first().words = u"きみ"_s;
             models.setAutomaticTimingModel(true);
             QCOMPARE(models.timingFor(source, 5000), music);

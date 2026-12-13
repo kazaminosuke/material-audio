@@ -21,10 +21,15 @@
 #include <QCoroSignal>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QPointer>
 #include <QProcessEnvironment>
+
+#ifdef Q_OS_LINUX
+#include <sys/stat.h>
+#endif
 
 #include <algorithm>
 #include <utility>
@@ -92,6 +97,13 @@ bool AiHelper::hasSingingWorker() const
         if (!worker.isFile() || !worker.isExecutable() || worker.isSymLink()
             || helper.ownerId() != worker.ownerId() || helper.ownerId() != dir.ownerId()
             || (worker.permissions() & writable) || (dir.permissions() & writable)) return false;
+        // Match swiftify-ai's sibling check before *any* child starts.
+        // QFileDevice::Permissions does not expose setuid/setgid bits.
+        const auto path = worker.absoluteFilePath();
+        struct stat file {};
+        if (::lstat(QFile::encodeName(path).constData(), &file) != 0 || !S_ISREG(file.st_mode)
+            || !(file.st_mode & S_IXUSR) || (file.st_mode & (S_ISUID | S_ISGID | S_IWGRP | S_IWOTH))
+            || file.st_uid != helper.ownerId()) return false;
         // Verify the installed ABI before offering a large download. No
         // weights, GPU enumeration, user arguments or inherited environment.
         QProcess probe;
@@ -100,7 +112,7 @@ bool AiHelper::hasSingingWorker() const
         probe.setProcessEnvironment(environment);
         probe.setWorkingDirectory(QStringLiteral("/"));
         probe.setStandardInputFile(QProcess::nullDevice());
-        probe.start(worker.canonicalFilePath(), {QStringLiteral("--capabilities")});
+        probe.start(path, {QStringLiteral("--capabilities")});
         if (!probe.waitForFinished(750)) {
             probe.kill();
             return false;
