@@ -77,11 +77,21 @@ sudo pacman -S --needed base-devel git cmake ninja pkgconf qcoro \
 rustup show active-toolchain
 git switch main
 cmake -S . -B build-cachyos -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_AUTOGEN_PARALLEL=1 \
   -DENABLE_SPOTIFY=OFF -DBUILD_TESTING=OFF \
   -DCMAKE_INSTALL_PREFIX="$HOME/.local/opt/swiftify-cachyos"
-cmake --build build-cachyos
+CARGO_BUILD_JOBS=1 CMAKE_BUILD_PARALLEL_LEVEL=1 nice cmake --build build-cachyos --parallel 1
 cmake --install build-cachyos
 ```
+
+試験は1ジョブから開始し、負荷に余裕があれば外側の `--parallel` だけを最大4まで
+増やします。`tools/build-cachyos-release.sh --jobs 1` でも同じ制限を使えます
+（省略時は外側が4、4を超える指定は4に制限）。Ninja の1ジョブ内で
+[Qt の moc / uic](https://cmake.org/cmake/help/latest/prop_tgt/AUTOGEN_PARALLEL.html)
+が物理コア数まで並列化され得るため、こちらと Cargo、入れ子の CMake には別々に
+1を指定します。プロセス全体のスレッド数を制限する設定ではありません。
+重いテストはビルド終了後に順番に実行してください。
+Rust 単体テストの繰り返しには[開発用キャッシュ設定](cargo-development.md)も使えます。
 
 上と同じプロファイル分離を使い、実行ファイルのパスを
 `$HOME/.local/opt/swiftify-cachyos/bin/swiftify` に置き換えて起動します。

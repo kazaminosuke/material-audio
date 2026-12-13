@@ -53,8 +53,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 fail() { echo "error: $1" >&2; exit 1; }
-[[ "$JOBS" =~ ^[0-9]+$ && "$JOBS" -ge 1 ]] || fail "--jobs takes a positive number"
-(( JOBS > 4 )) && { echo "limiting --jobs $JOBS to 4"; JOBS=4; }
+# Normalize leading zeroes and cap before any shell arithmetic: a very large
+# unsigned argument must not bypass the limit by overflowing a shell integer.
+[[ "$JOBS" =~ ^0*([1-9][0-9]*)$ ]] || fail "--jobs takes a positive number"
+JOBS=${BASH_REMATCH[1]}
+case $JOBS in
+    1|2|3|4) ;;
+    *) echo "limiting --jobs $JOBS to 4"; JOBS=4 ;;
+esac
 for tool in cmake ninja cargo git; do command -v "$tool" >/dev/null || fail "$tool is missing"; done
 [[ -f /usr/lib/cmake/Qt6/Qt6Config.cmake ]] || fail "the system Qt 6 is missing (pacman -S qt6-base qt6-declarative)"
 
@@ -79,13 +85,14 @@ fi
 
 cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_AUTOGEN_PARALLEL=1 \
     -DENABLE_SPOTIFY=OFF \
     -DSWIFTIFY_WITH_AI=ON \
     -DBUILD_TESTING=OFF \
     -DCMAKE_INSTALL_PREFIX=/usr
-# Corrosion runs Cargo as one Ninja job. Keep that job within the same budget
-# while Ninja compiles independent C++ and QML sources.
-CARGO_BUILD_JOBS=1 nice cmake --build "$BUILD" --parallel "$JOBS"
+# A single Ninja slot can launch Cargo, a nested CMake build or Qt autogen.
+# Limit each of those independently; --parallel controls the outer build.
+CARGO_BUILD_JOBS=1 CMAKE_BUILD_PARALLEL_LEVEL=1 nice cmake --build "$BUILD" --parallel "$JOBS"
 
 mkdir -p "$OUT"
 rm -rf "$STAGE.tmp"
