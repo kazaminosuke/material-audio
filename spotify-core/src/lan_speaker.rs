@@ -5,7 +5,7 @@ use aws_lc_rs::{aead, hmac, rand};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     io::{self, Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
@@ -79,6 +79,34 @@ impl Speaker {
     }
 
     pub(crate) fn start(&self, ip: Ipv4Addr, ipad_only: bool) -> io::Result<String> {
+        self.listen(ip, ipad_only, None)
+    }
+
+    /// Only the OS credential store may supply a saved invitation. Never fall
+    /// back to a wildcard or different port, or take over a live route.
+    pub(crate) fn resume(&self, offer: &str, ipad_only: bool) -> io::Result<()> {
+        let (endpoint, code) = offer.split_once('/').ok_or_else(invalid)?;
+        let addr: SocketAddrV4 = endpoint.parse().map_err(|_| invalid())?;
+        if !(addr.ip().is_private() || (cfg!(test) && addr.ip().is_loopback()))
+            || addr.port() < 1024
+            || addr.to_string() != endpoint
+            || code.len() != 32
+            || !code
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err(invalid());
+        }
+        self.listen(*addr.ip(), ipad_only, Some((addr.port(), code)))?;
+        Ok(())
+    }
+
+    fn listen(
+        &self,
+        ip: Ipv4Addr,
+        ipad_only: bool,
+        saved: Option<(u16, &str)>,
+    ) -> io::Result<String> {
         if !(ip.is_private() || ip.is_loopback()) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -94,15 +122,25 @@ impl Speaker {
         {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        let listener = TcpListener::bind((ip, 0))?;
+        let port = saved.map_or(0, |(port, _)| port);
+        let listener = TcpListener::bind((ip, port))?;
         listener.set_nonblocking(true)?;
-        let endpoint = listener.local_addr()?;
         let mut secret = [0u8; 16];
-        rand::fill(&mut secret).map_err(|_| io::Error::other("randomness unavailable"))?;
-        let offer = format!(
-            "{endpoint}/{}",
-            secret.map(|byte| format!("{byte:02x}")).concat()
-        );
+        let mut offer = String::new();
+        if let Some((_, code)) = saved {
+            // resume() checked the exact ASCII hex length before binding.
+            for (byte, pair) in secret.iter_mut().zip(code.as_bytes().chunks_exact(2)) {
+                *byte = u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| invalid())?, 16)
+                    .map_err(|_| invalid())?;
+            }
+        } else {
+            rand::fill(&mut secret).map_err(|_| io::Error::other("randomness unavailable"))?;
+            let endpoint = listener.local_addr()?;
+            offer = format!(
+                "{endpoint}/{}",
+                secret.map(|byte| format!("{byte:02x}")).concat()
+            );
+        }
         let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
         secret.fill(0);
 
@@ -587,6 +625,101 @@ mod tests {
         speaker.stop(true);
         speaker.render(&mut out, Instant::now(), None, |_, _| panic!("muted"));
         assert_eq!(out, [0.0; SAMPLES]);
+    }
+
+    #[test]
+    fn resume_rejects_invalid_saved_records_and_occupied_endpoints() {
+        let speaker = Speaker::default();
+        let code = "9ea96afe48db19a01053d761d52b6a20";
+        for endpoint in [
+            "0.0.0.0:49000",
+            "8.8.8.8:49000",
+            "localhost:49000",
+            "[::1]:49000",
+            "127.0.0.1:0",
+            "127.0.0.1:80",
+            "127.0.0.1:08000",
+            "127.0.0.1:65536",
+        ] {
+            assert_eq!(
+                speaker
+                    .resume(&format!("{endpoint}/{code}"), false)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+        let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = occupied.local_addr().unwrap();
+        for bad in [
+            "",
+            &code[..31],
+            &format!("{code}0"),
+            &format!("{}z", &code[..31]),
+            &code.to_uppercase(),
+            &format!("{}é", &code[..30]),
+        ] {
+            assert_eq!(
+                speaker
+                    .resume(&format!("{addr}/{bad}"), false)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+        assert_eq!(
+            speaker
+                .resume(&format!("{addr}/{code}"), false)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AddrInUse
+        );
+        assert_eq!(speaker.status(), 0);
+    }
+
+    #[test]
+    fn saved_endpoint_restores_after_stop_without_reusing_a_session_key() {
+        let speaker = Speaker::default();
+        speaker.set_rate(48_000);
+        let offer = speaker.start(Ipv4Addr::LOCALHOST, true).unwrap();
+        let (socket, _, old_proof) = authenticate(&offer);
+        wait_for(&speaker, 2);
+        assert_eq!(
+            speaker.resume(&offer, false).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        socket.shutdown(Shutdown::Both).unwrap();
+        wait_for(&speaker, 1);
+        speaker.stop(false);
+        // The stopped worker closes its listener asynchronously.
+        let until = Instant::now() + Duration::from_secs(2);
+        while let Err(error) = speaker.resume(&offer, true) {
+            assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+        let (mut replay, _) = client(&offer);
+        let mut hello = [0; 20];
+        replay.read_exact(&mut hello).unwrap();
+        replay.write_all(&old_proof).unwrap();
+        assert_eq!(replay.read(&mut hello).unwrap(), 0);
+        wait_for(&speaker, 1);
+        let (mut active, key, _) = authenticate(&offer);
+        wait_for(&speaker, 2);
+        let mut buffer = [0.0; SAMPLES];
+        speaker.render(&mut buffer, Instant::now(), None, |out, _| out.fill(0.3));
+        assert_eq!(buffer, [0.0; SAMPLES]);
+        let pcm = record(&mut active, &key, 1);
+        assert_eq!(&pcm[13..17], &0.3f32.to_le_bytes());
+        speaker.stop(false);
+        assert_eq!(active.read(&mut hello).unwrap(), 0);
+        assert_eq!(speaker.status(), 0);
+        let fresh = speaker.start(Ipv4Addr::LOCALHOST, false).unwrap();
+        assert_ne!(
+            fresh.split_once('/').unwrap().1,
+            offer.split_once('/').unwrap().1
+        );
+        speaker.stop(false);
     }
 
     #[test]

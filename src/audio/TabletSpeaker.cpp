@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#ifdef SWIFTIFY_YOUTUBE_HAS_SECRET_STORE
+#include <libsecret/secret.h>
+#endif
 #include "audio/TabletSpeaker.h"
 #include "core/RustCore.h"
+#include <QFutureWatcher>
 #include <QHostAddress>
 #include <QNetworkInterface>
 #include <QPointer>
+#include <QtConcurrentRun>
 #include <algorithm>
+#include <cstring>
+#include <memory>
 
 namespace swiftify {
 namespace {
@@ -45,7 +52,10 @@ TabletSpeaker::TabletSpeaker(QObject *parent) : QObject(parent)
         } else {
             if (m_status == next) return;
             m_status = next;
-            if (next == 2) m_show.stop();
+            if (next == 2) {
+                m_authenticated = true;
+                m_show.stop();
+            }
         }
         emit changed();
     });
@@ -53,6 +63,127 @@ TabletSpeaker::TabletSpeaker(QObject *parent) : QObject(parent)
 
 void TabletSpeaker::attach(RustCore *core) { s_core = core; }
 bool TabletSpeaker::available() const { return !s_core.isNull(); }
+
+bool TabletSpeaker::canSavePairing() const
+{
+#ifdef SWIFTIFY_YOUTUBE_HAS_SECRET_STORE
+    return true;
+#else
+    return false;
+#endif
+}
+
+void TabletSpeaker::savePairing()
+{
+    if (s_core && m_status == 2 && !m_invitation.isEmpty() && s_core->tabletStatus() == 2)
+        runPairing(PairingAction::Save);
+}
+
+void TabletSpeaker::resumePairing()
+{
+    if (s_core && m_status <= 0 && m_invitation.isEmpty()) runPairing(PairingAction::Resume);
+}
+
+void TabletSpeaker::forgetPairing()
+{
+    if (m_pairingBusy || !canSavePairing()) return;
+    // Stop immediately. A denied keyring request must not keep streaming.
+    stop(m_mode == 1);
+    runPairing(PairingAction::Forget);
+}
+
+void TabletSpeaker::runPairing(PairingAction action)
+{
+#ifdef SWIFTIFY_YOUTUBE_HAS_SECRET_STORE
+    if (m_pairingBusy) return;
+    m_pairingBusy = true;
+    m_pairingResult = 0;
+    m_pendingResume = action == PairingAction::Resume;
+    const QPointer<RustCore> core = s_core;
+    const auto generation = core ? core->generation() : 0;
+    const auto cancel = std::shared_ptr<GCancellable>(g_cancellable_new(), g_object_unref);
+    struct Result {
+        int status;
+        QByteArray offer;
+    };
+    auto *watch = new QFutureWatcher<Result>(this);
+    QTimer::singleShot(12000, watch, [cancel] { g_cancellable_cancel(cancel.get()); });
+    connect(watch, &QObject::destroyed, [cancel] { g_cancellable_cancel(cancel.get()); });
+    connect(watch, &QFutureWatcher<Result>::finished, this, [this, watch, core, generation, action] {
+        const Result result = watch->result();
+        watch->deleteLater();
+        m_pairingBusy = false;
+        m_pairingResult = result.status;
+        if (action == PairingAction::Resume) {
+            // A stop, core reset or new route while the keyring was waiting
+            // for unlock must never cause an unexpected network listener.
+            const bool pending = m_pendingResume;
+            m_pendingResume = false;
+            if (!pending || !core || core != s_core || core->generation() != generation || !m_invitation.isEmpty()) {
+                m_pairingResult = 0;
+            } else if (result.status == 2) {
+                const auto address = QString::fromLatin1(result.offer).section(':', 0, 0);
+                if (privateAddresses().contains(address) && core->resumeTablet(result.offer, m_mode == 1)) {
+                    m_invitation = QString::fromLatin1(result.offer);
+                    activate(true);
+                    return;
+                }
+                m_pairingResult = -3;
+            }
+        }
+        emit changed();
+    });
+
+    // Separate from account credentials. The IP, port and key are all in
+    // the secret value, never in searchable attributes, QSettings or logs.
+    QByteArray payload = action == PairingAction::Save ? m_invitation.toLatin1() : QByteArray{};
+    watch->setFuture(QtConcurrent::run([action, cancel, payload = std::move(payload)]() mutable -> Result {
+        static constexpr SecretSchema schema {
+            "org.swiftify.TabletSpeaker", SECRET_SCHEMA_NONE,
+            {{"scope", SECRET_SCHEMA_ATTRIBUTE_STRING}},
+            0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+        };
+        constexpr auto scope = "ss01-pairing";
+        GError *error = nullptr;
+        Result result{-1, {}};
+        switch (action) {
+        case PairingAction::Save:
+            if (secret_password_store_sync(&schema, SECRET_COLLECTION_DEFAULT, "Swiftify iPad pairing",
+                    payload.constData(), cancel.get(), &error, "scope", scope, nullptr))
+                result.status = 1;
+            payload.fill('\0');
+            break;
+        case PairingAction::Resume:
+            if (char *stored = secret_password_lookup_sync(&schema, cancel.get(), &error, "scope", scope, nullptr)) {
+                // Maximum 15 bytes IPv4, colon, 5 bytes port, slash, 32 hex.
+                if (std::strlen(stored) <= 54) result = {2, QByteArray(stored)};
+                else result.status = -3;
+                secret_password_free(stored);
+            } else if (!error) {
+                result.status = -2;
+            }
+            break;
+        case PairingAction::Forget:
+            // clear_sync removes *unlocked* entries only. Verify no locked
+            // item remains before claiming revocation, even on a false return.
+            result.status = -4;
+            secret_password_clear_sync(&schema, cancel.get(), &error, "scope", scope, nullptr);
+            if (!error) {
+                GList *left = secret_password_search_sync(&schema, SECRET_SEARCH_ALL,
+                    cancel.get(), &error, "scope", scope, nullptr);
+                if (!error && !left) result.status = 3;
+                g_list_free_full(left, g_object_unref);
+            }
+            break;
+        }
+        g_clear_error(&error);
+        return result;
+    }));
+    emit changed();
+#else
+    Q_UNUSED(action);
+#endif
+}
 
 void TabletSpeaker::refresh()
 {
@@ -66,30 +197,45 @@ void TabletSpeaker::refresh()
 
 void TabletSpeaker::start(const QString &address)
 {
-    if (!s_core || !m_invitation.isEmpty() || !privateAddresses().contains(address)) return;
+    if (!s_core || m_pairingBusy || !m_invitation.isEmpty() || !privateAddresses().contains(address)) return;
+    m_pairingResult = 0;
     m_invitation = s_core->startTablet(QHostAddress(address).toIPv4Address(), m_mode == 1);
     if (m_invitation.isEmpty()) {
         m_status = -1;
     } else {
-        if (m_mode == 0) m_mode = 2;
-        m_status = 1;
-        m_poll.start(500);
-        adjust(m_pc, m_tablet, m_offset);
+        activate(false);
         return;
     }
     emit changed();
+}
+
+void TabletSpeaker::activate(bool resuming)
+{
+    if (m_mode == 0) m_mode = 2;
+    m_authenticated = resuming;
+    m_status = 1;
+    m_poll.start(500);
+    adjust(m_pc, m_tablet, m_offset);
+}
+
+void TabletSpeaker::stop(bool keepMuted)
+{
+    m_pendingResume = false;
+    m_pairingResult = 0;
+    if (s_core) s_core->stopTablet(keepMuted);
+    // Forgetting credentials is not permission to unmute PC speakers.
+    m_mode = keepMuted ? 1 : 0;
+    m_status = 0;
+    m_poll.stop();
+    m_show.stop();
+    m_invitation.clear();
 }
 
 void TabletSpeaker::setMode(int mode)
 {
     if (!s_core || mode < 0 || mode > 2) return;
     if (mode == 0) {
-        s_core->stopTablet();
-        m_mode = 0;
-        m_status = 0;
-        m_poll.stop();
-        m_show.stop();
-        m_invitation.clear();
+        stop(false);
         emit changed();
     } else if (!m_invitation.isEmpty()) {
         m_mode = mode;

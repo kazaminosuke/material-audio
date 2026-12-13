@@ -42,7 +42,8 @@ public:
     static QList<float> equalizerFrequencies();
 
     QString startTablet(quint32 ip, bool ipadOnly);
-    void stopTablet();
+    bool resumeTablet(const QByteArray &invitation, bool ipadOnly);
+    void stopTablet(bool keepMuted);
     void adjustTablet(bool ipadOnly, int pc, int ipad, int offset);
     int tabletStatus() const;
 

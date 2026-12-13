@@ -1193,6 +1193,20 @@ pub unsafe extern "C" fn swiftify_core_speaker_start(core: *const SwiftifyCore, 
     handle.core.speaker.start(ip.into(), ipad_only).map(into_raw).unwrap_or(ptr::null_mut())
 }
 
+/// Resume only on the exact saved private endpoint after explicit consent.
+///
+/// # Safety
+/// `core` is null or live; `offer` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_speaker_resume(core: *const SwiftifyCore, offer: *const c_char, ipad_only: bool) -> bool {
+    // SAFETY: both pointers satisfy the caller contract.
+    let Some(handle) = (unsafe { handle(core) }) else { return false };
+    if offer.is_null() { return false; }
+    // SAFETY: borrowed for this call; nothing is retained by the core.
+    let Ok(offer) = (unsafe { CStr::from_ptr(offer) }).to_str() else { return false };
+    handle.core.speaker.resume(offer, ipad_only).is_ok()
+}
+
 /// # Safety
 /// `core` is null or live.
 #[unsafe(no_mangle)]

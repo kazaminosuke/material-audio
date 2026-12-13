@@ -8,8 +8,8 @@
 namespace swiftify {
 class RustCore;
 
-/// Session-only control. No saved address, pairing secret, automatic
-/// discovery, launch-time network request or global audio routing.
+/// Session-only by default. Saving and reopening a private endpoint both
+/// require consent; never contact the keyring or start listening on launch.
 class TabletSpeaker : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -17,6 +17,10 @@ class TabletSpeaker : public QObject {
     Q_PROPERTY(bool available READ available CONSTANT FINAL)
     Q_PROPERTY(int mode READ mode NOTIFY changed FINAL)
     Q_PROPERTY(int status READ status NOTIFY changed FINAL)
+    Q_PROPERTY(bool awaitingReconnect READ awaitingReconnect NOTIFY changed FINAL)
+    Q_PROPERTY(bool canSavePairing READ canSavePairing CONSTANT FINAL)
+    Q_PROPERTY(bool pairingBusy READ pairingBusy NOTIFY changed FINAL)
+    Q_PROPERTY(int pairingResult READ pairingResult NOTIFY changed FINAL)
     Q_PROPERTY(QString invitation READ invitation NOTIFY changed FINAL)
     Q_PROPERTY(QStringList addresses READ addresses NOTIFY addressesChanged FINAL)
     Q_PROPERTY(int pcVolume READ pcVolume NOTIFY changed FINAL)
@@ -28,12 +32,19 @@ public:
     bool available() const;
     int mode() const { return m_mode; }
     int status() const { return m_status; }
+    bool awaitingReconnect() const { return m_status == 1 && m_authenticated; }
+    bool canSavePairing() const;
+    bool pairingBusy() const { return m_pairingBusy; }
+    int pairingResult() const { return m_pairingResult; }
     QString invitation() const { return m_show.isActive() ? m_invitation : QString(); }
     QStringList addresses() const { return m_addresses; }
     int pcVolume() const { return m_pc; }
     int tabletVolume() const { return m_tablet; }
     int offset() const { return m_offset; }
 
+    Q_INVOKABLE void savePairing();
+    Q_INVOKABLE void resumePairing();
+    Q_INVOKABLE void forgetPairing();
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void start(const QString &address);
     Q_INVOKABLE void setMode(int mode);
@@ -43,6 +54,15 @@ signals:
     void changed();
     void addressesChanged();
 private:
+    enum class PairingAction { Save, Resume, Forget };
+    void runPairing(PairingAction action);
+    void activate(bool resuming);
+    void stop(bool keepMuted);
+
+    bool m_authenticated = false;
+    bool m_pairingBusy = false;
+    bool m_pendingResume = false;
+    int m_pairingResult = 0;
     QTimer m_poll;
     QTimer m_show;
     QString m_invitation;

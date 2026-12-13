@@ -97,10 +97,18 @@ QString RustCore::startTablet(quint32 ip, bool ipadOnly)
     return invitation;
 }
 
-void RustCore::stopTablet()
+bool RustCore::resumeTablet(const QByteArray &invitation, bool ipadOnly)
 {
-    m_tabletOnly = false;
-    swiftify_core_speaker_stop(m_core, false);
+    if (invitation.contains('\0') || !swiftify_core_speaker_resume(m_core, invitation.constData(), ipadOnly))
+        return false;
+    m_tabletOnly = ipadOnly;
+    return true;
+}
+
+void RustCore::stopTablet(bool keepMuted)
+{
+    m_tabletOnly = keepMuted;
+    swiftify_core_speaker_stop(m_core, keepMuted);
 }
 
 void RustCore::adjustTablet(bool ipadOnly, int pc, int ipad, int offset)
