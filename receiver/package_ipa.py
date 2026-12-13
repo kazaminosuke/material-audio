@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Package the receiver's unsigned Release-iphoneos app for re-signing on iPad."""
+import argparse
+import plistlib
+import struct
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+EXECUTABLE = "SwiftifyReceiver"
+PREFIX = f"Payload/{EXECUTABLE}.app/"
+# This target has no embedded dependencies, extensions or signing resources.
+REQUIRED = {EXECUTABLE, "Info.plist", "ja.lproj/Localizable.strings"}
+ALLOWED = REQUIRED | {"PkgInfo", "ja.lproj/InfoPlist.strings"}
+
+
+def check_executable(binary):
+    # Apple's mach-o/loader.h: an arm64 simulator binary can pass lipo, too.
+    if len(binary) < 32:
+        raise ValueError("truncated Mach-O header")
+    magic, cpu, _, kind, count, size, _, _ = struct.unpack_from("<8I", binary)
+    if (magic, cpu, kind) != (0xFEEDFACF, 0x0100000C, 2):
+        raise ValueError("expected a thin arm64 Mach-O executable")
+    offset, end = 32, 32 + size
+    if end > len(binary) or count > size // 8:
+        raise ValueError("malformed Mach-O command table")
+    platforms = []
+    for _ in range(count):
+        if offset + 8 > end:
+            raise ValueError("missing Mach-O command")
+        cmd, length = struct.unpack_from("<2I", binary, offset)
+        if length < 8 or length % 8 or offset + length > end:
+            raise ValueError("invalid Mach-O command length")
+        if cmd == 0x1D:  # LC_CODE_SIGNATURE
+            raise ValueError("expected an unsigned device build")
+        if cmd == 0x32:  # LC_BUILD_VERSION
+            if length < 24:
+                raise ValueError("truncated platform metadata")
+            platforms.append(struct.unpack_from("<I", binary, offset + 8)[0])
+        offset += length
+    if offset != end or platforms != [2]:  # PLATFORM_IOS, not PLATFORM_IOSSIMULATOR (7)
+        raise ValueError("expected an iOS device binary, not a simulator")
+
+
+def package(app, output):
+    if app.name != f"{EXECUTABLE}.app" or app.is_symlink() or not app.is_dir():
+        raise ValueError("expected the receiver product directory")
+    if output.suffix != ".ipa":
+        raise ValueError("choose a new .ipa path")
+    files = {}
+    for path in app.rglob("*"):
+        name = path.relative_to(app).as_posix()
+        if path.is_symlink():
+            raise ValueError("unexpected symlink in receiver")
+        if path.is_dir() and name == "ja.lproj":
+            continue
+        if name not in ALLOWED or not path.is_file():
+            raise ValueError(f"unexpected receiver resource: {name}")
+        files[name] = path.read_bytes()
+    if not REQUIRED.issubset(files):
+        raise ValueError("incomplete receiver product")
+    plist = plistlib.loads(files["Info.plist"])
+    expected = {
+        "CFBundleIdentifier": "org.swiftify.receiver",
+        "CFBundleExecutable": EXECUTABLE,
+        "CFBundlePackageType": "APPL",
+        "CFBundleSupportedPlatforms": ["iPhoneOS"],
+        "UIDeviceFamily": [2],
+        "UIBackgroundModes": ["audio"],
+    }
+    for key, value in expected.items():
+        if plist.get(key) != value:
+            raise ValueError(f"unexpected {key} in device Info.plist")
+    for key in ("CFBundleVersion", "CFBundleShortVersionString", "NSLocalNetworkUsageDescription"):
+        if not isinstance(plist.get(key), str) or not plist[key].strip():
+            raise ValueError(f"missing {key} in device Info.plist")
+    check_executable(files[EXECUTABLE])
+    # Preserve executable permissions inside the IPA, independent of the outer artifact ZIP.
+    with ZipFile(output, "x") as ipa:
+        for name, data in sorted(files.items()):
+            member = ZipInfo(PREFIX + name)
+            member.create_system = 3
+            member.external_attr = (0o100755 if name == EXECUTABLE else 0o100644) << 16
+            ipa.writestr(member, data, compress_type=ZIP_DEFLATED)
+    with ZipFile(output) as ipa:
+        if sorted(ipa.namelist()) != sorted(PREFIX + name for name in files):
+            raise ValueError("unexpected archive layout")
+        for name, data in files.items():
+            if ipa.read(PREFIX + name) != data:
+                raise ValueError("packaged data does not match device build")
+        if ipa.getinfo(PREFIX + EXECUTABLE).external_attr >> 16 != 0o100755:
+            raise ValueError("missing executable permissions")
+    print(f"Verified {output.name}: unsigned iPad arm64, local network, background audio")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path)
+    parser.add_argument("ipa", type=Path)
+    args = parser.parse_args()
+    package(args.app, args.ipa)

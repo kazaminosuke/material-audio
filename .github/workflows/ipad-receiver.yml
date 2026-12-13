@@ -1,8 +1,9 @@
-name: iPad receiver simulator compile
+name: iPad receiver • SideStore IPA
 
 on:
+  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'dot/ipa-*']
     paths:
       - receiver/**
       - .github/workflows/ipad-receiver.yml
@@ -15,19 +16,56 @@ permissions:
   contents: read
 
 jobs:
-  simulator-compile:
+  receiver:
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Compile the native receiver without signing or starting a simulator
+      - name: Test invitation parsing, clock recovery and IPA validation
+        run: |
+          xcodebuild -version
+          xcrun swiftc -j 1 receiver/Clock.swift receiver/ClockTests.swift -o "$RUNNER_TEMP/clock-tests"
+          "$RUNNER_TEMP/clock-tests"
+          python3 -B receiver/test_package_ipa.py
+
+      - name: Compile for the iPad simulator without starting it
         run: |
           xcodebuild -project receiver/SwiftifyReceiver.xcodeproj \
             -scheme SwiftifyReceiver -configuration Debug -jobs 1 \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/SwiftifyReceiver" \
+            -derivedDataPath "$RUNNER_TEMP/ReceiverSimulator" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             OTHER_SWIFT_FLAGS='$(inherited) -j1' build
+
+      - name: Build the unsigned iPadOS arm64 receiver and verify its IPA
+        run: |
+          xcodebuild -project receiver/SwiftifyReceiver.xcodeproj \
+            -scheme SwiftifyReceiver -configuration Release -jobs 1 \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/ReceiverDevice" \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' DEVELOPMENT_TEAM='' \
+            OTHER_SWIFT_FLAGS='$(inherited) -j1' build
+          app="$RUNNER_TEMP/ReceiverDevice/Build/Products/Release-iphoneos/SwiftifyReceiver.app"
+          xcrun vtool -show-build "$app/SwiftifyReceiver"
+          mkdir "$RUNNER_TEMP/ReceiverIPA"
+          python3 -B receiver/package_ipa.py "$app" "$RUNNER_TEMP/ReceiverIPA/SwiftifyReceiver.ipa"
+          cd "$RUNNER_TEMP/ReceiverIPA"
+          shasum -a 256 SwiftifyReceiver.ipa | tee SwiftifyReceiver.ipa.sha256
+          shasum -a 256 -c SwiftifyReceiver.ipa.sha256
+
+      # Pull requests build and verify, but only a push or explicit run distributes.
+      - name: Upload the IPA for on-device re-signing
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SwiftifyReceiver-ipad-arm64-unsigned
+          path: |
+            ${{ runner.temp }}/ReceiverIPA/SwiftifyReceiver.ipa
+            ${{ runner.temp }}/ReceiverIPA/SwiftifyReceiver.ipa.sha256
+          compression-level: 0
+          if-no-files-found: error
