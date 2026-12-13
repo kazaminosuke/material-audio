@@ -629,6 +629,52 @@ private slots:
         }
     }
 
+    void youtubeRestorePreservesOpenSearchAndDropsGuestResults()
+    {
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        auto takeOperation = [&core](QLatin1StringView operation) -> std::shared_ptr<testing::PendingCall> {
+            for (qsizetype i = 0; i < core.pending.size(); ++i) {
+                const auto &candidate = core.pending.at(i);
+                if (candidate->name != QStringLiteral("youtubeRequest")) continue;
+                const auto payload = QJsonDocument::fromJson(candidate->argument.toUtf8()).object();
+                if (payload.value(QStringLiteral("operation")).toString() == operation) return core.pending.takeAt(i);
+            }
+            return nullptr;
+        };
+        store.beginYoutubeSessionRestore();
+        store.showSearch();
+        store.setSearchQuery(QStringLiteral("Quiet test"));
+        auto guest = takeOperation(QLatin1StringView("search"));
+        QTRY_VERIFY(guest || (guest = takeOperation(QLatin1StringView("search"))));
+        QCOMPARE(store.page(), LibraryStore::Page::Search);
+        store.setYoutubeSignedIn(true, false);
+        store.finishYoutubeSessionRestore();
+        QCOMPARE(store.page(), LibraryStore::Page::Search);
+        QCOMPARE(store.searchQuery(), QStringLiteral("Quiet test"));
+        QVERIFY(!takeOperation(QLatin1StringView("home")));
+        guest->succeed(QStringLiteral(R"({"items":[{"kind":"song","song":{"name":"Stale","uri":"youtube:track:NPdgPZ0u3zQ"}}]})"));
+        QCOMPARE(store.searchSongs()->count(), 0);
+
+        auto current = takeOperation(QLatin1StringView("search"));
+        QTRY_VERIFY(current || (current = takeOperation(QLatin1StringView("search"))));
+        QCOMPARE(QJsonDocument::fromJson(current->argument.toUtf8()).object().value(QStringLiteral("query")).toString(),
+                 QStringLiteral("Quiet test"));
+        current->succeed(QStringLiteral(R"({"items":[{"kind":"song","song":{"name":"Current","uri":"youtube:track:NPdgPZ0u3zQ"}}]})"));
+        QTRY_COMPARE(store.searchSongs()->count(), 1);
+        store.goBack();
+        QCOMPARE(store.page(), LibraryStore::Page::Home);
+        const auto home = takeOperation(QLatin1StringView("home"));
+        QVERIFY(home);
+        home->succeed(QStringLiteral("{}"));
+        core.reset();
+    }
+
     void youtubeHomeDefersWhileOnLocalFiles()
     {
         QTemporaryDir storage;

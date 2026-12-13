@@ -811,6 +811,11 @@ void LibraryStore::goBack()
     }
     const Destination destination = m_history.takeLast();
     m_restoreTarget = destination;
+    revisit(destination);
+}
+
+void LibraryStore::revisit(const Destination &destination)
+{
     switch (destination.page) {
     case Page::Home: showHome(); break;
     case Page::Search: showSearch(); break;
@@ -1958,7 +1963,9 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
 {
     if (!m_youtubeMusic) return;
     // Re-announcing an unchanged destination makes PageHost rebuild Home.
-    const bool sameHome = page() == Page::Home && m_history.isEmpty();
+    const bool preserveNavigation = m_restoringYoutubeSession && signedIn && !explicitChange;
+    const auto destination = m_destination;
+    const bool sameHome = page() == Page::Home && (preserveNavigation || m_history.isEmpty());
     ++m_youtubeGeneration;
     m_youtubeSignedIn = signedIn;
     m_youtubePlaylistMutating = false;
@@ -1982,7 +1989,7 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
         }
         clearRecentSearches();
     }
-    m_searchQuery.clear();
+    if (!preserveNavigation) m_searchQuery.clear();
     clearYoutubeSearchState();
     setLoading(m_searching, false);
     setLoading(m_loadingPlaylists, false);
@@ -2021,7 +2028,7 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     m_searchAlbums->setItems({});
     m_searchArtists->setItems({});
     m_searchPlaylists->setItems({});
-    m_history.clear();
+    if (!preserveNavigation) m_history.clear();
     m_restoreTarget.reset();
     resetCollections();
     if (explicitChange || !signedIn) setProfile({});
@@ -2030,7 +2037,28 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     emit savedSongTotalChanged();
     emit searchChanged();
     emit youtubeAccountChanged();
-    if (page() == Page::LocalTracks || page() == Page::LocalFiles || page() == Page::Stats
+    if (preserveNavigation) {
+        // Passive startup restoration changes the catalogue, not where the user went.
+        // Cancel guest requests above, then reload account-dependent content in place.
+        restartYoutubeSearch();
+        switch (destination.page) {
+        case Page::Songs:
+        case Page::Albums:
+        case Page::Artists:
+        case Page::History:
+        case Page::Album:
+        case Page::Artist:
+            revisit(destination);
+            break;
+        case Page::Playlist:
+            if (!isKeptHere(destination.playlistId) && destination.playlist.isValid()) {
+                selectPlaylist(destination.playlist);
+            }
+            break;
+        default:
+            break;
+        }
+    } else if (page() == Page::LocalTracks || page() == Page::LocalFiles || page() == Page::Stats
         || page() == Page::SmartPlaylists || (page() == Page::Playlist && isKeptHere(selectedPlaylistId()))) {
         emit destinationChanged();
     } else {

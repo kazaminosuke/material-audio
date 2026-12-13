@@ -488,6 +488,7 @@ private:
     };
 
     void navigate(const Destination &destination);
+    void revisit(const Destination &destination);
     void cancelDetailLoads();
     void setLoading(bool &flag, bool value);
     void setProfile(const Profile &profile);
