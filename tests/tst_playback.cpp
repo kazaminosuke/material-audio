@@ -724,6 +724,47 @@ private slots:
         QVERIFY(!rig.takePage(QStringLiteral("playlist")));
     }
 
+    void youtubeAutoplayBeforeHome_data()
+    {
+        QTest::addColumn<bool>("signedIn");
+        QTest::addColumn<bool>("failed");
+        QTest::newRow("guest waits for home") << false << false;
+        QTest::newRow("one liked page") << true << false;
+        QTest::newRow("no repeat on failure") << true << true;
+    }
+
+    void youtubeAutoplayBeforeHome()
+    {
+        QFETCH(bool, signedIn);
+        QFETCH(bool, failed);
+        RadioRig rig;
+        // Restore off Home without issuing a Home request, then play from Search.
+        rig.library.showLocalFiles();
+        if (signedIn) rig.library.setYoutubeSignedIn(true);
+        rig.library.showSearch();
+        rig.settings.setYoutubeAutoplay(true);
+        const QList<Song> queue {youtubeSong(0), youtubeSong(1)};
+        rig.player.play(queue.first(), queue, true);
+        rig.finishTrack();
+        QVERIFY(!rig.takePage(QStringLiteral("home")));
+        const auto page = rig.takePage(QStringLiteral("liked"));
+        QCOMPARE(bool(page), signedIn);
+        if (page) {
+            if (failed) page->fail();
+            else page->succeed(radioPage({youtubeSong(2), youtubeSong(3), youtubeSong(4)}));
+            Rig::settle();
+        }
+        const bool filled = signedIn && !failed;
+        // This fixture has only one artist, so only two suggestions per batch.
+        QCOMPARE(rig.player.activeQueue().size(), filled ? 4 : 2);
+        rig.player.skipForward();
+        rig.finishTrack();
+        QCOMPARE(rig.player.activeQueue().size(), filled ? 5 : 2);
+        QVERIFY(!rig.takePage(QStringLiteral("liked")));
+        QVERIFY(!rig.takePage(QStringLiteral("home")));
+        QVERIFY(!rig.takeRadio());
+    }
+
     void youtubeAutoplayDiscardsLatePages_data()
     {
         QTest::addColumn<QString>("action");

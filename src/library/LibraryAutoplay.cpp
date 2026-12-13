@@ -70,11 +70,11 @@ void LibraryStore::checkAutoplay()
     if (!m_attachedPlayer->isPlaying() || m_autoplayLoad.isRunning() || m_loadingHome) return;
     const quint64 instance = m_attachedPlayer->currentSong().instanceId;
     if (instance == m_autoplay.lastAttempt) return;
-    // A restored queue can start while Home still awaits account restoration.
-    // Don't spend the song's attempt before the first candidates arrive.
-    if (!m_hasLoadedHome && !m_recommendedSongs->count() && !m_recommendedPlaylists->count()
-        && !m_recommendedAlbums->count() && !m_likedSongs->count() && !m_savedSongs->count()
-        && !m_recentlyPlayed->count() && !m_playHistory->count()) return;
+    // Search can be the first page after session restoration. Allow a single
+    // signed-in liked page even without Home. Guests wait for real candidates.
+    if (!m_hasLoadedHome && m_autoplay.pool.isEmpty() && !m_recommendedSongs->count()
+        && !m_likedSongs->count() && !m_savedSongs->count() && !m_recentlyPlayed->count()
+        && !m_playHistory->count() && nextAutoplaySource().isEmpty()) return;
     m_autoplay.lastAttempt = instance;
     detach(loadAutoplay(revision, m_autoplayLoad.renew()));
 }
@@ -165,6 +165,7 @@ QCoro::Task<> LibraryStore::loadAutoplay(quint64 revision, CancelToken token)
 {
     const QPointer<LibraryStore> owner(this);
     const auto player = m_attachedPlayer;
+    bool fetchingLikes = false;
     try {
         QList<Song> tracks = chooseAutoplaySongs();
         // Use what is already in memory first. At most two empty pages per
@@ -172,6 +173,7 @@ QCoro::Task<> LibraryStore::loadAutoplay(quint64 revision, CancelToken token)
         for (int page = 0; tracks.isEmpty() && page < 2 && m_autoplay.failures < 3; ++page) {
             const QJsonObject request = nextAutoplaySource();
             if (request.isEmpty()) break;
+            fetchingLikes = request.value(QStringLiteral("operation")).toString() == QLatin1StringView("liked");
             const QJsonObject result = co_await youtubePage(request, token);
             if (!owner || !player || player->queueRevision() != revision || !canRefillAutoplay())
                 throw Cancelled();
@@ -194,7 +196,10 @@ QCoro::Task<> LibraryStore::loadAutoplay(quint64 revision, CancelToken token)
         }
     } catch (const Cancelled &) {
     } catch (const SpotifyError &) {
-        if (owner && !isCancelled(token)) ++m_autoplay.failures;
+        if (owner && !isCancelled(token)) {
+            ++m_autoplay.failures;
+            if (fetchingLikes) m_autoplay.sources.insert(QStringLiteral("youtube:liked:"));
+        }
     }
     if (owner && !isCancelled(token)) {
         m_autoplayLoad.finish(token);

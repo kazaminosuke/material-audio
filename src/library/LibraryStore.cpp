@@ -259,6 +259,7 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
         connect(this, &LibraryStore::youtubeAccountChanged, this, [this] {
             m_autoplayLoad.cancel();
             m_autoplay = {};
+            queueAutoplayCheck();
         });
         connect(this, &LibraryStore::loadingChanged, this, &LibraryStore::queueAutoplayCheck);
     }
