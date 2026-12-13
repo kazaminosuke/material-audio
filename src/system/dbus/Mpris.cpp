@@ -371,7 +371,7 @@ void MprisPlayerAdaptor::SetPosition(const QDBusObjectPath &trackId, qlonglong p
     // as is a position before the start or past the end
     const qlonglong positionMs = position / 1000;
     const qlonglong lengthMs = std::max<qlonglong>(m_mpris->player()->durationMs(), m_mpris->player()->currentSong().durationMs);
-    if (position < 0 || (lengthMs > 0 && positionMs > lengthMs) || positionMs > std::numeric_limits<int>::max()) {
+    if (position < 0 || (lengthMs > 0 && position > lengthMs * 1000) || positionMs > std::numeric_limits<int>::max()) {
         return;
     }
     m_mpris->player()->seek(int(positionMs));

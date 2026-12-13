@@ -2897,6 +2897,8 @@ private slots:
         // positions outside the track are ignored, as the specification asks
         const auto before = seekCount();
         adaptor->SetPosition(track, -1);
+        adaptor->SetPosition(track, lengthUs + 1);
+        adaptor->SetPosition(track, lengthUs + 999);
         adaptor->SetPosition(track, lengthUs + 1000);
         adaptor->SetPosition(track, std::numeric_limits<qlonglong>::max());
         adaptor->SetPosition(QDBusObjectPath(QStringLiteral("/org/mpris/MediaPlayer2/TrackList/NoTrack")), 1'000'000);
