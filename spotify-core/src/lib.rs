@@ -59,6 +59,8 @@ mod youtube;
 pub mod live_input;
 pub mod local;
 mod output;
+#[cfg(feature = "capi")]
+mod lan_speaker;
 #[cfg(feature = "spotify")]
 mod playlist;
 mod crossfeed;
@@ -265,6 +267,8 @@ pub struct SpotifyCore {
     /// and its starting left both songs playing
     switching: Mutex<()>,
     opening_output: Mutex<()>,
+    #[cfg(feature = "capi")]
+    speaker: Arc<lan_speaker::Speaker>,
     clock_revision: AtomicU64,
     #[cfg(feature = "spotify")]
     session_generation: AtomicU64,
@@ -308,6 +312,8 @@ impl SpotifyCore {
             playback_generation: watch::Sender::new(0),
             switching: Mutex::new(()),
             opening_output: Mutex::new(()),
+            #[cfg(feature = "capi")]
+            speaker: Arc::default(),
             clock_revision: AtomicU64::new(0),
             #[cfg(feature = "spotify")]
             session_generation: AtomicU64::new(0),
@@ -1728,7 +1734,10 @@ impl SpotifyCore {
         if let Some(sink) = &self.lock_state()?.local_sink {
             return Ok(Arc::clone(sink));
         }
-        let sink = Arc::new(output::LocalOutput::open().ok_or_else(|| {
+        let sink = Arc::new(output::LocalOutput::open(
+            #[cfg(feature = "capi")]
+            Arc::clone(&self.speaker),
+        ).ok_or_else(|| {
             self.output_health.mark_stalled();
             "no audio output device is available".to_owned()
         })?);

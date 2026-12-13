@@ -74,6 +74,8 @@ pub(crate) struct LocalOutput {
 }
 
 struct LocalShared {
+    #[cfg(feature = "capi")]
+    speaker: Arc<crate::lan_speaker::Speaker>,
     /// what the rest of the app knows of playback. locked before `slot`
     control: Mutex<Control>,
     /// what the device plays. its callback needs this one, so others hold it
@@ -200,7 +202,15 @@ impl LocalShared {
         let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
         let timestamp = timing.timestamp();
         let latency = timestamp.playback.duration_since(&timestamp.callback);
-        slot.render(out, volume, Instant::now(), latency);
+        let now = Instant::now();
+        #[cfg(feature = "capi")]
+        if !slot.paused {
+            self.speaker.render(out, now, latency, |out, presentation| {
+                slot.render(out, volume, now, presentation);
+            });
+        }
+        #[cfg(not(feature = "capi"))]
+        slot.render(out, volume, now, latency);
         if slot.fade.as_ref().is_some_and(|fade| fade.done) {
             self.faded.store(true, Ordering::Release);
         }
@@ -299,8 +309,12 @@ fn retire(source: OutputSource) {
 }
 
 impl LocalOutput {
-    pub(crate) fn open() -> Option<Self> {
+    pub(crate) fn open(
+        #[cfg(feature = "capi")] speaker: Arc<crate::lan_speaker::Speaker>,
+    ) -> Option<Self> {
         let shared = Arc::new(LocalShared {
+            #[cfg(feature = "capi")]
+            speaker,
             volume: AtomicU32::new(1.0_f32.to_bits()),
             lost: AtomicBool::new(false),
             slot: Mutex::new(Slot {
@@ -345,6 +359,8 @@ impl LocalOutput {
             })
             .ok()?;
         let rate = opening.recv().ok()??;
+        #[cfg(feature = "capi")]
+        shared.speaker.set_rate(rate);
         Some(Self {
             shared,
             commands,
@@ -369,6 +385,8 @@ impl LocalOutput {
             control.paused_at.get_or_insert(now);
         }
         self.shared.slot().paused = !play;
+        #[cfg(feature = "capi")]
+        if !play { self.shared.speaker.reset(true); }
         if self.commands.send(play).is_err() {
             self.shared.lost.store(true, Ordering::Release);
         }
@@ -418,7 +436,10 @@ impl LocalOutput {
         if let Some(paused) = &mut control.paused_at {
             *paused = Instant::now();
         }
-        self.shared.slot().install(source)
+        let mut slot = self.shared.slot();
+        #[cfg(feature = "capi")]
+        self.shared.speaker.reset(false);
+        slot.install(source)
     }
 
     /// starts `source` under what is playing, which fades out over `length`
@@ -471,6 +492,8 @@ impl LocalOutput {
             let mut control = self.shared.control();
             self.command(&mut control, false);
             control.queue = None;
+            #[cfg(feature = "capi")]
+            self.shared.speaker.reset(false);
             let mut slot = self.shared.slot();
             Retired { _source: slot.source.take(), _fade: slot.fade.take().map(|fade| fade.source) }
         };

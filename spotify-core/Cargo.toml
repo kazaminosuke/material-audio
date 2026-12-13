@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
+# Existing TLS/PCM dependencies, also used by the optional desktop LAN route.
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"], optional = true }
+rtrb = { version = "=0.4.1", optional = true }
 swiftify-native-audio = { path = "../native-audio", default-features = false, features = ["file-codecs"] }
 # RUST_LOG for librespot and the core (start_logging in lib.rs)
 env_logger = "=0.11.11"
@@ -49,7 +52,7 @@ default = ["swift"]
 swift = ["spotify", "dep:swift-bridge", "dep:swift-bridge-build"]
 spotify = ["dep:librespot", "dep:http", "dep:protobuf"]
 # a plain c abi for the linux qt front end (include/swiftify_core.h).
-capi = ["youtube-music"]
+capi = ["youtube-music", "dep:aws-lc-rs", "dep:rtrb"]
 youtube-music = ["dep:base64", "dep:flate2", "dep:futures-util", "dep:httpdate", "dep:libc", "dep:quick-xml", "dep:regex", "dep:reqwest", "dep:rquickjs", "dep:sha1", "dep:sha2", "dep:ytmapi-rs"]
 
 [lib]

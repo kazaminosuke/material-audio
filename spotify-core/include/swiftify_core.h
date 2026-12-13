@@ -175,6 +175,12 @@ char *swiftify_write_local_tags(const char *path, const char *edits, const uint8
 
 void swiftify_core_disconnect(const SwiftifyCore *core);
 
+/* Local and YouTube Music only. ip is the numeric value 0xAABBCCDD.
+ * Free the private invitation with swiftify_string_free. Never log it. */
+char *swiftify_core_speaker_start(const SwiftifyCore *core, uint32_t ip, bool ipad_only);
+void swiftify_core_speaker_stop(const SwiftifyCore *core, bool muted);
+void swiftify_core_speaker_adjust(const SwiftifyCore *core, uint8_t pc, uint8_t ipad, int32_t trim_ms);
+uint32_t swiftify_core_speaker_status(const SwiftifyCore *core);
 char *swiftify_core_play(const SwiftifyCore *core);
 char *swiftify_core_pause(const SwiftifyCore *core);
 char *swiftify_core_seek(const SwiftifyCore *core, uint32_t position_ms);

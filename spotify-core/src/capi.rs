@@ -275,6 +275,7 @@ pub unsafe extern "C" fn swiftify_core_free(core: *mut SwiftifyCore) {
     // SAFETY: the caller hands back ownership of a pointer from `swiftify_core_new`.
     let core = unsafe { Box::from_raw(core) };
     core.closing.send_replace(true);
+    core.core.speaker.stop(true);
     core.core.disconnect();
 }
 
@@ -1180,6 +1181,35 @@ pub unsafe extern "C" fn swiftify_core_playback_clock(
     true
 }
 
+/// Start only on a specific private IPv4 interface. Returns an ephemeral
+/// pairing invitation or null, never app credentials.
+///
+/// # Safety
+/// `core` is null or live. The caller frees the returned string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_speaker_start(core: *const SwiftifyCore, ip: u32, ipad_only: bool) -> *mut c_char {
+    // SAFETY: forwarded from the caller.
+    let Some(handle) = (unsafe { handle(core) }) else { return ptr::null_mut() };
+    handle.core.speaker.start(ip.into(), ipad_only).map(into_raw).unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `core` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_speaker_stop(core: *const SwiftifyCore, muted: bool) {
+    // SAFETY: forwarded from the caller.
+    if let Some(handle) = unsafe { handle(core) } { handle.core.speaker.stop(muted); }
+}
+
+/// # Safety
+/// `core` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_speaker_adjust(core: *const SwiftifyCore, pc: u8, ipad: u8, trim_ms: i32) {
+    // SAFETY: forwarded from the caller.
+    if let Some(handle) = unsafe { handle(core) } { handle.core.speaker.adjust(pc, ipad, trim_ms); }
+}
+
+query!(swiftify_core_speaker_status -> u32, 0, |core| core.speaker.status());
 query!(swiftify_core_session_is_valid -> bool, false, |core| core.session_is_valid());
 query!(swiftify_core_audio_output_stalled -> bool, false, |core| core.audio_output_stalled());
 query!(swiftify_core_playback_position_ms -> u32, 0, |core| core.playback_position_ms());

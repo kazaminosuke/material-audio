@@ -3399,6 +3399,7 @@ dependencies = [
 name = "spotify-core"
 version = "0.1.8"
 dependencies = [
+ "aws-lc-rs",
  "base64 0.23.1",
  "env_logger",
  "flate2",
@@ -3415,6 +3416,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rodio",
  "rquickjs",
+ "rtrb",
  "rustfft",
  "serde",
  "serde_json",
