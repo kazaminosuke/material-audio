@@ -424,8 +424,16 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         let rate = Int(data.number(UInt32.self, at: 9))
         let frames = (data.count - 13) / 8
         guard (8_000...384_000).contains(rate), stamp < UInt64(Int64.max / 2) else { throw Failure.invalid }
+        let signal = PlaybackActivity.hasSignal(in: data.dropFirst(13))
+        // A safety hold suppresses output, not authenticated reception.
+        defer {
+            if signal {
+                activity.signal(at: now)
+                if state == .waiting { state = .receiving }
+            }
+        }
         // Do not activate the session (or interrupt other apps) on idle PCM.
-        if audioFormat == nil && !data.dropFirst(13).contains(where: { $0 != 0 }) { return }
+        if audioFormat == nil && !signal { return }
         do {
             guard try prepareOutput(rate: rate) else { return }
         } catch {
@@ -439,23 +447,17 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
               let channels = buffer.floatChannelData else { throw Failure.invalid }
         buffer.frameLength = AVAudioFrameCount(frames)
-        var signal = false
         data.withUnsafeBytes { raw in
             for i in 0 ..< (2 * frames) {
                 let bits = raw.loadUnaligned(fromByteOffset: 13 + 4 * i, as: UInt32.self)
                 let sample = Float(bitPattern: UInt32(littleEndian: bits))
                 channels[i % 2][i / 2] = sample.isFinite ? sample : 0
-                if sample.isFinite && sample != 0 { signal = true }
             }
         }
         guard engine.isRunning else { return }
         let latency = LinkClock.latencyMicros(node: engine.outputNode.presentationLatency,
                                               session: AVAudioSession.sharedInstance().outputLatency)
         let current = now
-        if signal {
-            activity.signal(at: current)
-            if state == .waiting { state = .receiving }
-        }
         let previous = clock.next
         let action = clock.schedule(serverDue: Int64(stamp), now: current, outputLatency: latency,
                                     frames: frames, rate: rate)

@@ -132,6 +132,20 @@ struct PlaybackActivity {
     private var first: Int64?
     private var last: Int64?
 
+    /// Inspect authenticated little-endian float32 PCM independently of the
+    /// output graph. Signed zero and samples sanitized to silence don't count.
+    static func hasSignal(in pcm: Data) -> Bool {
+        guard pcm.count % 4 == 0 else { return false }
+        return pcm.withUnsafeBytes { raw in
+            for index in stride(from: 0, to: raw.count, by: 4) {
+                let bits = raw.loadUnaligned(fromByteOffset: index, as: UInt32.self)
+                let sample = Float(bitPattern: UInt32(littleEndian: bits))
+                if sample.isFinite && sample != 0 { return true }
+            }
+            return false
+        }
+    }
+
     mutating func signal(at now: Int64) { received = now }
 
     mutating func scheduled(from start: Int64, to end: Int64) {

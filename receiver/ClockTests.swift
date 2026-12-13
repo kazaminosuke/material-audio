@@ -147,6 +147,10 @@ import Foundation
     }
 
     static func checkPlaybackActivity() {
+        let silence = Data([0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 128, 127, 0, 0, 192, 127])
+        precondition(!PlaybackActivity.hasSignal(in: silence)) // +0, -0, infinity, NaN
+        let packet = Data(repeating: 0, count: 13) + silence + Data([0, 0, 0, 63])
+        precondition(PlaybackActivity.hasSignal(in: packet.dropFirst(13)))
         var activity = PlaybackActivity()
         precondition(activity.state(at: 0, rendering: false) == .waiting)
         activity.signal(at: 1_000_000)
