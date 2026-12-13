@@ -228,6 +228,7 @@ AiModels::AiModels(Settings *settings, QString directory, QObject *parent, bool 
             if (std::exchange(was, model->isReady()) == model->isReady()) return;
             if (m_timing.contains(model)) {
                 refreshEar(model);
+                if (model->modelId() == "tifa-ja-st"_L1 && model->isReady()) emit singingModelReady();
             } else {
                 emit translatorChanged();
             }

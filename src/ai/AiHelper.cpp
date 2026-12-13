@@ -24,6 +24,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QProcessEnvironment>
 
 #include <algorithm>
 #include <utility>
@@ -88,9 +89,24 @@ bool AiHelper::hasSingingWorker() const
         const QFileInfo dir(helper.canonicalPath());
         const QFileInfo worker(QDir(helper.canonicalPath()).filePath(QStringLiteral("swiftify-tifa")));
         const auto writable = QFile::WriteGroup | QFile::WriteOther;
-        return worker.isFile() && worker.isExecutable() && !worker.isSymLink()
-            && helper.ownerId() == worker.ownerId() && helper.ownerId() == dir.ownerId()
-            && !(worker.permissions() & writable) && !(dir.permissions() & writable);
+        if (!worker.isFile() || !worker.isExecutable() || worker.isSymLink()
+            || helper.ownerId() != worker.ownerId() || helper.ownerId() != dir.ownerId()
+            || (worker.permissions() & writable) || (dir.permissions() & writable)) return false;
+        // Verify the installed ABI before offering a large download. No
+        // weights, GPU enumeration, user arguments or inherited environment.
+        QProcess probe;
+        QProcessEnvironment environment;
+        environment.insert(QStringLiteral("LANG"), QStringLiteral("C"));
+        probe.setProcessEnvironment(environment);
+        probe.setWorkingDirectory(QStringLiteral("/"));
+        probe.setStandardInputFile(QProcess::nullDevice());
+        probe.start(worker.canonicalFilePath(), {QStringLiteral("--capabilities")});
+        if (!probe.waitForFinished(750)) {
+            probe.kill();
+            return false;
+        }
+        return probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0
+            && probe.readAllStandardOutput() == "swiftify-tifa/1 cpu\n";
     }
 #endif
     return false;

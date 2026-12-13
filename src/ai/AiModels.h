@@ -152,6 +152,8 @@ public:
 signals:
     void translatorChanged();
     void earChanged();
+    /// A verified replacement can have the same path as a damaged archive.
+    void singingModelReady();
     void deviceChanged();
 
 private:

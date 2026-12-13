@@ -10,12 +10,14 @@
 #include <QtEndian>
 #include <archive.h>
 #include <archive_entry.h>
+#include <onnxruntime_c_api.h>
 
 #include <algorithm>
 #include <bit>
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <unistd.h>
 
 namespace {
@@ -114,8 +116,15 @@ void listen(const QJsonObject &symbols, tifa::Inference &inference, int length)
 }
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--capabilities") {
+        const auto *runtime = OrtGetApiBase();
+        if (!runtime || !runtime->GetApi(ORT_API_VERSION)) return 1;
+        std::puts("swiftify-tifa/1 cpu");
+        return 0;
+    }
+    if (argc != 1) return 1;
     try {
         alarm(60);
         require(number() == 0x54494601, "version");

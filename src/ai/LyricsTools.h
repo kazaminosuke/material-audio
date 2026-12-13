@@ -263,6 +263,7 @@ private:
         QString state;
         QDeadlineTimer retry;
         int durationMs = 0;
+        bool failedSingingWorker = false;
     };
     // Only for the current play window. A deterministic rejection and a
     // temporary service failure are neither a preview nor a successful hit.

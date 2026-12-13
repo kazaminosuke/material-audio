@@ -171,7 +171,7 @@ SettingsPage {
                     case "lookupFailed": return qsTr("Failed to fetch lyrics")
                     case "audioFailed": return qsTr("Failed to read audio")
                     case "gpu": return qsTr("Failed: no compatible GPU")
-                    case "singingUnavailable": return qsTr("TIFA unavailable. Check its model and runtime.")
+                    case "singingUnavailable": return qsTr("TIFA unavailable. Download its model again or check the runtime.")
                     case "aiFailed": return qsTr("Failed to run the timing model")
                     default: return qsTr("Waiting")
                 }

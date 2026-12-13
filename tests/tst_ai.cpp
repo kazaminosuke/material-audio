@@ -85,7 +85,8 @@ for line in sys.stdin.buffer:
             timed = [dict(start=job["known"][0] + 10, end=9000, words=[])]
         result = dict(lines=timed, confidence=0.1 if "weak" in lines else 0.9, agreement=1)
         if job.get("modelId") == "tifa-ja-st":
-            result["tifa"] = dict(state="fallback", accepted=0) if "失敗のうた" in lines else dict(accepted=len(lines))
+            unavailable = "失敗のうた" in lines and not os.path.isfile(sys.argv[0] + ".fixed")
+            result["tifa"] = dict(state="fallback", accepted=0) if unavailable else dict(accepted=len(lines))
             if "時計のうた" in lines:
                 result["tifa"] = dict(state="unreliable",accepted=0)
         if job.get("known"):
@@ -623,6 +624,36 @@ private slots:
         rig.tools.discard();
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
         QVERIFY(!rig.player.keptLyrics(first));
+    }
+
+    void reinstallReopensOnlyFailedSingingWorkWhileQueueStaysPut()
+    {
+        Rig rig(false, true, true);
+        rig.models.chooseEar(rig.models.timing().last());
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        const auto current = rig.song(u"Current"_s, "[00:01]別のうた");
+        const auto queued = rig.song(u"Queued"_s, "[00:01]失敗のうた");
+        rig.player.play(current, {current, queued});
+        auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        const auto state = [&](int i) {
+            return rig.tools.preparationStatus().value(i).toMap().value(u"state"_s).toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(state(1), u"singingUnavailable"_s, 8000);
+        QCOMPARE(state(0), u"mismatch"_s);
+        QCOMPARE(rig.core.heard, (QStringList{current.localPath(), queued.localPath(), queued.localPath()}));
+        QFile marker(rig.directory.filePath(u"helper.fixed"_s));
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        // Simulate the verified-archive promotion, without a live download.
+        emit rig.models.singingModelReady();
+        QTRY_COMPARE(state(1), u"ready"_s);
+        QCOMPARE(state(0), u"mismatch"_s);
+        QCOMPARE(rig.core.heard.size(), 4);
+        QCOMPARE(rig.core.heard.last(), queued.localPath());
+        QVERIFY(!rig.tools.isPreviewing());
+        QVERIFY(!rig.player.keptLyrics(queued));
     }
 
     void missingSingingAnchorsNeverStartAPreview()

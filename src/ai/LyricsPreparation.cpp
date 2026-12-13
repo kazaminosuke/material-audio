@@ -262,6 +262,10 @@ void LyricsTools::watchPreparation()
     };
     connect(m_models, &AiModels::deviceChanged, this, selectionChanged);
     connect(m_models, &AiModels::earChanged, this, selectionChanged);
+    connect(m_models, &AiModels::singingModelReady, this, [this] {
+        m_attempts.removeIf([](auto it) { return it->failedSingingWorker; });
+        schedulePreparation();
+    });
     connect(m_player, &PlaybackController::durationChanged, this, [this] {
         // A measured length belongs only to the current recording. Neither
         // the next song nor an explicit user job is superseded by this tick.
@@ -575,6 +579,7 @@ void LyricsTools::rememberFailure(const QString &uri, const QByteArray &key, int
 {
     // Yield to other songs before one delayed retry. Timeouts and helper
     // errors share the same budget, even if the next attempt fails differently.
+    const bool failedSingingWorker = state == "singingUnavailable"_L1;
     const auto previous = m_attempts.value(uri);
     const bool retry = transient && (previous.key != key || !closeDuration(previous.durationMs, durationMs));
     if (retry) {
@@ -584,7 +589,7 @@ void LyricsTools::rememberFailure(const QString &uri, const QByteArray &key, int
         QTimer::singleShot(2'100, this, &LyricsTools::schedulePreparation);
     }
     const auto expiry = retry ? QDeadlineTimer(2'000) : QDeadlineTimer(QDeadlineTimer::Forever);
-    m_attempts.insert(uri, {key, state, expiry, durationMs});
+    m_attempts.insert(uri, {key, state, expiry, durationMs, failedSingingWorker});
 }
 
 } // namespace swiftify

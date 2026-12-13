@@ -1014,7 +1014,7 @@
   "Accept NC-SA": "NC-SA annehmen",
   "Accept CC BY-NC-SA 4.0 and download %1": "CC BY-NC-SA 4.0 akzeptieren und %1 herunterladen",
   "No reliable Japanese boundaries. Showing the w2v-BERT preview.": "Keine verlässlichen japanischen Grenzen. Die Vorschau verwendet w2v-BERT.",
-  "TIFA unavailable. Check its model and runtime.": "TIFA nicht verfügbar. Modell und Laufzeitumgebung prüfen.",
+  "TIFA unavailable. Download its model again or check the runtime.": "TIFA nicht verfügbar. Modell erneut herunterladen oder Laufzeitumgebung prüfen.",
   "TIFA could not run. Check its model and runtime. Showing the w2v-BERT preview.": "TIFA konnte nicht ausgeführt werden. Modell und Laufzeitumgebung prüfen. Die Vorschau verwendet w2v-BERT.",
   "Manual selection only.": "Nur manuell auswählbar.",
   "Manual": "Manuell",
