@@ -39,6 +39,7 @@ Item {
         buttonRadius: Appearance.rounding.full
         leftPadding: 12
         rightPadding: 12
+        Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Space
         onClicked: Player.clearManualQueue()
         contentItem: StyledText {
             text: clearButton.text

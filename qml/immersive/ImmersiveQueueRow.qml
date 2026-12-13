@@ -27,6 +27,9 @@ T.AbstractButton {
     id: root
 
     property song song
+    // Song equality compares occurrence IDs. Read metadata from the live
+    // model role, not a typed snapshot that ignores a later tag/cover edit.
+    property var entry: ({song: root.song})
     property bool current: false
     property MaterialScheme scheme: PlayerStyle.darkScheme
 
@@ -50,7 +53,7 @@ T.AbstractButton {
     }
 
     contentItem: Item {
-        opacity: root.song.isPlayable ? 1 : 0.38
+        opacity: root.entry.song.isPlayable ? 1 : 0.38
 
         ArtworkImage {
             id: art
@@ -59,7 +62,7 @@ T.AbstractButton {
             width: 54
             height: 54
             radius: 8
-            source: root.song.artworkUrl
+            source: root.entry.song.artworkUrl
         }
 
         Column {
@@ -72,7 +75,8 @@ T.AbstractButton {
 
             ScrollingText {
                 width: parent.width
-                text: root.song.name
+                objectName: "queueRowTitle"
+                text: root.entry.song.name
                 horizontalAlignment: Text.AlignLeft
                 font.pixelSize: Appearance.fontSize.small
                 font.weight: root.current ? Font.Bold : Font.DemiBold
@@ -81,7 +85,7 @@ T.AbstractButton {
             }
             StyledText {
                 width: parent.width
-                text: root.song.artists
+                text: root.entry.song.artists
                 elide: Text.ElideRight
                 font.pixelSize: Appearance.fontSize.smallie
                 color: Qt.rgba(1, 1, 1, 0.6)
@@ -112,7 +116,7 @@ T.AbstractButton {
             scheme: root.scheme
             Accessible.name: qsTr("Queue options")
             Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Space
-            onClicked: SongMenus.openQueue(root.song, options)
+            onClicked: SongMenus.openQueue(root.entry.song, options)
         }
     }
 
@@ -120,7 +124,7 @@ T.AbstractButton {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.RightButton
         enabled: !root.current
-        onTapped: SongMenus.openQueue(root.song, null)
+        onTapped: SongMenus.openQueue(root.entry.song, null)
     }
 
     HoverHandler {

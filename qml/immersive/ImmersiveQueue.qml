@@ -79,7 +79,7 @@ Item {
                 id: current
                 width: parent.width
                 Reveal.shown: Player.hasSong
-                song: Player.currentSong
+                entry: ({song: Player.currentSong})
                 current: true
                 scheme: root.scheme
             }
@@ -94,12 +94,13 @@ Item {
             required property int index
             objectName: "immersiveQueueRow_" + index
             width: list.width - list.leftMargin - list.rightMargin
-            required song
-            readonly property bool manual: Player.isManuallyQueued(song)
+            required property var model
+            entry: model
+            readonly property bool manual: Player.isManuallyQueued(model.song)
             Accessible.description: manual ? qsTr("Added by you") : ""
             scheme: root.scheme
             opacity: dropMarker.from === index ? 0.55 : 1.0
-            onClicked: Player.playFromQueue(song)
+            onClicked: Player.playFromQueue(model.song)
 
             Rectangle {
                 anchors.left: parent.left
@@ -120,7 +121,7 @@ Item {
                 xAxis.enabled: false
                 dragThreshold: 6
                 onActiveChanged: {
-                    if (active) dropMarker.startDrag(row, row.index, row.song)
+                    if (active) dropMarker.startDrag(row, row.index, row.model.song)
                     else dropMarker.finishDrag()
                 }
                 onCentroidChanged: if (active) dropMarker.updateDrag(row, centroid.position)

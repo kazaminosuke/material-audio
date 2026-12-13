@@ -5163,14 +5163,17 @@ private slots:
         QQuickItem *row = nullptr;
         QTRY_VERIFY(QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 0))
                     && row && row->property("manual").toBool());
-        const auto manual = row->property("song").value<Song>();
+        auto *title = row->findChild<QQuickItem *>(QStringLiteral("queueRowTitle"));
+        QVERIFY(title);
+        QCOMPARE(title->property("text").toString(), original.last().name);
+        const auto manual = rig.player.upNext()->at(0);
         QCOMPARE(manual.uri, original.last().uri);
         QVERIFY(!manual.isSameInstance(original.last()));
         auto update = original.last();
         update.name = QStringLiteral("Updated title");
         rig.player.refreshSongDetails({update});
-        QTRY_COMPARE(row->property("song").value<Song>().name, update.name);
-        QCOMPARE(row->property("song").value<Song>(), manual);
+        QTRY_COMPARE(title->property("text").toString(), update.name);
+        QCOMPARE(rig.player.upNext()->at(0), manual);
         clear->forceActiveFocus();
         QTest::keyClick(rig.window.get(), Qt::Key_Space);
         QTRY_COMPARE(rig.player.manualQueueCount(), 0);
