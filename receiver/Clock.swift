@@ -58,17 +58,35 @@ struct ConnectionWatch {
     }
 }
 
-struct Invitation {
+struct Invitation: Equatable, Sendable {
     let host: String
     let port: UInt16
     let secret: Data
 
+    var address: String { "\(host):\(port)" }
+
+    // The complete invitation is a credential. Only the Keychain receives
+    // this serialization; views can display address but never the secret.
+    var keychainValue: Data {
+        let code = secret.map { String(format: "%02x", $0) }.joined()
+        return Data("\(address)/\(code)".utf8)
+    }
+
+    // QR and Keychain data must be exactly the private IPv4 invitation.
+    // Never pass untrusted payloads to a URL handler or name resolver.
+    init?(payload: String) {
+        guard payload.utf8.count <= 54, payload.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+        self.init(payload)
+    }
+
     init?(_ text: String) {
+        guard text.utf8.count <= 128 else { return nil }
         let parts = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2, parts[1].utf8.count == 32 else { return nil }
         let endpoint = parts[0].split(separator: ":", omittingEmptySubsequences: false)
-        guard endpoint.count == 2, let value = UInt16(endpoint[1]), value > 0 else { return nil }
+        guard endpoint.count == 2, let value = UInt16(endpoint[1]), value > 0,
+              String(value) == endpoint[1] else { return nil }
         let octets = endpoint[0].split(separator: ".", omittingEmptySubsequences: false)
         let ip = octets.compactMap { UInt8($0) }
         guard ip.count == 4, ip.map({ String($0) }).joined(separator: ".") == endpoint[0],
@@ -84,6 +102,29 @@ struct Invitation {
         host = String(endpoint[0])
         port = value
         secret = key
+    }
+}
+
+/// Consent applies only to the next explicitly started connection. A stale
+/// retry, a different connection, or a rebuilt view must not save or restart it.
+struct PairingIntent {
+    private var launched = false
+    private var pendingSave = false
+
+    mutating func shouldRestoreOnLaunch() -> Bool {
+        guard !launched else { return false }
+        launched = true
+        return true
+    }
+
+    mutating func begin(remember: Bool) {
+        launched = true
+        pendingSave = remember
+    }
+
+    mutating func consumeSaveAfterAuthentication() -> Bool {
+        defer { pendingSave = false }
+        return pendingSave
     }
 }
 

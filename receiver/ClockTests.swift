@@ -12,6 +12,30 @@ import Foundation
         }
         precondition(Invitation("192.168.1.2:0/\(key)") == nil)
         precondition(Invitation("192.168.1.2:2/x") == nil)
+        let payload = "192.168.1.2:54321/0123456789abcdef0123456789abcdef"
+        let pair = Invitation(payload: payload)!
+        precondition(pair == Invitation(" \(payload)\n"))
+        precondition(pair.address == "192.168.1.2:54321")
+        precondition(pair.keychainValue == Data(payload.utf8))
+        precondition(Invitation(payload: String(decoding: pair.keychainValue, as: UTF8.self)) == pair)
+        precondition(Invitation(payload: "192.168.255.254:65535/\(key.uppercased())")?.secret == Data(repeating: 0xab, count: 16))
+        for bad in ["https://\(payload)", " \(payload)", "\(payload)\n", "\(payload)\0", "\(payload)/",
+                    "10.0.0.1:+80/\(key)", "10.0.0.1:080/\(key)", "10.0.0.1:65536/\(key)",
+                    "10.0.0.1:80/\(key.dropLast())", "10.0.0.1:80/\(key.dropLast())g",
+                    "10.0.0.1:80/\(key)01", "192.168.1.1@10.0.0.1:80/\(key)", "10.0.0.1:80/あ"] {
+            precondition(Invitation(payload: bad) == nil)
+        }
+        var intent = PairingIntent()
+        precondition(intent.shouldRestoreOnLaunch())
+        precondition(!intent.shouldRestoreOnLaunch())
+        precondition(!intent.consumeSaveAfterAuthentication()) // saved reconnect
+        intent.begin(remember: true)
+        intent.begin(remember: false) // cancel or try another code
+        precondition(!intent.consumeSaveAfterAuthentication())
+        intent.begin(remember: true)
+        precondition(intent.consumeSaveAfterAuthentication())
+        precondition(!intent.consumeSaveAfterAuthentication()) // Wi-Fi retry
+        precondition(!intent.shouldRestoreOnLaunch()) // explicit disconnect
         precondition(Data.big(1034).number(UInt64.self) == 1034)
         var watch = ConnectionWatch()
         let initial = watch.enter(.connecting)

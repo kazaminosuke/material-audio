@@ -55,7 +55,7 @@ class PackageTests(unittest.TestCase):
             self.reject()
 
     def test_requires_receiver_capabilities(self):
-        for key in ("NSLocalNetworkUsageDescription", "UIBackgroundModes", "UIDeviceFamily",
+        for key in ("NSCameraUsageDescription", "NSLocalNetworkUsageDescription", "UIBackgroundModes", "UIDeviceFamily",
                     "CFBundleSupportedPlatforms", "CFBundleIdentifier", "CFBundleExecutable"):
             value = self.info.pop(key)
             self.write_info()

@@ -8,36 +8,23 @@ import Darwin
 @main
 struct SwiftifyReceiver: App {
     @StateObject private var receiver = Receiver()
-    @State private var code = ""
 
     var body: some Scene {
         WindowGroup {
-            VStack(spacing: 22) {
-                Image(systemName: "hifispeaker.2.fill").font(.system(size: 64))
-                Text("Swiftify Receiver").font(.largeTitle.bold())
-                Text(receiver.status)
-                if receiver.active {
-                    Button("Disconnect") { receiver.stop() }
-                        .buttonStyle(.borderedProminent)
-                } else {
-                    SecureField("PC address:port/pairing code", text: $code)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .textFieldStyle(.roundedBorder)
-                    Button("Connect") {
-                        if let invite = Invitation(code) {
-                            code = ""
-                            receiver.connect(invite)
-                        }
-                    }
-                    .buttonStyle(.borderedProminent).disabled(Invitation(code) == nil)
-                    Text("On your PC open Playback → iPad speaker and show the pairing code.")
-                        .foregroundStyle(.secondary)
+            ScrollView {
+                VStack(spacing: 22) {
+                    Image(systemName: "hifispeaker.2.fill").font(.system(size: 56))
+                        .accessibilityHidden(true)
+                    Text("Swiftify Receiver").font(.largeTitle.bold())
+                    ReceiverStatusView(receiver: receiver)
+                    PairingView(store: receiver.pairing, active: receiver.active,
+                                connect: receiver.connect, disconnect: receiver.stop)
                 }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 500)
+                .padding(28)
+                .frame(maxWidth: .infinity)
             }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 500)
-            .padding(36)
         }
     }
 }

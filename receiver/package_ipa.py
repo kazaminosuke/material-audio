@@ -71,7 +71,8 @@ def package(app, output):
     for key, value in expected.items():
         if plist.get(key) != value:
             raise ValueError(f"unexpected {key} in device Info.plist")
-    for key in ("CFBundleVersion", "CFBundleShortVersionString", "NSLocalNetworkUsageDescription"):
+    for key in ("CFBundleVersion", "CFBundleShortVersionString",
+                "NSCameraUsageDescription", "NSLocalNetworkUsageDescription"):
         if not isinstance(plist.get(key), str) or not plist[key].strip():
             raise ValueError(f"missing {key} in device Info.plist")
     check_executable(files[EXECUTABLE])
@@ -90,7 +91,7 @@ def package(app, output):
                 raise ValueError("packaged data does not match device build")
         if ipa.getinfo(PREFIX + EXECUTABLE).external_attr >> 16 != 0o100755:
             raise ValueError("missing executable permissions")
-    print(f"Verified {output.name}: unsigned iPad arm64, local network, background audio")
+    print(f"Verified {output.name}: unsigned iPad arm64, camera, local network, background audio")
 
 
 if __name__ == "__main__":

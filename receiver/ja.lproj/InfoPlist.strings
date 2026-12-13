@@ -1,1 +1,2 @@
+"NSCameraUsageDescription" = "PCのSwiftifyに表示されたペアリング用のQRコードを読み取ります。";
 "NSLocalNetworkUsageDescription" = "このWi-Fiに接続されたペアリング済みのPCから、Swiftifyの音声を暗号化して受信します。";

@@ -15,8 +15,9 @@ def main():
     if args.archive.suffix.lower() != ".zip":
         parser.error("choose a new .zip path")
     clock = (HERE / "Clock.swift").read_bytes()
+    pairing = (HERE / "Pairing.swift").read_bytes()
     app = (HERE / "SwiftifyReceiver.swift").read_bytes()
-    combined = clock + b"\n" + app
+    combined = clock + b"\n" + pairing + b"\n" + app
     if combined.count(b"@main") != 1:
         raise ValueError("expected one app entry point")
     files = {
@@ -30,7 +31,7 @@ def main():
     for name in (
         "SwiftifyReceiver.xcodeproj/project.pbxproj", "Info.plist",
         "SwiftifyReceiver.xcodeproj/xcshareddata/xcschemes/SwiftifyReceiver.xcscheme",
-        "Clock.swift", "SwiftifyReceiver.swift", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings",
+        "Clock.swift", "Pairing.swift", "SwiftifyReceiver.swift", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings",
     ):
         files[f"Xcode/{name}"] = (HERE / name).read_bytes()
     with ZipFile(args.archive, "x") as output:
