@@ -175,6 +175,43 @@ private slots:
         QTest::keyClick(window, Qt::Key_Space);
         QCOMPARE(paused.count(), 1);
     }
+
+    void songQueueActionsHaveDistinctDestinations()
+    {
+        testing::ViewRig rig(false, true, testing::ViewRig::RenderMode::Window);
+        rig.playSomething();
+        QQmlComponent component(&rig.engine);
+        component.loadFromModule("Swiftify", "SongOptionsMenu");
+        std::unique_ptr<QObject> menu(component.create());
+        QVERIFY2(menu, qPrintable(component.errorString()));
+
+        const auto trigger = [&](const QString &label, const QString &name) {
+            Song song;
+            song.uri = QStringLiteral("file:///music/%1.flac").arg(name);
+            song.name = name;
+            QVERIFY(menu->setProperty("song", QVariant::fromValue(song)));
+            const int count = menu->property("count").toInt();
+            for (int index = 0; index < count; ++index) {
+                QQuickItem *entry = nullptr;
+                QMetaObject::invokeMethod(menu.get(), "itemAt", Q_RETURN_ARG(QQuickItem *, entry), Q_ARG(int, index));
+                if (entry && entry->property("text").toString() == label) {
+                    QVERIFY(QMetaObject::invokeMethod(entry, "triggered"));
+                    return;
+                }
+            }
+            QFAIL(qPrintable(label));
+        };
+        trigger(QStringLiteral("Add to Queue"), QStringLiteral("request1"));
+        trigger(QStringLiteral("Play Next"), QStringLiteral("next"));
+        trigger(QStringLiteral("Add to Queue"), QStringLiteral("request2"));
+        trigger(QStringLiteral("Play Last"), QStringLiteral("last"));
+        QStringList names;
+        for (const auto &song : rig.player.upNextSongs()) names.append(song.name);
+        const QStringList expected{QStringLiteral("next"), QStringLiteral("request1"), QStringLiteral("request2"),
+                                   QStringLiteral("song1"), QStringLiteral("song2"), QStringLiteral("song3"),
+                                   QStringLiteral("last")};
+        QCOMPARE(names, expected);
+    }
 };
 QTEST_MAIN(MenuTest)
 #include "tst_menus.moc"

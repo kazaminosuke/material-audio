@@ -189,6 +189,13 @@ StyledMenu {
     StyledMenuItem {
         visible: !root.queueActions
         height: visible ? implicitHeight : 0
+        text: qsTr("Add to Queue")
+        symbol: "queue_music"
+        onTriggered: Player.addToQueue(root.song)
+    }
+    StyledMenuItem {
+        visible: !root.queueActions
+        height: visible ? implicitHeight : 0
         text: qsTr("Play Last")
         symbol: "playlist_add"
         onTriggered: Player.playLast(root.song)
