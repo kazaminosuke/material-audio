@@ -550,6 +550,28 @@ pub unsafe extern "C" fn swiftify_core_youtube_set_locale(
     }
 }
 
+fn cancellable_youtube_read(operation: Option<&str>) -> bool {
+    matches!(
+        operation,
+        Some("lyrics" | "fallback_lyrics" | "playlist" | "liked" | "album")
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn cancelling_youtube_pages_never_opts_in_account_mutations() {
+    for operation in ["lyrics", "fallback_lyrics", "playlist", "liked", "album"] {
+        assert!(cancellable_youtube_read(Some(operation)), "{operation}");
+    }
+    for operation in [
+        "like", "dislike", "removeLike", "playlistEdit", "playlistCreate", "historyAdd",
+        "account", "home", "unknown", "",
+    ] {
+        assert!(!cancellable_youtube_read(Some(operation)), "{operation}");
+    }
+    assert!(!cancellable_youtube_read(None));
+}
+
 /// Executes a catalogue operation and returns its normalized JSON.
 ///
 /// # Safety
@@ -567,13 +589,13 @@ pub unsafe extern "C" fn swiftify_core_youtube_request(
         Ok(body) => body,
         Err(_) => return handle.completions.push(request_id, Err(youtube::YoutubeError::InvalidRequest.to_string())),
     };
-    let cancellable = matches!(body["operation"].as_str(), Some("lyrics" | "fallback_lyrics"));
+    let cancellable = cancellable_youtube_read(body["operation"].as_str());
     let music = handle.music.clone();
     let operation = async move {
         let music = music.ok_or_else(|| youtube::YoutubeError::Network.to_string())?;
         music.catalogue(body).await.map(|result| result.to_string()).map_err(|error| error.to_string())
     };
-    // Cancellation is exposed for read-only lyric requests. Mutations still
+    // Cancellation is exposed only for explicitly allowed reads. Mutations still
     // deliver their original completion even if a caller asks to cancel them.
     if !cancellable {
         handle.spawn(request_id, |_| operation);
@@ -592,13 +614,13 @@ pub unsafe extern "C" fn swiftify_core_youtube_request(
         let _pending = pending;
         tokio::select! {
             biased;
-            _ = cancelled => Err("YouTube Music lyrics request cancelled.".to_owned()),
+            _ = cancelled => Err("YouTube Music read request cancelled.".to_owned()),
             result = operation => result,
         }
     });
 }
 
-/// Cancels an in-flight read-only YouTube Music lyrics request by completion ID.
+/// Cancels a supported read-only YouTube Music request by completion ID.
 ///
 /// # Safety
 /// `core` is null or live.
