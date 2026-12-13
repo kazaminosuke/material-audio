@@ -191,6 +191,11 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
                     self.status = "Connecting…"
                     self.enter(.connecting)
                 }
+            case .preparing where self.watch.phase == .permission:
+                // Permission was granted. A missing PC must now time out
+                // normally, even if the connection never becomes ready.
+                self.status = "Connecting…"
+                self.enter(.connecting)
             case .ready:
                 self.status = "Connecting…"
                 self.enter(.handshake)
