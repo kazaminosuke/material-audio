@@ -2267,11 +2267,17 @@ private slots:
     void missingLyricsShowThePhrase()
     {
         Rig rig;
-        const QList<Song> queue = makeQueue(1);
-        rig.player.play(queue[0], queue);
-        rig.settle();
+        QVERIFY(rig.directory.isValid());
+        Song song = makeSong(QStringLiteral("No lyrics"));
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("missing.flac"))).toString();
+        rig.player.play(song, {song});
+        // Reading embedded lyrics runs on the worker pool. Draining the GUI
+        // event queue a fixed number of times does not wait for that read.
+        QTRY_VERIFY(!rig.player.lyricsPending());
         QVERIFY(!rig.player.hasLyrics());
         QCOMPARE(rig.player.lyricsMessage(), QStringLiteral("i mean i guess bro"));
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+        QVERIFY(!rig.core.take(QStringLiteral("lyrics")));
     }
 
     void alignmentResultBelongsToItsOriginalRecording()
