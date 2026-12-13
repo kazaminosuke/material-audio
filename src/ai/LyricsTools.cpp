@@ -590,8 +590,9 @@ void LyricsTools::hear(bool anew)
         if (!model || !model->isReady()) return;
     }
     m_skipCurrent = true;
+    m_currentTarget = timingTarget(model);
     begin(Timing);
-    detach(runHear(anew, timingTarget(model), m_hearing.renew()));
+    if (m_job == Timing) detach(runHear(anew, m_currentTarget, m_hearing.renew()));
 }
 
 QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken token)

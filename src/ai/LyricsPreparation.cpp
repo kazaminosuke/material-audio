@@ -172,11 +172,31 @@ void LyricsTools::watchPreparation()
         schedulePreparation();
     });
     const auto selectionChanged = [this] {
-        stopPreparation();
-        if (m_job == Timing) cancel();
-        if (m_automaticPreviewScope != Settings::NoTiming) {
-            discard();
-            m_skipCurrent = false;
+        // earChanged reports changes to the entire pool. An unrelated file
+        // arriving or leaving cannot invalidate a song's actual routing.
+        const auto matches = [this](const TimingTarget &target, const Lyrics &lyrics, int duration) {
+            const auto *model = m_models->timingFor(lyrics, duration);
+            return model && model->isReady() && target == timingTarget(model);
+        };
+        const auto currentMatches = [this, &matches](const TimingTarget &target) {
+            const auto &source = m_player->shownLyrics();
+            return source && matches(target, *source, timingDuration());
+        };
+        if (m_preparing.isRunning()) {
+            const auto &window = m_player->preparedLyrics();
+            const bool unchanged = m_preparingUri == m_song.uri ? currentMatches(m_preparingTarget)
+                : std::any_of(window.cbegin(), window.cend(), [this, &matches](const auto &entry) {
+                    return entry.song.uri == m_preparingUri
+                        && matches(m_preparingTarget, entry.lyrics, entry.song.durationMs);
+                });
+            if (!unchanged) stopPreparation();
+        }
+        if ((m_job == Timing || m_automaticPreviewScope != Settings::NoTiming) && !currentMatches(m_currentTarget)) {
+            if (m_job == Timing) cancel();
+            if (m_automaticPreviewScope != Settings::NoTiming) {
+                discard();
+                m_skipCurrent = false;
+            }
         }
         emit lyricsChanged();
         schedulePreparation();
@@ -239,6 +259,7 @@ void LyricsTools::prepareNext()
         if (key.isEmpty()) return false;
         if (const Lyrics *known = m_preparedTimings.object(key)) {
             if (!current || known->lines.isEmpty()) return false;
+            m_currentTarget = target;
             m_automaticPreviewScope = lyrics.synchronized ? Settings::IncludeLineTiming : Settings::UntimedOnly;
             m_skipCurrent = true;
             m_delayBehindPreview = m_player->lyricsDelayMs();
@@ -246,6 +267,7 @@ void LyricsTools::prepareNext()
             return true;
         }
         m_preparingUri = song.uri;
+        m_preparingTarget = target;
         detach(prepareTiming(song, lyrics, target, key, m_preparing.renew()));
         return true;
     };

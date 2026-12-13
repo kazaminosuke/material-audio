@@ -98,11 +98,13 @@ for line in sys.stdin.buffer:
 class HearingCore : public FakeCore {
 public:
     QStringList heard;
+    std::function<void()> onHear;
     QByteArray sound = QByteArray(32'000, '\0');
 
     QCoro::Task<QByteArray> hear(QString song, CancelToken token) override
     {
         heard.append(song);
+        if (onHear) onHear();
         throwIfCancelled(token);
         // qcoro would move it out
         co_return QByteArray(sound);
@@ -139,11 +141,11 @@ struct Rig {
     TestTools tools;
     QObject view;
 
-    explicit Rig(bool youtube = false, bool includeJapanese = false)
+    explicit Rig(bool youtube = false, bool includeJapanese = false, bool includeManualOnly = false)
         : session(&core, &credentials, &network, &errors, nullptr, !youtube)
         , player(&core, &session, &settings, &errors, nullptr, youtube)
         , helper(writeHelper())
-        , models(&settings, withModels(includeJapanese))
+        , models(&settings, withModels(includeJapanese, includeManualOnly))
         , tools(&player, &core, &settings, &models, &helper, directory.filePath(u"translations"_s))
     {
         tools.setAppLanguage(u"en"_s);
@@ -169,17 +171,16 @@ struct Rig {
     }
 
     /// Only the selected fake models, in name and size, in a temporary directory.
-    QString withModels(bool includeJapanese)
+    QString withModels(bool includeJapanese, bool includeManualOnly)
     {
         const QString path = directory.filePath(u"models"_s);
         QDir().mkpath(path);
         Settings none(directory.filePath(u"none.conf"_s));
         const AiModels absent(&none, path);
         auto fixtures = absent.translation() + QList{absent.ear()};
-        if (includeJapanese) {
-            for (auto *model : absent.timing()) {
-                if (model->modelId() == "hubert-ja"_L1) fixtures.append(model);
-            }
+        for (auto *model : absent.timing()) {
+            if ((includeJapanese && model->modelId() == "hubert-ja"_L1)
+                || (includeManualOnly && model->modelId() == "mms-300m"_L1)) fixtures.append(model);
         }
         for (auto *model : fixtures) {
             QFile file(model->path());
@@ -519,6 +520,60 @@ private slots:
         QTRY_VERIFY(rig.tools.isPreviewing());
         QCOMPARE(rig.timingTargets().size(), 3);
         QCOMPARE(rig.timingTargets().last(), u"hubert-ja cpu"_s); // CPU-only backend
+    }
+
+    void unrelatedReadinessKeepsAnExplicitTimingInFlight()
+    {
+        Rig rig(false, true, true);
+        rig.models.setAutomaticTimingModel(true);
+        rig.play(rig.song(u"English"_s, "English words"));
+        auto *unrelated = rig.models.timing().at(2);
+        QCOMPARE(unrelated->modelId(), u"mms-300m"_s);
+        QVERIFY(unrelated->isReady());
+        QSignalSpy changed(&rig.models, &AiModels::earChanged);
+        rig.tools.timeLyrics();
+        QCOMPARE(rig.tools.job(), LyricsTools::Timing);
+        unrelated->remove(); // sparse fixture file, not the selected model
+        QVERIFY(!changed.isEmpty());
+        QCOMPARE(rig.tools.job(), LyricsTools::Timing);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 1);
+
+        rig.tools.discard();
+        rig.tools.timeLyrics();
+        QCOMPARE(rig.tools.job(), LyricsTools::Timing);
+        rig.models.timing().first()->remove(); // the model actually in use
+        QCOMPARE(rig.tools.job(), LyricsTools::None);
+        QVERIFY(rig.tools.timingAbstained());
+        QVERIFY(!rig.tools.isPreviewing());
+    }
+
+    void unrelatedReadinessKeepsCurrentPreviewAndIndependentQueuedWork()
+    {
+        Rig rig(false, true, true);
+        rig.models.setDevice(u"cpu"_s);
+        rig.models.setAutomaticTimingModel(true);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto current = rig.song(u"Current"_s, "English words");
+        auto next = rig.song(u"Queued"_s, "きみのうた");
+        next.durationMs = 400'000;
+        bool preserved = false;
+        rig.core.onHear = [&] {
+            if (rig.core.heard.size() != 2) return;
+            rig.models.timing().at(2)->remove();
+            preserved = rig.tools.isPreviewing() && rig.tools.isPreparing();
+        };
+        rig.player.play(current, {current, next});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.core.heard.size() >= 2 && !rig.tools.isPreparing());
+        QVERIFY(preserved);
+        QCOMPARE(rig.timingTargets(), (QStringList{u"w2v-bert-lyrics cpu"_s, u"hubert-ja cpu"_s}));
+        rig.models.chooseEar(rig.models.timing().at(1)); // still Auto
+        QVERIFY(rig.tools.isPreviewing());
+        rig.models.setAutomaticTimingModel(false); // manual choice now differs
+        QVERIFY(!rig.tools.isPreviewing());
     }
 
     void automaticAbstentionSkipsOnlyTheUnsupportedSong()

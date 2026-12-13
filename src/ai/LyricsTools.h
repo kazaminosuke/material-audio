@@ -184,6 +184,7 @@ private:
         QString path;
         QString device;
         QJsonObject request() const;
+        bool operator==(const TimingTarget &) const = default;
     };
     int timingDuration() const;
     bool timingEligible() const;
@@ -238,6 +239,9 @@ private:
     TaskSlot m_preparing;
     QTimer m_prepareLater;
     QString m_preparingUri;
+    // A preview on the current song can coexist with work for a different song.
+    TimingTarget m_currentTarget;
+    TimingTarget m_preparingTarget;
     bool m_skipCurrent = false;
     // Lowest Settings::TimingScope that permits the current automatic preview.
     int m_automaticPreviewScope = 0;
