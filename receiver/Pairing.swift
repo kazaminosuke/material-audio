@@ -220,7 +220,7 @@ private struct PairingScanner: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text("Scan the QR code on your Swiftify PC").font(.headline)
+            Text("Scan the QR code in Material Audio on your PC").font(.headline)
             if unavailable {
                 Text("Camera unavailable. Allow camera access in Settings or enter the code manually.")
             } else if ready {
@@ -231,7 +231,7 @@ private struct PairingScanner: View {
                     case .unavailable: unavailable = true
                     }
                 }
-                if invalidCode { Text("Not a Swiftify pairing code. Try another QR code.") }
+                if invalidCode { Text("Not a Material Audio pairing code. Try another QR code.") }
             } else {
                 ProgressView()
             }

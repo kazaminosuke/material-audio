@@ -5,15 +5,15 @@ import PackageDescription
 import AppleProductTypes
 
 let package = Package(
-    name: "SwiftifyReceiver",
+    name: "Material Audio Receiver",
     platforms: [.iOS("16.0")],
     products: [
         .iOSApplication(
-            name: "SwiftifyReceiver",
+            name: "Material Audio Receiver",
             targets: ["AppModule"],
-            displayVersion: "1.1",
-            bundleVersion: "2",
-            appIcon: .placeholder(icon: .tv),
+            displayVersion: "1.2",
+            bundleVersion: "3",
+            appIcon: .asset("AppIcon"),
             accentColor: .presetColor(.blue),
             supportedDeviceFamilies: [.pad],
             supportedInterfaceOrientations: [
@@ -22,11 +22,11 @@ let package = Package(
             ],
             capabilities: [
                 .localNetwork(
-                    purposeString: "同じWi-Fi上のSwiftify PCから暗号化した音声を受信します。",
+                    purposeString: "同じWi-Fiに接続したPCのMaterial Audioから暗号化した音声を受信します。",
                     bonjourServiceTypes: []
                 )
             ]
         )
     ],
-    targets: [.executableTarget(name: "AppModule", path: ".")]
+    targets: [.executableTarget(name: "AppModule", path: ".", resources: [.process("Assets.xcassets")])]
 )

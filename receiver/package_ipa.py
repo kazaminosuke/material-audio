@@ -3,6 +3,7 @@
 """Package the receiver's unsigned Release-iphoneos app for re-signing on iPad."""
 import argparse
 import plistlib
+import re
 import struct
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -10,8 +11,32 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 EXECUTABLE = "SwiftifyReceiver"
 PREFIX = f"Payload/{EXECUTABLE}.app/"
 # This target has no embedded dependencies, extensions or signing resources.
-REQUIRED = {EXECUTABLE, "Info.plist", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings"}
+REQUIRED = {EXECUTABLE, "Info.plist", "Assets.car", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings"}
 ALLOWED = REQUIRED | {"PkgInfo"}
+# actool may emit compatibility PNGs alongside the compiled asset catalog.
+# Never allow arbitrary PNGs or directories into this unsigned payload.
+ICON_PNG = re.compile(r"(?:AppIcon|PulseDark)(?:\d+(?:\.5)?x\d+(?:\.5)?)?(?:@[123]x)?(?:~i(?:pad|phone))?\.png")
+
+
+def check_icons(plist):
+    # An iPad-specific dictionary takes precedence over generic icon metadata.
+    icons = plist.get("CFBundleIcons~ipad", plist.get("CFBundleIcons"))
+    if not isinstance(icons, dict):
+        raise ValueError("missing iPad app icons")
+    primary = icons.get("CFBundlePrimaryIcon")
+    alternatives = icons.get("CFBundleAlternateIcons")
+    if not isinstance(primary, dict) or primary.get("CFBundleIconName") != "AppIcon":
+        raise ValueError("missing the default sleeve icon")
+    if not isinstance(alternatives, dict) or not isinstance(alternatives.get("PulseDark"), dict):
+        raise ValueError("missing the alternate record icon")
+    dark = alternatives["PulseDark"]
+    # Depending on the SDK, the alternate references the catalog by name
+    # or declares icon files only.
+    if "CFBundleIconName" in dark:
+        if dark["CFBundleIconName"] != "PulseDark":
+            raise ValueError("incorrect alternate icon name")
+    elif not dark.get("CFBundleIconFiles"):
+        raise ValueError("empty alternate icon")
 
 
 def check_executable(binary):
@@ -54,14 +79,17 @@ def package(app, output):
             raise ValueError("unexpected symlink in receiver")
         if path.is_dir() and name == "ja.lproj":
             continue
-        if name not in ALLOWED or not path.is_file():
+        if not path.is_file() or (name not in ALLOWED and not ICON_PNG.fullmatch(name)):
             raise ValueError(f"unexpected receiver resource: {name}")
         files[name] = path.read_bytes()
-    if not REQUIRED.issubset(files):
+        if name.endswith(".png") and not files[name].startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("invalid icon PNG")
+    if not REQUIRED.issubset(files) or not files["Assets.car"]:
         raise ValueError("incomplete receiver product")
     plist = plistlib.loads(files["Info.plist"])
     expected = {
         "CFBundleIdentifier": "org.swiftify.receiver",
+        "CFBundleDisplayName": "Material Audio Receiver",
         "CFBundleExecutable": EXECUTABLE,
         "CFBundlePackageType": "APPL",
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
@@ -75,6 +103,7 @@ def package(app, output):
                 "NSCameraUsageDescription", "NSLocalNetworkUsageDescription"):
         if not isinstance(plist.get(key), str) or not plist[key].strip():
             raise ValueError(f"missing {key} in device Info.plist")
+    check_icons(plist)
     check_executable(files[EXECUTABLE])
     # Preserve executable permissions inside the IPA, independent of the outer artifact ZIP.
     with ZipFile(output, "x") as ipa:
@@ -91,7 +120,7 @@ def package(app, output):
                 raise ValueError("packaged data does not match device build")
         if ipa.getinfo(PREFIX + EXECUTABLE).external_attr >> 16 != 0o100755:
             raise ValueError("missing executable permissions")
-    print(f"Verified {output.name}: unsigned iPad arm64, camera, local network, background audio")
+    print(f"Verified {output.name}: unsigned iPad arm64, primary + alternate icons, camera, local network, background audio")
 
 
 if __name__ == "__main__":

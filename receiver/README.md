@@ -1,23 +1,31 @@
-# Swiftify Receiver（iPad用、試験版）
+# Material Audio Receiver（iPad用、試験版）
 
-PCで再生している**Swiftifyの音だけ**を、同じLANにあるiPad 1台へ送ります。PCのほかのアプリやマイクの音は送りません。対象はSpotifyを使わずに起動したSwiftifyのローカル再生とYouTube Musicの共通音声出力です。Spotifyセッションでは表示されません。
-配布方法は、SideStoreで再署名する**実機向けIPA**と、既存のソースZIPの2種類です。受信専用で、Swiftify本体のiPad版やApp Store版ではありません。iPad Air 5・iPadOS 27.2では旧版の接続成功が報告されています。今回のQR読み取り、保存・再接続、出力切り替え、ロック中の再生は実機での確認が必要です。
+PCで再生している**Material Audioの音だけ**を、同じLANにあるiPad 1台へ送ります。PCのほかのアプリやマイクの音は送りません。対象はSpotifyを使わずに起動したMaterial Audioのローカル再生とYouTube Musicの共通音声出力です。Spotifyセッションでは表示されません。
+配布方法は、SideStoreで再署名する**実機向けIPA**と、既存のソースZIPの2種類です。受信専用で、Material Audio本体のiPad版やApp Store版ではありません。iPad Air 5・iPadOS 27.2では旧版の接続成功が報告されています。今回のQR読み取り、保存・再接続、出力切り替え、ロック中の再生は実機での確認が必要です。
 
 ## SideStoreでインストール（推奨）
 
 Swift Playgroundが `Prewarm failed` で落ちる場合は、この手順ならPlaygroundを使いません。
 
-1. GitHubの [iPad受信アプリのActions](https://github.com/kazaminosuke/swiftify/actions/workflows/ipad-receiver.yml) を開き、対象コミットの**成功した `main` の実行**を選びます。GitHubにログインし、下部の **Artifacts → `SwiftifyReceiver-ipad-arm64-unsigned`** をダウンロードします。外側のZIPを「ファイル」で展開し、中の **`SwiftifyReceiver.ipa`** を保存します。IPA自体は展開しません。ZIP内の `LICENSE` と `SOURCE.txt` でライセンスとビルド元を確認できます。任意で、Linuxから同じフォルダーで `sha256sum -c SwiftifyReceiver.ipa.sha256` を実行できます。成果物が期限切れなら再ビルドが必要です。
+1. GitHubの [iPad受信アプリのActions](https://github.com/kazaminosuke/swiftify/actions/workflows/ipad-receiver.yml) を開き、対象コミットの**成功した `main` の実行**を選びます。GitHubにログインし、下部の **Artifacts → `MaterialAudioReceiver-ipad-arm64-unsigned`** をダウンロードします。外側のZIPを「ファイル」で展開し、中の **`MaterialAudioReceiver.ipa`** を保存します。IPA自体は展開しません。ZIP内の `LICENSE` と `SOURCE.txt` でライセンスとビルド元を確認できます。任意で、Linuxから同じフォルダーで `sha256sum -c MaterialAudioReceiver.ipa.sha256` を実行できます。成果物が期限切れなら再ビルドが必要です。
 2. SideStoreをまだ入れていない場合は、[公式の準備](https://docs.sidestore.io/docs/installation/prerequisites)と[初回導入手順](https://docs.sidestore.io/docs/installation/install)に従います。Linuxでも公式のiloaderから初回セットアップできます。iPadのデベロッパモード、信頼設定、SideStoreが指定するLocalDevVPNを使います。
-3. iPadでLocalDevVPNを接続し、**SideStore → My Apps → ＋** から、保存した `SwiftifyReceiver.ipa` を開きます。ここでSideStoreがあなたのApple Accountを使って署名します。GitHub Actionsでは署名せず、有料のApple Developer Program加入、JIT、Apple ID・証明書・ペアリングファイルのリポジトリ登録は不要です。Apple AccountやSideStoreの端末ペアリングファイルは誰にも送らないでください。
-4. ホーム画面から **Swiftify Receiver** を開き、下の「PCとつなぐ」に進みます。初回の「ローカルネットワーク」は許可してください。カメラの許可はQRコードを使うときだけ必要です。SideStore用のVPNはインストール・更新時に使うもので、SwiftifyReceiverがPCと接続するためのVPNではありません。PCに接続できないときは、インストール終了後にLocalDevVPNを切ってから再確認してください。
+3. iPadでLocalDevVPNを接続し、**SideStore → My Apps → ＋** から、保存した `MaterialAudioReceiver.ipa` を開きます。ここでSideStoreがあなたのApple Accountを使って署名します。GitHub Actionsでは署名せず、有料のApple Developer Program加入、JIT、Apple ID・証明書・ペアリングファイルのリポジトリ登録は不要です。Apple AccountやSideStoreの端末ペアリングファイルは誰にも送らないでください。
+4. ホーム画面から **Material Audio Receiver** を開き、下の「PCとつなぐ」に進みます。初回の「ローカルネットワーク」は許可してください。カメラの許可はQRコードを使うときだけ必要です。SideStore用のVPNはインストール・更新時に使うもので、Material Audio ReceiverがPCと接続するためのVPNではありません。PCに接続できないときは、インストール終了後にLocalDevVPNを切ってから再確認してください。
 5. 無料アカウントでは通常7日ごとにSideStoreから更新が必要です。SideStore自身を含むインストール枠は3つです。詳しくは [SideStore FAQ](https://docs.sidestore.io/docs/faq.html)。
+
+### 旧版からの更新とアイコン選択
+
+旧Swiftify Receiverを削除せず、同じ端末・同じ署名チーム・同じアプリIDで上書き更新してください。表示名を変更しましたが、署名前のBundle ID（`org.swiftify.receiver`）とキーチェーンの保存先、接続手順は従来と同じです。再署名時にチームやアプリIDが変わると、以前の接続情報を読み出せません。その場合はPCのQRコードで再度ペアリングしてください。
+
+受信画面の下にある **「アプリアイコン」** を開くと、プレビューを見ながら **「盤ののぞくジャケット（標準）」**（第5稿I04ライト）と **「盤のパルス（ダーク）」**（第4稿08ダーク）を選べます。変更時にはiPadOSの案内が表示されます。選択はPC側や外観モードとは独立しています。ホーム画面の色合いはiPadOSの外観設定によって変わる場合があります。切り替えは対応するiPadOS上のIPA・Xcode版のみで、Playgroundや手動コピー版では表示されません。
 
 ### iPad実機でまず確認すること
 
+- 上書き更新後の自動再接続、両アイコンの切り替え、ホーム画面・Spotlightとアプリ再起動後の反映、標準アイコンへの復帰を確認します。
+
 - 許可後、同じLANでPCから鳴ること。PCのみ・iPadのみ・両方、両端の音量、切断と再接続を順に試します。
 - **音が鳴っている間**にホーム画面へ戻り、次にiPadをロックして音が続くか確かめます。ロックしたまま自然に次の曲に移るときと、Wi-Fiを切断して戻したときは別々に確認してください。アプリを強制終了した状態や、OSが無音・切断中にアプリを一時停止した後に自動起動することは保証しません。
-- ローカルネットワークを拒否した場合は **「設定 → プライバシーとセキュリティ → ローカルネットワーク」** から再度許可します。本アプリは直接IPv4で接続するためBonjourの権限は使いません。Swiftify側の招待コードはSideStoreの端末ペアリングファイルとは別物です。
+- ローカルネットワークを拒否した場合は **「設定 → プライバシーとセキュリティ → ローカルネットワーク」** から再度許可します。本アプリは直接IPv4で接続するためBonjourの権限は使いません。Material Audio側の招待コードはSideStoreの端末ペアリングファイルとは別物です。
 
 ## Linuxでビルドする場合
 
@@ -28,9 +36,9 @@ LinuxのSwiftでは `Clock.swift` の移植可能な部分を[回帰テスト](.
 ## iPadだけで前面再生を試す
 
 1. 「ファイル」でZIPをタップして展開します。Swift Playgroundで **SwiftifyReceiver.swiftpm** を開いてください。iPadOS 16以降と、Swift 5.9以降に対応する開発環境を想定しています。表示は英語になる場合があります。
-2. 左上のサイドバーから **「App設定」→「機能」** を開き、「ローカルネットワーク」があればそのままにします。なければ「＋」で追加し、理由に「同じWi-Fi上のSwiftify PCから暗号化した音声を受信します。」と入力します。Bonjourのサービスは不要です。このソースZIPのPlaygroundでは手入力を使います。マイク、音声認識、Bluetooth、カメラ、写真へのアクセスは不要です。
+2. 左上のサイドバーから **「App設定」→「機能」** を開き、「ローカルネットワーク」があればそのままにします。なければ「＋」で追加し、理由に「同じWi-Fiに接続したPCのMaterial Audioから暗号化した音声を受信します。」と入力します。Bonjourのサービスは不要です。このソースZIPのPlaygroundでは手入力を使います。マイク、音声認識、Bluetooth、カメラ、写真へのアクセスは不要です。
 3. プレビューではなく、コード上部の **「Appを実行」** をタップします。最初は前面で、画面をロックせずに使ってください。接続時の「ローカルネットワーク」の確認で許可します。拒否した場合はiPadの **「設定」→「プライバシーとセキュリティ」→「ローカルネットワーク」** で該当するアプリを確認してください。
-4. 下記の「PCとつなぐ」に進みます。ローカルでコードを試すために、App Store ConnectへのアップロードやSwiftifyアカウントへのログインはしません。
+4. 下記の「PCとつなぐ」に進みます。ローカルでコードを試すために、App Store ConnectへのアップロードやMaterial Audioのアカウントへのログインはしません。
 
 パッケージを開けない場合は、Swift Playgroundで新しい**App**（ブックではない）を作ります。テンプレートで `@main` があるファイルの内容を、`Manual/SwiftifyReceiver.swift.txt` の全文で置き換えてください。別の方法として、テンプレートの `@main` を含むファイルを削除し、サイドバーの「＋」→「挿入元」から `Manual/SwiftifyReceiver.swift` を1回だけ追加しても構いません。**2通りを併用しない**でください。Xcode側のファイルやテストは追加しません。手順2から進めます。
 
@@ -39,12 +47,12 @@ Playgroundでの実行は、独立したアプリのインストールや配布�
 ## PCとつなぐ
 
 1. PCとiPadを信頼できる同一LANに接続し、まずPCとiPadの音量を下げます。iPadはWi-Fi接続が必要です。PCは音声出力デバイスが使える状態にしてください。PC出力が再生時計の基準です。
-2. Swiftifyの **「設定」→「再生」→「iPadをスピーカーにする（試験機能）」→「アドレスを選択」** から、iPadが届くPCのプライベートIPv4を選択します。VPNや仮想ネットワークのアドレスを選ばないでください。選択するまで音声配信の待受は開きません。
+2. Material Audioの **「設定」→「再生」→「iPadをスピーカーにする（試験機能）」→「アドレスを選択」** から、iPadが届くPCのプライベートIPv4を選択します。VPNや仮想ネットワークのアドレスを選ばないでください。選択するまで音声配信の待受は開きません。
 3. PCの **「QRコードを表示」** を押します。QRと手入力用コードは同じ認証情報です。接続成功時または60秒後に隠れますが、隠れるだけでは無効になりません。写真・画面共有・ログに残さないでください。
 4. iPadに接続先を残す場合は、先に **「このPCを保存して次回の起動時に自動で接続」** をオンにします。保存しなくても接続できます。
-5. iPadの **「QRコードを読み取る」** をタップし、PC画面にカメラを向けます。読み取ると自動で接続が始まります。標準カメラアプリではなく、Swiftify Receiverの中で読み取ってください。
+5. iPadの **「QRコードを読み取る」** をタップし、PC画面にカメラを向けます。読み取ると自動で接続が始まります。標準カメラアプリではなく、Material Audio Receiverの中で読み取ってください。
    - **手入力でも接続できます。** カメラを使えない場合は「キャンセル」で戻り、PCに表示された `IPアドレス:ポート/32桁の16進コード` を区切り記号ごと入力して **「接続」** をタップします。旧版PCのコードも利用できます。
-6. PCに **「iPadに接続済み」** と表示されたら再生します。最初の出力先は**両方**です。「PCの音量」「iPadの音量」はSwiftify全体の音量に対する割合です。「iPadの再生タイミング」は5 ms刻み、±80 msの範囲です。iPad側が遅ければマイナスに調整します。
+6. PCに **「iPadに接続済み」** と表示されたら再生します。最初の出力先は**両方**です。「PCの音量」「iPadの音量」はMaterial Audio全体の音量に対する割合です。「iPadの再生タイミング」は5 ms刻み、±80 msの範囲です。iPad側が遅ければマイナスに調整します。
 7. **iPadのみでは、通信が切れてもPCは無音のまま**で曲は進みます。両方モードではPC再生が続きます。通信が途切れると受信側は回数を限って再接続を試みます。終了するときはPCの出力先を**「PC」**に戻してください。iPadの「切断」だけではPCの待ち受けは終了しません。
 
 ### ポートを設定する
@@ -77,6 +85,7 @@ ZIP内の `Xcode/SwiftifyReceiver.xcodeproj` （リポジトリでは `receiver/
 
 ## 参考
 
+- Apple: [アプリアイコンの構成](https://developer.apple.com/documentation/xcode/configuring-your-app-icon)、[代替アイコンの設定](https://developer.apple.com/documentation/xcode/configuring-your-app-to-use-alternate-app-icons)、[キーチェーンのアクセスグループ](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps)
 - Apple: [ファイルの追加](https://support.apple.com/ja-jp/guide/playgrounds-ipad/itc18b7bce9d/ipados)、[Appの実行](https://support.apple.com/ja-jp/guide/playgrounds-ipad/itc650868b1f/ipados)、[App設定と配布](https://support.apple.com/ja-jp/guide/playgrounds-ipad/itc65b2d9a15/ipados)
 - Apple: [Playgroundの機能一覧](https://developer.apple.com/documentation/swift-playgrounds/project-capabilities)、[ローカルネットワーク](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)、[再生用オーディオセッション](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
 - 受信側ソースコードのライセンスはGPL-3.0-or-laterです。ZIP内のLICENSEを参照してください。

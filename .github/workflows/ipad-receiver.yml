@@ -1,4 +1,4 @@
-name: iPad receiver • SideStore IPA
+name: Material Audio Receiver • SideStore IPA
 
 on:
   workflow_dispatch:
@@ -54,12 +54,12 @@ jobs:
           app="$RUNNER_TEMP/ReceiverDevice/Build/Products/Release-iphoneos/SwiftifyReceiver.app"
           xcrun vtool -show-build "$app/SwiftifyReceiver"
           mkdir "$RUNNER_TEMP/ReceiverIPA"
-          python3 -B receiver/package_ipa.py "$app" "$RUNNER_TEMP/ReceiverIPA/SwiftifyReceiver.ipa"
+          python3 -B receiver/package_ipa.py "$app" "$RUNNER_TEMP/ReceiverIPA/MaterialAudioReceiver.ipa"
           cd "$RUNNER_TEMP/ReceiverIPA"
-          shasum -a 256 SwiftifyReceiver.ipa | tee SwiftifyReceiver.ipa.sha256
-          shasum -a 256 -c SwiftifyReceiver.ipa.sha256
+          shasum -a 256 MaterialAudioReceiver.ipa | tee MaterialAudioReceiver.ipa.sha256
+          shasum -a 256 -c MaterialAudioReceiver.ipa.sha256
           cp "$GITHUB_WORKSPACE/LICENSE" LICENSE
-          printf 'Swiftify Receiver (GPL-3.0-or-later)\nSource: %s/tree/%s\nArchive: %s/archive/%s.zip\n' \
+          printf 'Material Audio Receiver (GPL-3.0-or-later)\nSource: %s/tree/%s\nArchive: %s/archive/%s.zip\n' \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" > SOURCE.txt
 
@@ -68,10 +68,10 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SwiftifyReceiver-ipad-arm64-unsigned
+          name: MaterialAudioReceiver-ipad-arm64-unsigned
           path: |
-            ${{ runner.temp }}/ReceiverIPA/SwiftifyReceiver.ipa
-            ${{ runner.temp }}/ReceiverIPA/SwiftifyReceiver.ipa.sha256
+            ${{ runner.temp }}/ReceiverIPA/MaterialAudioReceiver.ipa
+            ${{ runner.temp }}/ReceiverIPA/MaterialAudioReceiver.ipa.sha256
             ${{ runner.temp }}/ReceiverIPA/LICENSE
             ${{ runner.temp }}/ReceiverIPA/SOURCE.txt
           compression-level: 0

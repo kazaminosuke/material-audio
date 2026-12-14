@@ -34,6 +34,19 @@ def main():
         "Clock.swift", "Pairing.swift", "SwiftifyReceiver.swift", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings",
     ):
         files[f"Xcode/{name}"] = (HERE / name).read_bytes()
+    # Only ship the catalog's known files. The Playground has one icon;
+    # the Xcode app declares the alternate and its two in-app previews.
+    catalog = "Assets.xcassets"
+    root = f"{catalog}/Contents.json"
+    for prefix in ("SwiftifyReceiver.swiftpm", "Xcode"):
+        files[f"{prefix}/{root}"] = (HERE / root).read_bytes()
+    for key, kind in (("AppIcon", "appiconset"), ("PulseDark", "appiconset"),
+                      ("SleevePreview", "imageset"), ("PulsePreview", "imageset")):
+        for filename in ("Contents.json", f"{key}.png"):
+            name = f"{catalog}/{key}.{kind}/{filename}"
+            files[f"Xcode/{name}"] = (HERE / name).read_bytes()
+            if key == "AppIcon":
+                files[f"SwiftifyReceiver.swiftpm/{name}"] = files[f"Xcode/{name}"]
     with ZipFile(args.archive, "x") as output:
         for name, data in sorted(files.items()):
             entry = ZipInfo(name)

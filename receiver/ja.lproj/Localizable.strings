@@ -1,7 +1,7 @@
 "Scan QR code" = "QRコードを読み取る";
-"Scan the QR code on your Swiftify PC" = "PCのSwiftifyに表示されたQRコードを読み取ってください";
+"Scan the QR code in Material Audio on your PC" = "PC版Material Audioに表示されたQRコードを読み取ってください";
 "Camera unavailable. Allow camera access in Settings or enter the code manually." = "カメラが使えません。「設定」でカメラの使用を許可するか、コードを手入力してください。";
-"Not a Swiftify pairing code. Try another QR code." = "Swiftifyのペアリング用QRコードではありません。別のコードを読み取ってください。";
+"Not a Material Audio pairing code. Try another QR code." = "Material Audioのペアリング用QRコードではありません。別のコードを読み取ってください。";
 "Cancel" = "キャンセル";
 "Save this PC and reconnect on launch" = "このPCを保存して次回の起動時に自動で接続";
 "Replace the saved PC after connecting" = "接続に成功したら保存済みのPCを置き換える";
@@ -12,7 +12,11 @@
 "Could not read the saved PC from Keychain. Connect manually or forget it." = "キーチェーンから接続情報を読み込めませんでした。手動で接続するか、保存済みのPCを削除してください。";
 "Could not save this PC in Keychain. The saved pairing was not changed." = "キーチェーンに接続情報を保存できませんでした。以前の保存内容に変更はありません。";
 "Could not remove the saved PC from Keychain. Try again." = "キーチェーンから接続情報を削除できませんでした。もう一度お試しください。";
-"Swiftify Receiver" = "Swiftify Receiver";
+"Material Audio Receiver" = "Material Audio Receiver";
+"App icon" = "アプリアイコン";
+"Record sleeve (default)" = "盤ののぞくジャケット（標準）";
+"Record pulse (dark)" = "盤のパルス（ダーク）";
+"Could not change the icon. Please try again." = "アイコンを変更できませんでした。もう一度お試しください。";
 "PC address:port/pairing code" = "PCのアドレス:ポート/ペアリングコード";
 "On your PC open Playback → iPad speaker and show the pairing code." = "PCの「再生」→「iPadをスピーカーにする」でコードを表示してください。";
 "Connect" = "接続";
@@ -20,7 +24,7 @@
 "Not connected" = "未接続";
 "Connecting…" = "接続しています…";
 "Reconnecting…" = "再接続しています…";
-"Allow Local Network access for Swiftify Receiver in Settings to connect." = "接続するには、iPadの「設定」でSwiftify Receiverのローカルネットワークへのアクセスを許可してください。";
+"Allow Local Network access for Material Audio Receiver in Settings to connect." = "接続するには、iPadの「設定」でMaterial Audio Receiverのローカルネットワークへのアクセスを許可してください。";
 "Authenticating…" = "認証中…";
 "Connected · Waiting for playback" = "接続済み・再生待機中";
 "Receiving audio" = "音声受信中";
