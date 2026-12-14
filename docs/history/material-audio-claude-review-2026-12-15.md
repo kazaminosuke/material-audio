@@ -54,3 +54,7 @@ AI の精度向上は、現行の安全な自動判定とは別に、確実な�
 - `swiftify-ai` と `swiftify-tifa` は製品ソースに含まれるプログラム。Vulkan 推論に使う ggml は MIT、実際の Vulkan ローダー・ドライバーはホスト側。AI の内包クレートには MIT、Apache-2.0 などの許諾があり GPLv3 の配布と両立する。GPUがない機器のCPU経路を維持する。
 - TIFA ワーカーが私有ディレクトリから読む [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) 1.32.0 は MIT。LICENSE、ThirdPartyNotices、Privacy を確認。Linux の同梱 `libavutil.so.58`、`libswresample.so.4` は実バイナリのライセンス API が GPL v2 or later を返した（Ubuntu の FFmpeg、GPLv3 を選択可能）。nonfree は確認されない。[FFmpegのライセンス説明](https://ffmpeg.org/legal.html)。
 - [TIFA 1.0-STの重み](https://github.com/openvpi/TIFA/releases/tag/v1.0.0) は CC BY-NC-SA 4.0。プログラムとは別物で、GPL で再許諾しない。両配布物で ONNX・重みアーカイブが入っていないことを確認。個別ダウンロードを維持する。
+
+英語の追加確認は [JamendoLyrics](https://huggingface.co/datasets/jamendolyrics/jamendolyrics/tree/de188c963fd4539bc769b3feb83582e5a9595e36) の BY/SA 3 曲・18 行・128 語・67.712 秒。同じ参照を使う独自 CTC で、行頭 / 語頭 MAE は w2v-BERT 34.1 / 56.9 ms、Echora INT8 64.4 / 68.4 ms、テキスト補助付き 105.6 / 71.2 ms。語頭最大は 1,221 / 519 / 519 ms。Echora の外れ値削減は追試する価値があるが、3 曲で既定は置き換えない。
+
+ONNX Runtime の 3 文書は配布 SDK 原本とバイト一致。各公開 tarball の TIFA 私有ライブラリは 16 ファイル、ディストリビューションの copyright は 14 件。元配布物では著作権表示が参照する一部の GPL/LGPL 本文が欠落していたため同梱し、FFmpeg ライブラリの実際の設定、正確な distro ソースへの案内、RPATH の変更を記録するよう修正した。上流バイナリのソース対応義務を無条件に満たすと断言するものではない。再配布する際は対応ソース・ディストリビューションパッチ・自分の変更を取得可能にすること。今回の fixture は実 tarball の再梱包と、CachyOS インストールスクリプトの隔離システム Qt での代替検証であり、実機の pacman ビルドは未検証。
