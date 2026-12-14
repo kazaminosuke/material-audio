@@ -36,9 +36,10 @@ T.AbstractButton {
         ElementMoveFast {}
     }
     /// 0 at rest, 1 held down: the corners morph from restRadius to
-    /// buttonRadiusPressed (material 3 expressive's press shape morph).
-    /// reduced motion leaves the corners as they are
-    property real pressMorph: down && buttonRadiusPressed !== buttonRadius && !Appearance.reduceMotion ? 1 : 0
+    /// buttonRadiusPressed (material 3 expressive's press shape morph). it
+    /// answers a touch, so reduced motion keeps it; performance mode makes it
+    /// immediate
+    property real pressMorph: down && buttonRadiusPressed !== buttonRadius ? 1 : 0
     Behavior on pressMorph {
         enabled: !Appearance.performanceMode
         ElementMoveFast {}

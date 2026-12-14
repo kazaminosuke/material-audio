@@ -21,8 +21,8 @@ import QtQuick
 import Swiftify
 
 // a transport icon with the swift app's one-shot symbol effects: previous and
-// next nudge in their direction, shuffle and repeat bounce. reduced motion
-// turns them off. a shape can spring in behind it while it is on, or while
+// next nudge in their direction, shuffle and repeat bounce. they answer a
+// touch, so reduced motion keeps them; performance mode turns them off. a shape can spring in behind it while it is on, or while
 // it is hovered (an arrow, pointing the way it goes); a button with a shape
 // has it for its hover and press, with no round state layer under it.
 IconButton {
@@ -49,7 +49,7 @@ IconButton {
     rippleEnabled: !hasShape
 
     onClicked: {
-        if (Appearance.reduceMotion) {
+        if (Appearance.performanceMode) {
             return
         }
         if (effect === TransportButton.Bounce) {
