@@ -408,14 +408,7 @@ pub fn lay(
                 .and_then(|expected| gate::place(&at, &clear, &expected, length));
             match local {
                 Ok(placed) => {
-                    let by = gate::median(
-                        placed
-                            .starts
-                            .iter()
-                            .zip(known)
-                            .map(|(at, &known)| at - known as f32)
-                            .collect(),
-                    );
+                    let by = placed.offset(known);
                     settled = Some((found.clone(), placed, by, Path::Local));
                 }
                 Err(why) => refused = refused.or(Some(why)),
@@ -424,14 +417,7 @@ pub fn lay(
         if settled.is_none() && agreed < gate::UNRELATED {
             match gate::resync(&at, &clear, length) {
                 Ok(placed) => {
-                    let by = gate::median(
-                        placed
-                            .starts
-                            .iter()
-                            .zip(known)
-                            .map(|(at, &known)| at - known as f32)
-                            .collect(),
-                    );
+                    let by = placed.offset(known);
                     settled = Some((found.clone(), placed, by, Path::Resync));
                 }
                 Err(why) => refused = refused.or(Some(why)),

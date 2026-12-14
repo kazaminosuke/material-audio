@@ -80,6 +80,19 @@ pub struct Placed {
     pub moved: Vec<bool>,
 }
 
+impl Placed {
+    /// how much later than `known` the lines were placed, in the middle
+    pub(crate) fn offset(&self, known: &[u32]) -> f32 {
+        median(
+            self.starts
+                .iter()
+                .zip(known)
+                .map(|(at, &known)| at - known as f32)
+                .collect(),
+        )
+    }
+}
+
 /// how far most of `apart` (difference, weight) is, and how much of the weight
 /// says so
 pub(crate) fn agreement(apart: &[(f32, f32)]) -> (f32, f32) {
@@ -273,7 +286,7 @@ pub(crate) fn resync(heard: &[Option<f32>], sure: &[f32], length: f32) -> Result
 }
 
 /// the middle of `values`
-pub(crate) fn median(mut values: Vec<f32>) -> f32 {
+fn median(mut values: Vec<f32>) -> f32 {
     if values.is_empty() {
         return 0.0;
     }
@@ -440,16 +453,6 @@ mod tests {
                 .filter_map(|line| Some((heard[line]? - known[line] as f32, sure[line] + 1e-6)))
                 .collect();
             let (by, agreed) = agreement(&apart);
-            let by_median = |placed: &Placed| {
-                median(
-                    placed
-                        .starts
-                        .iter()
-                        .zip(known)
-                        .map(|(at, &k)| at - k as f32)
-                        .collect(),
-                )
-            };
             let mut refused = None;
             if agreed >= GLOBAL {
                 let expected: Vec<f32> = known.iter().map(|&at| at as f32 + by).collect();
@@ -461,12 +464,12 @@ mod tests {
             match local(heard, sure, known)
                 .and_then(|expected| place(heard, sure, &expected, length))
             {
-                Ok(placed) => return Ok((Path::Local, by_median(&placed), placed)),
+                Ok(placed) => return Ok((Path::Local, placed.offset(known), placed)),
                 Err(why) => refused = refused.or(Some(why)),
             }
             if agreed < UNRELATED {
                 match resync(heard, sure, length) {
-                    Ok(placed) => return Ok((Path::Resync, by_median(&placed), placed)),
+                    Ok(placed) => return Ok((Path::Resync, placed.offset(known), placed)),
                     Err(why) => refused = refused.or(Some(why)),
                 }
             }
