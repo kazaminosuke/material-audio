@@ -228,8 +228,9 @@ jobs:
           grep -Fx 'StartupWMClass=swiftify' "$desktop"
           for size in 16 24 32 48 64 128 256 512; do
             dir="$package/share/icons/hicolor/${size}x${size}/apps"
-            cmp "packaging/icons/swiftify-$size.png" "$dir/material-audio.png"
-            cmp "packaging/icons/material-audio/alternate-$size.png" "$dir/material-audio-alternate.png"
+            cmp "packaging/icons/material-audio/linux/default-$size.png" "$dir/material-audio.png"
+            cmp "$dir/material-audio.png" "$dir/swiftify.png"
+            cmp "packaging/icons/material-audio/linux/alternate-$size.png" "$dir/material-audio-alternate.png"
           done
           # Exercise the extracted helpers from outside the build tree. Only
           # the explicit test process can select the CPU-backed Vulkan ICD.

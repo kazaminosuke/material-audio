@@ -15,6 +15,8 @@ Qtアプリ内とユーザーが使う起動項目を更新します。Wayland�
 
 インストール時は hicolor に `material-audio` と `material-audio-alternate` を
 異なる名前で登録します（16、24、32、48、64、128、256、512 px）。
+Linuxの画像は両方ともスクワークルの輪郭で、四隅は透過です。ランチャーによる
+自動トリミングは不要です。Windows・macOS・iPad向けの元画像は変更しません。
 旧参照用の `swiftify.png` も新しい既定図柄を使います。切替ではシステム領域に
 書かず、ユーザーの `$XDG_DATA_HOME/applications/swiftify.desktop`
 （通常 `~/.local/share/applications/swiftify.desktop`）だけを扱います。

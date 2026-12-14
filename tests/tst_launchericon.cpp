@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -31,6 +32,20 @@ QByteArray read(const QString &path)
 class LauncherIconTest : public QObject {
     Q_OBJECT
 private slots:
+    void linuxResourcesUseTransparentSquircle()
+    {
+        for (const bool alternate : {false, true}) {
+            const QImage img(launcherIcon::resource(alternate).mid(3));
+            QVERIFY(!img.isNull());
+            QCOMPARE(img.size(), QSize(256, 256));
+            QVERIFY(img.hasAlphaChannel());
+            for (const QPoint p : {QPoint(0, 0), QPoint(255, 0), QPoint(0, 255), QPoint(255, 255)}) {
+                QCOMPARE(img.pixelColor(p).alpha(), 0);
+            }
+            QCOMPARE(img.pixelColor(128, 128).alpha(), 255);
+        }
+    }
+
     void systemEntryCanBeRestored()
     {
         QTemporaryDir temp;
