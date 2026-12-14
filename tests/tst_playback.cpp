@@ -4295,7 +4295,6 @@ private slots:
         QVERIFY(!rig.core.analysesWaveform && !rig.core.analysesTempo);
         QVERIFY(!analysis.isAvailable());
     }
-#endif
 
     void waveformBarsTakeTheLoudestStepUnderThem()
     {
@@ -4358,6 +4357,7 @@ private slots:
         start(youtubeSong(3));
         QTRY_VERIFY(sentHistory());
     }
+#endif
 
     void incrementalPlaylistAppendScalesCleanly()
     {
