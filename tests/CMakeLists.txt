@@ -28,6 +28,11 @@ function(swiftify_test name)
     if(NOT SWIFTIFY_IS_LINUX OR NOT name STREQUAL "tst_views")
         set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
+    if(WIN32)
+        # A headless runner has no attached console. Qt Test would send
+        # assertions to OutputDebugString instead of CTest's output pipe.
+        set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
+    endif()
 endfunction()
 
 swiftify_test(tst_settings)
@@ -74,10 +79,14 @@ if(WIN32)
     target_link_libraries(tst_windows PRIVATE swiftify_appplugin Qt6::GuiPrivate)
 endif()
 
-# what a frame of the main window costs: run by hand, not by ctest
-find_package(Qt6 REQUIRED COMPONENTS QuickPrivate)
-qt_add_executable(bench_frames bench_frames.cpp FakeCore.h ViewRig.h)
-target_link_libraries(bench_frames PRIVATE swiftify_app swiftify_appplugin Qt6::Test Qt6::GuiPrivate Qt6::QuickPrivate)
+# what a frame of the main window costs: run by hand, not by ctest. it
+# times threads and names nodes with POSIX and the Itanium ABI, which
+# Windows has neither of
+if(NOT WIN32)
+    find_package(Qt6 REQUIRED COMPONENTS QuickPrivate)
+    qt_add_executable(bench_frames bench_frames.cpp FakeCore.h ViewRig.h)
+    target_link_libraries(bench_frames PRIVATE swiftify_app swiftify_appplugin Qt6::Test Qt6::GuiPrivate Qt6::QuickPrivate)
+endif()
 
 # Repeated playlist browsing and memory sampling use Linux /proc. Run manually.
 if(SWIFTIFY_IS_LINUX)
