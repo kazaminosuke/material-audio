@@ -84,9 +84,15 @@ function Invoke-Native {
             }
         }
         'git.exe' {
-            $destination = $Arguments[-1]
-            New-Item -ItemType Directory -Path "$destination\.git" -Force | Out-Null
-            New-FixtureFile "$destination\CMakeLists.txt"
+            if ($Arguments[0] -eq '-C') {
+                $destination = $Arguments[1]
+                switch ($Arguments[2]) {
+                    'checkout' { New-FixtureFile "$destination\CMakeLists.txt" }
+                    'rev-parse' { return ((Split-Path -Leaf $destination) -split '-')[-1] }
+                }
+            } elseif ($Arguments[0] -eq 'init') {
+                New-Item -ItemType Directory -Path "$($Arguments[-1])\.git" -Force | Out-Null
+            }
         }
         'cmake.exe' {
             if ($Arguments -contains '-S') {
@@ -156,7 +162,7 @@ try {
     Assert-True (@($script:invocations | Where-Object { $_.Arguments -like '-DCMAKE_PROJECT_INCLUDE=*' }).Count -eq 0) 'MinGW already names QtKeychain libqt6keychain.dll.'
     $firstConfigurations = @($script:configurations.Keys | Sort-Object)
     Invoke-WindowsBuild @parameters
-    Assert-True (@($script:invocations | Where-Object { $_.Name -eq 'git.exe' }).Count -eq 2) 'Rerunning must reuse dependency checkouts.'
+    Assert-True (@($script:invocations | Where-Object { $_.Name -eq 'git.exe' -and $_.Arguments -contains 'init' }).Count -eq 2) 'Rerunning must reuse dependency checkouts.'
     Assert-True (($firstConfigurations -join '|') -eq (@($script:configurations.Keys | Sort-Object) -join '|')) 'Rerunning must reuse build directories.'
     Assert-True (@($script:invocations | Where-Object { $_.Name -eq 'rustup.exe' -and $_.Arguments -contains 'install' }).Count -eq 1) 'Rerunning must reuse the installed Rust toolchain.'
 
