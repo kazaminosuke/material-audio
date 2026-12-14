@@ -8,7 +8,7 @@ Spotify を無効にした Release ビルドです。CachyOS の Qt 6 をその�
 ./install.sh
 ```
 
-同じ操作で更新もできます。アプリ本体は `~/.local/opt/swiftify` に丸ごと置き換え、`swiftify` コマンド（`~/.local/bin/swiftify`）、アプリケーションランチャーの項目、アイコンを `~/.local` に登録します。設定（`~/.config/Swiftify`）、データ（`~/.local/share/Swiftify`）、キャッシュ（`~/.cache/Swiftify`）、キーリングに保存した YouTube Music の接続は変更しません。起動中に更新した場合は、終了して起動し直すと新しい版になります。
+同じ操作で更新もできます。アプリ本体は `~/.local/opt/swiftify` に丸ごと置き換え、`swiftify` コマンド（`~/.local/bin/swiftify`）、アプリケーションランチャーの項目、アイコンを `~/.local` に登録します。設定（`~/.config/Swiftify`）、データ（`~/.local/share/Swiftify`）、キャッシュ（`~/.cache/Swiftify`）、キーリングに保存した YouTube Music の接続はインストーラーが変更しません。アプリの初回起動時に行う歌詞・スマートプレイリストの移行と復元条件は、[ブランド移行の説明](../../docs/branding-migration-ja.md)を参照してください。起動中に更新した場合は、終了して起動し直すと新しい版になります。
 
 ## 起動
 
