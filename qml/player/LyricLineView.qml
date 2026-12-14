@@ -68,10 +68,18 @@ Item {
     property real glowStrength: active ? 1 : 0
 
     Behavior on glowStrength {
-        NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
+        id: glowing
+        Fade { rising: glowing.targetValue > line.glowStrength }
     }
 
-    component Fade: NumberAnimation { duration: Appearance.duration(300); easing.type: Easing.InOutQuad }
+    // A line that starts being sung brightens at once on a decelerating
+    // curve, half way in about 30 ms instead of 150, so it is seen to light
+    // up when it is sung; a line that is done dims gently.
+    component Fade: NumberAnimation {
+        property bool rising: false
+        duration: Appearance.duration(rising ? 150 : 300)
+        easing.type: rising ? Easing.OutCubic : Easing.InOutQuad
+    }
 
     width: list ? Math.max(0, list.width - list.leftMargin - list.rightMargin) : 0
     height: 2 * padding + (rest ? restNote.implicitHeight : label.implicitHeight)
@@ -151,8 +159,9 @@ Item {
         opacity: line.presence
 
         Behavior on opacity {
+            id: restNoteFade
             enabled: !line.suspended
-            Fade {}
+            Fade { rising: restNoteFade.targetValue > restNote.opacity }
         }
     }
 
@@ -176,8 +185,9 @@ Item {
         opacity: line.presence
 
         Behavior on opacity {
+            id: labelFade
             enabled: !line.suspended
-            Fade {}
+            Fade { rising: labelFade.targetValue > label.opacity }
         }
 
         layer.enabled: line.grand && Player.lyricsSynchronized && line.glowStrength > 0.01
@@ -214,8 +224,9 @@ Item {
         opacity: line.presence * 0.8
 
         Behavior on opacity {
+            id: backingFade
             enabled: !line.suspended
-            Fade {}
+            Fade { rising: backingFade.targetValue > backing.opacity }
         }
     }
 
@@ -233,8 +244,9 @@ Item {
         opacity: line.presence * 0.78
 
         Behavior on opacity {
+            id: notesFade
             enabled: !line.suspended
-            Fade {}
+            Fade { rising: notesFade.targetValue > notes.opacity }
         }
     }
 

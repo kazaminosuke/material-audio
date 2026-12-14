@@ -48,8 +48,20 @@ LyricTextItem {
 
         function sample(): void {
             if (running) {
-                root.sampledPosition = Player.lyricPlayheadMs()
+                root.sampledPosition = Player.lyricPlayheadMs() + root.frameLead
             }
+        }
+    }
+
+    // The tick above only asks for frames. The words are placed for each
+    // frame just before it is handed to the renderer, at the audio heard when
+    // that frame reaches the screen, about one refresh later; sampled on the
+    // tick alone they showed audio from up to a tick before, a frame late.
+    readonly property real frameLead: 1000 / Math.max(30, Screen.refreshRate || 60)
+    Connections {
+        target: clock.running ? root.Window.window : null
+        function onAfterAnimating(): void {
+            clock.sample()
         }
     }
 }

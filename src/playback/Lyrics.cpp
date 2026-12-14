@@ -993,6 +993,36 @@ int Lyrics::wordIndex(int row, qint64 positionMs) const
     return next != words.cbegin() && positionMs < (next - 1)->endTimeMs ? int(next - words.cbegin()) - 1 : -1;
 }
 
+qint64 Lyrics::nextChange(int index, qint64 positionMs) const
+{
+    if (!synchronized || lines.isEmpty()) {
+        return -1;
+    }
+    qint64 next = -1;
+    const auto consider = [&](qint64 at) {
+        if (at > positionMs && (next < 0 || at < next)) next = at;
+    };
+    // lineIndex: the next line to begin
+    const auto later = std::upper_bound(lines.cbegin(), lines.cend(), positionMs,
+                                        [](qint64 ms, const LyricLine &line) { return ms < line.startTimeMs; });
+    if (later != lines.cend()) consider(later->startTimeMs);
+    if (index < 0 || index >= lines.size()) return next;
+    // sungLines: an earlier line that ran on over this one stops being sung
+    const quint32 start = lines.at(index).startTimeMs;
+    constexpr qint64 overlap = 700;
+    for (int row = index - 1; row >= std::max(0, index - 2); --row) {
+        const auto &line = lines.at(row);
+        if (line.rest || !line.hasKnownEnd) break;
+        if (line.endTimeMs >= start + overlap) consider(line.endTimeMs);
+    }
+    // wordIndex: a word of this line begins or ends
+    for (const auto &word : lines.at(index).timings) {
+        consider(word.startTimeMs);
+        if (word.endTimeMs > word.startTimeMs) consider(word.endTimeMs);
+    }
+    return next;
+}
+
 LyricsModel::LyricsModel(QObject *parent)
     : QAbstractListModel(parent)
 {

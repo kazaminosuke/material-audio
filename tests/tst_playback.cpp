@@ -2316,6 +2316,35 @@ private slots:
         QCOMPARE(simultaneous->lineIndex(2000), 2);
     }
 
+    void lyricBoundariesAreFoundAhead()
+    {
+        auto lyrics = Lyrics::fromLrc(QStringLiteral("[00:01]first\n[00:02]second"));
+        QVERIFY(lyrics && lyrics->synchronized);
+        QCOMPARE(lyrics->nextChange(-1, 0), 1000);
+        QCOMPARE(lyrics->nextChange(0, 1000), 2000);
+        QCOMPARE(lyrics->nextChange(1, 2000), -1);
+        // a line's words, and a line timed to run on over the next
+        lyrics->lines[0].timings = {{1000, 1200, 0, 2}, {1300, 1500, 3, 2}};
+        lyrics->lines[0].hasKnownEnd = true;
+        lyrics->lines[0].endTimeMs = 2800;
+        QCOMPARE(lyrics->nextChange(0, 1000), 1200);
+        QCOMPARE(lyrics->nextChange(0, 1250), 1300);
+        QCOMPARE(lyrics->nextChange(0, 1500), 2000);
+        QCOMPARE(lyrics->nextChange(1, 2000), 2800);
+        // every answer is where lineIndex, sungLines or wordIndex next changes
+        const auto state = [&](qint64 ms) {
+            const int row = lyrics->lineIndex(ms);
+            return std::tuple{row, lyrics->sungLines(row, ms), lyrics->wordIndex(row, ms)};
+        };
+        for (qint64 at = 0; at < 3000;) {
+            const qint64 next = lyrics->nextChange(lyrics->lineIndex(at), at);
+            const qint64 until = next < 0 ? 3000 : next;
+            for (qint64 ms = at + 1; ms < until; ++ms) QVERIFY(state(ms) == state(at));
+            if (next >= 0) QVERIFY(state(next) != state(at));
+            at = until;
+        }
+    }
+
     void restsAreWhereNothingIsSung()
     {
         const auto rests = [](const Lyrics &lyrics) {
