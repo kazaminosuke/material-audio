@@ -37,3 +37,20 @@ AI の精度向上は、現行の安全な自動判定とは別に、確実な�
 ## Linux 導入時の整理
 
 今回、既存データは削除していない。旧ライブラリと既存の有効な補正は維持する。オフライン曲・外付けストレージ・YouTube 曲は、いま見えていないだけでは孤立といえない。将来、新しい保存先へ移す場合も、まず追跡可能な旧→新 URI 対応と休止状態での復元を検証し、旧データを別の復元用領域に残す。正しく紐付かないことが確認できた自動生成データだけを新領域へ持ち込まない。手動歌詞、推測でしか照合できない ID、ログイン情報や履歴は削除しない。
+
+## 歌唱モデルの追加実測と採否
+
+|モデル|CV / DiffSinger / 人声のモーラ開始 MAE（ms）|判定|
+|---|---:|---|
+|既存 TIFA 1.0-ST|15.8 / 23.0 / 16.6|既存の選択肢として維持。今回の比較は単独ワーカーでの境界推定値。|
+|Echora Kara 300M INT8・音響のみ|207.0 / 71.2 / 93.4|不採用。|
+|Echora Kara 300M INT8・テキスト補助あり|246.9 / 44.6 / 64.1|不採用。DiffSinger の 500 ms 以上のずれは同モデルの補助なし 14→0 件だったが、CV では 1 秒以上のずれが 30→41 件。|
+|pyshiro JP-v2|231.8 / 148.0 / 36.6|軽量（498,599 B）だが、合成歌唱で採用理由なし。|
+
+63 区間・864.126 秒（576 / 576 / 880 モーラ）。同一音源・同じ読み・CPU 1 スレッド、Echora には独自の既知読み CTC 経路を使った。公式 v3-sung 全体の性能値ではない。Echora 音響 261.66 秒＋補助 12.25 秒、pyshiro 5.02 秒。並行作業がある VM の参考値であり、GPU 速度の比較ではない。[Echoraの公開モデル](https://huggingface.co/hcxlabs/echora-kara-300m)、[INT8 ONNX](https://huggingface.co/error0229/echora-kara-300m-onnx)、[pyshiro](https://github.com/wavtechyukky/pyshiro)。TIFA 1.0.1 の追加は VED、Phonsa は Whisper 系のため対象外。HubertFA、SOFA、BFA は今回の用途に適する新しい公開重みを確認できなかった。新モデルは製品へ追加しない。
+
+## 実行物とモデルを分けた配布条件
+
+- `swiftify-ai` と `swiftify-tifa` は製品ソースに含まれるプログラム。Vulkan 推論に使う ggml は MIT、実際の Vulkan ローダー・ドライバーはホスト側。AI の内包クレートには MIT、Apache-2.0 などの許諾があり GPLv3 の配布と両立する。GPUがない機器のCPU経路を維持する。
+- TIFA ワーカーが私有ディレクトリから読む [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) 1.32.0 は MIT。LICENSE、ThirdPartyNotices、Privacy を確認。Linux の同梱 `libavutil.so.58`、`libswresample.so.4` は実バイナリのライセンス API が GPL v2 or later を返した（Ubuntu の FFmpeg、GPLv3 を選択可能）。nonfree は確認されない。[FFmpegのライセンス説明](https://ffmpeg.org/legal.html)。
+- [TIFA 1.0-STの重み](https://github.com/openvpi/TIFA/releases/tag/v1.0.0) は CC BY-NC-SA 4.0。プログラムとは別物で、GPL で再許諾しない。両配布物で ONNX・重みアーカイブが入っていないことを確認。個別ダウンロードを維持する。
