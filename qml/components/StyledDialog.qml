@@ -66,8 +66,14 @@ T.Popup {
         NumberAnimation { property: "opacity"; to: 0; duration: Appearance.duration(120) }
     }
 
+    // the popup sets the scrim's opacity as it opens and closes; this fades
+    // it rather than letting it snap in under a dialog that eases in
     T.Overlay.modal: Rectangle {
         color: Appearance.colors.scrimOverlay
+
+        Behavior on opacity {
+            NumberAnimation { duration: Appearance.duration(150); easing.type: Easing.OutCubic }
+        }
     }
 
     background: Rectangle {

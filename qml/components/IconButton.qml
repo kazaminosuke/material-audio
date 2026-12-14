@@ -58,6 +58,9 @@ RippleButton {
     implicitHeight: size
     padding: 0
     buttonRadius: Appearance.rounding.full
+    // a button with a container squares off a little while held, material 3
+    // expressive's press morph; a standard one has only its state layer
+    buttonRadiusPressed: variant === IconButton.Standard ? buttonRadius : (size >= 56 ? 12 : 8)
     colBackground: {
         switch (variant) {
         case IconButton.Filled:

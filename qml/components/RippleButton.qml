@@ -30,7 +30,29 @@ T.AbstractButton {
     property MaterialScheme scheme: Appearance.colors
     property real buttonRadius: Appearance.rounding.small
     property real buttonRadiusPressed: buttonRadius
-    readonly property real effectiveRadius: root.down ? root.buttonRadiusPressed : root.buttonRadius
+    /// the resting corners, eased when buttonRadius changes
+    property real restRadius: buttonRadius
+    Behavior on restRadius {
+        ElementMoveFast {}
+    }
+    /// 0 at rest, 1 held down: the corners morph from restRadius to
+    /// buttonRadiusPressed (material 3 expressive's press shape morph).
+    /// reduced motion leaves the corners as they are
+    property real pressMorph: down && buttonRadiusPressed !== buttonRadius && !Appearance.reduceMotion ? 1 : 0
+    Behavior on pressMorph {
+        enabled: !Appearance.performanceMode
+        ElementMoveFast {}
+    }
+    /// a full rounding is 9999, so both ends are held to what a rectangle
+    /// this size can show before they are mixed; at rest it is left as set
+    readonly property real effectiveRadius: {
+        if (pressMorph <= 0) {
+            return restRadius
+        }
+        const half = Math.min(width, height) / 2
+        const from = Math.min(restRadius, half)
+        return from + (Math.min(buttonRadiusPressed, half) - from) * pressMorph
+    }
     property color colBackground: "transparent"
     property color colBackgroundHover: scheme.layer1Hover
     property color colBackgroundToggled: scheme.primary
@@ -88,9 +110,6 @@ T.AbstractButton {
 
         Behavior on color {
             ElementMoveFastColor {}
-        }
-        Behavior on radius {
-            ElementMoveFast {}
         }
 
         Ripple {

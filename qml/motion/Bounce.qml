@@ -18,12 +18,17 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
+import Swiftify
 
 // a springy settle with a little overshoot: a press that squishes and a
 // release that springs back, a card that lifts. material 3 expressive's
-// spatial springs, as close as SpringAnimation comes.
+// fast spatial spring (stiffness 800, damping ratio 0.6) as SpringAnimation
+// steps it: about 10% past and settled in some 220 ms. SpringAnimation adds
+// `spring` times the distance to the velocity and takes `damping` of it off
+// every 16 ms; the pair was fitted to the spring's own curve by stepping it
+// the same way. reduced motion keeps the answer and drops the overshoot.
 SpringAnimation {
-    spring: 7
-    damping: 0.24
+    spring: 7.9
+    damping: Appearance.reduceMotion ? 0.55 : 0.38
     epsilon: 0.002
 }

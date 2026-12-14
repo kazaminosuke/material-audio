@@ -21,7 +21,7 @@ import QtQuick
 import Swiftify
 
 // a transport icon with the swift app's one-shot symbol effects: previous and
-// next nudge in their direction, shuffle and repeat bounce. performance mode
+// next nudge in their direction, shuffle and repeat bounce. reduced motion
 // turns them off. a shape can spring in behind it while it is on, or while
 // it is hovered (an arrow, pointing the way it goes); a button with a shape
 // has it for its hover and press, with no round state layer under it.
@@ -49,7 +49,7 @@ IconButton {
     rippleEnabled: !hasShape
 
     onClicked: {
-        if (Appearance.performanceMode) {
+        if (Appearance.reduceMotion) {
             return
         }
         if (effect === TransportButton.Bounce) {
@@ -59,9 +59,21 @@ IconButton {
         }
     }
 
-    transform: Translate {
-        id: shift
-    }
+    /// the bounce effect's own scale, apart from the press squish that
+    /// RippleButton springs `scale` with, so the two never pull on one value
+    property real pop: 1
+
+    transform: [
+        Translate {
+            id: shift
+        },
+        Scale {
+            origin.x: root.width / 2
+            origin.y: root.height / 2
+            xScale: root.pop
+            yScale: root.pop
+        }
+    ]
 
     MaterialShape {
         anchors.centerIn: parent
@@ -112,7 +124,7 @@ IconButton {
 
     SequentialAnimation {
         id: bounce
-        NumberAnimation { target: root; property: "scale"; to: 1.15; duration: 110; easing.type: Easing.OutCubic }
-        NumberAnimation { target: root; property: "scale"; to: 1; duration: 400; easing.type: Easing.BezierSpline; easing.bezierCurve: Appearance.curves.expressiveDefaultSpatial }
+        NumberAnimation { target: root; property: "pop"; to: 1.15; duration: 110; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "pop"; to: 1; duration: 400; easing.type: Easing.BezierSpline; easing.bezierCurve: Appearance.curves.expressiveDefaultSpatial }
     }
 }

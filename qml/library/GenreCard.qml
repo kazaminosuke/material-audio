@@ -130,10 +130,10 @@ T.AbstractButton {
                             ? (0.5 - pointer.point.position.y / Math.max(1, root.height)) * 10 : 0
 
     Behavior on tiltAcross {
-        SpringAnimation { spring: 4; damping: 0.3; epsilon: 0.01 }
+        DefaultSpatialSpring { epsilon: 0.01 }
     }
     Behavior on tiltDown {
-        SpringAnimation { spring: 4; damping: 0.3; epsilon: 0.01 }
+        DefaultSpatialSpring { epsilon: 0.01 }
     }
 
     transform: [

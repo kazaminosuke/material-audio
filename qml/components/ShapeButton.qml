@@ -40,7 +40,7 @@ T.AbstractButton {
 
     Behavior on morph {
         enabled: !Appearance.performanceMode
-        SpringAnimation { spring: 3.5; damping: 0.3; epsilon: 0.002 }
+        DefaultSpatialSpring {}
     }
 
     padding: 0
@@ -53,7 +53,7 @@ T.AbstractButton {
 
     Behavior on scale {
         enabled: !Appearance.performanceMode
-        SpringAnimation { spring: 7; damping: 0.24; epsilon: 0.002 }
+        Bounce {}
     }
 
     // the shape is drawn in a larger item than the button and reaches only

@@ -52,7 +52,10 @@ Item {
     visible: destination !== null
 
     onDestinationChanged: {
-        if (destination) {
+        // reduced motion: no flight; the hero's own cover fades in where it is
+        if (destination && Appearance.reduceMotion) {
+            land()
+        } else if (destination) {
             from = mapFromItem(null, UiState.heroFrom.x, UiState.heroFrom.y, UiState.heroFrom.width, UiState.heroFrom.height)
             track()
             progress = 0
@@ -61,15 +64,12 @@ Item {
         }
     }
 
-    SpringAnimation {
+    DefaultSpatialSpring {
         id: flight
         target: root
         property: "progress"
         from: 0
         to: 1
-        spring: 3.4
-        damping: 0.27
-        epsilon: 0.002
     }
 
     // whatever happens to the page, the cover never hangs about

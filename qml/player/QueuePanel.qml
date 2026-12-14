@@ -169,6 +169,30 @@ Item {
             view: list
             color: root.scheme.primary
         }
+
+        // the rows slide to their new places when the queue steps on, a song
+        // is added or a row is dragged elsewhere. only the rows in sight take
+        // part, and they only move: nothing fades, since a row given back for
+        // reuse halfway through a fade would keep its opacity. reduced motion
+        // puts rows straight in their places
+        displaced: Transition {
+            enabled: !Appearance.reduceMotion
+            NumberAnimation {
+                property: "y"
+                duration: Appearance.motion(300)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Appearance.curves.expressiveDefaultSpatial
+            }
+        }
+        move: Transition {
+            enabled: !Appearance.reduceMotion
+            NumberAnimation {
+                property: "y"
+                duration: Appearance.motion(300)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Appearance.curves.expressiveDefaultSpatial
+            }
+        }
     }
 
     EmptyState {
