@@ -83,7 +83,7 @@ struct ViewRig {
         QCoro::Task<QByteArray> hear(QString, CancelToken token) override
         {
             throwIfCancelled(token);
-            co_return timingFixture ? QByteArray(32'000, '\0') : QByteArray{};
+            co_return timingFixture ? QByteArray(32'000, '\1') : QByteArray{};
         }
     };
     TimingCore core;
@@ -165,15 +165,16 @@ for line in sys.stdin.buffer:
     if job["job"] != "timing":
         print(json.dumps(dict(id=id, result={})), flush=True)
         continue
-    sys.stdin.buffer.read(job["samples"] * 2)
+    pcm = sys.stdin.buffer.read(job["samples"] * 2)
+    phase_ms = 10 if pcm[:320] == bytes(320) else 0
     for _ in range(500):
         if os.path.isfile(sys.argv[0] + ".release"):
             break
         time.sleep(0.01)
     def boundary(i, words):
-        at = 500 + 1000 * i
-        return dict(start=at, end=at+400, heard=True,
-                    words=[dict(at=0, length=len(words), start=at, end=at+400)])
+        at = 500 + 1000 * i + phase_ms
+        return dict(start=at, end=at+400, heard=True, confidence=0.94,
+                    words=[dict(at=0, length=len(words.encode("utf-16-le")) // 2, start=at, end=at+400)])
     lines = [boundary(i, words) for i, words in enumerate(job["lines"])]
     print(json.dumps(dict(id=id, result=dict(lines=lines, confidence=0.9, agreement=1,
                                           anchored=True, offset=1200))), flush=True)
