@@ -1015,11 +1015,13 @@ qint64 Lyrics::nextChange(int index, qint64 positionMs) const
         if (line.rest || !line.hasKnownEnd) break;
         if (line.endTimeMs >= start + overlap) consider(line.endTimeMs);
     }
-    // wordIndex: a word of this line begins or ends
-    for (const auto &word : lines.at(index).timings) {
-        consider(word.startTimeMs);
-        if (word.endTimeMs > word.startTimeMs) consider(word.endTimeMs);
-    }
+    // wordIndex uses only the most recently started word; an older
+    // overlapping word ending cannot change the active word.
+    const auto &words = lines.at(index).timings;
+    const auto nextWord = std::upper_bound(words.cbegin(), words.cend(), positionMs,
+        [](qint64 ms, const LyricWord &word) { return ms < word.startTimeMs; });
+    if (nextWord != words.cbegin()) consider((nextWord - 1)->endTimeMs);
+    if (nextWord != words.cend()) consider(nextWord->startTimeMs);
     return next;
 }
 

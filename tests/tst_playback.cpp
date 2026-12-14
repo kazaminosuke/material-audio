@@ -2343,6 +2343,9 @@ private slots:
             if (next >= 0) QVERIFY(state(next) != state(at));
             at = until;
         }
+
+        lyrics->lines[0].timings = {{1000, 1600, 0, 2}, {1200, 1800, 3, 2}};
+        QCOMPARE(lyrics->nextChange(0, 1300), 1800);
     }
 
     void restsAreWhereNothingIsSung()

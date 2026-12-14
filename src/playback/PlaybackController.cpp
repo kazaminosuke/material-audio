@@ -597,7 +597,7 @@ void PlaybackController::setPlaying(bool playing)
         return;
     }
     m_playing = playing;
-    if (!playing) m_lyricBoundary.stop();
+    scheduleLyricBoundary(qint64(m_livePositionMs) - lyricsOffsetMs(), m_activeLyricIndex);
     emit playingChanged();
     updatePlaybackWorkers();
     updateYoutubeHistoryTimer();
@@ -612,7 +612,7 @@ void PlaybackController::setLoading(bool loading)
 {
     if (m_loading != loading) {
         m_loading = loading;
-        if (loading) m_lyricBoundary.stop();
+        scheduleLyricBoundary(qint64(m_livePositionMs) - lyricsOffsetMs(), m_activeLyricIndex);
         emit loadingChanged();
         updateYoutubeHistoryTimer();
     }
@@ -2746,6 +2746,8 @@ void PlaybackController::scheduleLyricBoundary(qint64 positionMs, int index)
         ? m_lyrics->nextChange(index, positionMs) : -1;
     const qint64 wait = next - positionMs;
     // A boundary beyond the next poll is left to it: the poll re-plans.
+    // Media and wall time can advance at different rates, so the callback
+    // reads the real position and never activates a lyric early.
     if (next < 0 || wait > m_pollTimer.interval()) {
         m_lyricBoundary.stop();
         return;
