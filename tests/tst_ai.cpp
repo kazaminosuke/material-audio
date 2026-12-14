@@ -106,6 +106,9 @@ for line in sys.stdin.buffer:
                 result["tifa"] = dict(state="unreliable",accepted=0)
         if job.get("known"):
             result.update(anchored="elsewhere" not in lines, offset=10 if lines == ["right"] else 1200)
+            if "clock" in lines:
+                result.update(offset=timed[0]["start"] - job["known"][0],
+                              agreement=0.749 if "disagree" in lines else 0.75)
         if "別のうた" in lines:
             result.pop("tifa", None)
             result.update(anchored=False, agreement=0)
@@ -746,6 +749,34 @@ private slots:
         QVERIFY(!rig.tools.isPreviewing());
         QVERIFY(!rig.player.keptLyrics(song));
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+    }
+
+    void automaticCorrectionChecksTheClockEvenWhenAnchored_data()
+    {
+        QTest::addColumn<QByteArray>("source");
+        QTest::addColumn<QString>("state");
+        // The helper returns 500 and 1500 ms. Only one limit changes per row.
+        QTest::newRow("inclusive") << QByteArray("[00:01.700]clock\n[00:03.000]agree") << u"applied"_s;
+        QTest::newRow("agreement") << QByteArray("[00:01.700]clock\n[00:03.000]disagree") << u"mismatch"_s;
+        QTest::newRow("offset") << QByteArray("[00:01.701]clock\n[00:03.000]agree") << u"unsafe"_s;
+        QTest::newRow("line") << QByteArray("[00:01.700]clock\n[00:03.001]agree") << u"unsafe"_s;
+    }
+
+    void automaticCorrectionChecksTheClockEvenWhenAnchored()
+    {
+        QFETCH(QByteArray, source);
+        QFETCH(QString, state);
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        const auto song = rig.song(u"Clock limits"_s, source);
+        rig.play(song);
+        const auto original = rig.player.sourceLyrics()->lines.first().startTimeMs;
+        QTRY_COMPARE(rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), state);
+        const bool applied = state == "applied"_L1;
+        QCOMPARE(rig.tools.isPreviewing(), applied);
+        QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, original);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, applied ? 500u : original);
+        QVERIFY(!rig.player.keptLyrics(song));
     }
 
     void failedSingingStageCannotPoisonLookaheadOrReplaceOriginal()
