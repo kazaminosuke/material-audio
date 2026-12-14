@@ -36,9 +36,7 @@
 #include <private/qsgabstractrenderer_p.h>
 #include <private/qsgrenderer_p.h>
 
-#if __has_include(<cxxabi.h>)
 #include <cxxabi.h>
-#endif
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <sys/qos.h>
@@ -131,16 +129,11 @@ void captureRenderer(QtMsgType type, const QMessageLogContext &context, const QS
 
 QString demangled(const char *name)
 {
-#if !__has_include(<cxxabi.h>)
-    // MSVC's type names are already readable
-    return QString::fromLatin1(name);
-#else
     int status = 0;
     char *text = abi::__cxa_demangle(name, nullptr, nullptr, &status);
     QString result = QString::fromLatin1(status == 0 && text ? text : name);
     std::free(text);
     return result;
-#endif
 }
 
 /// the drawn nodes in the order they are drawn, a letter for each material:
