@@ -34,6 +34,8 @@ Item {
     property real playingWidth: 500
     /// the panel is coming or going, so sizes ease rather than jump
     property MaterialScheme scheme: PlayerStyle.darkScheme
+    readonly property alias flightArtwork: cover
+    property bool coverInFlight: false
     property real controlsOpacity: 1
     readonly property real controlsShift: compactHorizontal ? 0 : Math.round((transport.implicitHeight + volume.implicitHeight + details.spacing * 2) / 2)
 
@@ -174,6 +176,7 @@ Item {
 
             ArtworkImage {
                 id: cover
+                opacity: root.coverInFlight ? 0 : 1
                 anchors.centerIn: parent
                 width: root.innerSize
                 height: root.innerSize

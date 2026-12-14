@@ -26,6 +26,8 @@ Item {
     id: root
 
     property MaterialScheme scheme: PlayerStyle.darkScheme
+    readonly property alias flightArtwork: cover
+    property bool coverInFlight: false
     /// the cover was pressed: it is wanted back
     signal artworkRequested()
 
@@ -55,6 +57,7 @@ Item {
 
     ArtworkImage {
         id: cover
+        opacity: root.coverInFlight ? 0 : 1
         anchors.left: parent.left
         anchors.top: seek.bottom
         anchors.topMargin: 10

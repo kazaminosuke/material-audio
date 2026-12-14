@@ -32,6 +32,13 @@ FocusScope {
 
     property MaterialScheme scheme: PlayerStyle.darkScheme
     property real windowControlsTopInset: 0
+    // The window's player bar and the narrow panel's strip share the same
+    // landing spots. Only one of them can own the cover at a time.
+    readonly property ArtworkImage flightArtwork: !Player.hasSong ? null
+        : panelOnly ? mini.flightArtwork : nowPlaying.flightArtwork
+    property bool externalArtworkFlight: false
+    onExternalArtworkFlightChanged: if (externalArtworkFlight) coverFlight.cancel()
+    onRoomForSplitChanged: if (roomForSplit) coverFlight.cancel()
 
     readonly property bool lyricsAvailable: Player.loadingLyrics || (Player.hasLyrics && Player.lyrics.count > 0)
     /// the switch's segments, in order; "" is the artwork alone
@@ -252,6 +259,12 @@ FocusScope {
     function commitPanel() {
         if (pendingRemembers) {
             Settings.immersivePlayerPanel = pendingPanel.length > 0 ? pendingPanel : "artwork"
+        }
+        // Capture the old layout before committing the panel. At short
+        // heights the spectrum can reclaim space underneath the strip.
+        if (!roomForSplit && !externalArtworkFlight && !controlsHidden
+                && (panel.length === 0) !== (pendingPanel.length === 0)) {
+            coverFlight.start(flightArtwork)
         }
         panel = pendingPanel
     }
@@ -539,6 +552,7 @@ FocusScope {
         ImmersiveNowPlaying {
             id: nowPlaying
             objectName: "immersiveNowPlaying"
+            coverInFlight: root.externalArtworkFlight || coverFlight.flying
             Reveal.shown: Player.hasSong && !root.panelOnly
             layout: immersiveLayout
             metadataWidth: Math.min(root.metadataWidth, root.nowPlayingWidth)
@@ -577,6 +591,7 @@ FocusScope {
         ImmersiveMiniPlayer {
             id: mini
             objectName: "immersiveMini"
+            coverInFlight: root.externalArtworkFlight || coverFlight.flying
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             width: Math.min(root.rowSpace, 680)
@@ -585,6 +600,13 @@ FocusScope {
             enabled: root.controlsOpacity > 0
             scheme: root.scheme
             onArtworkRequested: root.swapPanel("", true)
+        }
+
+        PlayerCoverFlight {
+            id: coverFlight
+            objectName: "immersiveCoverFlight"
+            anchors.fill: parent
+            destination: root.pendingPanel.length === 0 ? nowPlaying.flightArtwork : mini.flightArtwork
         }
 
         EmptyState {

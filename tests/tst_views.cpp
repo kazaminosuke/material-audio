@@ -711,6 +711,113 @@ private slots:
         QVERIFY(mini->y() + mini->height() <= mini->parentItem()->height());
     }
 
+    void immersiveStripSharesItsCoverAndReversesInPlace()
+    {
+        Rig rig;
+        rig.playSomething();
+        rig.settings.setImmersivePlayerPanel(QStringLiteral("queue"));
+        const auto player = rig.show(QStringLiteral("ImmersivePlayer"));
+        QVERIFY(player);
+        player->setSize(QSize(526, 410));
+        Rig::settle();
+        rig.render();
+        auto *flight = player->findChild<QQuickItem *>(QStringLiteral("immersiveCoverFlight"));
+        auto *mini = player->findChild<QQuickItem *>(QStringLiteral("immersiveMini"));
+        QVERIFY(flight && mini);
+        QTRY_VERIFY(mini->isVisible());
+        auto *small = mini->property("flightArtwork").value<QQuickItem *>();
+        QVERIFY(small);
+        const auto origin = small->mapRectToItem(flight, small->boundingRect());
+        QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier,
+                          small->mapToScene(small->boundingRect().center()).toPoint());
+        QVERIFY(player->property("panel").toString().isEmpty());
+        QVERIFY(flight->property("flying").toBool());
+        QCOMPARE(flight->property("departure").toRectF(), origin);
+        auto *expanded = player->property("flightArtwork").value<QQuickItem *>();
+        QVERIFY(expanded && expanded != small);
+        QCOMPARE(expanded->opacity(), 0.0);
+        QTRY_VERIFY(flight->property("currentBox").toRectF().width() > origin.width());
+        const auto frame = flight->property("currentBox").toRectF();
+        QVERIFY(frame.y() < origin.y());
+
+        // Switching back mid-flight must not teleport the image to an endpoint.
+        QVERIFY(QMetaObject::invokeMethod(player.get(), "swapPanel", QStringLiteral("queue"), true));
+        QCOMPARE(flight->property("departure").toRectF(), frame);
+        QTRY_VERIFY(!flight->property("flying").toBool());
+        QCOMPARE(small->opacity(), 1.0);
+        QCOMPARE(player->property("flightArtwork").value<QQuickItem *>(), small);
+
+        QVERIFY(QMetaObject::invokeMethod(player.get(), "swapPanel", QString(), true));
+        QVERIFY(flight->property("flying").toBool());
+        player->setSize(QSize(724, 640));
+        rig.settings.setReduceMotion(true);
+        QVERIFY(!flight->property("flying").toBool());
+        QCOMPARE(expanded->opacity(), 1.0);
+        QVERIFY(QMetaObject::invokeMethod(player.get(), "swapPanel", QStringLiteral("queue"), true));
+        QVERIFY(!flight->property("flying").toBool());
+        QCOMPARE(small->opacity(), 1.0);
+        rig.settings.setReduceMotion(false);
+        QVERIFY(QMetaObject::invokeMethod(player.get(), "swapPanel", QString(), true));
+        QVERIFY(flight->property("flying").toBool());
+        player->setWidth(1200);
+        QVERIFY(!flight->property("flying").toBool());
+        QCOMPARE(expanded->opacity(), 1.0);
+    }
+
+    void playerBarSharesArtworkWithTheLoadedImmersivePlayer()
+    {
+        Rig rig;
+        rig.settings.setImmersivePlayerPanel(QStringLiteral("artwork"));
+        const auto path = rig.directory.filePath(QStringLiteral("cover.png"));
+        QImage artwork(128, 128, QImage::Format_RGB32);
+        artwork.fill(Qt::red);
+        QVERIFY(artwork.save(path));
+        Song song;
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("cover.flac"))).toString();
+        song.artworkUrl = QUrl::fromLocalFile(path);
+        song.durationMs = 200'000;
+        rig.player.play(song, {song});
+        Rig::settle();
+        const auto play = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(play);
+        play->succeed();
+        Rig::settle();
+
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *bar = window->findChild<QQuickItem *>(QStringLiteral("mainPlayerBar"));
+        auto *flight = window->findChild<QQuickItem *>(QStringLiteral("mainImmersiveCoverFlight"));
+        auto *state = rig.engine.singletonInstance<QObject *>("Swiftify", "UiState");
+        QVERIFY(bar && flight && state);
+        auto *cover = bar->property("flightArtwork").value<QQuickItem *>();
+        QVERIFY(cover);
+        QTRY_VERIFY(cover->isVisible() && cover->property("ready").toBool());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          cover->mapToScene(cover->boundingRect().center()).toPoint());
+        QTRY_VERIFY(flight->property("flying").toBool());
+        QTRY_VERIFY(flight->property("currentBox").toRectF().width() > cover->width());
+        QTRY_COMPARE(window->property("immersiveReveal").toReal(), 1.0);
+        QTRY_VERIFY(!flight->property("flying").toBool());
+        QVERIFY(state->setProperty("immersiveOpen", false));
+        QVERIFY(flight->property("flying").toBool());
+        QCOMPARE(flight->property("destination").value<QQuickItem *>(), cover);
+        QTRY_COMPARE(window->property("immersiveReveal").toReal(), 0.0);
+        QVERIFY(!flight->property("flying").toBool());
+        QVERIFY(!bar->property("externalArtworkFlight").toBool());
+
+        rig.settings.setReduceMotion(true);
+        QSignalSpy moved(flight, SIGNAL(flyingChanged()));
+        QVERIFY(moved.isValid());
+        QVERIFY(QMetaObject::invokeMethod(bar, "immersiveRequested"));
+        QTRY_COMPARE(window->property("immersiveReveal").toReal(), 1.0);
+        QVERIFY(state->setProperty("immersiveOpen", false));
+        QTRY_COMPARE(window->property("immersiveReveal").toReal(), 0.0);
+        QCOMPARE(moved.count(), 0);
+    }
+
     void immersivePlayerDistractionFreeMode()
     {
         Rig rig;
