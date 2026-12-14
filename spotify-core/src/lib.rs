@@ -1305,22 +1305,30 @@ impl SpotifyCore {
     }
 
     /// plays a music file of the person's own, from anywhere on disk
-    pub async fn play_file(&self, path: String) -> Result<(), String> {
+    pub async fn play_file(self: &Arc<Self>, path: String) -> Result<(), String> {
         let ticket = self.begin_playback_request();
         self.play_file_as(path, ticket, Duration::ZERO).await
     }
 
     /// `fade`, when not zero, overlaps the file with the song playing from a
     /// file or YouTube Music (see `install_media`)
-    pub async fn play_file_as(&self, path: String, ticket: u64, fade: Duration) -> Result<(), String> {
+    pub async fn play_file_as(self: &Arc<Self>, path: String, ticket: u64, fade: Duration) -> Result<(), String> {
         if !self.is_latest_request(ticket) {
             return Err(SUPERSEDED.to_owned());
         }
-        let path = PathBuf::from(path);
-        if !path.is_file() {
-            return Err(format!("{} is no longer there", path.display()));
-        }
-        self.play_path_as(path, ticket, fade)
+        // Opening, measuring and reading ReplayGain all touch the disk, which
+        // may be a sleeping drive or a network share: keep that off the two
+        // runtime workers that every other request shares.
+        let core = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let path = PathBuf::from(path);
+            if !path.is_file() {
+                return Err(format!("{} is no longer there", path.display()));
+            }
+            core.play_path_as(path, ticket, fade)
+        })
+        .await
+        .map_err(|_| "file audio worker failed".to_owned())?
     }
 
     fn play_path_as(&self, path: PathBuf, ticket: u64, fade: Duration) -> Result<(), String> {
@@ -2180,7 +2188,7 @@ mod tests {
     async fn a_replaced_request_gives_up_before_touching_the_outputs() {
         // two songs chosen in quick succession: the first one's request is
         // run after the second's was made, as two workers may run them
-        let core = SpotifyCore::new();
+        let core = std::sync::Arc::new(SpotifyCore::new());
         let first = core.begin_playback_request();
         let second = core.begin_playback_request();
         assert!(second > first);

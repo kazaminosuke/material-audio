@@ -163,9 +163,7 @@ struct PendingYoutubeRequest {
 
 impl Drop for PendingYoutubeRequest {
     fn drop(&mut self) {
-        if let Ok(mut requests) = self.requests.lock() {
-            requests.remove(&self.id);
-        }
+        self.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.id);
     }
 }
 
@@ -604,14 +602,7 @@ pub unsafe extern "C" fn swiftify_core_youtube_request(
         handle.spawn(request_id, |_| operation);
         return;
     }
-    let (cancel, cancelled) = oneshot::channel();
-    if let Ok(mut requests) = handle.youtube_requests.lock()
-        && let Entry::Vacant(entry) = requests.entry(request_id)
-    {
-        entry.insert(Some(cancel));
-    } else {
-        return;
-    }
+    let Some(cancelled) = register_cancellable(handle, request_id) else { return };
     let pending = PendingYoutubeRequest { id: request_id, requests: Arc::clone(&handle.youtube_requests) };
     handle.spawn(request_id, |_| async move {
         let _pending = pending;
@@ -623,6 +614,25 @@ pub unsafe extern "C" fn swiftify_core_youtube_request(
     });
 }
 
+/// Makes `request_id` cancellable. Every request has to end in a completion,
+/// or its caller waits forever: an ID already in use is answered with an
+/// error at once, and a lock poisoned by an earlier panic is still used.
+fn register_cancellable(handle: &SwiftifyCore, request_id: u64) -> Option<oneshot::Receiver<()>> {
+    let (cancel, cancelled) = oneshot::channel();
+    let mut requests = handle.youtube_requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match requests.entry(request_id) {
+        Entry::Vacant(entry) => {
+            entry.insert(Some(cancel));
+            Some(cancelled)
+        }
+        Entry::Occupied(_) => {
+            drop(requests);
+            handle.completions.push(request_id, Err("request id already in use".to_owned()));
+            None
+        }
+    }
+}
+
 /// Cancels a supported read-only YouTube Music request by completion ID.
 ///
 /// # Safety
@@ -630,8 +640,8 @@ pub unsafe extern "C" fn swiftify_core_youtube_request(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn swiftify_core_youtube_cancel_request(core: *const SwiftifyCore, request_id: u64) {
     let Some(handle) = (unsafe { handle(core) }) else { return };
-    let pending = handle.youtube_requests.lock().ok()
-        .and_then(|mut requests| requests.get_mut(&request_id).and_then(Option::take));
+    let pending = handle.youtube_requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_mut(&request_id).and_then(Option::take);
     if let Some(cancel) = pending {
         let _ = cancel.send(());
     }
@@ -651,14 +661,7 @@ pub unsafe extern "C" fn swiftify_core_hear(core: *const SwiftifyCore, request_i
         Ok(song) => song,
         Err(error) => return handle.completions.push(request_id, Err(error)),
     };
-    let (cancel, cancelled) = oneshot::channel();
-    if let Ok(mut requests) = handle.youtube_requests.lock()
-        && let Entry::Vacant(entry) = requests.entry(request_id)
-    {
-        entry.insert(Some(cancel));
-    } else {
-        return;
-    }
+    let Some(cancelled) = register_cancellable(handle, request_id) else { return };
     let pending = PendingYoutubeRequest { id: request_id, requests: Arc::clone(&handle.youtube_requests) };
     let music = handle.music.clone();
     handle.spawn(request_id, |_| async move {
@@ -1483,6 +1486,26 @@ mod tests {
         assert_eq!(request_id, 7);
         assert!(!ok);
         assert!(!payload.is_empty());
+        unsafe { swiftify_core_free(core) };
+    }
+
+    #[test]
+    fn a_cancellable_request_always_completes() {
+        let core = swiftify_core_new();
+        let handle = unsafe { &*core };
+        // a panic elsewhere poisoned the table of cancellable requests
+        let requests = Arc::clone(&handle.youtube_requests);
+        let _ = std::thread::spawn(move || {
+            let _held = requests.lock().unwrap();
+            panic!("poison");
+        })
+        .join();
+        assert!(register_cancellable(handle, 3).is_some());
+        // the same id again is answered at once instead of left waiting
+        assert!(register_cancellable(handle, 3).is_none());
+        let (request_id, ok, payload) = wait_for_completion(core);
+        assert_eq!((request_id, ok), (3, false));
+        assert!(payload.contains("already in use"), "{payload}");
         unsafe { swiftify_core_free(core) };
     }
 

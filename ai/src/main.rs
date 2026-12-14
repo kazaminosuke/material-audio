@@ -134,6 +134,9 @@ impl Helper {
                 samples,
             } => {
                 if samples > timing::LONGEST {
+                    // The samples still follow the request, so read past
+                    // them or they would be taken for the next requests.
+                    skip(input, samples)?;
                     return Err("too-long".into());
                 }
                 let mut bytes = vec![0; samples * 2];
@@ -283,6 +286,13 @@ fn say(value: &Value) {
     }
 }
 
+/// Reads and drops `samples` 16-bit samples from the request stream.
+fn skip(input: &mut impl Read, samples: usize) -> Result<(), String> {
+    let bytes = u64::try_from(samples).unwrap_or(u64::MAX).saturating_mul(2);
+    let skipped = io::copy(&mut input.take(bytes), &mut io::sink()).map_err(|error| error.to_string())?;
+    if skipped == bytes { Ok(()) } else { Err("input ended".into()) }
+}
+
 fn main() {
     if let Some(mode @ ("--probe-vulkan" | "--probe-cpu")) = std::env::args().nth(1).as_deref() {
         if let Err(error) = ear::probe_backend(mode == "--probe-vulkan") {
@@ -322,7 +332,56 @@ fn main() {
                     Err(error) => say(&json!({"id": id, "error": error})),
                 }
             }
-            Err(error) => say(&json!({"id": 0, "error": format!("request: {error}")})),
+            Err(error) => {
+                // A request that names samples is followed by them even when
+                // the rest of it cannot be read; skip them to stay in step.
+                let reply = |id: u64| say(&json!({"id": id, "error": format!("request: {error}")}));
+                let loose = serde_json::from_str::<Value>(&line).ok();
+                let id = loose.as_ref().and_then(|value| value["id"].as_u64()).unwrap_or(0);
+                let samples = loose.as_ref().and_then(|value| value["samples"].as_u64());
+                if let Some(samples) = samples
+                    && skip(&mut input, usize::try_from(samples).unwrap_or(usize::MAX)).is_err()
+                {
+                    reply(id);
+                    return;
+                }
+                reply(id);
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_timing_request_still_reads_past_its_samples() {
+        let samples = timing::LONGEST + 1;
+        let mut stream = vec![0u8; samples * 2];
+        stream.extend_from_slice(b"{\"id\":2,\"job\":\"release\"}\n");
+        let mut input = io::Cursor::new(stream);
+        let mut helper = Helper {
+            reader: None,
+            engine: None,
+            ear: None,
+            speech: speech_cache::Cache::default(),
+        };
+        let request = serde_json::from_value::<Request>(json!({
+            "id": 1, "job": "timing", "model": "m", "lines": ["a"], "samples": samples,
+        }))
+        .unwrap();
+        assert_eq!(helper.run(request, &mut input).unwrap_err(), "too-long");
+        let mut next = String::new();
+        input.read_line(&mut next).unwrap();
+        assert_eq!(next, "{\"id\":2,\"job\":\"release\"}\n");
+    }
+
+    #[test]
+    fn skipping_samples_reports_a_short_stream() {
+        let mut input = io::Cursor::new(vec![0u8; 6]);
+        assert!(skip(&mut input, 2).is_ok());
+        assert_eq!(input.position(), 4);
+        assert!(skip(&mut input, 2).is_err());
     }
 }
