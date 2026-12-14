@@ -47,7 +47,7 @@ $script:failBuild = $false
 $script:msvcInitializations = 0
 $script:rustToolchains = @{}
 $script:compilerVersion = '15.1.0'
-$script:thirdPartyLicenses = @('material-color-utilities.LICENSE', 'rounded-polygon-qmljs.LICENSE', 'material-symbols.LICENSE', 'rust-crates.LICENSE', 'qt.LICENSE', 'qt.NOTICE', 'qtkeychain.LICENSE', 'qcoro.LICENSE')
+$script:thirdPartyLicenses = @('material-color-utilities.LICENSE', 'rounded-polygon-qmljs.LICENSE', 'material-symbols.LICENSE', 'rust-crates.LICENSE', 'build-provenance.txt', 'qt.LICENSE', 'qt.NOTICE', 'qtkeychain.LICENSE', 'qcoro.LICENSE')
 
 function New-FixtureFile {
     param([string]$Path, [string]$Content = 'fixture')
