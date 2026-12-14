@@ -297,7 +297,7 @@ impl Speaker {
             return;
         }
         let latency = latency.unwrap_or_default();
-        mix(out, Some(latency.saturating_add(LEAD)));
+        mix(out, Some(latency.saturating_add(route.heard_after())));
         let at = now
             .saturating_duration_since(route.start)
             .saturating_add(latency)
@@ -322,6 +322,20 @@ impl Route {
             self.retiring = self.delay.len();
         }
         self.state.epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// How long after the device's own latency the music is heard. With the
+    /// PC muted only the iPad is heard, and the trim moves it.
+    fn heard_after(&self) -> Duration {
+        if self.local > 0.0 {
+            return LEAD;
+        }
+        let trim = Duration::from_micros(self.trim_us.unsigned_abs());
+        if self.trim_us >= 0 {
+            LEAD.saturating_add(trim)
+        } else {
+            LEAD.saturating_sub(trim)
+        }
     }
 
     fn render(&mut self, out: &mut [f32], at: u64) {
@@ -785,6 +799,29 @@ mod tests {
             assert!(out.iter().all(|&v| v == 0.0));
             speaker.stop(false);
         }
+    }
+
+    #[test]
+    fn the_clock_follows_the_trimmed_ipad_when_it_alone_plays() {
+        let speaker = Speaker::default();
+        speaker.set_rate(48_000);
+        let _offer = speaker.start(Ipv4Addr::LOCALHOST, true).unwrap();
+        let mut out = vec![0.0; 512];
+        let heard = |speaker: &Speaker, out: &mut [f32]| {
+            let mut seen = None;
+            speaker.render(out, Instant::now(), Some(Duration::from_millis(10)), |_, l| {
+                seen = l;
+            });
+            seen
+        };
+        speaker.adjust(0, 100, 40);
+        assert_eq!(heard(&speaker, &mut out), Some(Duration::from_millis(210)));
+        speaker.adjust(0, 100, -80);
+        assert_eq!(heard(&speaker, &mut out), Some(Duration::from_millis(90)));
+        // with the PC heard, the iPad is trimmed to it instead
+        speaker.adjust(60, 100, -80);
+        assert_eq!(heard(&speaker, &mut out), Some(Duration::from_millis(170)));
+        speaker.stop(true);
     }
 
     #[test]
