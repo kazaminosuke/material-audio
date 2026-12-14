@@ -138,23 +138,22 @@ bool fitsRecording(const Lyrics &lyrics, int duration)
 }
 
 /// A confidence score alone cannot establish that the recording matches.
-/// Reject missing evidence, collapsed or out-of-bounds times, and corrections
-/// that disagree with the original clock. The result is still only a preview.
+/// Reject missing evidence and collapsed or out-of-bounds times. Whether lyrics
+/// that had times may be put right, and how far each line may move, is the
+/// helper's to judge from what it heard of each line ("anchored"), since the
+/// times they had may be wrong too; see ai/src/gate.rs.
 bool plausible(const Lyrics &lyrics, const QList<int> &rows, const QJsonObject &result, int duration)
 {
     const auto lines = result.value("lines"_L1).toArray();
     if (lines.isEmpty() || lines.size() != rows.size() || result.value("confidence"_L1).toDouble() < 0.5)
         return false;
-    if (lyrics.synchronized && (!result.value("anchored"_L1).toBool()
-        || result.value("agreement"_L1).toDouble() < 0.75
-        || std::abs(result.value("offset"_L1).toDouble()) > 1200)) return false;
+    if (lyrics.synchronized && !result.value("anchored"_L1).toBool()) return false;
     int heard = 0, last = -1;
     for (qsizetype i = 0; i < rows.size(); ++i) {
         const auto line = lines.at(i).toObject();
         const int start = line.value("start"_L1).toInt(-1);
         const int end = line.value("end"_L1).toInt(-1);
         if (start < 0 || start <= last || start >= end || end > duration) return false;
-        if (lyrics.synchronized && std::abs(qint64(start) - lyrics.lines.at(rows.at(i)).startTimeMs) > 1500) return false;
         last = start;
         if (line.value("heard"_L1).toBool()) ++heard;
         const auto words = line.value("words"_L1).toArray();
@@ -588,10 +587,9 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
         if (singing.value("state"_L1).toString() == "unreliable"_L1
             || result.value("confidence"_L1).toDouble() < 0.5) {
             state = u"weak"_s;
-        } else if (lyrics.synchronized && (!result.value("anchored"_L1).toBool()
-                   || result.value("agreement"_L1).toDouble() < 0.75)) {
-            // The helper intentionally omits TIFA when the recording does
-            // not match the source clock. This is not a failed worker.
+        } else if (lyrics.synchronized && !result.value("anchored"_L1).toBool()) {
+            // The helper found no way to put the source clock right that what
+            // it heard supports, and so omits TIFA. Not a failed worker.
             state = u"mismatch"_s;
         } else if (!target.refiner.isEmpty() && (singing.isEmpty() || singing.value("state"_L1).toString() == "fallback"_L1)) {
             // Never cache an unavailable backend as a successful refinement.

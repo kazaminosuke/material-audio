@@ -82,9 +82,18 @@ audio is saved. “Untimed only” leaves existing timings alone. “Also line t
 allows anchored corrections to line-synced text, but not existing word cues,
 backing vocals, duets, lyrics of a different recording, saved edits or a
 manually offset song. A candidate needs plausible time bounds, distinct
-starts and acoustic support for at least three quarters of the lines; corrections
-also need agreement with the source times. These are conservative rejection
-rules, not an accuracy guarantee. While the automatic task runs, or if it
+starts and acoustic support for at least three quarters of the lines. The source
+times are not treated as the truth: the helper (`ai/src/gate.rs`) moves each
+line by what was heard of it, through one of three paths. Most lines agree on
+one offset (global), lines agree with their neighbours as when the source
+drifts (local), or, when the source times have nothing to do with the song,
+every line was heard clearly and in order (resync). A line found within 250 ms
+of where it is expected stays there. A move over 1.5 s needs a clearly heard
+line and at most a quarter of the lines may make one. Lines pressed together, a
+step between parts of the song (another version), faint singing and lines out
+of order are refused. These are rejection rules, not an accuracy guarantee;
+the thresholds come from a simulation (`experiments/session-2026-12-14/gate`),
+not from measurements on real audio. While the automatic task runs, or if it
 cannot safely apply a result, the source lyrics remain visible without a message.
 Accepted results appear automatically for playback; they do not overwrite lyrics
 on disk. Changing the per-song delay manually restores the original lyrics

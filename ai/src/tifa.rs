@@ -579,6 +579,8 @@ mod tests {
             agreement: 0.0,
             anchored: false,
             offset: None,
+            path: None,
+            refused: None,
         };
         assert!(suspect_clock(&clock, 4000));
         assert!(!suspect_clock(&clock, 4500));
@@ -628,6 +630,8 @@ mod tests {
             agreement: 0.0,
             anchored: f.anchored,
             offset: None,
+            path: None,
+            refused: None,
         };
         let opts = Options {
             archive: Some(&f.refiner),

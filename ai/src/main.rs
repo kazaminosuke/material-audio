@@ -11,6 +11,7 @@
 
 mod cards;
 mod ear;
+mod gate;
 mod kana;
 mod language;
 mod lattice;

@@ -1240,6 +1240,14 @@ private slots:
         QTest::qWait(600);
         QVERIFY(!rig.tools.isPreviewing());
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
+
+        // Lyrics whose times are seconds away from the song are still put
+        // right when what was heard vouches for each line; how far a line may
+        // move is the helper's to judge, not a fixed limit here.
+        const auto far = rig.song(u"Far off"_s, "[00:05]うた\n[00:08]そら");
+        rig.play(far);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
     }
 
     void automaticTimingNeverStartsAnInteractiveFlow_data()

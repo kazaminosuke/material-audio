@@ -3,14 +3,14 @@
 //! When each word of a song's lyrics is sung, worked out from the song.
 //!
 //! Lyrics without times are laid along the song from end to end. Those that
-//! have them are only put right: what they say is moved as a whole to where
-//! most of it was heard, and a line is then moved by itself when it was heard
-//! elsewhere nearby, or so clearly that there's no doubt. Whatever was not
-//! made out stays where the lyrics had it.
+//! have them are put right line by line, from what was heard of each, without
+//! taking the times they had as the truth; see `gate` for when and how far.
+//! Whatever was not made out stays where the lyrics had it.
 
 use serde::Serialize;
 
 use crate::{
+    gate::{self, Path},
     kana::{self, is_kana, is_kanji},
     lattice::{self, Anchor, Lattice, Spans, Unaligned},
     reading::Reader,
@@ -31,17 +31,8 @@ const LATE_MS: f32 = 70.0;
 const SLACK_MS: f32 = 150.0;
 const COST_PER_MS: f32 = 0.01;
 const MOST_COST: f32 = 20.0;
-/// a line heard further from its time than this
-const NEARBY_MS: f32 = 500.0;
-/// must be heard as clearly as this to be believed
-pub(crate) const CLEAR: f32 = 0.85;
-/// and one heard less clearly than this, no further away than that
-const FAINT: f32 = 0.4;
-const FAINT_MS: f32 = 200.0;
-/// lines this far apart agree on how far the song is from its lyrics
-const TOGETHER_MS: f32 = 150.0;
-/// the least of them that must agree
-const AGREED: f32 = 0.3;
+/// must be heard as clearly as this to be believed wherever it was heard
+pub(crate) const CLEAR: f32 = gate::CLEAR;
 
 /// a word is taken to be held until the next, for up to this long
 const HELD_MS: u32 = 900;
@@ -225,8 +216,14 @@ pub struct Timed {
     pub offset: Option<i32>,
     /// how many of the lines say so, 0 to 1
     pub agreement: f32,
-    /// whether the lyrics' own times were kept to
+    /// whether the lyrics' own times were put right, rather than left alone
     pub anchored: bool,
+    /// how they were put right
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<Path>,
+    /// why they could not be
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<gate::Refusal>,
 }
 
 /// what a line was found to be
@@ -314,24 +311,7 @@ fn offset(found: &[Found], known: &[u32]) -> (f32, f32) {
         .zip(known)
         .filter_map(|(line, &known)| Some((line.start()? - known as f32, line.confidence + 1e-6)))
         .collect();
-    let near = |at: f32, (apart, sure): (f32, f32)| {
-        sure * (-((apart - at) / TOGETHER_MS).powi(2) / 2.0).exp()
-    };
-    let agree = |at: f32| apart.iter().map(|&each| near(at, each)).sum::<f32>();
-    let Some(best) = apart
-        .iter()
-        .map(|each| each.0)
-        .max_by(|&a, &b| agree(a).total_cmp(&agree(b)))
-    else {
-        return (0.0, 0.0);
-    };
-    let all = agree(best);
-    let middle = apart
-        .iter()
-        .map(|&each| near(best, each) * each.0)
-        .sum::<f32>()
-        / all;
-    (middle, all / apart.iter().map(|each| each.1).sum::<f32>())
+    gate::agreement(&apart)
 }
 
 // The measured 70 ms delay belongs only to the music model.
@@ -371,16 +351,21 @@ pub fn lay(
             })
     };
     let mut found = align(None)?;
+    let length = scores.frames() as f32 * FRAME_MS;
 
     // when each line starts; those not heard start when the lyrics have it
     let mut starts: Vec<Option<f32>> = found.iter().map(Found::start).collect();
     let mut heard: Vec<bool> = starts.iter().map(Option::is_some).collect();
-    let (mut moved, mut agreement) = (None, 0.0);
+    let (mut moved, mut agreement, mut path, mut refused) = (None, 0.0, None, None);
     if let Some(known) = known.filter(|known| known.len() == lines.len()) {
         let (by, agreed) = offset(&found, known);
         agreement = agreed;
-        if agreed >= AGREED {
-            moved = Some(by);
+        // The lyrics' times are a guess too. Most lines agreeing on how far
+        // the song is from them is one way to put them right; lines agreeing
+        // with those around them, as when they drift, is another; and a song
+        // heard clearly from end to end can be timed without them.
+        let mut settled: Option<(Vec<Found>, gate::Placed, f32, Path)> = None;
+        if agreed >= gate::GLOBAL {
             let expected: Vec<f32> = known.iter().map(|&at| at as f32 + by).collect();
             let anchor = |at: f32| Anchor {
                 at: (at + latency(scores)) / FRAME_MS,
@@ -390,14 +375,7 @@ pub fn lay(
             };
             let mut anchors: Vec<Anchor> = expected.iter().map(|&at| anchor(at)).collect();
             let believed = |line: &Found, expected: f32| {
-                line.start().is_some_and(|start| {
-                    let nearby = if line.confidence < FAINT {
-                        FAINT_MS
-                    } else {
-                        NEARBY_MS
-                    };
-                    (start - expected).abs() < nearby || line.confidence >= CLEAR
-                })
+                gate::believed(line.start(), line.confidence, expected)
             };
             let first = align(Some(&anchors))?;
             let sure: Vec<bool> = first
@@ -407,7 +385,7 @@ pub fn lay(
                 .collect();
             // again with those not believed held where they were, so that
             // the rest aren't pushed about by them
-            found = if sure.iter().all(|&sure| sure) {
+            let anchored = if sure.iter().all(|&sure| sure) {
                 first
             } else {
                 for (anchor, _) in anchors.iter_mut().zip(&sure).filter(|(_, sure)| !**sure) {
@@ -416,18 +394,71 @@ pub fn lay(
                 }
                 align(Some(&anchors))?
             };
-            for (index, line) in found.iter().enumerate() {
-                heard[index] = believed(line, expected[index]);
-                starts[index] = if heard[index] {
-                    line.start()
-                } else {
-                    Some(expected[index].max(0.0))
-                };
+            let at: Vec<Option<f32>> = anchored.iter().map(Found::start).collect();
+            let clear: Vec<f32> = anchored.iter().map(|line| line.confidence).collect();
+            match gate::place(&at, &clear, &expected, length) {
+                Ok(placed) => settled = Some((anchored, placed, by, Path::Global)),
+                Err(why) => refused = Some(why),
             }
+        }
+        let at = starts.clone();
+        let clear: Vec<f32> = found.iter().map(|line| line.confidence).collect();
+        if settled.is_none() {
+            let local = gate::local(&at, &clear, known)
+                .and_then(|expected| gate::place(&at, &clear, &expected, length));
+            match local {
+                Ok(placed) => {
+                    let by = gate::median(
+                        placed
+                            .starts
+                            .iter()
+                            .zip(known)
+                            .map(|(at, &known)| at - known as f32)
+                            .collect(),
+                    );
+                    settled = Some((found.clone(), placed, by, Path::Local));
+                }
+                Err(why) => refused = refused.or(Some(why)),
+            }
+        }
+        if settled.is_none() && agreed < gate::UNRELATED {
+            match gate::resync(&at, &clear, length) {
+                Ok(placed) => {
+                    let by = gate::median(
+                        placed
+                            .starts
+                            .iter()
+                            .zip(known)
+                            .map(|(at, &known)| at - known as f32)
+                            .collect(),
+                    );
+                    settled = Some((found.clone(), placed, by, Path::Resync));
+                }
+                Err(why) => refused = refused.or(Some(why)),
+            }
+        }
+        if let Some((laid, placed, by, how)) = settled {
+            found = laid;
+            for (index, line) in found.iter_mut().enumerate() {
+                heard[index] = placed.heard[index];
+                starts[index] = Some(placed.starts[index]);
+                // a line made out close to where it was expected stays there,
+                // and its words go with it
+                if heard[index]
+                    && !placed.moved[index]
+                    && let Some(from) = line.start()
+                {
+                    let by = placed.starts[index] - from;
+                    for (start, end) in line.pieces.iter_mut().flatten() {
+                        *start = (*start + by).max(0.0);
+                        *end = (*end + by).max(*start);
+                    }
+                }
+            }
+            (moved, path, refused) = (Some(by), Some(how), None);
         }
     }
 
-    let length = scores.frames() as f32 * FRAME_MS;
     let mut timed: Vec<TimedLine> = Vec::with_capacity(lines.len());
     for (index, (line, found)) in lines.iter().zip(&found).enumerate() {
         let mut words: Vec<TimedWord> = Vec::new();
@@ -465,6 +496,8 @@ pub fn lay(
         offset: moved.map(|by| by.round() as i32),
         agreement,
         anchored: moved.is_some(),
+        path,
+        refused,
     })
 }
 
@@ -640,7 +673,7 @@ mod tests {
         let known = [at(100), at(250), at(400), at(550)];
         let timed = lay(&reader, &scores, &lines, Some(&known)).unwrap();
         assert_eq!(timed.offset, Some(300));
-        assert!(timed.lines[1].start.abs_diff(known[1] + 300) <= NEARBY_MS as u32);
+        assert!(timed.lines[1].start.abs_diff(known[1] + 300) <= gate::NEARBY_MS as u32);
         for index in [0, 2, 3] {
             assert!(timed.lines[index].heard);
             assert_eq!(timed.lines[index].start, known[index] + 300);

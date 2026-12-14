@@ -397,7 +397,11 @@ mod tests {
             assert_eq!(anchored.lines, free.lines);
             let other =
                 timing::lay(&reader, &scores, &lines, Some(&[0, 30_000, 60_000, 90_000])).unwrap();
-            assert!(!other.anchored);
+            // times that have nothing to do with the song are laid anew,
+            // since every line was heard clearly and in order
+            assert!(other.anchored);
+            assert_eq!(other.path, Some(crate::gate::Path::Resync));
+            assert_eq!(other.lines, free.lines);
         }
     }
 }
