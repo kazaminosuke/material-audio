@@ -1137,7 +1137,7 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+Left"; enabled: App.macOS; onActivated: Library.goBack() }
     Shortcut { sequences: [StandardKey.Back]; enabled: !App.macOS; onActivated: Library.goBack() }
     // escape closes the page and goes back to the one before. an open menu
-    // or dialog takes it first, the search field clears itself with it, and
+    // or dialog takes it first; an active search field releases focus, and
     // the immersive player closes on its own
     Shortcut {
         sequence: "Escape"

@@ -33,6 +33,9 @@ Rectangle {
     property int minimumLines: 1
     property alias inputItem: input
     property bool tabChangesFocus: true
+    // Dialog forms keep their existing Escape action; inline filters leave
+    // the text in place and return to the window's shortcuts.
+    property bool escapeLeavesField: false
     readonly property bool labelRisen: labelRises && (input.activeFocus || input.text.length > 0 || input.preeditText.length > 0)
     signal accepted()
     signal textEdited()
@@ -49,6 +52,8 @@ Rectangle {
         font: input.font
     }
 
+    DismissTextFocus { field: root; editor: input }
+
     TextEdit {
         id: input
         Accessible.name: root.placeholder
@@ -61,6 +66,14 @@ Rectangle {
         clip: true
         selectByMouse: true
         activeFocusOnTab: true
+        Keys.onShortcutOverride: (event) => {
+            if ((root.escapeLeavesField && event.key === Qt.Key_Escape)
+                || (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier)) event.accepted = true
+        }
+        Keys.onEscapePressed: (event) => {
+            if (!root.escapeLeavesField || preeditText.length > 0) event.accepted = false
+            else focus = false
+        }
         Keys.onTabPressed: (event) => {
             if (!root.tabChangesFocus) {
                 event.accepted = false

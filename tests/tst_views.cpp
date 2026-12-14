@@ -4100,15 +4100,20 @@ private slots:
 
     void focusedSearchOverlaysStationaryPlaylistActions()
     {
-        Rig rig;
+        Rig rig(true, false, Rig::RenderMode::Window);
+        rig.window->show();
+        rig.window->requestActivate();
+        QTRY_VERIFY(rig.window->isActive());
         rig.settings.setPerformanceMode(true);
         const Playlist playlist = rig.localFiles.createPlaylist(QStringLiteral("Mine"), {}, {}, {});
         rig.library.selectPlaylist(playlist);
         QQmlComponent component(&rig.engine);
         component.setData("import QtQuick\nimport Swiftify\n"
-                          "Item { width: 355; height: 160\n"
+                          "Item { id: fixture; width: 355; height: 160; property int toggles: 0; property int clicks: 0\n"
+                          "Shortcut { sequence: \"Space\"; onActivated: ++fixture.toggles }\n"
                           "Window { id: host; visible: false }\n"
-                          "Rectangle { id: page; anchors.fill: parent; color: 'green' }\n"
+                          "Rectangle { id: page; anchors.fill: parent; color: 'green'; "
+                          "MouseArea { anchors.fill: parent; onClicked: ++fixture.clicks } }\n"
                           "TopBar { objectName: 'bar'; width: parent.width; window: host; backdropSource: page } }", QUrl());
         std::unique_ptr<QObject> object(component.create());
         QVERIFY2(object, qPrintable(component.errorString()));
@@ -4132,12 +4137,22 @@ private slots:
         QVERIFY(search->width() > collapsedWidth);
         QVERIFY(search->x() < actions->x() + actions->width());
         QVERIFY(search->z() > actions->z());
-        // the Find field says what it understands until something is typed
-        auto *tip = holder->findChild<QObject *>(QStringLiteral("findSyntaxTip"));
-        QVERIFY(tip);
-        QTRY_VERIFY(tip->property("opened").toBool());
-        search->setProperty("text", QStringLiteral("artist:"));
-        QTRY_VERIFY(!tip->property("visible").toBool());
+        QVERIFY(!holder->findChild<QObject *>(QStringLiteral("findSyntaxTip")));
+        const auto expression = QString::fromUtf8(R"(artist:"A B" -demo)");
+        search->setProperty("text", expression);
+        QCOMPARE(rig.library.playlistFilterQuery(), expression);
+        QTest::keyClick(rig.window.get(), Qt::Key_Escape);
+        QTRY_VERIFY(!search->property("editing").toBool());
+        QCOMPARE(search->property("text").toString(), expression);
+        QCOMPARE(rig.library.playlistFilterQuery(), expression);
+        QVERIFY(QMetaObject::invokeMethod(bar, "focusSearch"));
+        QTRY_VERIFY(search->property("editing").toBool());
+        QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier, QPoint(30, 135));
+        QTRY_COMPARE(holder->property("clicks").toInt(), 1);
+        QTRY_VERIFY(!search->property("editing").toBool());
+        QCOMPARE(rig.library.playlistFilterQuery(), expression);
+        QTest::keyClick(rig.window.get(), Qt::Key_Space);
+        QTRY_COMPARE(holder->property("toggles").toInt(), 1);
     }
 
     void narrowCollectionActionsStayWithinTheirHero()

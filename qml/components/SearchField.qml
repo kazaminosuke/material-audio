@@ -51,6 +51,8 @@ Rectangle {
         onTapped: if (!root.editing) root.focusField()
     }
 
+    DismissTextFocus { field: root; editor: input }
+
     MaterialSymbol {
         id: icon
         anchors.left: parent.left
@@ -75,15 +77,15 @@ Rectangle {
         font.family: Appearance.fontFamily
         font.pixelSize: Appearance.fontSize.small
         onAccepted: root.accepted()
-        // escape belongs to the field while it is typed in, before the
-        // window's escape takes it back a page
-        Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Escape
-        Keys.onEscapePressed: {
-            if (text.length > 0) {
-                text = ""
-            } else {
-                focus = false
-            }
+        // Keep Escape here before the window's Back shortcut and keep
+        // Space as text while editing, not as the playback shortcut.
+        Keys.onShortcutOverride: (event) => {
+            if (event.key === Qt.Key_Escape || (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier))
+                event.accepted = true
+        }
+        Keys.onEscapePressed: (event) => {
+            if (preeditText.length > 0) event.accepted = false
+            else focus = false
         }
 
         StyledText {

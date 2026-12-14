@@ -84,6 +84,7 @@ GridView {
 
             OutlinedTextField {
                 width: Math.min(320, parent.width)
+                escapeLeavesField: true
                 placeholder: root.artists ? qsTr("Filter artists") : qsTr("Filter albums")
                 text: Library.collectionFilter
                 onTextEdited: Library.collectionFilter = text
