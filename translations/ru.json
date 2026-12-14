@@ -1,4 +1,6 @@
 {
+  "Could not safely migrate lyrics and smart playlists. Using the Swiftify folder.": "Не удалось безопасно перенести тексты песен и умные плейлисты. Используется папка Swiftify.",
+  "The old data changed or the backup marker is unavailable. Using Material Audio without merging.": "Старые данные изменились или метка резервной копии недоступна. Используются данные Material Audio без объединения.",
   "iPad speaker (experimental)": "Динамик iPad (экспериментально)",
   "TCP port for new pairings": "TCP-порт для новых сопряжений",
   "Enter a port number from 1024 to 65535.": "Введите номер порта от 1024 до 65535.",

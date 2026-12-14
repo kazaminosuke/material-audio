@@ -326,6 +326,11 @@ int main(int argc, char *argv[])
         qWarning("Could not contact the running Swiftify instance or start this mode.");
         return EXIT_FAILURE;
     }
+    const auto storage = paths::prepareContentStorage();
+    if (storage == paths::ContentStorage::Busy) {
+        qWarning("Another Material Audio process is preparing storage.");
+        return EXIT_FAILURE;
+    }
 #ifdef Q_OS_MACOS
     WindowTuner windowTuner;
     application.installEventFilter(&windowTuner);
@@ -351,6 +356,11 @@ int main(int argc, char *argv[])
     Theme theme(&settings);
 
     ErrorCenter errors(nullptr);
+    if (storage == paths::ContentStorage::Legacy) {
+        errors.show(QCoreApplication::translate("Errors", "Could not safely migrate lyrics and smart playlists. Using the Swiftify folder."));
+    } else if (storage == paths::ContentStorage::Changed) {
+        errors.show(QCoreApplication::translate("Errors", "The old data changed or the backup marker is unavailable. Using Material Audio without merging."));
+    }
     QNetworkAccessManager network;
     RustCore rustCore;
     if (!spotifyEnabled) TabletSpeaker::attach(&rustCore);
@@ -455,8 +465,9 @@ int main(int argc, char *argv[])
     // the Favourites shuffle leans on what was heard most, and lately
     player.setPlayCounts([&listeningHistory] { return listeningHistory.songPlays(); });
     StatsStore stats(&settings, &session, &network, &listeningHistory, &listeningTracker);
+    const QString content = paths::contentDirectory();
     SmartPlaylists smartPlaylists(&listeningHistory, &localFiles,
-                                  paths::dataDirectory() + QStringLiteral("/smart-playlists.json"),
+                                  content.isEmpty() ? QString() : content + QStringLiteral("/smart-playlists.json"),
                                   paths::cacheDirectory() + QStringLiteral("/waveforms"),
                                   [&session](const Song &song) { return song.isYoutubeMusic() || session.isEnabled(); });
     library.attachSmartPlaylists(&smartPlaylists);

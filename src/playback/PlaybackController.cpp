@@ -19,6 +19,7 @@
 #include "playback/PlaybackController.h"
 
 #include "app/ErrorCenter.h"
+#include "app/Paths.h"
 #include "app/Settings.h"
 #include "core/BoundedRead.h"
 #include "core/PlaybackCore.h"
@@ -42,7 +43,6 @@
 #include <QRandomGenerator>
 #include <QSaveFile>
 #include <QSet>
-#include <QStandardPaths>
 
 #include <QCoroFuture>
 #include <QCoroTimer>
@@ -2790,8 +2790,9 @@ QString PlaybackController::youtubeLyricsBase(const Song &song)
         return {};
     }
     // nothing is created here: the folder is made when a file is first saved
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + QStringLiteral("/Swiftify/lyrics/") + id + QStringLiteral(".track");
+    const QString data = paths::contentDirectory();
+    if (data.isEmpty()) return {};
+    return data + QStringLiteral("/lyrics/") + id + QStringLiteral(".track");
 }
 
 QString PlaybackController::ownLyricsBase(const Song &song)
@@ -2926,10 +2927,10 @@ bool PlaybackController::keepLyrics(const Song &song, const std::optional<QByteA
 
 QString PlaybackController::managedLocalLyricsBase(const Song &song)
 {
-    const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QString data = paths::contentDirectory();
     if (data.isEmpty() || !song.isLocalFile()) return {};
     const auto identity = QCryptographicHash::hash(song.uri.toUtf8(), QCryptographicHash::Sha256).toHex();
-    return data + QStringLiteral("/Swiftify/lyrics/local-") + QString::fromLatin1(identity) + QStringLiteral(".track");
+    return data + QStringLiteral("/lyrics/local-") + QString::fromLatin1(identity) + QStringLiteral(".track");
 }
 
 void PlaybackController::seekToLyricLine(int index)

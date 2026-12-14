@@ -22,6 +22,14 @@
 
 namespace swiftify::paths {
 
+/// The app-managed lyric files and smart-playlist definitions form a
+/// single read/write profile. Call after acquiring the primary instance,
+/// before any library, player or worker is created.
+enum class ContentStorage { Ready, Legacy, Changed, Busy };
+ContentStorage prepareContentStorage();
+/// No creation or per-file fallback on lookup, including after detach.
+QString contentDirectory();
+
 /// $XDG_DATA_HOME/Swiftify, created on first use: what the app keeps of the
 /// person's, such as their local playlists.
 QString dataDirectory();

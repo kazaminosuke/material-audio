@@ -1,4 +1,6 @@
 {
+  "Could not safely migrate lyrics and smart playlists. Using the Swiftify folder.": "歌詞とスマートプレイリストを安全に移行できなかったため、Swiftifyのフォルダーを使います。",
+  "The old data changed or the backup marker is unavailable. Using Material Audio without merging.": "旧データが変更されたか、バックアップの識別情報を確認できません。統合せずにMaterial Audioのデータを使います。",
   "iPad speaker (experimental)": "iPadをスピーカーにする（試験機能）",
   "TCP port for new pairings": "新規ペアリング用TCPポート",
   "Enter a port number from 1024 to 65535.": "1024～65535の範囲でポート番号を入力してください。",
