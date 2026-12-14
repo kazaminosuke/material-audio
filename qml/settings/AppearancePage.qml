@@ -61,18 +61,38 @@ SettingsPage {
         title: qsTr("App icon")
         symbol: "apps"
 
-        ConfigSelection {
+        SettingRow {
             objectName: "appIconSelection"
             text: qsTr("Icon design")
+            keywords: qsTr("app icon launcher")
             note: App.windows
                   ? qsTr("The app changes immediately. Use the shortcut tool to change the Start menu icon; existing pins may need to be pinned again.")
                   : Settings.appIconStatus
-            currentIndex: Settings.alternateAppIcon ? 1 : 0
-            segments: [
-                Segment { text: qsTr("Record sleeve") },
-                Segment { text: qsTr("Pulse disc") }
-            ]
-            onActivated: index => Settings.chooseAppIcon(index === 1)
+
+            Row {
+                spacing: 16
+                topPadding: 6
+                bottomPadding: 2
+
+                Repeater {
+                    // the icons as they ship; only the default one is named
+                    model: [
+                        { alternate: false, source: "qrc:/qt/qml/Swiftify/resources/swiftify-icon.png" },
+                        { alternate: true, source: "qrc:/qt/qml/Swiftify/resources/material-audio-alternate.png" }
+                    ]
+
+                    delegate: AppIconChoice {
+                        required property var modelData
+                        required property int index
+                        objectName: "appIconChoice" + index
+                        source: modelData.source
+                        selected: Settings.alternateAppIcon === modelData.alternate
+                        caption: modelData.alternate ? "" : qsTr("Default")
+                        Accessible.name: modelData.alternate ? qsTr("Alternative icon") : qsTr("Default icon")
+                        onClicked: if (!selected) Settings.chooseAppIcon(modelData.alternate)
+                    }
+                }
+            }
         }
     }
 
