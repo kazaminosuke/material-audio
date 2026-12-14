@@ -103,7 +103,7 @@ SettingsPage {
             objectName: "automaticLyricsTiming"
             available: LyricsTools.available
             text: qsTr("Automatic timing")
-            note: qsTr("An installed model reads the audio again, including from YouTube Music. Reliable results apply automatically during playback. Saved edits and word timings stay intact.")
+            note: qsTr("An installed model reads the audio again, including from YouTube Music. Reliable results apply automatically during playback. Saved edits stay intact, and so do word timings unless you choose them below.")
             currentIndex: Settings.lyricsTimingMode
             segments: [
                 Segment { text: qsTr("Off") },
@@ -119,7 +119,8 @@ SettingsPage {
             currentIndex: Math.max(0, Settings.automaticLyricsTiming - 1)
             segments: [
                 Segment { text: qsTr("Untimed only") },
-                Segment { text: qsTr("Also line timings") }
+                Segment { text: qsTr("Also line timings") },
+                Segment { text: qsTr("Also word timings") }
             ]
             onActivated: (index) => Settings.automaticLyricsTiming = index + 1
         }

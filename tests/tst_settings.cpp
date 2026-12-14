@@ -97,9 +97,21 @@ private slots:
             legacy.clear();
             legacy.setValue(QStringLiteral("automaticLyricsTiming"), Settings::IncludeLineTiming);
         }
-        Settings legacy(path);
-        QCOMPARE(legacy.lyricsTimingMode(), Settings::TimingAlways);
-        QCOMPARE(legacy.automaticLyricsTiming(), Settings::IncludeLineTiming);
+        {
+            Settings legacy(path);
+            QCOMPARE(legacy.lyricsTimingMode(), Settings::TimingAlways);
+            QCOMPARE(legacy.automaticLyricsTiming(), Settings::IncludeLineTiming);
+            // word timings are put right only when chosen, and the choice
+            // comes back after timing is turned off and on again
+            legacy.setAutomaticLyricsTiming(Settings::IncludeWordTiming);
+            legacy.setAutomaticLyricsTiming(Settings::IncludeWordTiming + 1);
+            QCOMPARE(legacy.automaticLyricsTiming(), Settings::IncludeWordTiming);
+            legacy.setLyricsTimingMode(Settings::TimingOff);
+            legacy.setLyricsTimingMode(Settings::TimingAlways);
+            QCOMPARE(legacy.automaticLyricsTiming(), Settings::IncludeWordTiming);
+        }
+        Settings reopened(path);
+        QCOMPARE(reopened.automaticLyricsTiming(), Settings::IncludeWordTiming);
     }
 
     void lyricsFallbackOptInPersists()

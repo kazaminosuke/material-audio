@@ -79,8 +79,9 @@ key; CPU-only models do not trigger GPU admission checks.
 Automatic timing is off by default. It needs an installed timing model and may
 fetch **additional audio** from YouTube Music. Inference runs locally and no
 audio is saved. “Untimed only” leaves existing timings alone. “Also line timings”
-allows anchored corrections to line-synced text, but not existing word cues,
-backing vocals, duets, lyrics of a different recording, saved edits or a
+allows corrections to line-synced text. “Also word timings” also corrects
+lyrics timed by the word: each line moves by what was heard and its words move
+with it, keeping their own spacing. Neither touches backing vocals, duets, lyrics of a different recording, saved edits or a
 manually offset song. A candidate needs plausible time bounds, distinct
 starts and acoustic support for at least three quarters of the lines. The source
 times are not treated as the truth: the helper (`ai/src/gate.rs`) moves each

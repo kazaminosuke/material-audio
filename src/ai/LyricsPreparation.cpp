@@ -84,14 +84,15 @@ bool sungLine(const LyricLine &line)
                                     [](QChar c) { return c.isLetterOrNumber(); });
 }
 
-/// Never infer from another recording, a manually kept edit, an annotated
-/// duet, or word timings. Bound the input even for an unusually large file.
+/// Never infer from another recording, a manually kept edit or an annotated
+/// duet, nor from word timings unless asked to put them right too. Bound the
+/// input even for an unusually large file.
 QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, const QString &path, const QString &device,
                   const QString &refiner, int scope, quint64 generation)
 {
     if ((!song.isLocalFile() && !song.isYoutubeMusic()) || song.durationMs <= 0 || song.durationMs > 900'000
         || lyrics.originalVersion || lyrics.lines.isEmpty() || lyrics.lines.size() > 512
-        || (lyrics.synchronized && scope != Settings::IncludeLineTiming)) return {};
+        || (lyrics.synchronized && scope < Settings::IncludeLineTiming)) return {};
 
     QByteArray source;
     QDataStream stream(&source, QIODevice::WriteOnly);
@@ -104,10 +105,14 @@ QByteArray keyFor(const Song &song, const Lyrics &lyrics, const QString &model, 
     if (song.isYoutubeMusic()) stream << generation;
     int sung = 0;
     for (const auto &line : lyrics.lines) {
-        if (!line.timings.isEmpty() || !line.backgroundTimings.isEmpty() || !line.background.isEmpty()
-            || line.alternate || line.words.size() > 1024) return {};
+        if ((!line.timings.isEmpty() && scope < Settings::IncludeWordTiming) || !line.backgroundTimings.isEmpty()
+            || !line.background.isEmpty() || line.alternate || line.words.size() > 1024) return {};
         if (!sungLine(line)) continue;
         stream << line.words << line.startTimeMs << line.endTimeMs << line.hasKnownEnd;
+        // only word-timed lyrics add to the key, so earlier keys still match
+        if (!line.timings.isEmpty()) stream << qint32(line.timings.size());
+        for (const auto &word : line.timings)
+            stream << word.startTimeMs << word.endTimeMs << qint64(word.offset) << qint64(word.length);
         if (source.size() > 64 * 1024) return {};
         ++sung;
     }
@@ -334,12 +339,12 @@ LyricsTools::Plan LyricsTools::plan(const Song &song, const Lyrics &lyrics, bool
         return {u"manual"_s};
     if (current && m_player->hasLocalLyrics()) return {u"saved"_s};
     if (song.isYoutubeMusic() && !m_player->canRequestLyricsFor(song)) return {u"offline"_s};
-    if (lyrics.synchronized && scope != Settings::IncludeLineTiming) return {u"line"_s};
+    if (lyrics.synchronized && scope < Settings::IncludeLineTiming) return {u"line"_s};
     if (song.durationMs <= 0 || song.durationMs > 900'000) return {u"duration"_s};
     if (lyrics.originalVersion) return {u"version"_s};
     if (lyrics.lines.size() > 512) return {u"size"_s};
     for (const auto &line : lyrics.lines) {
-        if (!line.timings.isEmpty()) return {u"word"_s};
+        if (!line.timings.isEmpty() && scope < Settings::IncludeWordTiming) return {u"word"_s};
         if (!line.backgroundTimings.isEmpty() || !line.background.isEmpty() || line.alternate)
             return {u"duet"_s};
     }
@@ -414,7 +419,12 @@ bool LyricsTools::previewPrepared()
     m_previewKey = route.key;
     m_previewDuration = known->durationMs;
     m_currentTarget = route.target;
-    m_automaticPreviewScope = m_player->shownLyrics()->synchronized ? Settings::IncludeLineTiming : Settings::UntimedOnly;
+    const auto &shown = *m_player->shownLyrics();
+    const bool worded = std::any_of(shown.lines.cbegin(), shown.lines.cend(),
+                                    [](const LyricLine &line) { return !line.timings.isEmpty(); });
+    m_automaticPreviewScope = worded            ? Settings::IncludeWordTiming
+                              : shown.synchronized ? Settings::IncludeLineTiming
+                                                   : Settings::UntimedOnly;
     // isPreviewing() already excludes this overlay from preparation. If the
     // same song reloads, recheck the source and reapply a matching cache hit.
     m_delayBehindPreview = m_player->lyricsDelayMs();

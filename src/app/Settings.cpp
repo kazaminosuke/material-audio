@@ -206,7 +206,7 @@ void Settings::load()
     m_smoothLyrics = stored<bool>(m_store, "smoothLyrics", m_smoothLyrics);
     m_lyricsLookahead = std::clamp(stored<int>(m_store, "lyricsLookahead", m_lyricsLookahead), 0, 3);
     const int timing = stored<int>(m_store, "automaticLyricsTiming", NoTiming);
-    m_automaticLyricsTiming = timing >= NoTiming && timing <= IncludeLineTiming ? timing : NoTiming;
+    m_automaticLyricsTiming = timing >= NoTiming && timing <= IncludeWordTiming ? timing : NoTiming;
     // Old configurations that enabled automatic timing ran it even while hidden.
     m_timingVisibleOnly = stored<bool>(m_store, "lyricsTimingVisibleOnly", false);
     m_lyricsTextScale = bounded(stored<double>(m_store, "lyricsTextScale", m_lyricsTextScale), 0.7, 1.6, 1);
@@ -550,7 +550,7 @@ void Settings::setLyricsLookahead(int count)
 
 void Settings::setAutomaticLyricsTiming(int scope)
 {
-    if (scope < NoTiming || scope > IncludeLineTiming || scope == m_automaticLyricsTiming) return;
+    if (scope < NoTiming || scope > IncludeWordTiming || scope == m_automaticLyricsTiming) return;
     if (scope == NoTiming) m_store.setValue(QStringLiteral("lyricsTimingScope"), m_automaticLyricsTiming);
     m_automaticLyricsTiming = scope;
     m_store.setValue(QStringLiteral("automaticLyricsTiming"), scope);
@@ -568,7 +568,7 @@ void Settings::setLyricsTimingMode(int mode)
     m_store.setValue(QStringLiteral("lyricsTimingVisibleOnly"), m_timingVisibleOnly);
     if (m_automaticLyricsTiming == NoTiming) {
         const int scope = stored<int>(m_store, "lyricsTimingScope", UntimedOnly);
-        setAutomaticLyricsTiming(scope == IncludeLineTiming ? IncludeLineTiming : UntimedOnly);
+        setAutomaticLyricsTiming(scope >= IncludeLineTiming && scope <= IncludeWordTiming ? scope : UntimedOnly);
     } else {
         emit lyricsPreparationChanged();
     }

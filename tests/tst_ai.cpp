@@ -1248,6 +1248,21 @@ private slots:
         rig.play(far);
         QTRY_VERIFY(rig.tools.isPreviewing());
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+
+        // Word timings are left alone unless chosen; then the words move
+        // with their line and keep their own spacing.
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeWordTiming);
+        const auto words = rig.song(u"Word timed later"_s, "[00:03]<00:03>きみ <00:03.50>うた<00:04>");
+        rig.play(words);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        const auto &line = rig.player.shownLyrics()->lines.first();
+        QCOMPARE(line.startTimeMs, 500u);
+        QCOMPARE(line.timings.size(), 2);
+        QCOMPARE(line.timings.at(0).startTimeMs, 500u);
+        QCOMPARE(line.timings.at(1).startTimeMs, 1000u);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().timings.at(0).startTimeMs, 3000u);
     }
 
     void automaticTimingNeverStartsAnInteractiveFlow_data()

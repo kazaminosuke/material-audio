@@ -220,7 +220,7 @@ public:
     void setExternalLyricsEnabled(bool value);
     int lyricsLookahead() const { return m_lyricsLookahead; }
     void setLyricsLookahead(int count);
-    enum TimingScope { NoTiming, UntimedOnly, IncludeLineTiming };
+    enum TimingScope { NoTiming, UntimedOnly, IncludeLineTiming, IncludeWordTiming };
     int automaticLyricsTiming() const { return m_automaticLyricsTiming; }
     void setAutomaticLyricsTiming(int scope);
     enum TimingMode { TimingOff, TimingVisible, TimingAlways };

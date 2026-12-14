@@ -263,4 +263,4 @@ C3 を `ai/src/gate.rs` に実装し、`ai/src/timing.rs` の `lay` から呼ぶ
 - 不感帯で E に残した行は、モデルの単語時刻も行頭に合わせて平行移動する（単語が行より先に光らないように）。
 - 出力: `anchored`（いずれかの経路で採用）、`path`（global/local/resync）、採用しなかったときの `refused`（far/order/unheard/piled/disagreed/step/unclear）。`offset` は全体経路ではそのオフセット、他は各行の移動量の中央値。
 - `src/ai/LyricsPreparation.cpp` からは agreement ≥ 0.75、|offset| ≤ 1200 ms、行ごと 1500 ms の制限を外し、helper の `anchored` と、範囲・順序・75% の確認だけを残した。手動補正の「元の時刻と合わない（other-times）」も `anchored` で判定する。
-- 単語同期歌詞の補正（任意設定）は未実装。
+- 単語同期歌詞の補正: 設定「自動同期の対象」に「単語同期も補正」を追加（既定は従来どおり）。行は同じ判定で動かし、既存の単語時刻は行の移動量だけ平行移動する（単語の間隔は変えない）。バックコーラス・デュエット・保存した編集は従来どおり対象外。
