@@ -221,7 +221,7 @@ private:
     void setScanning(bool scanning);
     /// false when the list is there but could not be read: then nothing of
     /// it or the store is written over or let go
-    bool loadPlaylists();
+    bool loadPlaylists(const QString &originalStore);
     void savePlaylists() const;
     /// the playlists as they show now, after a change to them or their files
     void publishPlaylists();

@@ -72,6 +72,60 @@ private slots:
         QVERIFY(rollback.contains("windowControlsOnRight"));
         QVERIFY(!rollback.value("windowControlsOnRight").toBool());
     }
+
+    void trailingSlashPreservesExistingAndNewPlaylistCopies()
+    {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        const auto root = home.filePath("data");
+        const auto library = root + "/Swiftify";
+        const auto first = QUrl::fromLocalFile(QFINDTESTDATA("../native-audio/tests/audio/two-tones.opus"));
+        const auto second = QUrl::fromLocalFile(QFINDTESTDATA("../native-audio/tests/audio/two-tones.webm"));
+        Settings settings(home.filePath("settings.ini"));
+        QString id, original, added;
+        {
+            LocalLibrary files(&settings, nullptr, library);
+            id = files.createPlaylist("Test", {}, {}, {}).id;
+            files.addFiles(id, {first});
+            QTRY_VERIFY(!files.isCopying());
+            QCOMPARE(files.songsOf(id).size(), 1);
+            original = files.songsOf(id).first().uri;
+        }
+
+        // Older builds concatenated a slash even when XDG_DATA_HOME
+        // already had one, in both the playlist URIs and the copies index.
+        QFile manifest(library + "/local-playlists.json");
+        QVERIFY(manifest.open(QIODevice::ReadOnly));
+        auto bytes = manifest.readAll();
+        manifest.close();
+        QCOMPARE(bytes.count("/Swiftify/local-playlist-tracks/"), 2);
+        bytes.replace("/Swiftify/local-playlist-tracks/", "//Swiftify/local-playlist-tracks/");
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        QCOMPARE(manifest.write(bytes), bytes.size());
+        manifest.close();
+
+        QVERIFY(qputenv("XDG_DATA_HOME", QFile::encodeName(root + '/')));
+        QVERIFY(qputenv("XDG_CACHE_HOME", QFile::encodeName(home.filePath("cache"))));
+        {
+            LocalLibrary files(&settings);
+            QVERIFY(!files.isCopying());
+            QTRY_VERIFY(!files.isScanning());
+            QCOMPARE(files.songsOf(id).size(), 1);
+            QCOMPARE(files.songsOf(id).first().uri, original);
+            files.addFiles(id, {first, second});
+            QTRY_VERIFY(!files.isCopying());
+            QCOMPARE(files.songsOf(id).size(), 3);
+            QCOMPARE(files.songsOf(id).at(1).uri, original); // reused the indexed copy
+            added = files.songsOf(id).last().uri;
+            QVERIFY(added != original);
+        }
+        LocalLibrary reopened(&settings);
+        QVERIFY(!reopened.isCopying());
+        QTRY_VERIFY(!reopened.isScanning());
+        QCOMPARE(reopened.songsOf(id).size(), 3);
+        QCOMPARE(reopened.songsOf(id).first().uri, original);
+        QCOMPARE(reopened.songsOf(id).last().uri, added);
+    }
 };
 
 QTEST_GUILESS_MAIN(StorageTest)

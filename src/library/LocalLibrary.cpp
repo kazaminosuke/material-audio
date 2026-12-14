@@ -164,8 +164,15 @@ LocalLibrary::LocalLibrary(Settings *settings, QObject *parent, const QString &s
     if (!s_instance) {
         s_instance = this;
     }
-    const QString storage = storageDirectory.isEmpty() ? paths::dataDirectory() : storageDirectory;
-    QDir().mkpath(storage);
+    const QString original = storageDirectory.isEmpty() ? paths::dataDirectory() : storageDirectory;
+    QDir().mkpath(original);
+    // XDG_DATA_HOME may end with a slash. Persist the same clean spelling as
+    // songFor() and safeLocalPath(), but never change where a symlink leads.
+    QString storage = QDir::cleanPath(original);
+    if (storage != original) {
+        const auto root = QFileInfo(original).canonicalFilePath();
+        if (root.isEmpty() || root != QFileInfo(storage).canonicalFilePath()) storage = original;
+    }
     m_cachePath = storage + QStringLiteral("/local-files.json");
     // a playlist's cover is the person's own, and cannot be taken out again
     m_playlistsPath = storage + QStringLiteral("/local-playlists.json");
@@ -178,7 +185,7 @@ LocalLibrary::LocalLibrary(Settings *settings, QObject *parent, const QString &s
         + QStringLiteral("/local-artwork");
 
     m_sources = m_settings->value(kSourcesKey).toStringList();
-    m_playlistsReadable = loadPlaylists();
+    m_playlistsReadable = loadPlaylists(original + QStringLiteral("/local-playlist-tracks"));
     loadCache();
     if (m_playlistsReadable) {
         sweepStore();
@@ -638,7 +645,7 @@ void LocalLibrary::editTags(const QString &uri, const QVariantMap &fields, const
 
 // --- playlists ---------------------------------------------------------------------
 
-bool LocalLibrary::loadPlaylists()
+bool LocalLibrary::loadPlaylists(const QString &originalStore)
 {
     QFile file(m_playlistsPath);
     if (!file.exists()) {
@@ -664,6 +671,12 @@ bool LocalLibrary::loadPlaylists()
         qCWarning(lcLocal) << "playlists kept in a version this app does not read:" << m_playlistsPath;
         return false;
     }
+    // Older manifests can have the raw profile prefix. Recover only that
+    // exact spelling, before sweepStore() decides which copies are unused.
+    // Leave the suffix and the normal URI and managed-file checks intact.
+    const QString oldPrefix = originalStore + u'/';
+    const QString oldUrl = QUrl::fromLocalFile(oldPrefix).toString();
+    const QString newUrl = QUrl::fromLocalFile(m_trackStore + u'/').toString();
     for (const QJsonValue &value : root.value(QStringLiteral("playlists")).toArray()) {
         const QJsonObject object = value.toObject();
         StoredPlaylist stored {object.value(QStringLiteral("id")).toString(),
@@ -677,7 +690,8 @@ bool LocalLibrary::loadPlaylists()
         }
         if (coverPath(stored).isEmpty()) stored.cover.clear();
         for (const QJsonValue &uri : object.value(QStringLiteral("songs")).toArray()) {
-            const QString value = uri.toString();
+            QString value = uri.toString();
+            if (oldUrl != newUrl && value.startsWith(oldUrl)) value.replace(0, oldUrl.size(), newUrl);
             if (safeSongUri(value)) {
                 const auto path = QUrl(value).toLocalFile();
                 if (!isWithin(path, m_trackStore) || isKeptCopy(path)) stored.uris.append(value);
@@ -687,7 +701,9 @@ bool LocalLibrary::loadPlaylists()
     }
     for (const QJsonValue &value : root.value(QStringLiteral("copies")).toArray()) {
         const QJsonObject object = value.toObject();
-        const QString copy = object.value(QStringLiteral("copy")).toString();
+        QString copy = object.value(QStringLiteral("copy")).toString();
+        if (originalStore != m_trackStore && copy.startsWith(oldPrefix))
+            copy.replace(0, originalStore.size(), m_trackStore);
         if (isKeptCopy(copy)) {
             m_copies.insert(copy, {object.value(QStringLiteral("source")).toString(),
                                    object.value(QStringLiteral("size")).toInteger(),
