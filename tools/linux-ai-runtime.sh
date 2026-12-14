@@ -75,7 +75,7 @@ bundle() {
 }
 
 verify() {
-    local root bin ai worker deps license lib icd=${2:-}
+    local root bin ai worker deps license lib icd=${2:-} qt_dir
     root=$(realpath "$1")
     bin="$root/lib/swiftify"
     ai="$bin/swiftify-ai"
@@ -94,14 +94,20 @@ verify() {
     for lib in libonnxruntime libarchive libswresample libavutil; do
         [[ $deps == *"$lib.so."*" => $bin/tifa-runtime/$lib.so."* ]] || fail "$lib missing or resolved outside private runtime: $deps"
     done
-    [[ $deps == *"libQt6Core.so.6 => $bin/../libQt6Core.so.6"* ]] || fail "Qt not loaded from package: $deps"
+    if [[ ${3:-} == system ]]; then
+        qt_dir=$(pkg-config --variable=libdir Qt6Core) || fail "missing system Qt6Core.pc"
+        [[ -n $qt_dir && $(awk '$1 == "libQt6Core.so.6" { print $3 }' <<< "$deps") -ef "$qt_dir/libQt6Core.so.6" ]] ||
+            fail "Qt not loaded from system: $deps"
+    else
+        [[ $deps == *"libQt6Core.so.6 => $bin/../libQt6Core.so.6"* ]] || fail "Qt not loaded from package: $deps"
+    fi
     [[ $(env -i ORT_DISABLE_TELEMETRY=1 "$worker" --capabilities) == "swiftify-tifa/1 cpu" ]] || fail "TIFA protocol"
     [[ $(env -i ORT_DISABLE_TELEMETRY=1 "$worker" --self-test) == "swiftify-tifa/1 cpu onnxruntime=$version ok" ]] || fail "TIFA compute"
     echo "TIFA CPU: ONNX Runtime $version and resampler OK"
     [[ $(readelf -d "$ai") == *'Shared library: [libvulkan.so.1]'* ]] || fail "AI helper was built without Vulkan"
     env -i VK_ICD_FILENAMES=/dev/null "$ai" --probe-cpu
     env -i VK_ICD_FILENAMES=/dev/null "$ai" <<<'{"id":1,"job":"about"}' |
-        python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(not (r["id"] == 1 and r["result"]["gpus"] == []))'
+        python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(not (r["id"] == 1 and r["result"]["vulkan"] is True and r["result"]["gpus"] == []))'
     if [[ -n $icd ]]; then
         # Never enable llvmpipe as a GPU for normal playback. Force only this
         # process to dispatch an actual ggml graph to the software ICD.
@@ -115,5 +121,6 @@ case "${1:-}" in
     prepare) prepare "$2" ;;
     bundle) bundle "$2" "$3" ;;
     verify) verify "$2" "${3:-}" ;;
-    *) fail "expected prepare WORK | bundle ROOT WORK | verify ROOT [TEST_ICD]" ;;
+    verify-system-qt) verify "$2" "${3:-}" system ;;
+    *) fail "expected prepare WORK | bundle ROOT WORK | verify ROOT [TEST_ICD] | verify-system-qt ROOT [TEST_ICD]" ;;
 esac

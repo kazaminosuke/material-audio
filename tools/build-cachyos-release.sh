@@ -61,7 +61,10 @@ case $JOBS in
     1|2|3|4) ;;
     *) echo "limiting --jobs $JOBS to 4"; JOBS=4 ;;
 esac
-for tool in cmake ninja cargo git; do command -v "$tool" >/dev/null || fail "$tool is missing"; done
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || fail "this builds Linux x86_64 only"
+for tool in cmake ninja cargo git curl patchelf pkg-config readelf python3; do
+    command -v "$tool" >/dev/null || fail "$tool is missing"
+done
 [[ -f /usr/lib/cmake/Qt6/Qt6Config.cmake ]] || fail "the system Qt 6 is missing (pacman -S qt6-base qt6-declarative)"
 
 VERSION="$(sed -n '/^project(Swiftify/,/VERSION/s/^ *VERSION \([0-9.]*\).*/\1/p' "$SOURCE/CMakeLists.txt")"
@@ -75,19 +78,26 @@ echo "source  $SOURCE ($COMMIT${DIRTY:+, uncommitted changes})"
 echo "build   $BUILD (Release, Spotify off, $JOBS jobs)"
 echo "output  $STAGE"
 
-# The AI helper runs its models on the graphics card where it was built with
-# Vulkan: pacman -S vulkan-headers spirv-headers shaderc, or a copy of those in
-# the workspace.
+# Keep the workspace SDK fallback, but never reuse a cached CPU-only Release.
+# The system alternative is vulkan-headers, spirv-headers and shaderc.
 SDK="$WORKSPACE/experiments/vulkan-sdk/prefix"
 if [[ ! -f /usr/include/vulkan/vulkan.h && -z "${VULKAN_SDK:-}" && -f "$SDK/include/vulkan/vulkan.h" ]]; then
     export VULKAN_SDK="$SDK" CMAKE_PREFIX_PATH="$SDK${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
 fi
 
-cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
+# Share the tarball's pinned runtime and capability checks. Only Qt is
+# intentionally different: the native package uses the distribution's Qt.
+pkg-config --exists libarchive 'libswresample >= 4.7' 'libavutil >= 57.28' || fail "install libarchive and ffmpeg >= 5.1"
+AI_RUNTIME="$SOURCE/tools/linux-ai-runtime.sh"
+WORK="$(realpath -m "$BUILD")/linux-ai"
+mkdir -p "$WORK/tools"
+bash "$AI_RUNTIME" prepare "$WORK"
+export PKG_CONFIG_PATH="$WORK/ort/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+cmake -S "$SOURCE" -B "$BUILD" -G Ninja -U '*TIFA_RUNTIME*' \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_AUTOGEN_PARALLEL=1 \
     -DENABLE_SPOTIFY=OFF \
-    -DSWIFTIFY_WITH_AI=ON \
+    -DSWIFTIFY_WITH_AI=ON -DSWIFTIFY_AI_VULKAN=ON -DSWIFTIFY_AI_TIFA=ON -DSWIFTIFY_REQUIRE_AI_RUNTIME=ON \
     -DBUILD_TESTING=OFF \
     -DCMAKE_INSTALL_PREFIX=/usr
 # A single Ninja slot can launch Cargo, a nested CMake build or Qt autogen.
@@ -98,7 +108,8 @@ mkdir -p "$OUT"
 rm -rf "$STAGE.tmp"
 cmake --install "$BUILD" --prefix "$STAGE.tmp/app"
 [[ -x "$STAGE.tmp/app/bin/swiftify" ]] || fail "the install step produced no binary"
-[[ -x "$STAGE.tmp/app/lib/swiftify/swiftify-ai" ]] || fail "the install step produced no AI helper"
+bash "$AI_RUNTIME" bundle "$STAGE.tmp/app" "$WORK"
+bash "$AI_RUNTIME" verify-system-qt "$STAGE.tmp/app"
 install -m 0755 "$SOURCE/packaging/cachyos/install.sh" "$SOURCE/packaging/cachyos/uninstall.sh" "$STAGE.tmp/"
 sed 's|../../docs/branding-migration-ja.md|BRANDING.md|' "$SOURCE/packaging/cachyos/README.md" > "$STAGE.tmp/README.md"
 install -m 0644 "$SOURCE/docs/branding-migration-ja.md" "$STAGE.tmp/BRANDING.md"
@@ -108,7 +119,8 @@ install -m 0644 "$SOURCE/docs/branding-migration-ja.md" "$STAGE.tmp/BRANDING.md"
     echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "qt=$(pacman -Q qt6-base 2>/dev/null | cut -d" " -f2)"
     echo "spotify=off"
-    echo "ai=$(grep -q '^SWIFTIFY_AI_VULKAN:BOOL=ON' "$BUILD/CMakeCache.txt" && echo vulkan || echo cpu)"
+    echo "ai=vulkan"
+    echo "tifa=cpu"
 } > "$STAGE.tmp/BUILD-INFO"
 rm -rf "$STAGE"
 mv "$STAGE.tmp" "$STAGE"

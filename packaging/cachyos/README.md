@@ -14,7 +14,9 @@ Spotify を無効にした Release ビルドです。CachyOS の Qt 6 をその�
 
 アプリケーションランチャーで「Material Audio」を選ぶか、ターミナルで `swiftify` を実行します。通信なしでローカル音楽だけを開く場合は `swiftify --local-only` です。
 
-曲のメニューの「歌詞ツール」で、歌詞の翻訳、読みがな、AI によるタイミング補正ができます。翻訳とタイミング補正に使うモデルは、最初に使うときか「設定」→「AI」でダウンロードします。GPU を使うビルドには `vulkan-icd-loader` が必要です。
+曲のメニューの「歌詞ツール」で、歌詞の翻訳、読みがな、AI によるタイミング補正ができます。モデルの重みは同梱しません。「設定」→「AI」で取得します。TIFA は利用条件を確認してから個別に取得・選択してください。
+
+`BUILD-INFO` の `ai=vulkan` は Vulkan 対応ビルドという意味で、GPU の使用実績ではありません。対応する GPU ドライバーがなければ自動選択では CPU を使います。TIFA の境界補正は CPU 専用です。
 
 ## アンインストール
 
@@ -26,6 +28,8 @@ Spotify を無効にした Release ビルドです。CachyOS の Qt 6 をその�
 
 ## 必要なパッケージ
 
-`qt6-base`、`qt6-declarative`、`qt6-wayland`、`qcoro`、`libsecret`、`libpulse`、`alsa-lib`、`openssl`。アカウント接続には Firefox を使います。CachyOS の Qt がマイナーバージョン以上更新されたら、ソースから `tools/build-cachyos-release.sh --install` で再ビルドしてください。
+`qt6-base`、`qt6-declarative`、`qt6-wayland`、`qcoro`、`libsecret`、`libpulse`、`alsa-lib`、`openssl`、`vulkan-icd-loader`。AI ヘルパーには CPU のみで使う場合も Vulkan ローダーが必要です。アカウント接続には Firefox を使います。
+
+ソースからの Release ビルドには通常のビルドツールに加えて `vulkan-headers`、`spirv-headers`、`shaderc`、`libarchive`、`ffmpeg`、`pkgconf`、`curl`、`patchelf`、`python` が必要です。`tools/build-cachyos-release.sh --jobs 1 --install` は公式の ONNX Runtime CPU 版を取得し、SHA-256 を検証して TIFA 用に同梱します。Qt はシステム版を使うため、Qt のマイナーバージョン以上が更新されたら再ビルドしてください。Vulkan 対応や TIFA の動作確認に失敗した場合はインストール前に停止します。
 
 「設定 → 外観 → アプリアイコン」で既定・代替を切り替えられます。ランチャーは同じ起動項目のままです。詳しくは [改名とアイコンの切り替え](../../docs/branding-migration-ja.md) を参照してください。

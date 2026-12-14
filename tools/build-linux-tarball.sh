@@ -219,6 +219,7 @@ install -m 0644 "$SOURCE/docs/branding-migration-ja.md" "$PACKAGE/BRANDING.md"
     echo "commit=$(git -C "$SOURCE" rev-parse --short HEAD 2>/dev/null || echo source)"
     echo "spotify=${SPOTIFY,,}"
     echo "ai=vulkan"
+    echo "tifa=cpu"
 } > "$PACKAGE/BUILD-INFO"
 
 provenance="$PACKAGE/share/licenses/swiftify/build-provenance.txt"
