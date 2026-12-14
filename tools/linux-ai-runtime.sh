@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Internal steps of build-linux-tarball.sh. No model files are installed.
+# Linux tarball and native CachyOS release steps. No model files are installed.
 set -euo pipefail
 export LC_ALL=C
 version=1.32.0
@@ -27,9 +27,59 @@ prepare() {
     PKG_CONFIG_PATH="$work/ort/lib/pkgconfig" pkg-config --exact-version="$version" libonnxruntime
 }
 
+# Distro notices frequently refer to files on the build host. Ship the
+# referenced runtime licenses even on systems with no package-specific copy.
+runtime_notices() {
+    local licenses=$1 runtime=$2 sdk=$3 pair text pkg dest="$1/tifa-runtime/common-licenses"
+    mkdir -p "$dest"
+    for pair in GPL-2:GPL-2.0-or-later GPL-3:GPL-3.0-or-later LGPL-2:LGPL-2.0-or-later \
+                LGPL-2.1:LGPL-2.1-or-later LGPL-3:LGPL-3.0-or-later Apache-2.0:Apache-2.0 CC0-1.0:CC0-1.0; do
+        text="/usr/share/common-licenses/${pair%:*}"
+        [[ -s $text ]] || text="/usr/share/licenses/spdx/${pair#*:}.txt"
+        [[ -s $text ]] || fail "missing $pair (install base-files or licenses)"
+        install -m644 "$text" "$dest/${pair%:*}"
+    done
+    # The Vulkan backend includes Khronos headers, not a driver or an ICD.
+    for pkg in libvulkan-dev vulkan-headers spirv-headers; do
+        if [[ -s /usr/share/doc/$pkg/copyright ]]; then
+            install -m644 "/usr/share/doc/$pkg/copyright" "$licenses/$pkg.copyright"
+        elif [[ -d /usr/share/licenses/$pkg ]]; then
+            cp -rL "/usr/share/licenses/$pkg" "$licenses/"
+        fi
+    done
+    {
+        echo "Material Audio helpers: GPL-3.0-or-later. See LICENSE, ai-crates.LICENSE and llama.cpp.LICENSE."
+        echo "Vulkan loader and GPU drivers: supplied by host. No TIFA model weights included."
+        echo "ONNX Runtime (MIT) sources: https://github.com/microsoft/onnxruntime/tree/$(cat "$sdk/GIT_COMMIT_ID")"
+        echo "See tifa-runtime/ for third-party notices and tifa-runtime/common-licenses/ for license texts."
+        echo "Distro libraries: RPATH adjusted on $(date -u +%F) by tools/linux-ai-runtime.sh (patchelf)."
+        echo "Redistributors: keep matching sources, patches and build scripts available alongside binaries."
+    } >> "$licenses/ai-runtime.txt"
+    # Query the two actual shipped FFmpeg libraries, not a host ffmpeg CLI.
+    env -u LD_LIBRARY_PATH python3 -I -B - "$runtime" >> "$licenses/ai-runtime.txt" <<'PY'
+import ctypes, pathlib, sys
+for name in ("avutil", "swresample"):
+    path, = pathlib.Path(sys.argv[1]).glob(f"lib{name}.so.*")
+    lib = ctypes.CDLL(str(path.resolve()))
+    def read(field):
+        fn = getattr(lib, f"{name}_{field}")
+        fn.restype = ctypes.c_char_p
+        return fn().decode()
+    license, flags = read("license"), read("configuration")
+    if "--enable-nonfree" in flags or license not in {
+        "GPL version 2 or later", "GPL version 3 or later",
+        "LGPL version 2.1 or later", "LGPL version 3 or later",
+    }:
+        sys.exit(f"Cannot redistribute {path.name}: {license}")
+    # Custom builds may put private local paths in unrelated configure arguments.
+    relevant = [opt for opt in flags.split() if opt in ("--enable-gpl", "--enable-version3")]
+    print(f"FFmpeg {path.name}: {license}; --enable-nonfree absent", *relevant)
+PY
+}
+
 bundle() {
     local root=$1 sdk="$2/ort" bin="$1/lib/swiftify" licenses="$1/share/licenses/swiftify"
-    local runtime="$bin/tifa-runtime" name source owner copyright deps
+    local runtime="$bin/tifa-runtime" name source owner copyright deps srcid
     mkdir -p "$runtime" "$licenses/tifa-runtime"
     chmod 755 "$bin" "$bin/swiftify-ai" "$bin/swiftify-tifa"
     for name in LICENSE ThirdPartyNotices.txt Privacy.md; do
@@ -61,10 +111,17 @@ bundle() {
             owner=${owner%%:*}
             copyright="/usr/share/doc/$owner/copyright"
             dpkg-query -W -f='${Package} ${Version}\n' "$owner" >> "$licenses/ai-runtime.txt"
+            srcid=$(dpkg-query -W -f='${source:Package}/${source:Version}' "$owner")
+            if grep -qx 'ID=ubuntu' /etc/os-release; then
+                echo "Source: https://launchpad.net/ubuntu/+source/$srcid" >> "$licenses/ai-runtime.txt"
+            elif grep -qx 'ID=debian' /etc/os-release; then
+                echo "Source: https://snapshot.debian.org/package/$srcid/" >> "$licenses/ai-runtime.txt"
+            fi
             install -m644 "$copyright" "$licenses/tifa-runtime/$owner.copyright"
         elif command -v pacman >/dev/null; then
             owner=$(pacman -Qoq "$source")
             pacman -Q "$owner" >> "$licenses/ai-runtime.txt"
+            pacman -Qi "$owner" | grep '^Licenses ' >> "$licenses/ai-runtime.txt"
             if [[ -d /usr/share/licenses/$owner ]]; then
                 cp -rL "/usr/share/licenses/$owner" "$licenses/tifa-runtime/"
             fi
@@ -72,6 +129,7 @@ bundle() {
             fail "no package ownership data for $source"
         fi
     done <<< "$deps"
+    runtime_notices "$licenses" "$runtime" "$sdk"
 }
 
 verify() {

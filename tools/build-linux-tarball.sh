@@ -258,6 +258,9 @@ manifest="$PACKAGE/share/licenses/swiftify/runtime-dependencies.txt"
 {
     if [[ -e "$SOURCE/.git" ]]; then
         printf 'Source commit %s\n' "$(git -C "$SOURCE" rev-parse HEAD)"
+        if [[ -n ${GITHUB_REPOSITORY:-} ]]; then
+            printf 'Source and build scripts: https://github.com/%s/tree/%s\n' "$GITHUB_REPOSITORY" "$(git -C "$SOURCE" rev-parse HEAD)"
+        fi
     fi
     cat "$provenance"
     cat "$PACKAGE/share/licenses/swiftify/ai-runtime.txt"
