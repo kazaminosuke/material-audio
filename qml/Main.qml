@@ -449,11 +449,18 @@ ApplicationWindow {
 
             PlayerBar {
                 id: playerBar
+                objectName: "mainPlayerBar"
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 12
                 width: Math.max(0, Math.min(720, sheet.width - 36))
-                onImmersiveRequested: UiState.immersiveOpen = true
+                externalArtworkFlight: immersiveCover.flying
+                onImmersiveRequested: {
+                    window.artworkOpenedFromBar = !Appearance.reduceMotion && !Appearance.performanceMode
+                        && Player.hasSong && Player.currentArtworkUrl.toString().length > 0
+                    window.immersiveArtworkSong = window.artworkOpenedFromBar ? Player.currentSong.uri : ""
+                    UiState.immersiveOpen = true
+                }
             }
         }
 
@@ -677,6 +684,22 @@ ApplicationWindow {
     readonly property list<string> revealShapes: ["cookie9", "cookie6", "clover4", "clover8", "sunny", "verySunny",
                                                   "softBurst", "burst", "flower", "puffy", "pentagon", "gem"]
 
+    // A cover tap adds a shared artwork on top of the existing shape reveal.
+    // Wait for the asynchronous destination layout rather than guessing its
+    // geometry; until then the normal player bar still draws its cover.
+    property bool artworkOpenedFromBar: false
+    property bool immersiveArtworkPending: false
+    property string immersiveArtworkSong: ""
+
+    function startImmersiveArtwork() {
+        if (!immersiveArtworkPending || !UiState.immersiveOpen || immersive.status !== Loader.Ready) return
+        immersiveArtworkPending = false
+        if (Appearance.reduceMotion || Appearance.performanceMode || !Player.hasSong
+            || Player.currentSong.uri !== immersiveArtworkSong) return
+        const destination = immersive.item as ImmersivePlayer
+        if (destination && destination.flightArtwork) immersiveCover.start(playerBar.flightArtwork)
+    }
+
     Connections {
         target: UiState
         function onImmersiveOpenChanged() {
@@ -691,9 +714,20 @@ ApplicationWindow {
             window.revealSpinStart = window.revealSpin % (2 * Math.PI)
             window.revealSpin = window.revealSpinStart
             if (UiState.immersiveOpen) {
+                window.immersiveArtworkPending = window.artworkOpenedFromBar
+                if (!window.immersiveArtworkPending) immersiveCover.cancel()
                 openMotion.start()
+                Qt.callLater(window.startImmersiveArtwork)
             } else {
+                window.immersiveArtworkPending = false
+                const from = immersive.item as ImmersivePlayer
+                const returning = window.artworkOpenedFromBar && Player.hasSong
+                    && Player.currentSong.uri === window.immersiveArtworkSong
+                window.artworkOpenedFromBar = false
                 closeMotion.start()
+                if (returning && from && from.flightArtwork && !Appearance.reduceMotion && !Appearance.performanceMode)
+                    immersiveCover.start(from.flightArtwork)
+                else immersiveCover.cancel()
             }
         }
     }
@@ -811,6 +845,7 @@ ApplicationWindow {
         focus: UiState.immersiveOpen
         opacity: window.immersiveFade
         onLoaded: {
+            Qt.callLater(window.startImmersiveArtwork)
             if (window.immersiveFades && UiState.immersiveOpen && !openMotion.running && window.immersiveReveal < 1) {
                 fadeInMotion.restart()
             }
@@ -836,10 +871,23 @@ ApplicationWindow {
         }
 
         sourceComponent: ImmersivePlayer {
+            externalArtworkFlight: immersiveCover.flying
             windowControlsTopInset: window.inAppWindowControls ? appWindowControls.y + appWindowControls.height : 0
             focus: true
             onCloseRequested: UiState.immersiveOpen = false
         }
+    }
+
+    PlayerCoverFlight {
+        id: immersiveCover
+        objectName: "mainImmersiveCoverFlight"
+        parent: viewport
+        anchors.fill: parent
+        destination: UiState.immersiveOpen
+            ? (immersive.item ? (immersive.item as ImmersivePlayer).flightArtwork : null)
+            : playerBar.flightArtwork
+        hold: UiState.immersiveOpen && window.immersiveReveal < 1
+        duration: 470
     }
 
     WindowControls {

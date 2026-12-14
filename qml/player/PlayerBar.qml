@@ -29,6 +29,8 @@ Item {
     // the app's theme, as the rest of the window is
     property MaterialScheme scheme: Appearance.colors
     signal immersiveRequested()
+    readonly property ArtworkImage flightArtwork: cover
+    property bool externalArtworkFlight: false
 
     // Give the title useful space before the controls start colliding with it.
     readonly property bool compact: width < 560
@@ -168,6 +170,7 @@ Item {
             width: root.tiny ? 30 : 40
             height: width
             z: 2
+            opacity: root.externalArtworkFlight ? 0 : 1
             scale: artHover.hovered ? 1.12 : 1
             // a new song's cover pops in with a spring
             transform: Scale {
@@ -211,6 +214,7 @@ Item {
             }
 
             ArtworkImage {
+                id: cover
                 anchors.fill: parent
                 radius: Appearance.sizes.smallArtworkRadius
                 source: Player.currentArtworkUrl
