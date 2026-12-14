@@ -2018,6 +2018,40 @@ time.sleep(60)
         QCOMPARE(QCoro::waitFor(second).value(u"number"_s).toInt(), 2);
     }
 
+    void helperGoingAwayLetsItsCallersFinish()
+    {
+        QTemporaryDir directory;
+        QFile script(directory.filePath(u"helper"_s));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        // takes the work and never answers
+        script.write(R"(#!/usr/bin/env python3
+import sys
+for line in sys.stdin:
+    pass
+)");
+        script.close();
+        QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        auto helper = std::make_unique<AiHelper>(script.fileName());
+        auto running = helper->run({}, {}, {});
+        auto waiting = helper->run({}, {}, {});
+        QTRY_VERIFY(helper->isRunning());
+        QVERIFY(!running.isReady());
+        QVERIFY(!waiting.isReady());
+
+        helper.reset();
+        // both are woken, as cancelled, rather than left waiting for ever
+        for (auto *task : {&running, &waiting}) {
+            QVERIFY(task->isReady());
+            bool cancelled = false;
+            try {
+                QCoro::waitFor(*task);
+            } catch (const Cancelled &) {
+                cancelled = true;
+            }
+            QVERIFY(cancelled);
+        }
+    }
+
 private:
     QTemporaryDir m_data;
 };

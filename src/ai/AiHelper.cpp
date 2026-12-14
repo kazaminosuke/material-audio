@@ -64,6 +64,17 @@ AiHelper::~AiHelper()
     m_process.disconnect(this);
     m_process.kill();
     m_process.waitForFinished(1000);
+    // Nothing will answer these now. A caller left awaiting would never
+    // finish (nor free its frame), so wake each as cancelled, as RustCore
+    // does; run() refuses anything asked for meanwhile.
+    m_program.clear();
+    m_idle.stop();
+    std::deque<std::shared_ptr<AiJob>> abandoned = std::exchange(m_waiting, {});
+    if (auto job = std::exchange(m_job, {})) abandoned.push_front(std::move(job));
+    for (const auto &job : abandoned) {
+        job->abandoned = true;
+        emit job->finished(false, {});
+    }
 }
 
 QString AiHelper::find()
@@ -149,6 +160,7 @@ QCoro::Task<QJsonObject> AiHelper::run(QJsonObject request, QByteArray payload, 
     // after this has begun to wait
     QMetaObject::invokeMethod(this, &AiHelper::next, Qt::QueuedConnection);
     const auto [ok, result] = co_await qCoro(job.get(), &AiJob::finished);
+    if (job->abandoned) throw Cancelled();
     throwIfCancelled(token);
     if (!ok) throw AiError(result.value(QLatin1StringView("error")).toString(QStringLiteral("helper")));
     co_return result;

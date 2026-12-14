@@ -51,6 +51,8 @@ public:
     quint64 id = 0;
     QByteArray request;
     std::function<void(const QJsonObject &)> said;
+    /// the helper went away with it: its caller unwinds as if cancelled
+    bool abandoned = false;
 
 signals:
     void finished(bool ok, const QJsonObject &result);

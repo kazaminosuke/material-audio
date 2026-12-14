@@ -1360,6 +1360,44 @@ private slots:
         }
     }
 
+    void youtubeHistoryRemovalCancelledOffersTheRowAgain()
+    {
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        store.setYoutubeSignedIn(true);
+
+        Song song;
+        song.uri = QStringLiteral("youtube:track:NPdgPZ0u3zQ");
+        song.historyToken = QStringLiteral("history-token");
+        QVERIFY(store.canRemoveFromPlayHistory(song));
+
+        QSignalSpy changed(&store, &LibraryStore::collectionStateChanged);
+        store.removeFromPlayHistory(song);
+        QVERIFY(!store.canRemoveFromPlayHistory(song));
+        QCOMPARE(changed.count(), 1);
+        std::shared_ptr<testing::PendingCall> removal;
+        for (qsizetype i = 0; i < core.pending.size() && !removal; ++i) {
+            const auto &call = core.pending.at(i);
+            if (call->name == QLatin1StringView("youtubeRequest")
+                && QJsonDocument::fromJson(call->argument.toUtf8()).object().value(QStringLiteral("operation")).toString()
+                    == QLatin1StringView("historyRemove")) {
+                removal = core.pending.takeAt(i);
+            }
+        }
+        QVERIFY(removal);
+
+        // a core reset withdraws the request: the action is offered again, and
+        // the property bound to it is told so
+        removal->cancel();
+        QTRY_VERIFY(store.canRemoveFromPlayHistory(song));
+        QCOMPARE(changed.count(), 2);
+    }
+
     void youtubeAccountReplacementKeepsAnActiveLocalTrack()
     {
         QTemporaryDir storage;

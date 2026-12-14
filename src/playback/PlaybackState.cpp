@@ -64,8 +64,13 @@ QByteArray encode(const QList<Song> &queue, const QList<Song> &shuffled,
     const auto kept = originalIndex < 0 ? QList<Song> {current} : queue.mid(start, maximumQueue);
     QJsonArray items;
     QHash<quint64, int> indices;
+    int currentIndex = 0;
     for (const Song &song : kept) {
-        if (!restorable(song)) return {};
+        // One song that cannot come back (an episode, a playlist's local
+        // entry) is left out rather than keeping the whole queue from being
+        // saved, which would bring back an older one next time.
+        if (!restorable(song)) continue;
+        if (song.isSameInstance(current)) currentIndex = int(items.size());
         indices.insert(song.instanceId, int(items.size()));
         auto item = song.toJson();
         // Optional v1 marker: old readers still see the complete playback order.
@@ -95,7 +100,7 @@ QByteArray encode(const QList<Song> &queue, const QList<Song> &shuffled,
     const quint32 duration = durationMs > 0 ? durationMs : quint32(std::max(0, current.durationMs));
     const auto state = QJsonObject {
         {QStringLiteral("version"), 1}, {QStringLiteral("queue"), items}, {QStringLiteral("radio"), radio},
-        {QStringLiteral("currentIndex"), originalIndex < 0 ? 0 : originalIndex - start},
+        {QStringLiteral("currentIndex"), currentIndex},
         {QStringLiteral("shuffledOrder"), order}, {QStringLiteral("history"), previous},
         {QStringLiteral("positionMs"), qint64(duration > 0 ? std::min(positionMs, duration) : positionMs)},
         {QStringLiteral("durationMs"), qint64(duration)}, {QStringLiteral("shuffle"), shuffle},

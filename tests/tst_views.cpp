@@ -22,6 +22,7 @@
 
 #include "app/AppController.h"
 #include "app/Fonts.h"
+#include "app/Paths.h"
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
 #include "artwork/ArtworkCache.h"
@@ -3067,6 +3068,52 @@ private slots:
         QTRY_VERIFY(!opened("SettingsDialog_QMLTYPE"));
     }
 
+    /// an editor closed and asked for again before its let-go runs stays open
+    void anEditorReopenedAtOnceIsNotLetGo()
+    {
+        Rig rig;
+        rig.settings.setTrayIcon(false);
+        rig.settings.setPerformanceMode(true);
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        std::unique_ptr<QObject> window(component.create());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        Rig::settle();
+        QQmlComponent asker(&rig.engine);
+        asker.setData("import QtQuick\nimport Swiftify\nQtObject {\n"
+                      "    function newPlaylist() { UiState.beginCreatePlaylist() }\n"
+                      "}",
+                      QUrl());
+        std::unique_ptr<QObject> ask(asker.create());
+        QVERIFY2(ask, qPrintable(asker.errorString()));
+        QPointer<QObject> editor;
+        const auto findEditor = [&] {
+            for (QObject *candidate : window->findChildren<QObject *>()) {
+                if (QString::fromLatin1(candidate->metaObject()->className()).startsWith(QLatin1StringView("PlaylistEditor_QMLTYPE"))
+                    && candidate->property("opened").toBool()) {
+                    editor = candidate;
+                }
+            }
+            return !editor.isNull();
+        };
+
+        QVERIFY(QMetaObject::invokeMethod(ask.get(), "newPlaylist"));
+        QTRY_VERIFY(findEditor());
+        QVERIFY(QMetaObject::invokeMethod(editor, "close"));
+        // with no exit animation the dialog has closed already, and its
+        // let-go waits for the event loop
+        if (editor->property("visible").toBool()) QSKIP("the editor did not close at once");
+        QVERIFY(QMetaObject::invokeMethod(ask.get(), "newPlaylist"));
+        QVERIFY(editor);
+        QVERIFY(editor->property("visible").toBool());
+        Rig::settle();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(editor);
+        QVERIFY(editor->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(editor, "close"));
+        // and once it stays closed it is let go
+        QTRY_VERIFY(!editor);
+    }
+
     /// the continue card's title keeps to one line, however long the name
     void theContinueCardKeepsItsTitleToOneLine()
     {
@@ -5362,6 +5409,37 @@ private slots:
         for (int i = 0; i < queue->count(); ++i) QCOMPARE(queue->at(i).uri, expected.at(i).uri);
     }
 
+    void queueDropUsesTheMovingSongsCurrentRow()
+    {
+        Rig rig(false, true);
+        rig.settings.setPerformanceMode(true);
+        rig.playSomething();
+        const auto panel = rig.show(QStringLiteral("QueuePanel"));
+        QVERIFY(panel);
+        auto *marker = panel->findChild<QQuickItem *>(QStringLiteral("queueDropMarker"));
+        QVERIFY(marker);
+        const auto *queue = rig.player.upNext();
+        QCOMPARE(queue->count(), 3);
+        const Song first = queue->at(0);
+        const Song moving = queue->at(1);
+
+        // the second row is picked up...
+        QVERIFY(marker->setProperty("from", 1));
+        QVERIFY(marker->setProperty("fromSong", QVariant::fromValue(moving)));
+        // ...and a song queued meanwhile pushes it down to the third
+        rig.player.addToQueue(queue->at(2));
+        Rig::settle();
+        QCOMPARE(queue->count(), 4);
+        QVERIFY(queue->at(2).isSameInstance(moving));
+        // dropped above the row it started on, which is now one row up
+        QVERIFY(marker->setProperty("to", 1));
+        QVERIFY(QMetaObject::invokeMethod(marker, "finishDrag"));
+        Rig::settle();
+        QCOMPARE(marker->property("from").toInt(), -1);
+        QVERIFY(queue->at(1).isSameInstance(moving));
+        QVERIFY(queue->at(2).isSameInstance(first));
+    }
+
     void queueDragDropAndLikeButtonAndClickableArtistWork()
     {
         Rig rig(false, true);
@@ -5671,7 +5749,8 @@ private slots:
             else qputenv("XDG_CACHE_HOME", previousCache);
         });
         qputenv("XDG_CACHE_HOME", cache.path().toUtf8());
-        const QString file = cache.filePath(QStringLiteral("Swiftify/youtube-playlist-counts.json"));
+        const QString file = cache.filePath(QLatin1StringView(swiftify::paths::kStorageName)
+                                            + QStringLiteral("/youtube-playlist-counts.json"));
         Rig rig(false, true);
         const auto respond = [&rig](bool includeCount) {
             bool requestedCounts = false;

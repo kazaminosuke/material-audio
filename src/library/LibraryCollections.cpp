@@ -506,7 +506,8 @@ QCoro::Task<> LibraryStore::runHistoryRemove(Song song, quint64 generation)
         // read again: the service decides what the history holds afterwards
         detach(loadPlayHistory(generation));
     } catch (const Cancelled &) {
-        if (owner) m_collectionWrites.remove(song.historyToken);
+        // the row's remove action comes back only once QML hears of it
+        if (owner && m_collectionWrites.remove(song.historyToken)) emit collectionStateChanged();
     } catch (const SpotifyError &error) {
         if (!owner || generation != m_youtubeGeneration) co_return;
         m_collectionWrites.remove(song.historyToken);
