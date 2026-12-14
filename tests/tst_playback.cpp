@@ -65,6 +65,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <tuple>
 
 using namespace swiftify;
 using namespace Qt::StringLiterals;
