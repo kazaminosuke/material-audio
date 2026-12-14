@@ -25,6 +25,7 @@ RippleButton {
     colBackground: "transparent"
     colBackgroundHover: "transparent"
     rippleEnabled: false
+    backgroundItem.border.width: 0
     Accessible.role: Accessible.RadioButton
     Accessible.checkable: true
     Accessible.checked: selected
@@ -49,8 +50,8 @@ RippleButton {
                 // unselected tiles are soft; the chosen one squares up a little
                 radius: root.selected ? Appearance.rounding.normal : Appearance.rounding.veryLarge
                 color: root.selected ? Appearance.colors.secondaryContainer : root.hovered ? Appearance.colors.layer1Hover : "transparent"
-                border.width: root.selected ? 3 : (root.activeFocus ? 2 : 1)
-                border.color: root.selected || root.activeFocus ? Appearance.colors.primary : Appearance.colors.outlineVariant
+                border.width: root.selected ? 3 : 1
+                border.color: root.selected ? Appearance.colors.primary : Appearance.colors.outlineVariant
 
                 Behavior on radius {
                     enabled: !root.still
@@ -66,7 +67,18 @@ RippleButton {
                 }
             }
 
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -4
+                visible: root.visualFocus
+                radius: plateShape.radius + 4
+                color: "transparent"
+                border.width: 2
+                border.color: Appearance.colors.primary
+            }
+
             Image {
+                objectName: "appIconPreview"
                 anchors.centerIn: parent
                 width: 64
                 height: 64

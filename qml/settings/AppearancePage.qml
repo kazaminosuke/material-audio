@@ -62,10 +62,11 @@ SettingsPage {
         symbol: "apps"
 
         SettingRow {
+            id: iconRow
             objectName: "appIconSelection"
             text: qsTr("Icon design")
             keywords: qsTr("app icon launcher")
-            note: App.windows
+            searchableNote: App.windows
                   ? qsTr("The app changes immediately. Use the shortcut tool to change the Start menu icon; existing pins may need to be pinned again.")
                   : Settings.appIconStatus
 
@@ -74,24 +75,33 @@ SettingsPage {
                 topPadding: 6
                 bottomPadding: 2
 
-                Repeater {
-                    // the icons as they ship; only the default one is named
-                    model: [
-                        { alternate: false, source: "qrc:/qt/qml/Swiftify/resources/swiftify-icon.png" },
-                        { alternate: true, source: "qrc:/qt/qml/Swiftify/resources/material-audio-alternate.png" }
-                    ]
-
-                    delegate: AppIconChoice {
-                        required property var modelData
-                        required property int index
-                        objectName: "appIconChoice" + index
-                        source: modelData.source
-                        selected: Settings.alternateAppIcon === modelData.alternate
-                        caption: modelData.alternate ? "" : qsTr("Default")
-                        Accessible.name: modelData.alternate ? qsTr("Alternative icon") : qsTr("Default icon")
-                        onClicked: if (!selected) Settings.chooseAppIcon(modelData.alternate)
-                    }
+                AppIconChoice {
+                    objectName: "appIconChoice0"
+                    source: "qrc:/qt/qml/Swiftify/resources/swiftify-icon.png"
+                    selected: !Settings.alternateAppIcon
+                    caption: qsTr("Default")
+                    Accessible.name: qsTr("Default icon")
+                    onClicked: Settings.chooseAppIcon(false)
                 }
+                AppIconChoice {
+                    objectName: "appIconChoice1"
+                    source: "qrc:/qt/qml/Swiftify/resources/material-audio-alternate.png"
+                    selected: Settings.alternateAppIcon
+                    Accessible.name: qsTr("Alternative icon")
+                    onClicked: Settings.chooseAppIcon(true)
+                }
+            }
+
+            // Launcher updates can fail independently of the saved preference.
+            // Leave the tiles in place so the same one can be pressed to retry.
+            StyledText {
+                width: parent.width
+                visible: text.length > 0
+                text: iconRow.searchableNote
+                wrapMode: Text.Wrap
+                font.pixelSize: Appearance.fontSize.smaller
+                lineHeight: 1.15
+                color: Appearance.colors.onSurfaceVariant
             }
         }
     }

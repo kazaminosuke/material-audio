@@ -376,6 +376,70 @@ private slots:
         }
     }
 
+#ifndef Q_OS_MACOS
+    void appIconTilesShowTheShippedArtAndAllowLauncherRetries()
+    {
+        // Do not touch any installed desktop entry.
+        const auto original = qgetenv("APPIMAGE");
+        const auto restore = qScopeGuard([original] {
+            if (original.isNull()) qunsetenv("APPIMAGE");
+            else qputenv("APPIMAGE", original);
+        });
+        qputenv("APPIMAGE", "icon-picker-test");
+        Rig rig;
+        rig.settings.setPerformanceMode(true);
+        rig.settings.setLanguage(QStringLiteral("ja"));
+        Translations translations(&rig.settings);
+        const auto pages = rig.show(QStringLiteral("SettingsPages"));
+        QVERIFY(pages);
+        pages->setProperty("page", QStringLiteral("appearance"));
+        pages->setWidth(302);
+        Rig::settle();
+        rig.render();
+
+        auto *row = pages->findChild<QQuickItem *>(QStringLiteral("appIconSelection"));
+        QVERIFY(row);
+        auto *first = row->findChild<QQuickItem *>(QStringLiteral("appIconChoice0"));
+        auto *second = row->findChild<QQuickItem *>(QStringLiteral("appIconChoice1"));
+        QVERIFY(first && second);
+        QCOMPARE(first->property("caption").toString(), QStringLiteral("既定"));
+        QVERIFY(second->property("caption").toString().isEmpty());
+        QVERIFY(first->property("selected").toBool());
+        QVERIFY(!second->property("selected").toBool());
+        QCOMPARE(first->property("source").toString(), rig.settings.appIconSource());
+        for (auto *choice : {first, second}) {
+            const auto box = choice->mapRectToItem(row, choice->boundingRect());
+            QVERIFY(box.left() >= 0 && box.right() <= row->width());
+            auto *preview = choice->findChild<QQuickItem *>(QStringLiteral("appIconPreview"));
+            QVERIFY(preview);
+            QTRY_COMPARE(preview->property("status").toInt(), 1); // Image.Ready
+        }
+
+        const auto point = second->mapToScene(second->boundingRect().center()).toPoint();
+        QSignalSpy changed(&rig.settings, &Settings::appIconChanged);
+        QSignalSpy status(&rig.settings, &Settings::appIconStatusChanged);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier, point);
+            Rig::settle();
+            QVERIFY((second->mapToScene(second->boundingRect().center()).toPoint() - point).manhattanLength() <= 1);
+            QCOMPARE(changed.count(), 1);
+#ifdef Q_OS_LINUX
+            QCOMPARE(status.count(), attempt + 1);
+#endif
+            QVERIFY(rig.settings.alternateAppIcon());
+            QVERIFY(!first->property("selected").toBool());
+            QVERIFY(second->property("selected").toBool());
+            QCOMPARE(second->property("source").toString(), rig.settings.appIconSource());
+        }
+        first->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(rig.window.get(), Qt::Key_Space);
+        QCOMPARE(changed.count(), 2);
+        QVERIFY(!rig.settings.alternateAppIcon());
+        QVERIFY(first->property("selected").toBool());
+        QVERIFY(!second->property("selected").toBool());
+    }
+#endif
+
     void disabledGermanIsGrayedOutWithTooltipAndSwitchesBackToEnglish()
     {
         if (!kGermanTranslationEnabled) {
