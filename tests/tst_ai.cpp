@@ -787,7 +787,11 @@ private slots:
         QCOMPARE(rig.tools.isPreviewing(), state == "applied"_L1);
         QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, original);
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, first);
-        if (source.contains("low-evidence")) QCOMPARE(rig.player.shownLyrics()->lines.at(1).startTimeMs, 1680u);
+        if (source.contains("low-evidence")) {
+            QCOMPARE(rig.player.shownLyrics()->lines.at(1).startTimeMs, 1680u);
+            QVERIFY(rig.player.shownLyrics()->lines.at(1).timings.isEmpty());
+            QVERIFY(!rig.player.shownLyrics()->lines.first().timings.isEmpty());
+        }
         QCOMPARE(rig.core.heard.size(), 1); // reuse the same recording
         QCOMPARE(rig.timingTargets().size(), calls);
         QFile trace(rig.directory.filePath(u"helper.clock"_s));

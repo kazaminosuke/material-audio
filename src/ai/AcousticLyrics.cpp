@@ -97,7 +97,8 @@ void dropUnstableMoves(const Lyrics &source, const QList<int> &rows,
     }
 }
 
-Correction overlay(const Lyrics &original, const QList<int> &rows, QList<int> starts, int durationMs)
+Correction overlay(const Lyrics &original, const QList<int> &rows, QList<int> starts,
+                   const QJsonArray &primary, int durationMs)
 {
     auto selected = original;
     // Choose a consistent subset. If moving a line crosses an untouched
@@ -128,6 +129,35 @@ Correction overlay(const Lyrics &original, const QList<int> &rows, QList<int> st
         line.startTimeMs = quint32(start);
         line.endTimeMs = quint32(std::clamp(qint64(line.endTimeMs) + delta,
                                            qint64(start), qint64(durationMs)));
+        // Keep the existing word highlighting when a line itself was
+        // verified. If a second pass adjusted its start, move the first
+        // pass's words by the same small delta, never across the next line.
+        const auto acoustic = primary.at(i).toObject();
+        const auto wordShift = qint64(start) - acoustic.value("start"_L1).toInt();
+        const auto nextStart = i + 1 < rows.size()
+            ? (starts.at(i + 1) >= 0 ? qint64(starts.at(i + 1)) : qint64(original.lines.at(rows.at(i + 1)).startTimeMs))
+            : qint64(durationMs);
+        const auto boundary = std::min(nextStart, qint64(durationMs));
+        QList<LyricWord> timings;
+        for (const auto &entry : acoustic.value("words"_L1).toArray()) {
+            const auto word = entry.toObject();
+            const int at = word.value("at"_L1).toInt(-1);
+            const int length = word.value("length"_L1).toInt();
+            const auto from = qint64(word.value("start"_L1).toInt(-1)) + wordShift;
+            const auto to = qint64(word.value("end"_L1).toInt(-1)) + wordShift;
+            if (at < 0 || length <= 0 || at > line.words.size() || length > line.words.size() - at
+                || from < start || from >= to || to > boundary
+                || (!timings.isEmpty() && from < timings.last().endTimeMs)) {
+                timings.clear();
+                break;
+            }
+            timings.append({quint32(from), quint32(to), at, length});
+        }
+        if (!timings.isEmpty()) {
+            line.timings = std::move(timings);
+            line.endTimeMs = line.timings.last().endTimeMs;
+            line.hasKnownEnd = true;
+        }
         moved = true;
     }
     if (!moved) return {Status::Unchanged, {}};
@@ -193,7 +223,7 @@ Correction assess(const Lyrics &source, const QList<int> &rows, const QJsonObjec
             moves[i] = (moves.at(i) + verified.at(i).start) / 2;
         }
     }
-    auto result = overlay(source, rows, std::move(moves), durationMs);
+    auto result = overlay(source, rows, std::move(moves), first.value("lines"_L1).toArray(), durationMs);
     if (unconfirmed && result.status == Status::Unchanged) result.status = Status::Disagree;
     return result;
 }
