@@ -43,21 +43,8 @@ T.Menu {
 
     delegate: StyledMenuItem {}
 
-    // it grows out of the edge nearest what it opened from: the top when it
-    // drops below, the bottom when it had to open above. reduced motion
-    // leaves the fade alone
-    transformOrigin: parent !== null && parent.height > 0 && y + height / 2 < parent.height / 2 ? Item.Bottom : Item.Top
-
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Appearance.duration(150); easing.type: Easing.OutCubic }
-        NumberAnimation {
-            property: "scale"
-            from: Appearance.reduceMotion ? 1 : 0.9
-            to: 1
-            duration: Appearance.motion(250)
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Appearance.curves.emphasizedDecel
-        }
     }
     exit: Transition {
         NumberAnimation { property: "opacity"; to: 0; duration: Appearance.duration(100) }

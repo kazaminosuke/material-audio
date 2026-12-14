@@ -2039,9 +2039,10 @@ for line in sys.stdin:
         QVERIFY(!waiting.isReady());
 
         helper.reset();
-        // both are woken, as cancelled, rather than left waiting for ever
+        // both are woken, as cancelled, rather than left waiting for ever;
+        // a coroutine woken by a signal resumes from the event loop
         for (auto *task : {&running, &waiting}) {
-            QVERIFY(task->isReady());
+            QTRY_VERIFY(task->isReady());
             bool cancelled = false;
             try {
                 QCoro::waitFor(*task);
