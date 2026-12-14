@@ -17,6 +17,18 @@ use rtrb::{Consumer, Producer, RingBuffer};
 const CLOCK_SPANS: usize = 64;
 const WORK_FRAMES: usize = 512;
 const LATE_BLOCKS: usize = 8;
+/// Recent differences between where the device said a block would play and
+/// where the blocks before it put it, kept to find the timing noise floor.
+const CLOCK_WINDOW: usize = 32;
+/// The fewest differences that may move a continuous clock.
+const CLOCK_SETTLE: usize = 8;
+/// Smaller disagreements are left alone, so contiguous blocks stay contiguous.
+const CLOCK_DEADBAND: f64 = 0.000_3;
+/// How far one block may move a continuous clock.
+const CLOCK_SLEW: f64 = 0.000_5;
+/// A difference this large is a real discontinuity, such as a stalled or
+/// restarted device, and is taken at once.
+const CLOCK_JUMP: f64 = 0.050;
 
 #[derive(Clone, Copy, Default)]
 pub struct PcmFrame {
@@ -45,6 +57,9 @@ pub struct RenderQueue {
 struct Reader {
     frames: Consumer<PcmFrame>,
     late: Late,
+    /// Device frames that went out silent since the last block, because the
+    /// queue had nothing ready for them.
+    silence: u64,
 }
 
 /// Blocks handed to the device that the clock, then being read, has yet to
@@ -58,6 +73,10 @@ struct Late {
 #[derive(Clone, Copy)]
 struct Block {
     frames: u64,
+    /// Device frames the block spans: its own and any silence merged into it.
+    device_frames: u64,
+    /// Silent device frames played between the previous block and this one.
+    lead_silence: u64,
     media_end: Duration,
     at: Instant,
     latency: Option<Duration>,
@@ -69,7 +88,10 @@ impl Late {
             *slot = Some(block);
             self.count += 1;
         } else if let Some(Some(last)) = self.blocks.last_mut() {
+            // Only the start of the first block is used; silence inside the
+            // merged run is still device time.
             last.frames += block.frames;
+            last.device_frames += block.lead_silence + block.device_frames;
             last.media_end = block.media_end;
         }
     }
@@ -77,7 +99,7 @@ impl Late {
     fn tell(&mut self, clock: &mut PresentationClock, rate: u32) {
         for slot in &mut self.blocks[..self.count] {
             if let Some(block) = slot.take() {
-                clock.submit(block.frames, block.media_end, block.at, block.latency, rate);
+                clock.submit(block, rate);
             }
         }
         self.count = 0;
@@ -112,6 +134,7 @@ impl RenderQueue {
             reader: Mutex::new(Reader {
                 frames,
                 late: Late::default(),
+                silence: 0,
             }),
             clock: Mutex::new(PresentationClock::new(from)),
             produced: AtomicU64::new(0),
@@ -222,7 +245,11 @@ impl RenderQueue {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return,
         };
-        let Reader { frames, late } = &mut *reader;
+        let Reader {
+            frames,
+            late,
+            silence,
+        } = &mut *reader;
         let (output, _) = output.as_chunks_mut::<2>();
         // Read first: what a producer adds before it finishes is then seen.
         let finished = self.finished.load(Ordering::Acquire);
@@ -247,11 +274,15 @@ impl RenderQueue {
         if let Some(media_end) = media_end {
             late.push(Block {
                 frames: count as u64,
+                device_frames: count as u64,
+                lead_silence: std::mem::take(silence),
                 media_end,
                 at,
                 latency,
             });
         }
+        // What the queue could not fill still plays, as silence.
+        *silence = silence.saturating_add((output.len() - count) as u64);
         if late.count > 0
             && let Ok(mut clock) = self.clock.try_lock()
         {
@@ -268,6 +299,14 @@ struct PresentationClock {
     submitted: Duration,
     latency: Option<Duration>,
     spans: VecDeque<Span>,
+    /// Where the device said recent blocks would play, less where the blocks
+    /// before them put them, in seconds. A late callback can only make the
+    /// first larger, so the smallest of these is the least disturbed.
+    residuals: [f64; CLOCK_WINDOW],
+    measured: usize,
+    /// The next block starts afresh from the device's own estimate, as after
+    /// a pause.
+    rebase: bool,
 }
 
 struct Span {
@@ -278,6 +317,23 @@ struct Span {
     estimated: bool,
 }
 
+/// `a - b` in seconds, negative where `a` is earlier.
+fn signed_seconds(a: Instant, b: Instant) -> f64 {
+    match a.checked_duration_since(b) {
+        Some(ahead) => ahead.as_secs_f64(),
+        None => -b.duration_since(a).as_secs_f64(),
+    }
+}
+
+fn shifted(at: Instant, seconds: f64) -> Instant {
+    let by = Duration::from_secs_f64(seconds.abs());
+    if seconds >= 0.0 {
+        at.checked_add(by).unwrap_or(at)
+    } else {
+        at.checked_sub(by).unwrap_or(at)
+    }
+}
+
 impl PresentationClock {
     fn new(from: Duration) -> Self {
         Self {
@@ -285,39 +341,109 @@ impl PresentationClock {
             submitted: from,
             latency: None,
             spans: VecDeque::with_capacity(CLOCK_SPANS),
+            residuals: [0.0; CLOCK_WINDOW],
+            measured: 0,
+            rebase: true,
         }
     }
 
-    fn submit(
-        &mut self,
-        frames: u64,
-        media_end: Duration,
-        at: Instant,
-        latency: Option<Duration>,
-        rate: u32,
-    ) {
+    /// Where a block that the device estimates at `proposed` starts. Blocks
+    /// play back to back, so the one before predicts it exactly but for the
+    /// device clock's drift against ours; the estimate itself is late by
+    /// however long the callback was kept from asking. Following the floor of
+    /// the difference corrects drift either way without taking on the
+    /// callback's lateness, which a running maximum would keep for good.
+    fn place(&mut self, proposed: Instant, lead_silence: u64, rate: u32) -> Instant {
+        let predicted = match self.spans.back() {
+            Some(span) if span.estimated && !self.rebase => {
+                span.end.checked_add(frame_time(lead_silence, rate))
+            }
+            _ => None,
+        };
+        self.rebase = false;
+        let Some(predicted) = predicted else {
+            self.measured = 0;
+            return proposed;
+        };
+        let residual = signed_seconds(proposed, predicted);
+        if residual > CLOCK_JUMP {
+            self.measured = 0;
+            return proposed;
+        }
+        self.residuals[self.measured % CLOCK_WINDOW] = residual;
+        self.measured += 1;
+        let count = self.measured.min(CLOCK_WINDOW);
+        if count < CLOCK_SETTLE {
+            return predicted;
+        }
+        let floor = self.residuals[..count]
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let correction = if count == CLOCK_WINDOW && floor < -CLOCK_JUMP {
+            // a whole window early: the device's latency changed
+            floor
+        } else if floor.abs() > CLOCK_DEADBAND {
+            floor.clamp(-CLOCK_SLEW, CLOCK_SLEW)
+        } else {
+            0.0
+        };
+        if correction == 0.0 {
+            return predicted;
+        }
+        for kept in &mut self.residuals[..count] {
+            *kept -= correction;
+        }
+        shifted(predicted, correction)
+    }
+
+    fn submit(&mut self, block: Block, rate: u32) {
+        let Block {
+            frames,
+            device_frames,
+            lead_silence,
+            media_end,
+            at,
+            latency,
+        } = block;
         self.frames += frames;
         let estimate = latency.and_then(|delay| at.checked_add(delay));
-        let proposed = estimate.unwrap_or(at);
-        // Backend estimates can jitter. Adjacent buffers play in queue order.
-        let start = self
-            .spans
-            .back()
-            .map_or(proposed, |span| span.end.max(proposed));
-        let end = start.checked_add(frame_time(frames, rate)).unwrap_or(start);
-        if self.spans.len() == CLOCK_SPANS {
-            self.spans.pop_front();
-        }
+        let start = match estimate {
+            Some(proposed) => self.place(proposed, lead_silence, rate),
+            // Without an estimate the spans only order the blocks.
+            None => self.spans.back().map_or(at, |span| span.end.max(at)),
+        };
+        let end = start
+            .checked_add(frame_time(device_frames, rate))
+            .unwrap_or(start);
         let to = self.submitted.max(media_end);
-        self.spans.push_back(Span {
+        let span = Span {
             from: self.submitted,
             to,
             start,
             end,
             estimated: estimate.is_some(),
-        });
+        };
         self.submitted = to;
         self.latency = latency.filter(|_| estimate.is_some());
+        if self.spans.len() == CLOCK_SPANS {
+            // The oldest span may go once a later one has begun: no one asks
+            // for a time before this callback. With a latency longer than
+            // the spans cover, every kept span is still ahead, so the newest
+            // two share one span rather than lose the one being heard.
+            if self.spans.get(1).is_some_and(|next| next.start <= at) {
+                self.spans.pop_front();
+            } else if let Some(back) = self.spans.back_mut()
+                && back.estimated == span.estimated
+            {
+                back.to = span.to;
+                back.end = span.end.max(back.end);
+                return;
+            } else {
+                self.spans.pop_front();
+            }
+        }
+        self.spans.push_back(span);
     }
 
     fn audible(&self, at: Instant) -> Option<Duration> {
@@ -349,6 +475,8 @@ impl PresentationClock {
                 span.end = end;
             }
         }
+        // A restarted device may take longer than the pause to play again.
+        self.rebase = true;
     }
 }
 
@@ -501,10 +629,14 @@ mod tests {
         let now = Instant::now();
         let mut clock = PresentationClock::new(Duration::from_millis(300));
         clock.submit(
-            20,
-            Duration::from_millis(340),
-            now,
-            Some(Duration::from_millis(10)),
+            Block {
+                frames: 20,
+                device_frames: 20,
+                lead_silence: 0,
+                media_end: Duration::from_millis(340),
+                at: now,
+                latency: Some(Duration::from_millis(10)),
+            },
             1_000,
         );
         let paused = now + Duration::from_millis(15);
@@ -513,10 +645,14 @@ mod tests {
         clock.resume(paused, resumed);
         assert_eq!(clock.audible(resumed), Some(Duration::from_millis(310)));
         clock.submit(
-            20,
-            Duration::from_millis(350),
-            now + Duration::from_millis(90),
-            Some(Duration::ZERO),
+            Block {
+                frames: 20,
+                device_frames: 20,
+                lead_silence: 0,
+                media_end: Duration::from_millis(350),
+                at: now + Duration::from_millis(90),
+                latency: Some(Duration::ZERO),
+            },
             1_000,
         );
         assert_eq!(
@@ -589,5 +725,183 @@ mod tests {
         let snapshot = buffer.position(None);
         assert_eq!(snapshot.submitted, Duration::from_nanos(20_833));
         assert_eq!(snapshot.input_error, Some(io::ErrorKind::TimedOut));
+    }
+    /// A device that pulls `period` frames at a time from a queue and reports
+    /// a constant output delay; each callback learns of it `late(n)` after it
+    /// actually asked. The device's crystal runs `ppm` fast against ours.
+    /// `run` returns the clock's worst error against what is really being
+    /// heard, over the queries made after `settle`, and how many queries it
+    /// could not answer.
+    struct FakeDevice {
+        rate: u32,
+        period: u64,
+        latency: Duration,
+        ppm: f64,
+    }
+
+    impl FakeDevice {
+        fn run(&self, seconds: f64, settle: f64, late: impl Fn(u64) -> Duration) -> (f64, usize) {
+            let base = Instant::now();
+            let mut clock = PresentationClock::new(Duration::ZERO);
+            let device_rate = f64::from(self.rate) * (1.0 + self.ppm * 1e-6);
+            let callbacks = (seconds * f64::from(self.rate) / self.period as f64) as u64;
+            let mut played = 0u64;
+            let mut media = 0u64;
+            let mut worst = 0.0f64;
+            let mut missing = 0;
+            for n in 0..callbacks {
+                let asked = played as f64 / device_rate;
+                media += self.period;
+                clock.submit(
+                    Block {
+                        frames: self.period,
+                        device_frames: self.period,
+                        lead_silence: 0,
+                        media_end: frame_time(media, self.rate),
+                        at: base + Duration::from_secs_f64(asked) + late(n),
+                        latency: Some(self.latency),
+                    },
+                    self.rate,
+                );
+                played += self.period;
+                if asked < settle {
+                    continue;
+                }
+                // ask a little after the callback, as the interface does
+                let query = asked + 0.001;
+                let Some(audible) = clock.audible(base + Duration::from_secs_f64(query)) else {
+                    missing += 1;
+                    continue;
+                };
+                // what was really heard then; without starvation every device
+                // frame carries the media frame of the same number
+                let device_frame = ((query - self.latency.as_secs_f64()) * device_rate).max(0.0);
+                let truth = device_frame / f64::from(self.rate);
+                let error = (audible.as_secs_f64() - truth).abs();
+                if std::env::var_os("CLOCK_PROBE").is_some() && error > worst {
+                    eprintln!("{n}: {error:.6}");
+                }
+                worst = worst.max(error);
+            }
+            (worst, missing)
+        }
+    }
+
+    #[test]
+    fn long_output_delays_keep_the_heard_span_at_every_rate() {
+        for rate in [44_100, 48_000, 96_000, 192_000] {
+            for latency_ms in [5, 40, 181, 360, 500] {
+                let device = FakeDevice {
+                    rate,
+                    period: 256,
+                    latency: Duration::from_millis(latency_ms),
+                    ppm: 0.0,
+                };
+                let (worst, missing) = device.run(3.0, 0.6, |_| Duration::ZERO);
+                assert_eq!(missing, 0, "{rate} Hz, {latency_ms} ms");
+                assert!(worst < 0.000_5, "{rate} Hz, {latency_ms} ms: {worst}");
+            }
+        }
+    }
+
+    #[test]
+    fn late_callbacks_do_not_leave_the_clock_late() {
+        let device = FakeDevice {
+            rate: 48_000,
+            period: 256,
+            latency: Duration::from_millis(40),
+            ppm: 0.0,
+        };
+        // one 15 ms stall early on, then everyday 0-3 ms scheduling noise
+        let noise = |n: u64| {
+            if n == 40 {
+                return Duration::from_millis(15);
+            }
+            let hash = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
+            Duration::from_micros(hash % 3_000)
+        };
+        let (worst, missing) = device.run(20.0, 2.0, noise);
+        assert_eq!(missing, 0);
+        assert!(worst < 0.001, "{worst}");
+    }
+
+    #[test]
+    fn the_device_clock_drifting_either_way_is_followed() {
+        for ppm in [-200.0, 100.0, 200.0] {
+            let device = FakeDevice {
+                rate: 48_000,
+                period: 512,
+                latency: Duration::from_millis(30),
+                ppm,
+            };
+            let (worst, missing) = device.run(600.0, 1.0, |_| Duration::ZERO);
+            assert_eq!(missing, 0);
+            assert!(worst < 0.002, "{ppm} ppm: {worst}");
+        }
+    }
+
+    #[test]
+    fn silence_from_an_empty_queue_delays_what_follows() {
+        let rate = 1_000;
+        let mut clock = PresentationClock::new(Duration::ZERO);
+        let now = Instant::now();
+        let latency = Some(Duration::from_millis(100));
+        // 10 ms heard, then 30 ms of silence the queue could not fill
+        clock.submit(
+            Block {
+                frames: 10,
+                device_frames: 10,
+                lead_silence: 0,
+                media_end: Duration::from_millis(10),
+                at: now,
+                latency,
+            },
+            rate,
+        );
+        clock.submit(
+            Block {
+                frames: 10,
+                device_frames: 10,
+                lead_silence: 30,
+                media_end: Duration::from_millis(20),
+                at: now + Duration::from_millis(40),
+                latency,
+            },
+            rate,
+        );
+        let at = |ms| clock.audible(now + Duration::from_millis(ms));
+        assert_eq!(at(105), Some(Duration::from_millis(5)));
+        // the silence holds the position
+        assert_eq!(at(125), Some(Duration::from_millis(10)));
+        assert_eq!(at(145), Some(Duration::from_millis(15)));
+    }
+
+    #[test]
+    fn a_queue_that_runs_short_counts_its_silence_as_device_time() {
+        let buffer = RenderQueue::new(1_000, 512, Duration::ZERO);
+        let mut made = 0;
+        let mut supply = |count: u64| {
+            buffer.produce(
+                |pcm| {
+                    for frame in &mut pcm[..count as usize] {
+                        made += 1;
+                        *frame = PcmFrame {
+                            stereo: [0.5; 2],
+                            media_end: frame_time(made, 1_000),
+                        };
+                    }
+                    count as usize
+                },
+                || None,
+            );
+        };
+        supply(5);
+        let now = Instant::now();
+        let latency = Some(Duration::from_millis(50));
+        let mut output = [0.0; 20];
+        // 5 frames then 5 silent ones
+        buffer.render(&mut output, 1.0, now, latency);
+        let later = buffer.position(Some(now + Duration::from_millis(58)));
+        assert_eq!(later.audible, Some(Duration::from_millis(5)));
     }
 }
