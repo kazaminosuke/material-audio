@@ -95,7 +95,7 @@ QCoro::Task<VaultResult> vault(VaultOperation operation, QByteArray payload = {}
         }
         case VaultOperation::Write:
             result.ok = secret_password_store_sync(&schema, SECRET_COLLECTION_DEFAULT,
-                "Swiftify YouTube Music session", payload.constData(), cancellation.get(), &error,
+                "Material Audio YouTube Music session", payload.constData(), cancellation.get(), &error,
                 application, swiftify, scope, session, nullptr);
             payload.fill('\0');
             break;

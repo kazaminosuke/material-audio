@@ -16,6 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "app/Paths.h"
 #include "app/Settings.h"
 #include "FakeCore.h"
 #include "library/SmartPlaylists.h"
@@ -511,8 +512,8 @@ private slots:
     void youtubeArtistArtworksPopulateLocalStats()
     {
         QStandardPaths::setTestModeEnabled(true);
-        const QString cacheFile = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
-            + QStringLiteral("/Swiftify/artist-genres.json");
+        // where the store keeps it, even beside a Swiftify folder left by an older run
+        const QString cacheFile = swiftify::paths::cacheDirectory() + QStringLiteral("/artist-genres.json");
         QFile::remove(cacheFile);
         const auto cleanup = qScopeGuard([&] {
             QFile::remove(cacheFile);

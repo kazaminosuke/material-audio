@@ -67,7 +67,7 @@ SettingsPage {
                     StyledText {
                         width: parent.width
                         text: about.revealed ? qsTr("no secret dev options here...")
-                                             : qsTr("developed by addenator, the best programmer on earth")
+                                             : qsTr("Developed by kazaminosuke")
                         wrapMode: Text.Wrap
                         animateChange: true
                         font.pixelSize: Appearance.fontSize.smaller
@@ -75,6 +75,21 @@ SettingsPage {
                     }
                 }
             }
+        }
+        SettingRow {
+            text: qsTr("Source code")
+            note: "github.com/kazaminosuke/swiftify"
+            symbol: "code"
+            interactive: true
+            onClicked: Qt.openUrlExternally("https://github.com/kazaminosuke/swiftify")
+        }
+        SettingRow {
+            // the app this one grew from, and the people who wrote it
+            text: qsTr("Based on Swiftify")
+            note: qsTr("By shred0s, addenator and the Swiftify contributors. Licensed under GPL-3.0-or-later.")
+            symbol: "favorite"
+            interactive: true
+            onClicked: Qt.openUrlExternally("https://github.com/swiftify-org/swiftify")
         }
     }
 

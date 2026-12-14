@@ -7,8 +7,10 @@
 #   ~/.local/share/applications/swiftify.desktop
 #   ~/.local/share/icons/hicolor/*/apps/swiftify.png
 #
-# Settings (~/.config/Swiftify), data (~/.local/share/Swiftify), cache
-# (~/.cache/Swiftify) and the YouTube Music sign-in in the Secret Service
+# Settings (~/.config/material-audio), data (~/.local/share/material-audio),
+# cache (~/.cache/material-audio), Swiftify's older ~/.config/Swiftify,
+# ~/.local/share/Swiftify and ~/.cache/Swiftify (which the app copies to the new
+# ones once, and leaves) and the YouTube Music sign-in in the Secret Service
 # keyring are never touched, so an update keeps them.
 #
 # usage: ./install.sh [--prefix DIR]   (default ~/.local)

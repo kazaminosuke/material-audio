@@ -44,7 +44,7 @@ YouTube Music の曲で配信の読み込みが途切れた場合と、再生開
 
 外部取得は並列数、期限、取得元ごとの `Retry-After` を管理する。曲名、アーティスト、曲長、メタデータの確認方法と同期粒度を評価し、精度が優る候補に短い待ち時間を取る。曲、サインイン状態、無効化設定が変化したら不要な要求を取り消す。直後のキュー候補だけ先読みする。
 
-見つかった歌詞はメモリと `~/.cache/Swiftify/lyrics` に保存し、同じ曲で問い合わせを繰り返さない。保存の単位は曲と取得設定。単語同期は 60 日、行同期は 7 日、同期なしは 2 日、「なし」は 12 時間で取り直す。応答しなかった取得元があるときは保存しない。アカウントを切り替えると消去する。
+見つかった歌詞はメモリと `~/.cache/material-audio/lyrics`（旧版は `~/.cache/Swiftify/lyrics`） に保存し、同じ曲で問い合わせを繰り返さない。保存の単位は曲と取得設定。単語同期は 60 日、行同期は 7 日、同期なしは 2 日、「なし」は 12 時間で取り直す。応答しなかった取得元があるときは保存しない。アカウントを切り替えると消去する。
 
 曲名・作詞作曲などの表記が歌詞の冒頭や末尾に混ざる取得元（Kugou、QQ Music、LyricsPlus、LRCLIB など）があるため、外部の歌詞からは歌い出しの前と歌い終わりの後のクレジット行を除く。
 
@@ -67,7 +67,7 @@ YouTube Music の曲で配信の読み込みが途切れた場合と、再生開
 
 外部取得元には曲名・アーティスト・アルバム・曲長のうち照合に必要な値を送る。動画別の取得元は動画 ID を送る。外部歌詞サービスにアカウントの Cookie、認証情報、再生 URL を送らない。設定で外部取得を無効にできる。取得元と同期の有無は歌詞パネルに表示する。歌詞取得元の一覧と過去の実測は下記の 2026-12-01 の記録を参照。 [実装・品質監査](history/audits/2026-12-02.md)
 
-YouTube Music の曲とローカル曲には利用者の LRC・TTML ファイルを関連付けられる。歌詞ツールの「この曲に歌詞ファイルを使う」で選んだファイルを `~/.local/share/Swiftify/lyrics/` にコピーし（YouTube Music の曲は `<動画ID>.lrc` か `.ttml`）、どの取得元よりも優先する。AI で補正した歌詞は `.swiftify.ttml` に保存する。「この曲に保存した歌詞の使用をやめる」でこれらのファイルを削除し、取得元へ問い合わせ直す。
+YouTube Music の曲とローカル曲には利用者の LRC・TTML ファイルを関連付けられる。歌詞ツールの「この曲に歌詞ファイルを使う」で選んだファイルを `~/.local/share/material-audio/lyrics/`（旧版は `~/.local/share/Swiftify/lyrics/`） にコピーし（YouTube Music の曲は `<動画ID>.lrc` か `.ttml`）、どの取得元よりも優先する。AI で補正した歌詞は `.swiftify.ttml` に保存する。「この曲に保存した歌詞の使用をやめる」でこれらのファイルを削除し、取得元へ問い合わせ直す。
 
 メイン画面の歌詞パネルは左端のつまみをドラッグして広さを変えられる。つまみにフォーカスして `←` で広げ、`→` で狭められる。設定値は256〜640論理 px の範囲で保存し、狭いウィンドウでは設定値を維持したまま表示幅を調整する。キューの幅は従来の固定値を使う。
 
@@ -75,7 +75,7 @@ YouTube Music の曲とローカル曲には利用者の LRC・TTML ファイル
 
 ## インストール
 
-`tools/build-cachyos-release.sh --install` が Spotify 無効の Release を最大4ジョブで `../experiments/swiftify-release` にビルドし、`../dist/swiftify-<版>-cachyos-x86_64/` に配布ディレクトリを作ってから現在のユーザーへインストールする。アプリは `~/.local/opt/swiftify`、コマンドは `~/.local/bin/swiftify`、ランチャー項目は `~/.local/share/applications/swiftify.desktop`。同じコマンドで更新し、配布ディレクトリの `install.sh`／`uninstall.sh` でビルドせずに再インストール・削除できる。設定（`~/.config/Swiftify`）、データ、キャッシュ、キーリングの接続は変更しない。試験は従来どおり `XDG_CONFIG_HOME` などを別ディレクトリに向けた試験用プロファイルで行い、製品用プロファイル（既定の XDG ディレクトリ）と分ける。 [インストールの説明](../packaging/cachyos/README.md)
+`tools/build-cachyos-release.sh --install` が Spotify 無効の Release を最大4ジョブで `../experiments/swiftify-release` にビルドし、`../dist/swiftify-<版>-cachyos-x86_64/` に配布ディレクトリを作ってから現在のユーザーへインストールする。アプリは `~/.local/opt/swiftify`、コマンドは `~/.local/bin/swiftify`、ランチャー項目は `~/.local/share/applications/swiftify.desktop`。同じコマンドで更新し、配布ディレクトリの `install.sh`／`uninstall.sh` でビルドせずに再インストール・削除できる。設定（`~/.config/material-audio`、旧版は `~/.config/Swiftify`）、データ、キャッシュ、キーリングの接続は変更しない。試験は従来どおり `XDG_CONFIG_HOME` などを別ディレクトリに向けた試験用プロファイルで行い、製品用プロファイル（既定の XDG ディレクトリ）と分ける。 [インストールの説明](../packaging/cachyos/README.md)
 
 ## ビルドと引き継ぎ
 

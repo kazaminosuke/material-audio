@@ -31,7 +31,7 @@ namespace swiftify::logging {
 void applyEnvironmentVariables();
 
 /// checks if logging is requested (via settings or SWIFTIFY_LOG), sets the OS
-/// variables, rotates old logs, redirects stderr/stdout to swiftify.log in the
+/// variables, rotates old logs, redirects stderr/stdout to material-audio.log in the
 /// log directory, and installs the formatted message handler.
 void setupLogging();
 

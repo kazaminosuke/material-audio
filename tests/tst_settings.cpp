@@ -16,16 +16,56 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "app/Paths.h"
 #include "app/Settings.h"
 #include "app/Translations.h"
 
+#include <QDir>
+#include <QFile>
 #include <QSettings>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
+
 using swiftify::Settings;
+namespace paths = swiftify::paths;
+
+namespace {
+
+bool write(const QString &path, const QByteArray &contents)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+QByteArray read(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("<missing>");
+}
+
+/// what a migration left beside the folders: nothing, once it has finished
+QStringList leftovers(const QString &parent)
+{
+    return QDir(parent).entryList({QStringLiteral(".material-audio-migration-*")},
+                                  QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+}
+
+/// a Swiftify folder as an older version left it
+void makeLegacy(const QString &legacy)
+{
+    QVERIFY(write(legacy + QStringLiteral("/listening-history.jsonl"), "{\"song\":1}\n"));
+    QVERIFY(write(legacy + QStringLiteral("/lyrics/abc.track.lrc"), "[00:01.00]line\n"));
+    QVERIFY(write(legacy + QStringLiteral("/.hidden"), "kept"));
+}
+
+} // namespace
 
 class SettingsTest : public QObject {
     Q_OBJECT
@@ -502,6 +542,177 @@ private slots:
         }
         Settings reopened(path);
         QVERIFY(reopened.windowControlsOnRight());
+    }
+
+    void migrationCopiesWhenOnlyTheOldFolderIsThere()
+    {
+        QTemporaryDir root;
+        const QString legacy = root.filePath(QStringLiteral("Swiftify"));
+        const QString target = root.filePath(QStringLiteral("material-audio"));
+        makeLegacy(legacy);
+        // before the copy, everything is read where it always was
+        QCOMPARE(paths::resolved(legacy, target), legacy);
+
+        QCOMPARE(paths::copyLegacyDirectory(legacy, target), paths::Migration::Copied);
+        QCOMPARE(read(target + QStringLiteral("/listening-history.jsonl")), QByteArray("{\"song\":1}\n"));
+        QCOMPARE(read(target + QStringLiteral("/lyrics/abc.track.lrc")), QByteArray("[00:01.00]line\n"));
+        QCOMPARE(read(target + QStringLiteral("/.hidden")), QByteArray("kept"));
+        // the old folder is only read
+        QCOMPARE(read(legacy + QStringLiteral("/listening-history.jsonl")), QByteArray("{\"song\":1}\n"));
+        QCOMPARE(read(legacy + QStringLiteral("/lyrics/abc.track.lrc")), QByteArray("[00:01.00]line\n"));
+        QVERIFY(leftovers(root.path()).isEmpty());
+        QCOMPARE(paths::resolved(legacy, target), target);
+    }
+
+    void migrationNeverWritesOverTheNewFolder()
+    {
+        QTemporaryDir root;
+        const QString legacy = root.filePath(QStringLiteral("Swiftify"));
+        const QString target = root.filePath(QStringLiteral("material-audio"));
+        makeLegacy(legacy);
+        QVERIFY(write(target + QStringLiteral("/listening-history.jsonl"), "newer"));
+
+        QCOMPARE(paths::copyLegacyDirectory(legacy, target), paths::Migration::AlreadyThere);
+        QCOMPARE(read(target + QStringLiteral("/listening-history.jsonl")), QByteArray("newer"));
+        QVERIFY(!QFileInfo::exists(target + QStringLiteral("/lyrics")));
+        QCOMPARE(paths::resolved(legacy, target), target);
+        // and nothing to copy is not a failure
+        QCOMPARE(paths::copyLegacyDirectory(root.filePath(QStringLiteral("none")), root.filePath(QStringLiteral("new"))),
+                 paths::Migration::NothingToCopy);
+        QVERIFY(!QFileInfo::exists(root.filePath(QStringLiteral("new"))));
+    }
+
+    void migrationThatStopsHalfwayLeavesNothingAndKeepsTheOldFolder()
+    {
+        QTemporaryDir root;
+        const QString legacy = root.filePath(QStringLiteral("Swiftify"));
+        const QString target = root.filePath(QStringLiteral("material-audio"));
+        makeLegacy(legacy);
+
+        bool sawCopy = false;
+        const auto outcome = paths::copyLegacyDirectory(legacy, target, [&](const QString &staging) {
+            sawCopy = QFileInfo::exists(staging + QStringLiteral("/lyrics/abc.track.lrc"));
+            return false; // as if the disk filled up before the copy was finished
+        });
+        QVERIFY(sawCopy);
+        QCOMPARE(outcome, paths::Migration::Failed);
+        QVERIFY(!QFileInfo::exists(target));
+        QVERIFY(leftovers(root.path()).isEmpty());
+        QCOMPARE(read(legacy + QStringLiteral("/lyrics/abc.track.lrc")), QByteArray("[00:01.00]line\n"));
+        // this run goes on with the old folder, and the next start tries again
+        QCOMPARE(paths::resolved(legacy, target), legacy);
+        QCOMPARE(paths::copyLegacyDirectory(legacy, target), paths::Migration::Copied);
+        QCOMPARE(read(target + QStringLiteral("/lyrics/abc.track.lrc")), QByteArray("[00:01.00]line\n"));
+    }
+
+    void migrationSharesDownloadedModelsInsteadOfCopyingThem()
+    {
+#ifdef Q_OS_UNIX
+        QTemporaryDir root;
+        const QString legacy = root.filePath(QStringLiteral("Swiftify"));
+        const QString target = root.filePath(QStringLiteral("material-audio"));
+        makeLegacy(legacy);
+        QVERIFY(write(legacy + QStringLiteral("/models/w2v-bert-lyrics.gguf"), "model"));
+        QVERIFY(write(legacy + QStringLiteral("/models/tifa-ja-st.onnx.part"), "half"));
+
+        QCOMPARE(paths::copyLegacyDirectory(legacy, target), paths::Migration::Copied);
+        const auto node = [](const QString &path) {
+            struct stat about{};
+            return ::stat(QFile::encodeName(path).constData(), &about) == 0 ? about.st_ino : ino_t(0);
+        };
+        // a whole model is one file under two names, taking no more space
+        QCOMPARE(read(target + QStringLiteral("/models/w2v-bert-lyrics.gguf")), QByteArray("model"));
+        QCOMPARE(node(target + QStringLiteral("/models/w2v-bert-lyrics.gguf")),
+                 node(legacy + QStringLiteral("/models/w2v-bert-lyrics.gguf")));
+        // a download still being appended to is copied, so the old one is untouched
+        QCOMPARE(read(target + QStringLiteral("/models/tifa-ja-st.onnx.part")), QByteArray("half"));
+        QVERIFY(node(target + QStringLiteral("/models/tifa-ja-st.onnx.part"))
+                != node(legacy + QStringLiteral("/models/tifa-ja-st.onnx.part")));
+        // and so is everything else
+        QVERIFY(node(target + QStringLiteral("/listening-history.jsonl"))
+                != node(legacy + QStringLiteral("/listening-history.jsonl")));
+#else
+        QSKIP("Hard links are checked through stat, a Unix call.");
+#endif
+    }
+
+    void migrationOfAnUnreadableFileFallsBackToTheOldFolder()
+    {
+#ifdef Q_OS_UNIX
+        QTemporaryDir root;
+        const QString legacy = root.filePath(QStringLiteral("Swiftify"));
+        const QString target = root.filePath(QStringLiteral("material-audio"));
+        makeLegacy(legacy);
+        const QString locked = legacy + QStringLiteral("/lyrics/locked.lrc");
+        QVERIFY(write(locked, "secret"));
+        QVERIFY(QFile::setPermissions(locked, {}));
+        const auto unlock = qScopeGuard([&] { QFile::setPermissions(locked, QFile::ReadOwner | QFile::WriteOwner); });
+        if (QFile(locked).open(QIODevice::ReadOnly)) QSKIP("Running with privileges that read any file.");
+
+        QCOMPARE(paths::copyLegacyDirectory(legacy, target), paths::Migration::Failed);
+        QVERIFY(!QFileInfo::exists(target));
+        QVERIFY(leftovers(root.path()).isEmpty());
+        QCOMPARE(paths::resolved(legacy, target), legacy);
+        QCOMPARE(read(legacy + QStringLiteral("/listening-history.jsonl")), QByteArray("{\"song\":1}\n"));
+#else
+        QSKIP("File permissions are a Unix check.");
+#endif
+    }
+
+    void migrationCopiesSettingsDataAndCacheOnce()
+    {
+#ifdef Q_OS_LINUX
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QByteArray previousData = qgetenv("XDG_DATA_HOME");
+        const QByteArray previousCache = qgetenv("XDG_CACHE_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (previousData.isNull()) qunsetenv("XDG_DATA_HOME");
+            else qputenv("XDG_DATA_HOME", previousData);
+            if (previousCache.isNull()) qunsetenv("XDG_CACHE_HOME");
+            else qputenv("XDG_CACHE_HOME", previousCache);
+        });
+        qputenv("XDG_DATA_HOME", QFile::encodeName(root.filePath(QStringLiteral("data"))));
+        qputenv("XDG_CACHE_HOME", QFile::encodeName(root.filePath(QStringLiteral("cache"))));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.filePath(QStringLiteral("config")));
+
+        const QString legacySettings = root.filePath(QStringLiteral("config/Swiftify/Swiftify.ini"));
+        {
+            QSettings old(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("Swiftify"), QStringLiteral("Swiftify"));
+            QCOMPARE(old.fileName(), legacySettings);
+            old.setValue(QStringLiteral("windowControlsOnRight"), true);
+        }
+        makeLegacy(root.filePath(QStringLiteral("data/Swiftify")));
+        QVERIFY(write(root.filePath(QStringLiteral("cache/Swiftify/lyrics/cached.json")), "cached"));
+        QCOMPARE(paths::settingsFilePath(), legacySettings);
+        QCOMPARE(paths::dataDirectory(), root.filePath(QStringLiteral("data/Swiftify")));
+
+        const QStringList report = paths::migrateLegacyStorage();
+        QCOMPARE(report.size(), 3);
+        const QString currentSettings = root.filePath(QStringLiteral("config/material-audio/material-audio.ini"));
+        QCOMPARE(paths::settingsFilePath(), currentSettings);
+        QVERIFY(Settings(currentSettings).windowControlsOnRight());
+        QCOMPARE(paths::dataDirectory(), root.filePath(QStringLiteral("data/material-audio")));
+        QCOMPARE(paths::cacheDirectory(), root.filePath(QStringLiteral("cache/material-audio")));
+        QCOMPARE(read(paths::dataDirectory() + QStringLiteral("/listening-history.jsonl")), QByteArray("{\"song\":1}\n"));
+        QCOMPARE(read(paths::cacheDirectory() + QStringLiteral("/lyrics/cached.json")), QByteArray("cached"));
+        // the cache is moved rather than copied: it can all be fetched again
+        QVERIFY(!QFileInfo::exists(root.filePath(QStringLiteral("cache/Swiftify"))));
+        // Swiftify's own files stay, for an older version or a way back
+        QVERIFY(QFileInfo::exists(legacySettings));
+        QVERIFY(QFileInfo::exists(root.filePath(QStringLiteral("data/Swiftify/listening-history.jsonl"))));
+
+        // a later start copies nothing over what has changed since
+        QVERIFY(write(paths::dataDirectory() + QStringLiteral("/listening-history.jsonl"), "newer"));
+        {
+            Settings(currentSettings).setWindowControlsOnRight(false);
+        }
+        paths::migrateLegacyStorage();
+        QCOMPARE(read(paths::dataDirectory() + QStringLiteral("/listening-history.jsonl")), QByteArray("newer"));
+        QVERIFY(!Settings(currentSettings).windowControlsOnRight());
+#else
+        QSKIP("The folders are pointed elsewhere through XDG variables, which only Linux reads.");
+#endif
     }
 };
 

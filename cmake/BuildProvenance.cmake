@@ -41,7 +41,7 @@ function(swiftify_record_provenance)
         set(keychain_source "disabled")
     endif()
     set(manifest "${SWIFTIFY_LICENSE_DIRECTORY}/build-provenance.txt")
-    file(WRITE "${manifest}" "Swiftify ${PROJECT_VERSION}
+    file(WRITE "${manifest}" "Material Audio ${PROJECT_VERSION}
 CMake target ${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_PROCESSOR}
 C++ compiler ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}
 Spotify ${ENABLE_SPOTIFY}

@@ -105,8 +105,7 @@ void adoptNewLyricsSources(QSettings &store, QStringList &order, QStringList &en
 
 Settings::Settings(QObject *parent)
     : QObject(parent)
-    , m_store(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("Swiftify"),
-              QStringLiteral("Swiftify"))
+    , m_store(paths::settingsFilePath(), QSettings::IniFormat)
 {
     load();
     if (!s_instance) {

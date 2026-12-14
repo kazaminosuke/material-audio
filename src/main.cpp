@@ -284,6 +284,9 @@ int main(int argc, char *argv[])
     setupAudioEnvironment();
 #endif
     tuneSceneGraph();
+    // kept as Swiftify: the single-instance socket falls back to a folder named
+    // after it, and a Swiftify still running must still be found there. the
+    // app's own folders are named in app/Paths.cpp, not after this.
     QGuiApplication::setApplicationName(QStringLiteral("Swiftify"));
     QGuiApplication::setApplicationVersion(QStringLiteral(SWIFTIFY_VERSION));
     // the wayland app id, which hyprland window rules and the .desktop file match.
@@ -323,9 +326,12 @@ int main(int argc, char *argv[])
     const auto startup = instance.start(arguments, spotifyRequested || spotifyDisabled || localOnly);
     if (startup == SingleInstance::Start::Forwarded) return EXIT_SUCCESS;
     if (startup == SingleInstance::Start::Failed) {
-        qWarning("Could not contact the running Swiftify instance or start this mode.");
+        qWarning("Could not contact the running Material Audio instance or start this mode.");
         return EXIT_FAILURE;
     }
+    // only the one running copy moves Swiftify's folders across, and only now:
+    // a Swiftify still running would have taken the command above instead
+    paths::migrateLegacyStorage();
 #ifdef Q_OS_MACOS
     WindowTuner windowTuner;
     application.installEventFilter(&windowTuner);

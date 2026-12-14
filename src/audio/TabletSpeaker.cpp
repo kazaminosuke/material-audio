@@ -162,7 +162,7 @@ void TabletSpeaker::runPairing(PairingAction action)
         Result result{-1, {}};
         switch (action) {
         case PairingAction::Save:
-            if (secret_password_store_sync(&schema, SECRET_COLLECTION_DEFAULT, "Swiftify iPad pairing",
+            if (secret_password_store_sync(&schema, SECRET_COLLECTION_DEFAULT, "Material Audio iPad pairing",
                     payload.constData(), cancel.get(), &error, "scope", scope, nullptr))
                 result.status = 1;
             payload.fill('\0');

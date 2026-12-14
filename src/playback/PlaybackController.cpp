@@ -19,6 +19,7 @@
 #include "playback/PlaybackController.h"
 
 #include "app/ErrorCenter.h"
+#include "app/Paths.h"
 #include "app/Settings.h"
 #include "core/BoundedRead.h"
 #include "core/PlaybackCore.h"
@@ -2786,9 +2787,8 @@ QString PlaybackController::youtubeLyricsBase(const Song &song)
            })) {
         return {};
     }
-    // nothing is created here: the folder is made when a file is first saved
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + QStringLiteral("/Swiftify/lyrics/") + id + QStringLiteral(".track");
+    // the lyrics folder is made when a file is first saved
+    return paths::dataDirectory() + QStringLiteral("/lyrics/") + id + QStringLiteral(".track");
 }
 
 QString PlaybackController::ownLyricsBase(const Song &song)
@@ -2825,7 +2825,7 @@ bool PlaybackController::attachLyricsFile(const QUrl &file)
     const QString text = data ? QString::fromUtf8(*data) : QString();
     const auto parsed = ttml ? Lyrics::fromTtml(text) : Lyrics::fromLrc(text);
     if (!parsed || parsed->lines.isEmpty()) {
-        reportError(QStringLiteral("Attaching lyrics"), tr("That file has no lyrics Swiftify can read (LRC or TTML)."));
+        reportError(QStringLiteral("Attaching lyrics"), tr("That file has no lyrics Material Audio can read (LRC or TTML)."));
         return false;
     }
     return saveLyricsFile(*m_currentSong, *data, ttml);
@@ -2923,10 +2923,9 @@ bool PlaybackController::keepLyrics(const Song &song, const std::optional<QByteA
 
 QString PlaybackController::managedLocalLyricsBase(const Song &song)
 {
-    const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-    if (data.isEmpty() || !song.isLocalFile()) return {};
+    if (QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation).isEmpty() || !song.isLocalFile()) return {};
     const auto identity = QCryptographicHash::hash(song.uri.toUtf8(), QCryptographicHash::Sha256).toHex();
-    return data + QStringLiteral("/Swiftify/lyrics/local-") + QString::fromLatin1(identity) + QStringLiteral(".track");
+    return paths::dataDirectory() + QStringLiteral("/lyrics/local-") + QString::fromLatin1(identity) + QStringLiteral(".track");
 }
 
 void PlaybackController::seekToLyricLine(int index)

@@ -57,5 +57,6 @@ command -v update-desktop-database >/dev/null && update-desktop-database -q "$SH
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$SHARE/icons/hicolor" 2>/dev/null || true
 
 echo "removed Material Audio from $PREFIX"
-echo "kept: ~/.config/Swiftify, ~/.local/share/Swiftify, ~/.cache/Swiftify and the YouTube Music sign-in"
+echo "kept: ~/.config/material-audio, ~/.local/share/material-audio, ~/.cache/material-audio,"
+echo "      Swiftify's ~/.config/Swiftify, ~/.local/share/Swiftify, ~/.cache/Swiftify and the YouTube Music sign-in"
 echo "(Settings → Account → Disconnect removes the sign-in from the keyring)"
