@@ -2392,7 +2392,7 @@ private slots:
                           "  property alias card: card\n"
                           "  property bool claimedWhileUnarmed\n"
                           "  MediaArtwork { id: card; x: 30; y: 300; width: 120; height: 120; source: \"https://example.com/a.jpg\" }\n"
-                          "  HeroFlight { anchors.fill: parent }\n"
+                          "  HeroFlight { objectName: 'heroFlyer'; anchors.fill: parent }\n"
                           "  function launch() { UiState.launchHero(card.cover, card.source, false) }\n"
                           "  function flyHome() { UiState.launchReturn(Qt.rect(40, 40, 232, 232), card.cover, card.source, false) }\n"
                           "  function open(): Item {\n"
@@ -2432,6 +2432,26 @@ private slots:
         QCOMPARE(state->property("heroTarget").value<QQuickItem *>(), cover);
         QCOMPARE(cover->opacity(), 0.0);
         QTRY_VERIFY_WITH_TIMEOUT(!state->property("heroTarget").value<QQuickItem *>(), 4000);
+        QCOMPARE(cover->opacity(), 1.0);
+
+        // Turning reduced motion on in flight releases the real cover. Both
+        // the singleton and the flyer's binding must agree that it has landed.
+        auto *flyer = object->findChild<QQuickItem *>(QStringLiteral("heroFlyer"));
+        QVERIFY(flyer);
+        QVERIFY(QMetaObject::invokeMethod(object.get(), "flyHome"));
+        QVERIFY(flyer->isVisible());
+        rig.settings.setReduceMotion(true);
+        QVERIFY(!state->property("heroTarget").value<QQuickItem *>());
+        QVERIFY(!flyer->property("destination").value<QQuickItem *>());
+        QVERIFY(!flyer->isVisible());
+        QCOMPARE(cover->opacity(), 1.0);
+
+        // Neither direction should create a new target in reduced motion.
+        QVERIFY(QMetaObject::invokeMethod(object.get(), "launch"));
+        QVERIFY(!state->property("heroArmed").toBool());
+        QVERIFY(QMetaObject::invokeMethod(object.get(), "flyHome"));
+        QVERIFY(!flyer->property("destination").value<QQuickItem *>());
+        QVERIFY(!flyer->isVisible());
         QCOMPARE(cover->opacity(), 1.0);
     }
 

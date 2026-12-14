@@ -57,7 +57,10 @@ RippleButton {
     implicitWidth: size
     implicitHeight: size
     padding: 0
-    buttonRadius: Appearance.rounding.full
+    // A container squares up while held. Interpolate from its visible radius,
+    // not the 9999 "full" sentinel, so RippleButton's radius easing is visible.
+    buttonRadius: variant === IconButton.Standard ? Appearance.rounding.full : Math.min(width, height) / 2
+    buttonRadiusPressed: variant === IconButton.Standard ? buttonRadius : (size >= 56 ? 12 : 8)
     colBackground: {
         switch (variant) {
         case IconButton.Filled:

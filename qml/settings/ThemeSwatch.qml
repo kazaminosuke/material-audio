@@ -163,7 +163,7 @@ RippleButton {
 
                 Behavior on scale {
                     enabled: !Appearance.performanceMode
-                    SpringAnimation { spring: 5; damping: 0.28; epsilon: 0.005 }
+                    Bounce { epsilon: 0.005 }
                 }
 
                 MaterialSymbol {

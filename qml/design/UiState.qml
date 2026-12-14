@@ -76,9 +76,22 @@ QtObject {
         onTriggered: root.heroArmed = false
     }
 
+    // Never assign a target in reduced motion. Clearing it from the flyer's
+    // destination binding would re-enter that binding and leave the flyer up.
+    readonly property Connections heroMotion: Connections {
+        target: Appearance
+        function onReduceMotionChanged() {
+            if (Appearance.reduceMotion) {
+                root.heroExpiry.stop()
+                root.heroArmed = false
+                root.heroTarget = null
+            }
+        }
+    }
+
     /// called as a cover is clicked, before the page it opens is built
     function launchHero(cover: ArtworkImage, source: url, circular: bool) {
-        if (Appearance.performanceMode || cover.width <= 0 || source.toString().length === 0) {
+        if (Appearance.reduceMotion || cover.width <= 0 || source.toString().length === 0) {
             return
         }
         heroFrom = cover.mapToItem(null, 0, 0, cover.width, cover.height)
@@ -95,7 +108,7 @@ QtObject {
     /// going back: the hero's cover, from where it showed (in the window),
     /// flies to the card it came from, which waits hidden until it lands
     function launchReturn(from: rect, cover: ArtworkImage, source: url, circular: bool) {
-        if (Appearance.performanceMode) {
+        if (Appearance.reduceMotion) {
             return
         }
         heroArmed = false

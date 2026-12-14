@@ -25,8 +25,10 @@ import Swiftify
 // just as it was, so back shows it again where it was scrolled to, and a
 // cover that flew from one of its cards to the next page's hero flies home
 // to that card. only the last few are kept built; an older one is built
-// afresh when back reaches it. each page fades in as it rises a little
-// (material's fade-through, without holding the old one).
+// afresh when back reaches it. each page fades in as it moves a little:
+// going on it comes in from the right and back from the left (material's
+// shared axis, without holding the old one); a jump elsewhere rises (its
+// fade-through). reduced motion keeps only the fade.
 Item {
     id: root
 
@@ -86,10 +88,15 @@ Item {
         return slot
     }
 
-    function enter(slot: PageSlot) {
+    /// `step` is 1 going on, -1 going back and 0 for a jump elsewhere
+    function enter(slot: PageSlot, step: int) {
         enterMotion.stop()
+        const still = Appearance.reduceMotion
         fade.target = slot
         rise.target = slot
+        slide.target = slot
+        rise.from = still || step !== 0 ? 0 : 14
+        slide.from = still ? 0 : step * 24
         enterMotion.start()
     }
 
@@ -128,7 +135,7 @@ Item {
             slots[slots.length - keptPages - 2].built = false
             App.trimMemory()
         }
-        enter(slot)
+        enter(slot, 1)
     }
 
     function pop() {
@@ -162,7 +169,7 @@ Item {
             UiState.launchReturn(from, cover, back.returnSource, back.returnCircular)
         }
         back.returnCover = null
-        enter(back)
+        enter(back, -1)
     }
 
     function rebuild(steps: int) {
@@ -177,7 +184,7 @@ Item {
         const slot = slotFor(componentFor(Library.page), true)
         fresh.push(slot)
         slots = fresh
-        enter(slot)
+        enter(slot, 0)
     }
 
     // the hero sits near the top of its page, so the search stays shallow
@@ -226,6 +233,15 @@ Item {
             from: 14
             to: 0
             duration: Appearance.motion(400)
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Appearance.curves.emphasizedDecel
+        }
+        NumberAnimation {
+            id: slide
+            property: "x"
+            from: 0
+            to: 0
+            duration: Appearance.motion(350)
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Appearance.curves.emphasizedDecel
         }

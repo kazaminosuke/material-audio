@@ -44,8 +44,6 @@ Item {
     }
 
     function land() {
-        flight.stop()
-        deadline.stop()
         UiState.heroTarget = null
     }
 
@@ -58,18 +56,19 @@ Item {
             progress = 0
             flight.restart()
             deadline.restart()
+        } else {
+            // The target may disappear or reduced motion may be enabled mid-flight.
+            flight.stop()
+            deadline.stop()
         }
     }
 
-    SpringAnimation {
+    DefaultSpatialSpring {
         id: flight
         target: root
         property: "progress"
         from: 0
         to: 1
-        spring: 3.4
-        damping: 0.27
-        epsilon: 0.002
     }
 
     // whatever happens to the page, the cover never hangs about
