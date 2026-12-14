@@ -264,3 +264,18 @@ C3 を `ai/src/gate.rs` に実装し、`ai/src/timing.rs` の `lay` から呼ぶ
 - 出力: `anchored`（いずれかの経路で採用）、`path`（global/local/resync）、採用しなかったときの `refused`（far/order/unheard/piled/disagreed/step/unclear）。`offset` は全体経路ではそのオフセット、他は各行の移動量の中央値。
 - `src/ai/LyricsPreparation.cpp` からは agreement ≥ 0.75、|offset| ≤ 1200 ms、行ごと 1500 ms の制限を外し、helper の `anchored` と、範囲・順序・75% の確認だけを残した。手動補正の「元の時刻と合わない（other-times）」も `anchored` で判定する。
 - 単語同期歌詞の補正: 設定「自動同期の対象」に「単語同期も補正」を追加（既定は従来どおり）。行は同じ判定で動かし、既存の単語時刻は行の移動量だけ平行移動する（単語の間隔は変えない）。バックコーラス・デュエット・保存した編集は従来どおり対象外。
+
+## Rust 実装との突き合わせ（26/12/14）
+
+`ai/src/gate.rs` の `#[ignore]` テスト `gate_cases` に、シミュレーションと同じ合成ケース（18 シナリオ × 400 シード × base/stress、計 14,400）を通し、Python の C3 と比べた（`check/`、作業用に /tmp/gatecheck を使う）。シミュレーションと同じく、全体経路はアンカー付き再整列をせず自由整列の開始を使う。
+
+| | Python C3 | Rust C3 |
+|---|---|---|
+| 採否の一致 | 14,193 / 14,400（98.6%） | |
+| 修正対象の採用率 base / stress | 73.3% / 66.2% | 75.5% / 68.1% |
+| 修正対象の最終平均誤差 base | 1,529 ms | 1,501 ms |
+| 正しい O の悪化（20 ms） base / stress | 8.6% / 10.9% | 8.9% / 11.0% |
+| 保護シナリオの採用 base / stress | 0% / 0.38% | 0% / 0.38% |
+
+- 不一致の大半（206 件）はドリフトで、聞こえなかった行がある曲。Python の `piles()` は聞こえない行も「詰まり」と数えて局所経路を閉じるが、Rust は数えない。上の規則の文面に合うのは Rust 側。
+- 突き合わせで Rust の不具合を 1 件見つけて直した。順序の修復で一度直した行を、次の周回で「遠い移動」としてまた戻し、2 つの処理が交互に打ち消し合っていた。遠い移動の判定は修復の前に 1 回だけ行う（Python と規則の文面どおり）。回帰テスト `two_lines_swapped_in_the_lyrics_both_take_where_they_were_heard`。

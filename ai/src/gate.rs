@@ -133,19 +133,17 @@ pub(crate) fn place(
             moved[line] = true;
         }
     }
-    let far = |starts: &[f32], moved: &[bool], line: usize| {
-        moved[line] && (starts[line] - expected[line]).abs() > FAR_MS
-    };
-    if (0..count)
-        .filter(|&line| far(&starts, &moved, line))
-        .count() as f32
-        > FAR_SHARE * count as f32
-    {
+    let mut far: Vec<bool> = (0..count)
+        .map(|line| moved[line] && (starts[line] - expected[line]).abs() > FAR_MS)
+        .collect();
+    if far.iter().filter(|&&far| far).count() as f32 > FAR_SHARE * count as f32 {
         return Err("far");
     }
     // Lines out of order: a far move is undone, and a line left where the
     // lyrics had it takes what was heard of it if that fits between the two
-    // beside it, since then it is the lyrics' time that is out of order.
+    // beside it, since then it is the lyrics' time that is out of order. A
+    // line put in order so is not undone as a far move, or the two would
+    // take turns.
     for _ in 0..count {
         let mut changed = false;
         for line in 1..count {
@@ -153,8 +151,9 @@ pub(crate) fn place(
                 continue;
             }
             for each in [line - 1, line] {
-                if far(&starts, &moved, each) {
+                if far[each] {
                     starts[each] = expected[each].max(0.0);
+                    far[each] = false;
                     moved[each] = false;
                     ok[each] = false;
                     changed = true;
@@ -342,6 +341,21 @@ mod tests {
     }
 
     #[test]
+    fn two_lines_swapped_in_the_lyrics_both_take_where_they_were_heard() {
+        let expected = [1_000.0, 5_000.0, 11_000.0, 7_000.0, 15_000.0];
+        // the third, heard faintly 2 s early, is put in order first; the
+        // fourth, heard clearly 4 s late, is undone and then put in order too,
+        // without the third being undone in turn
+        let found = heard(&[1_000.0, 5_000.0, 9_000.0, 10_950.0, 15_000.0]);
+        let sure = [0.9, 0.9, 0.8, 0.93, 0.9];
+        let placed = place(&found, &sure, &expected, 60_000.0).unwrap();
+        assert_eq!(
+            placed.starts,
+            [1_000.0, 5_000.0, 9_000.0, 10_950.0, 15_000.0]
+        );
+    }
+
+    #[test]
     fn drifting_times_are_followed_line_by_line() {
         // lyrics that fall 1.5% further behind the song with each second
         let song: Vec<f32> = (0..30)
@@ -397,5 +411,79 @@ mod tests {
             resync(&heard(&backwards), &[0.9; 10], 60_000.0),
             Err("unclear")
         );
+    }
+
+    /// Runs the gate on cases from experiments/session-2026-12-14/gate, to set
+    /// its decisions beside the simulation's. As there, the global way places
+    /// the free starts, without the anchored re-alignment. `GATE_CASES` is a
+    /// JSON list of `{"free": [ms or null], "sure": [..], "known": [ms],
+    /// "length": ms}`; `GATE_OUT` gets, for each, `{"path", "by", "starts"}`
+    /// or `{"refused"}`. Run with
+    /// `GATE_CASES=cases.json GATE_OUT=out.json cargo test -- --ignored gate_cases`.
+    #[test]
+    #[ignore]
+    fn gate_cases() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            free: Vec<Option<f32>>,
+            sure: Vec<f32>,
+            known: Vec<u32>,
+            length: f32,
+        }
+        let decide = |case: &Case| -> Result<(Path, f32, Placed), Refusal> {
+            let (heard, sure, known, length) = (&case.free, &case.sure, &case.known, case.length);
+            // the app's own first check
+            if sure.iter().sum::<f32>() / (sure.len() as f32) < 0.5 {
+                return Err("weak");
+            }
+            let apart: Vec<(f32, f32)> = (0..known.len())
+                .filter_map(|line| Some((heard[line]? - known[line] as f32, sure[line] + 1e-6)))
+                .collect();
+            let (by, agreed) = agreement(&apart);
+            let by_median = |placed: &Placed| {
+                median(
+                    placed
+                        .starts
+                        .iter()
+                        .zip(known)
+                        .map(|(at, &k)| at - k as f32)
+                        .collect(),
+                )
+            };
+            let mut refused = None;
+            if agreed >= GLOBAL {
+                let expected: Vec<f32> = known.iter().map(|&at| at as f32 + by).collect();
+                match place(heard, sure, &expected, length) {
+                    Ok(placed) => return Ok((Path::Global, by, placed)),
+                    Err(why) => refused = Some(why),
+                }
+            }
+            match local(heard, sure, known)
+                .and_then(|expected| place(heard, sure, &expected, length))
+            {
+                Ok(placed) => return Ok((Path::Local, by_median(&placed), placed)),
+                Err(why) => refused = refused.or(Some(why)),
+            }
+            if agreed < UNRELATED {
+                match resync(heard, sure, length) {
+                    Ok(placed) => return Ok((Path::Resync, by_median(&placed), placed)),
+                    Err(why) => refused = refused.or(Some(why)),
+                }
+            }
+            Err(refused.unwrap_or("mismatch"))
+        };
+        let path = |name| std::env::var(name).expect(name);
+        let cases: Vec<Case> =
+            serde_json::from_slice(&std::fs::read(path("GATE_CASES")).unwrap()).unwrap();
+        let out: Vec<serde_json::Value> = cases
+            .iter()
+            .map(|case| match decide(case) {
+                Ok((how, by, placed)) => {
+                    serde_json::json!({"path": how, "by": by, "starts": placed.starts})
+                }
+                Err(why) => serde_json::json!({"refused": why}),
+            })
+            .collect();
+        std::fs::write(path("GATE_OUT"), serde_json::to_vec(&out).unwrap()).unwrap();
     }
 }
