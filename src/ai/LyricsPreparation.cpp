@@ -18,6 +18,7 @@
 
 #include "ai/LyricsTools.h"
 
+#include "ai/AcousticLyrics.h"
 #include "ai/AiHelper.h"
 #include "ai/AiModels.h"
 #include "app/Settings.h"
@@ -138,23 +139,19 @@ bool fitsRecording(const Lyrics &lyrics, int duration)
 }
 
 /// A confidence score alone cannot establish that the recording matches.
-/// Reject missing evidence, collapsed or out-of-bounds times, and corrections
-/// that disagree with the original clock. The result is still only a preview.
-bool plausible(const Lyrics &lyrics, const QList<int> &rows, const QJsonObject &result, int duration)
+/// Bounds and coverage for generation from untimed words. Existing line
+/// times instead use the two-pass acoustic validation below.
+bool plausibleUntimed(const Lyrics &lyrics, const QList<int> &rows, const QJsonObject &result, int duration)
 {
     const auto lines = result.value("lines"_L1).toArray();
     if (lines.isEmpty() || lines.size() != rows.size() || result.value("confidence"_L1).toDouble() < 0.5)
         return false;
-    if (lyrics.synchronized && (!result.value("anchored"_L1).toBool()
-        || result.value("agreement"_L1).toDouble() < 0.75
-        || std::abs(result.value("offset"_L1).toDouble()) > 1200)) return false;
     int heard = 0, last = -1;
     for (qsizetype i = 0; i < rows.size(); ++i) {
         const auto line = lines.at(i).toObject();
         const int start = line.value("start"_L1).toInt(-1);
         const int end = line.value("end"_L1).toInt(-1);
         if (start < 0 || start <= last || start >= end || end > duration) return false;
-        if (lyrics.synchronized && std::abs(qint64(start) - lyrics.lines.at(rows.at(i)).startTimeMs) > 1500) return false;
         last = start;
         if (line.value("heard"_L1).toBool()) ++heard;
         const auto words = line.value("words"_L1).toArray();
@@ -526,6 +523,7 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
     Lyrics prepared;
     QString state = u"unsafe"_s;
     bool transient = false;
+    bool verifying = false;
     try {
         const bool ready = co_await QtConcurrent::run(preparationGuard(target.device != "cpu"_L1));
         throwIfCancelled(token);
@@ -575,40 +573,92 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
         m_prepareWatchdog.start(120'000);
         emit preparationChanged();
         throwIfCancelled(token);
-        const QJsonObject result = co_await m_helper->run(request, std::move(heard), token,
-            [this, token](const QJsonObject &) {
-                if (!isCancelled(token)) m_prepareWatchdog.start(120'000);
-            });
+        const auto progress = [this, token](const QJsonObject &) {
+            if (!isCancelled(token)) m_prepareWatchdog.start(120'000);
+        };
+        // Keep one implicitly shared PCM buffer. Use the provider times as
+        // a first-pass hint, and never fetch the song again for confirmation.
+        QByteArray pcm = lyrics.synchronized ? heard : std::move(heard);
+        const QJsonObject result = co_await m_helper->run(request, std::move(pcm), token, progress);
         throwIfCancelled(token);
         m_speechLease.stop();
         if (result.value("retainedModel"_L1).toBool()) m_speechLease.start(5'000);
         recordBackend(target, mode, result);
         throwIfCancelled(token);
-        const auto singing = result.value("tifa"_L1).toObject();
-        if (singing.value("state"_L1).toString() == "unreliable"_L1
-            || result.value("confidence"_L1).toDouble() < 0.5) {
-            state = u"weak"_s;
-        } else if (lyrics.synchronized && (!result.value("anchored"_L1).toBool()
-                   || result.value("agreement"_L1).toDouble() < 0.75)) {
-            // The helper intentionally omits TIFA when the recording does
-            // not match the source clock. This is not a failed worker.
-            state = u"mismatch"_s;
-        } else if (!target.refiner.isEmpty() && (singing.isEmpty() || singing.value("state"_L1).toString() == "fallback"_L1)) {
-            // Never cache an unavailable backend as a successful refinement.
-            // Keep the source and give interrupted helpers one delayed retry.
+        const auto unavailable = [](const TimingTarget &model, const QJsonObject &r) {
+            const auto tifa = r.value("tifa"_L1).toObject();
+            return !model.refiner.isEmpty() && (tifa.isEmpty() || tifa.value("state"_L1).toString() == "fallback"_L1);
+        };
+        const auto weak = [](const QJsonObject &r) {
+            return r.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1
+                || r.value("confidence"_L1).toDouble() < 0.5;
+        };
+        const bool deferredRefiner = lyrics.synchronized && !target.refiner.isEmpty()
+            && result.value("tifa"_L1).toObject().isEmpty() && !result.value("anchored"_L1).toBool();
+        if (unavailable(target, result) && !deferredRefiner) {
+            // A failed refinement is not a successful coarse prediction.
             state = u"singingUnavailable"_s;
             transient = true;
-        } else if (plausible(lyrics, rows, result, song.durationMs)) {
-            auto candidate = timed(lyrics, rows, result, quint32(song.durationMs), lyrics.synchronized);
-            if (candidate && lyrics.synchronized && !candidate->isAnyBetter()) state = u"unchanged"_s;
-            else if (candidate && fitsRecording(candidate->lyrics, song.durationMs))
-                prepared = std::move(candidate->lyrics);
+        } else if (!lyrics.synchronized) {
+            if (weak(result)) state = u"weak"_s;
+            else if (plausibleUntimed(lyrics, rows, result, song.durationMs)) {
+                auto candidate = timed(lyrics, rows, result, quint32(song.durationMs), false);
+                if (candidate && fitsRecording(candidate->lyrics, song.durationMs))
+                    prepared = std::move(candidate->lyrics);
+            }
+        } else if (result.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1) {
+            state = u"weak"_s;
+        } else {
+            using Status = acousticLyrics::Status;
+            auto candidate = acousticLyrics::assess(lyrics, rows, result, song.durationMs);
+            if (candidate.status == Status::CheckLargeMove) {
+                const bool readyAgain = co_await QtConcurrent::run(preparationGuard(target.device != "cpu"_L1));
+                throwIfCancelled(token);
+                if (readyAgain) {
+                    verifying = true;
+                    // Run the same model once with the same hints on a shifted
+                    // frame grid, then convert its answer to the original clock.
+                    constexpr int shiftMs = 10, bytes = 160 * 2;
+                    if (heard.size() <= bytes) throw AiError(u"too-short"_s);
+                    heard.chop(bytes);
+                    heard.prepend(QByteArray(bytes, '\0'));
+                    QJsonArray shifted;
+                    for (const auto &time : known) shifted.append(time.toInt() + shiftMs);
+                    request.insert(u"known"_s, shifted);
+                    m_speechLease.stop();
+                    m_prepareWatchdog.start(120'000);
+                    const QJsonObject check = co_await m_helper->run(request, std::move(heard), token, progress);
+                    throwIfCancelled(token);
+                    if (check.value("retainedModel"_L1).toBool()) m_speechLease.start(5'000);
+                    recordBackend(target, mode, check);
+                    if (check.value("tifa"_L1).toObject().value("state"_L1).toString() == "fallback"_L1) {
+                        state = u"singingUnavailable"_s;
+                    } else if (check.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1) {
+                        state = u"weak"_s;
+                    } else {
+                        // An empty helper result cannot authorize a large move.
+                        candidate = acousticLyrics::assess(lyrics, rows, result, song.durationMs,
+                            check.isEmpty() ? QJsonObject{{u"lines"_s, QJsonArray{}}} : check, shiftMs);
+                    }
+                } else {
+                    state = u"busy"_s;
+                }
+            }
+            switch (candidate.status) {
+            case Status::Applied:
+                if (fitsRecording(candidate.lyrics, song.durationMs)) prepared = std::move(candidate.lyrics);
+                break;
+            case Status::CheckLargeMove: break; // confirmation deferred or unavailable
+            case Status::Unchanged: state = u"unchanged"_s; break;
+            case Status::Disagree: state = u"disagree"_s; break;
+            case Status::Weak: state = u"weak"_s; break;
+            }
         }
     } catch (const Cancelled &) {
         if (isCancelled(token)) co_return;
         state = u"audioFailed"_s;
     } catch (const AiError &error) {
-        transient = error.reason() == "helper"_L1;
+        transient = !verifying && error.reason() == "helper"_L1;
         if (error.reason() == "no-gpu"_L1) state = u"gpu"_s;
         else if (error.reason() == "gpu-load"_L1) state = u"gpuLoad"_s;
         else if (error.reason() == "too-short"_L1) state = u"audioFailed"_s;

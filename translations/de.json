@@ -1158,7 +1158,7 @@
   "Skipped: duet or backing vocals": "Übersprungen: Duett oder Hintergrundgesang",
   "Skipped: no suitable model installed": "Übersprungen: kein passendes Modell installiert",
   "Skipped: low confidence": "Übersprungen: unsichere Schätzung",
-  "Skipped: timing disagrees with the source": "Übersprungen: Zeitangaben weichen von der Quelle ab",
+  "Skipped: audio timing could not be confirmed": "Übersprungen: Zeitpunkte konnten anhand des Tons nicht bestätigt werden",
   "Skipped: lyrics do not fit the model or recording": "Übersprungen: Text passt nicht zu Modell oder Aufnahme",
   "Skipped: timing is incomplete or out of bounds": "Übersprungen: Zeiten unvollständig oder außerhalb des Bereichs",
   "Skipped: no significant change": "Übersprungen: keine wesentliche Änderung",

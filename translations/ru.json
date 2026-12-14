@@ -1174,7 +1174,7 @@
   "Skipped: duet or backing vocals": "Пропущено: дуэт или бэк-вокал",
   "Skipped: no suitable model installed": "Пропущено: не установлена подходящая модель",
   "Skipped: low confidence": "Пропущено: низкая достоверность",
-  "Skipped: timing disagrees with the source": "Пропущено: время не совпадает с исходным",
+  "Skipped: audio timing could not be confirmed": "Пропущено: не удалось подтвердить тайминг по звуку",
   "Skipped: lyrics do not fit the model or recording": "Пропущено: текст не подходит модели или записи",
   "Skipped: timing is incomplete or out of bounds": "Пропущено: недостающие или недопустимые отметки времени",
   "Skipped: no significant change": "Пропущено: нет существенных изменений",

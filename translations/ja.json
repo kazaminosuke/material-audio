@@ -1184,7 +1184,7 @@
   "Skipped: duet or backing vocals": "対象外：デュエットやバックコーラスの情報があります",
   "Skipped: no suitable model installed": "対象外：この曲に使えるモデルがインストールされていません",
   "Skipped: low confidence": "補正を見送りました：推定の信頼度が低すぎます",
-  "Skipped: timing disagrees with the source": "補正を見送りました：元のタイミングと一致しません",
+  "Skipped: audio timing could not be confirmed": "補正を見送りました：音声から時刻を確かめられませんでした",
   "Skipped: lyrics do not fit the model or recording": "補正を見送りました：歌詞がモデルまたは音源に合いません",
   "Skipped: timing is incomplete or out of bounds": "補正を見送りました：タイミングの欠落または範囲外の値があります",
   "Skipped: no significant change": "補正なし：元のタイミングとほぼ同じです",

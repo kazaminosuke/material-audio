@@ -68,6 +68,10 @@ for line in sys.stdin.buffer:
             continue
         with open(sys.argv[0] + ".targets", "a", encoding="utf-8") as log:
             print(job.get("modelId"), job.get("device"), file=log)
+        phase = heard[:320] == bytes(320)
+        if "clock-trace" in lines:
+            with open(sys.argv[0] + ".clock", "a") as log:
+                print(("reframed" if phase else "guided") if job.get("known") else "free", file=log)
         if job.get("retainModel"):
             with open(sys.argv[0] + ".lease", "a") as log:
                 print(job.get("modelId"), file=log)
@@ -83,9 +87,12 @@ for line in sys.stdin.buffer:
             say(id=id, error="gpu-load")
             continue
         say(id=id, progress=0.5)
-        timed, at = [], 500
+        timed, at = [], 510 if phase else 500
         for words in lines:
-            timed.append(dict(start=at, end=at + 400, heard=True, words=[dict(at=0, length=len(words), start=at, end=at + 400)]))
+            confident = words not in ("weak", "low-evidence", "別のうた")
+            start = at + (400 if phase and "disagree" in lines else 0)
+            timed.append(dict(start=start, end=start + 400, heard=confident, confidence=0.94 if confident else 0.12,
+                              words=[dict(at=0, length=len(words.encode("utf-16-le")) // 2, start=start, end=start + 400)]))
             at += 1000
         if job.get("known") and lines == ["right"]:
             timed = [dict(start=job["known"][0] + 10, end=9000, words=[])]
@@ -110,7 +117,7 @@ for line in sys.stdin.buffer:
                 result.update(offset=timed[0]["start"] - job["known"][0],
                               agreement=0.749 if "disagree" in lines else 0.75)
         if "別のうた" in lines:
-            result.pop("tifa", None)
+            result["tifa"] = dict(state="unreliable", accepted=0)
             result.update(anchored=False, agreement=0)
         if job.get("retainModel"):
             result["retainedModel"] = True
@@ -146,7 +153,7 @@ public:
     QStringList heard;
     std::function<void()> onHear;
     QString unavailableOnce;
-    QByteArray sound = QByteArray(32'000, '\0');
+    QByteArray sound = QByteArray(32'000, '\1');
 
     QCoro::Task<QByteArray> hear(QString song, CancelToken token) override
     {
@@ -606,7 +613,7 @@ private slots:
         rig.settings.setLyricsTimingMode(Settings::TimingAlways);
         QTRY_COMPARE(state(0), u"applied"_s);
         QTRY_COMPARE(state(2), u"ready"_s);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), 6);
         QVERIFY(!rig.tools.isManualPreview());
     }
 
@@ -737,45 +744,55 @@ private slots:
         QVERIFY(restored.timing().last()->isReady());
     }
 
-    void rejectedSourceClockIsNotARetryableSingingFailure()
+    void weakAcousticEvidenceIsNotARetryableSingingFailure()
     {
         Rig rig(false, true, true);
         rig.models.chooseEar(rig.models.timing().last());
         rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
         const auto song = rig.song(u"Other recording"_s, "[00:01]別のうた");
         rig.play(song);
-        QTRY_COMPARE(rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"mismatch"_s);
+        QTRY_COMPARE(rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"weak"_s);
         QCOMPARE(rig.core.heard.size(), 1);
         QVERIFY(!rig.tools.isPreviewing());
         QVERIFY(!rig.player.keptLyrics(song));
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
     }
 
-    void automaticCorrectionChecksTheClockEvenWhenAnchored_data()
+    void automaticCorrectionUsesAcousticEvidence_data()
     {
         QTest::addColumn<QByteArray>("source");
         QTest::addColumn<QString>("state");
-        // The helper returns 500 and 1500 ms. Only one limit changes per row.
-        QTest::newRow("inclusive") << QByteArray("[00:01.700]clock\n[00:03.000]agree") << u"applied"_s;
-        QTest::newRow("agreement") << QByteArray("[00:01.700]clock\n[00:03.000]disagree") << u"mismatch"_s;
-        QTest::newRow("offset") << QByteArray("[00:01.701]clock\n[00:03.000]agree") << u"unsafe"_s;
-        QTest::newRow("line") << QByteArray("[00:01.700]clock\n[00:03.001]agree") << u"unsafe"_s;
+        QTest::addColumn<uint>("first");
+        QTest::addColumn<int>("calls");
+        QTest::newRow("large source offset") << QByteArray("[00:02.700]clock-trace\n[00:04]second") << u"applied"_s << 500u << 2;
+        QTest::newRow("sub 250 ms") << QByteArray("[00:00.700]clock-trace\n[00:01.700]second") << u"applied"_s << 500u << 1;
+        QTest::newRow("strong guided correction") << QByteArray("[00:00.600]clock-trace\n[00:01.600]second") << u"applied"_s << 500u << 1;
+        QTest::newRow("insignificant at this precision") << QByteArray("[00:00.510]clock-trace\n[00:01.510]second") << u"unchanged"_s << 510u << 1;
+        QTest::newRow("checks disagree") << QByteArray("[00:01]clock-trace\n[00:02]disagree") << u"disagree"_s << 1000u << 2;
+        QTest::newRow("weak line retained") << QByteArray("[00:00.680]clock-trace\n[00:01.680]low-evidence\n[00:02.680]third") << u"applied"_s << 500u << 1;
     }
 
-    void automaticCorrectionChecksTheClockEvenWhenAnchored()
+    void automaticCorrectionUsesAcousticEvidence()
     {
         QFETCH(QByteArray, source);
         QFETCH(QString, state);
+        QFETCH(uint, first);
+        QFETCH(int, calls);
         Rig rig;
         rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
-        const auto song = rig.song(u"Clock limits"_s, source);
+        const auto song = rig.song(u"Acoustic correction"_s, source);
         rig.play(song);
         const auto original = rig.player.sourceLyrics()->lines.first().startTimeMs;
         QTRY_COMPARE(rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), state);
-        const bool applied = state == "applied"_L1;
-        QCOMPARE(rig.tools.isPreviewing(), applied);
+        QCOMPARE(rig.tools.isPreviewing(), state == "applied"_L1);
         QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, original);
-        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, applied ? 500u : original);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, first);
+        if (source.contains("low-evidence")) QCOMPARE(rig.player.shownLyrics()->lines.at(1).startTimeMs, 1680u);
+        QCOMPARE(rig.core.heard.size(), 1); // reuse the same recording
+        QCOMPARE(rig.timingTargets().size(), calls);
+        QFile trace(rig.directory.filePath(u"helper.clock"_s));
+        QVERIFY(trace.open(QIODevice::ReadOnly));
+        QCOMPARE(trace.readAll(), calls == 1 ? QByteArray("guided\n") : QByteArray("guided\nreframed\n"));
         QVERIFY(!rig.player.keptLyrics(song));
     }
 
@@ -817,7 +834,7 @@ private slots:
             return rig.tools.preparationStatus().value(i).toMap().value(u"state"_s).toString();
         };
         QTRY_COMPARE_WITH_TIMEOUT(state(1), u"singingUnavailable"_s, 8000);
-        QCOMPARE(state(0), u"mismatch"_s);
+        QCOMPARE(state(0), u"weak"_s);
         QCOMPARE(rig.core.heard, (QStringList{current.localPath(), queued.localPath(), queued.localPath()}));
         QFile marker(rig.directory.filePath(u"helper.fixed"_s));
         QVERIFY(marker.open(QIODevice::WriteOnly));
@@ -825,7 +842,7 @@ private slots:
         // Simulate the verified-archive promotion, without a live download.
         emit rig.models.singingModelReady();
         QTRY_COMPARE(state(1), u"ready"_s);
-        QCOMPARE(state(0), u"mismatch"_s);
+        QCOMPARE(state(0), u"weak"_s);
         QCOMPARE(rig.core.heard.size(), 4);
         QCOMPARE(rig.core.heard.last(), queued.localPath());
         QVERIFY(!rig.tools.isPreviewing());
@@ -865,7 +882,10 @@ private slots:
         play->succeed();
         QTRY_VERIFY(rig.tools.isPreviewing());
         QTRY_VERIFY(rig.core.heard.size() == 3 && !rig.tools.isPreparing());
-        QCOMPARE(rig.timingTargets(), (QStringList{u"tifa-ja-st cpu"_s, u"w2v-bert-lyrics cpu"_s, u"tifa-ja-st cpu"_s}));
+        QCOMPARE(rig.timingTargets(), (QStringList{
+            u"tifa-ja-st cpu"_s, u"tifa-ja-st cpu"_s, // same configured singing model
+            u"w2v-bert-lyrics cpu"_s, u"w2v-bert-lyrics cpu"_s, // reframe the same PCM
+            u"tifa-ja-st cpu"_s, u"tifa-ja-st cpu"_s}));
         rig.play(third);
         QTRY_VERIFY(rig.tools.isPreviewing());
         QCOMPARE(rig.core.heard.size(), 3);
@@ -1314,7 +1334,8 @@ private slots:
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
         QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
         QVERIFY(!rig.player.keptLyrics(source));
-        QCOMPARE(rig.timingTargets(), QStringList{modelId + u" cpu"_s});
+        QCOMPARE(rig.timingTargets().size(), 2);
+        QCOMPARE(rig.timingTargets().first(), modelId + u" cpu"_s);
         const auto report = rig.tools.timingBackend();
         QCOMPARE(report.value(u"model"_s).toString(), modelId);
         QCOMPARE(report.value(u"refined"_s).toBool(), modelId == "tifa-ja-st"_L1);
@@ -1328,7 +1349,7 @@ private slots:
         QVERIFY(rig.player.keepLyrics(source, std::nullopt));
         QTRY_COMPARE(state(), u"applied"_s);
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
-        QCOMPARE(rig.timingTargets().size(), 1);
+        QCOMPARE(rig.timingTargets().size(), 2);
 
         // Pressing the ordinary offset control must not silently lose a manual
         // adjustment just because an automatic overlay happens to be visible.
@@ -1343,14 +1364,14 @@ private slots:
         QTRY_COMPARE(state(), u"weak"_s);
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
         QVERIFY(!rig.tools.isPreviewing());
-        QCOMPARE(rig.timingTargets().size(), 2);
+        QCOMPARE(rig.timingTargets().size(), 3);
         rig.play(source);
         QTRY_COMPARE(state(), u"manual"_s);
         QCOMPARE(rig.player.lyricsDelayMs(), 100);
-        QCOMPARE(rig.timingTargets().size(), 2);
+        QCOMPARE(rig.timingTargets().size(), 3);
         rig.player.setLyricsDelayMs(0);
         QTRY_COMPARE(state(), u"applied"_s);
-        QCOMPARE(rig.timingTargets().size(), 2);
+        QCOMPARE(rig.timingTargets().size(), 3);
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
         QVERIFY(!interactive);
 
@@ -1429,7 +1450,7 @@ private slots:
             QVERIFY2(seen.contains(state.toString()), state.data());
         QCOMPARE(rig.core.heard.size(), 4);
         QCOMPARE(rig.core.heard.at(1), queue.at(2).uri);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), 6);
         for (int i = 1; i <= 2; ++i) {
             rig.core.endOfTrack = true;
             QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"playTrack"_s)) != nullptr; }));
@@ -1445,7 +1466,7 @@ private slots:
             QVERIFY(!rig.player.keptLyrics(queue.at(i)));
         }
         QCOMPARE(rig.core.heard.size(), 4);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), 6);
         QVERIFY(!rig.core.take(u"youtubeRequest"_s));
         rig.tools.discard();
         QCOMPARE(stage(0), u"manual"_s);
@@ -1492,7 +1513,7 @@ private slots:
         active->succeed(words);
         QTRY_COMPARE(stage(0), u"applied"_s);
         QCOMPARE(rig.core.heard.count(songs.first().uri), 1);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), 6);
     }
 
     void unfinishedInferenceCrossesOnlyCompatibleNaturalAdvances_data()
@@ -1520,7 +1541,7 @@ private slots:
         const auto play = rig.core.take(u"playFile"_s);
         QVERIFY(play);
         play->succeed();
-        QTRY_COMPARE(rig.timingTargets().size(), 3);
+        QTRY_COMPARE(rig.timingTargets().size(), 5);
         QCOMPARE(stage(2), u"inference"_s);
         rig.core.endOfTrack = true;
         std::shared_ptr<PendingCall> call;
@@ -1545,7 +1566,7 @@ private slots:
         const auto hits = change == "same"_L1 ? 1 : 2;
         QCOMPARE(rig.core.heard.count(c.localPath()), hits);
         const auto calls = rig.timingTargets();
-        if (change == "same"_L1) QCOMPARE(calls.size(), 3);
+        if (change == "same"_L1) QCOMPARE(calls.size(), 6);
         if (change == "device"_L1) QVERIFY(calls.last().endsWith(" gpu"_L1));
         rig.play(c);
         QTRY_COMPARE(stage(0), u"applied"_s);
@@ -1575,10 +1596,10 @@ private slots:
         QVERIFY(rig.core.heard.isEmpty());
         rig.tools.setReading(LyricsTools::NoReading);
         QTRY_VERIFY(stage(0) == "applied"_L1 && stage(1) == "ready"_L1 && stage(2) == "ready"_L1);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), 6);
         rig.settings.setWordLyrics(!rig.settings.wordLyrics());
         QTRY_COMPARE(stage(2), u"ready"_s);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), 6);
     }
 
     void queuedManualOffsetIsSkippedBeforeReadingAudio()
@@ -1665,16 +1686,16 @@ private slots:
         QTRY_COMPARE(stage(1), u"audioRetry"_s);
         QCOMPARE(rig.player.currentSong().uri, b.uri);
         QCOMPARE(stage(0), u"applied"_s);
-        QCOMPARE(rig.timingTargets().size(), 2);
+        QCOMPARE(rig.timingTargets().size(), 4);
         QCOMPARE(rig.player.sourceLyrics()->lines.first().startTimeMs, 1000u);
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
         QTRY_COMPARE(stage(1), u"ready"_s);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), 6);
         rig.play(c);
         QTRY_COMPARE(stage(0), u"applied"_s);
         rig.play(b);
         QTRY_COMPARE(stage(0), u"applied"_s);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), 6);
         QCOMPARE(rig.core.heard.count(b.localPath()), 1);
         QCOMPARE(rig.core.heard.count(c.localPath()), 3); // cancelled, transient, completed
         QVERIFY(!rig.player.keptLyrics(b));

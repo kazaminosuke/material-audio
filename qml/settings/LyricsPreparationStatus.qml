@@ -59,7 +59,7 @@ SettingRow {
             case "duet": return qsTr("Skipped: duet or backing vocals")
             case "model": return qsTr("Skipped: no suitable model installed")
             case "weak": return qsTr("Skipped: low confidence")
-            case "mismatch": return qsTr("Skipped: timing disagrees with the source")
+            case "disagree": return qsTr("Skipped: audio timing could not be confirmed")
             case "unsupported": return qsTr("Skipped: lyrics do not fit the model or recording")
             case "unsafe": return qsTr("Skipped: timing is incomplete or out of bounds")
             case "unchanged": return qsTr("Skipped: no significant change")
