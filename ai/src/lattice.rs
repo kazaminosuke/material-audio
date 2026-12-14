@@ -130,6 +130,9 @@ pub fn align(
         // from the last, so that what comes before is still of the frame before
         for k in (0..count).rev() {
             let letter = lattice.letters[k];
+            // this one's own, read once: the compiler cannot tell that those
+            // read before it below are never it, and would read them again
+            let (here_sung, here_past) = (sung[k], past[k]);
             let (mut best, mut step) = (none, STAY);
             let (first, end) = lattice.before[k];
             for (index, &from) in lattice.from[first..end].iter().enumerate() {
@@ -149,11 +152,11 @@ pub fn align(
             if let (Some(line), Some(anchors)) = (lattice.line[k], anchors) {
                 best -= anchors[line].cost(t);
             }
-            if sung[k] >= best {
-                (best, step) = (sung[k], STAY);
+            if here_sung >= best {
+                (best, step) = (here_sung, STAY);
             }
-            let left = sung[k] > past[k];
-            past[k] = sung[k].max(past[k]) + quiet;
+            let left = here_sung > here_past;
+            past[k] = here_sung.max(here_past) + quiet;
             sung[k] = best + frame[usize::from(letter)];
             steps[k] = step | if left { SUNG } else { 0 };
         }
@@ -308,6 +311,60 @@ pub mod tests {
         assert_eq!(near(6.0), (6, 7));
         // but not where it isn't sung at all: it is worth more than is asked
         assert_eq!(near(3.0), (1, 2));
+    }
+
+    /// Times `align` on a song of about three and a half minutes whose lyrics
+    /// may each be sung three ways, as Japanese lyrics are. Prints the median
+    /// of several runs and a sum of the spans, to tell that nothing changed.
+    /// Run with `cargo test --release -- --ignored align_timing --nocapture`.
+    #[test]
+    #[ignore]
+    fn align_timing() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        let (mut lattice, mut frames) = (Lattice::default(), Vec::new());
+        for line in 0..60 {
+            frames.extend(std::iter::repeat_n(0, 20));
+            for piece in 0..12 {
+                let ways: Vec<Vec<u16>> = (0..3)
+                    .map(|_| (0..2 + next(3)).map(|_| 3 + next(90) as u16).collect())
+                    .collect();
+                let taken = &ways[next(3) as usize];
+                for &letter in taken {
+                    frames.extend([letter; 3]);
+                    frames.extend(std::iter::repeat_n(0, 1 + next(2) as usize));
+                }
+                lattice.add(&ways, (piece == 0).then_some(line));
+            }
+        }
+        frames.extend([0; 50]);
+        let scores = sure(&frames);
+        let mut times = Vec::new();
+        let mut sum = 0;
+        for _ in 0..9 {
+            let begun = std::time::Instant::now();
+            let spans = align(&scores, &lattice, None).unwrap();
+            times.push(begun.elapsed().as_secs_f64() * 1e3);
+            sum = spans
+                .iter()
+                .flatten()
+                .map(|span| span.0 * 31 + span.1)
+                .sum();
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "align: {} frames x {} letters: median {:.1} ms (min {:.1}, max {:.1}); spans {sum}",
+            scores.frames(),
+            lattice.len(),
+            times[times.len() / 2],
+            times[0],
+            times[times.len() - 1]
+        );
     }
 
     #[test]
