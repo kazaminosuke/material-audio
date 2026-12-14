@@ -1,4 +1,4 @@
-# Swiftify（CachyOS 向けユーザーインストール）
+# Material Audio（CachyOS 向けユーザーインストール）
 
 Spotify を無効にした Release ビルドです。CachyOS の Qt 6 をそのまま使い、root 権限なしで現在のユーザーにインストールします。
 
@@ -12,7 +12,7 @@ Spotify を無効にした Release ビルドです。CachyOS の Qt 6 をその�
 
 ## 起動
 
-アプリケーションランチャーで「Swiftify」を選ぶか、ターミナルで `swiftify` を実行します。通信なしでローカル音楽だけを開く場合は `swiftify --local-only` です。
+アプリケーションランチャーで「Material Audio」を選ぶか、ターミナルで `swiftify` を実行します。通信なしでローカル音楽だけを開く場合は `swiftify --local-only` です。
 
 曲のメニューの「歌詞ツール」で、歌詞の翻訳、読みがな、AI によるタイミング補正ができます。翻訳とタイミング補正に使うモデルは、最初に使うときか「設定」→「AI」でダウンロードします。GPU を使うビルドには `vulkan-icd-loader` が必要です。
 
@@ -27,3 +27,5 @@ Spotify を無効にした Release ビルドです。CachyOS の Qt 6 をその�
 ## 必要なパッケージ
 
 `qt6-base`、`qt6-declarative`、`qt6-wayland`、`qcoro`、`libsecret`、`libpulse`、`alsa-lib`、`openssl`。アカウント接続には Firefox を使います。CachyOS の Qt がマイナーバージョン以上更新されたら、ソースから `tools/build-cachyos-release.sh --install` で再ビルドしてください。
+
+「設定 → 外観 → アプリアイコン」で既定・代替を切り替えられます。ランチャーは同じ起動項目のままです。詳しくは [改名とアイコンの切り替え](../../docs/branding-migration-ja.md) を参照してください。

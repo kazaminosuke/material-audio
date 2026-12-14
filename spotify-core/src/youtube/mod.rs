@@ -51,7 +51,7 @@ impl std::fmt::Display for YoutubeError {
             Self::Locator => "YouTube Music returned an unsupported audio locator.",
             Self::HttpStatus(_) => unreachable!("handled above"),
             Self::Network => "Could not communicate with YouTube Music.",
-            Self::Player => "Swiftify could not read the current YouTube Music player.",
+            Self::Player => "Material Audio could not read the current YouTube Music player.",
         })
     }
 }

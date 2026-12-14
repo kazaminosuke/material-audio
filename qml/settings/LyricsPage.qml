@@ -147,7 +147,7 @@ SettingsPage {
         ConfigSwitch {
             objectName: "externalLyricsMasterSwitch"
             text: qsTr("Use external lyrics sources")
-            note: qsTr("Sources turned on below can receive the song's title, artist, album, duration and YouTube address when YouTube Music has no lyrics that keep time with it. Swiftify asks several at a time, and checks that what they have is of the same recording.")
+            note: qsTr("Sources turned on below can receive the song's title, artist, album, duration and YouTube address when YouTube Music has no lyrics that keep time with it. Material Audio asks several at a time, and checks that what they have is of the same recording.")
             checked: Settings.externalLyricsEnabled
             onToggledTo: (checked) => Settings.externalLyricsEnabled = checked
         }

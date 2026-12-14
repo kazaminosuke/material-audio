@@ -92,7 +92,7 @@ ApplicationWindow {
             UiState.toastRequested(qsTr("Continuing from %1. Previous starts it over.").arg(Format.playbackTime(positionMs)))
         }
     }
-    title: "Swiftify"
+    title: "Material Audio"
     // on linux the app draws its whole frame. on macos the content runs under
     // a transparent title bar that keeps the traffic lights and nothing else.
     flags: App.macOS ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
@@ -948,8 +948,8 @@ ApplicationWindow {
         sourceComponent: Platform.SystemTrayIcon {
             objectName: "swiftifyTrayIcon"
             visible: true
-            icon.source: "qrc:/qt/qml/Swiftify/resources/swiftify-icon.png"
-            tooltip: Player.hasSong ? Player.currentSong.name + " — " + Player.currentSong.artists : "Swiftify"
+            icon.source: Settings.appIconSource
+            tooltip: Player.hasSong ? Player.currentSong.name + " — " + Player.currentSong.artists : "Material Audio"
             onActivated: (reason) => {
                 if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) {
                     window.reveal()
@@ -958,7 +958,7 @@ ApplicationWindow {
 
             menu: Platform.Menu {
                 Platform.MenuItem {
-                    text: qsTr("Show Swiftify")
+                    text: qsTr("Show Material Audio")
                     onTriggered: window.reveal()
                 }
                 Platform.MenuItem {
@@ -968,7 +968,7 @@ ApplicationWindow {
                 }
                 Platform.MenuSeparator {}
                 Platform.MenuItem {
-                    text: qsTr("Quit Swiftify")
+                    text: qsTr("Quit Material Audio")
                     onTriggered: App.quit()
                 }
             }

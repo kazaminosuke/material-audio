@@ -19,6 +19,14 @@ on:
       - .github/workflows/prebuilt.yml
       - CMakeLists.txt
       - src/main.cpp
+      - src/app/LauncherIcon.*
+      - src/system/windows/WindowsIdentity.h
+      - packaging/icons/**
+      - packaging/windows/**
+      - packaging/cachyos/**
+      - packaging/swiftify.desktop
+      - tests/check_cachyos_branding.sh
+      - tests/tst_launchericon.cpp
       - src/system/SingleInstance.*
       - translations/**
       - tests/check_windows_build.ps1
@@ -37,7 +45,7 @@ permissions:
 
 jobs:
   windows:
-    if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/dot/ipa-ux-')
+    if: (github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/dot/ipa-ux-')
     # windows-2025 and windows-latest come with visual studio 2026, which
     # build-windows.ps1 does not take
     runs-on: windows-2022
@@ -112,6 +120,14 @@ jobs:
           if ($missing) {
             $missing | Sort-Object -Unique | Write-Host
             throw 'libraries missing from the zip'
+          }
+
+      - name: check the Windows icon switch assets are packaged
+        shell: pwsh
+        run: |
+          $bin = Join-Path "$env:RUNNER_TEMP\${{ steps.version.outputs.name }}" 'bin'
+          foreach ($name in @('swiftify.exe', 'material-audio-alternate.ico', 'material-audio-shortcut.exe')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $bin $name))) { throw "Missing $name" }
           }
 
       - name: package
@@ -204,6 +220,17 @@ jobs:
           tar -xzf "${archive[0]}" -C "$trial"
           mkdir -m 700 "$trial/runtime"
           apps=("$trial"/swiftify-*/bin/swiftify)
+          package="${apps[0]%/bin/swiftify}"
+          "${apps[0]}" --version | grep -Eq '^Material Audio [0-9]+[.][0-9]+[.][0-9]+'
+          desktop="$package/share/applications/swiftify.desktop"
+          grep -Fx 'Name=Material Audio' "$desktop"
+          grep -Fx 'Icon=material-audio' "$desktop"
+          grep -Fx 'StartupWMClass=swiftify' "$desktop"
+          for size in 16 24 32 48 64 128 256 512; do
+            dir="$package/share/icons/hicolor/${size}x${size}/apps"
+            cmp "packaging/icons/swiftify-$size.png" "$dir/material-audio.png"
+            cmp "packaging/icons/material-audio/alternate-$size.png" "$dir/material-audio-alternate.png"
+          done
           # Exercise the extracted helpers from outside the build tree. Only
           # the explicit test process can select the CPU-backed Vulkan ICD.
           icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
@@ -232,8 +259,7 @@ jobs:
 
   macos:
     if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/dot/ipa-ux-')
-    # apple silicon with xcode 27. the icon uses icon composer features xcode
-    # 26's actool can't open. the image is still a preview
+    # Use the repository's existing Apple Silicon release runner.
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

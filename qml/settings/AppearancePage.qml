@@ -57,6 +57,26 @@ SettingsPage {
     }
 
     ContentSection {
+        available: !App.macOS
+        title: qsTr("App icon")
+        symbol: "apps"
+
+        ConfigSelection {
+            objectName: "appIconSelection"
+            text: qsTr("Icon design")
+            note: App.windows
+                  ? qsTr("The app changes immediately. Use the shortcut tool to change the Start menu icon; existing pins may need to be pinned again.")
+                  : Settings.appIconStatus
+            currentIndex: Settings.alternateAppIcon ? 1 : 0
+            segments: [
+                Segment { text: qsTr("Record sleeve") },
+                Segment { text: qsTr("Pulse disc") }
+            ]
+            onActivated: index => Settings.chooseAppIcon(index === 1)
+        }
+    }
+
+    ContentSection {
         title: qsTr("Colours")
         symbol: "palette"
 
@@ -169,7 +189,7 @@ SettingsPage {
         }
         ConfigSwitch {
             text: App.windows ? qsTr("Always show tray icon") : qsTr("Tray icon")
-            note: App.windows ? qsTr("closing the window keeps Swiftify running in the tray. choose Quit Swiftify from the tray menu to exit.") : ""
+            note: App.windows ? qsTr("closing the window keeps Material Audio running in the tray. choose Quit Material Audio from the tray menu to exit.") : ""
             checked: Settings.trayIcon
             onToggledTo: (checked) => Settings.trayIcon = checked
         }

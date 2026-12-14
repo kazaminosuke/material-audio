@@ -56,7 +56,7 @@ public:
             send({{QStringLiteral("type"), QStringLiteral("auth_state")},
                   {QStringLiteral("logged_in"), loggedIn},
                   {QStringLiteral("is_active"), false},
-                  {QStringLiteral("device_name"), QStringLiteral("Swiftify")}});
+                  {QStringLiteral("device_name"), QStringLiteral("Material Audio")}});
             // left repeating a song, as another app or an older swiftify can
             send({{QStringLiteral("type"), QStringLiteral("playback_state")},
                   {QStringLiteral("status"), QStringLiteral("idle")},
@@ -266,7 +266,7 @@ private slots:
             QFAIL("played while unpaired");
         } catch (const SpotifyError &error) {
             QCOMPARE(error.kind(), SpotifyError::Kind::Session);
-            QVERIFY(error.message().contains(QStringLiteral("Swiftify")));
+            QVERIFY(error.message().contains(QStringLiteral("Material Audio")));
         }
         QVERIFY(!m_soloist->commandNames().contains(QStringLiteral("play")));
     }

@@ -127,9 +127,9 @@ bool SoloistAudioRoute::start()
         return false;
     }
     pa_proplist *properties = pa_proplist_new();
-    pa_proplist_sets(properties, PA_PROP_APPLICATION_NAME, "Swiftify");
+    pa_proplist_sets(properties, PA_PROP_APPLICATION_NAME, "Material Audio");
     pa_proplist_sets(properties, PA_PROP_APPLICATION_ICON_NAME, "swiftify");
-    m_context = pa_context_new_with_proplist(pa_threaded_mainloop_get_api(m_mainloop), "Swiftify", properties);
+    m_context = pa_context_new_with_proplist(pa_threaded_mainloop_get_api(m_mainloop), "Material Audio", properties);
     pa_proplist_free(properties);
     pa_context_set_state_callback(m_context, &SoloistAudioRoute::onContextState, this);
     if (pa_context_connect(m_context, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0
@@ -214,7 +214,7 @@ bool SoloistAudioRoute::start()
         // swiftify's 44.1kHz output, then need no resampling on the way
         const QByteArray arguments = QByteArrayLiteral("sink_name=") + kSinkName + QByteArrayLiteral(" rate=")
             + QByteArray::number(m_rate)
-            + QByteArrayLiteral(" channels=2 sink_properties=device.description=\"Swiftify (Soloist)\"");
+            + QByteArrayLiteral(" channels=2 sink_properties=device.description=\"Material Audio (Soloist)\"");
         const bool ok = run(pa_context_load_module(m_context, "module-null-sink", arguments.constData(),
                                                    [](pa_context *, uint32_t index, void *data) {
             auto *reply = static_cast<Reply *>(data);

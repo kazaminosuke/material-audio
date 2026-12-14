@@ -61,7 +61,7 @@ Item {
 
             Image {
                 anchors.fill: parent
-                source: "qrc:/qt/qml/Swiftify/resources/swiftify-icon.png"
+                source: Settings.appIconSource
                 sourceSize: Qt.size(128, 128)
                 smooth: true
             }
@@ -69,7 +69,7 @@ Item {
 
         TitleText {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Swiftify"
+            text: "Material Audio"
             font.pixelSize: Appearance.fontSize.headline
             font.weight: Font.Bold
         }

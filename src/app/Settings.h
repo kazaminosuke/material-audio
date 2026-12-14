@@ -123,6 +123,9 @@ class Settings : public QObject {
     /// "system" (a Matugen scheme), "builtin", or a theme id
     Q_PROPERTY(QString themeSource READ themeSource WRITE setThemeSource NOTIFY themeSourceChanged FINAL)
     /// "system", "light" or "dark"; selects a variant when Matugen provides both
+    Q_PROPERTY(bool alternateAppIcon READ alternateAppIcon NOTIFY appIconChanged FINAL)
+    Q_PROPERTY(QString appIconSource READ appIconSource NOTIFY appIconChanged FINAL)
+    Q_PROPERTY(QString appIconStatus READ appIconStatus NOTIFY appIconStatusChanged FINAL)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged FINAL)
     Q_PROPERTY(QString matugenColorsPath READ matugenColorsPath WRITE setMatugenColorsPath NOTIFY matugenColorsPathChanged FINAL)
     Q_PROPERTY(bool showWindowControls READ showWindowControls WRITE setShowWindowControls NOTIFY showWindowControlsChanged FINAL)
@@ -321,6 +324,11 @@ public:
     /// system follows a discovered or explicitly selected Matugen scheme
     QString themeSource() const { return m_themeSource; }
     void setThemeSource(const QString &value);
+    bool alternateAppIcon() const { return m_alternateAppIcon; }
+    QString appIconSource() const;
+    QString appIconStatus() const;
+    Q_INVOKABLE void chooseAppIcon(bool alternate);
+
     QString themeMode() const { return m_themeMode; }
     void setThemeMode(const QString &value);
     /// empty discovers Matugen JSON in common config/cache locations
@@ -371,6 +379,8 @@ public:
     bool takeRevertedDisabledLanguage();
 
 signals:
+    void appIconChanged();
+    void appIconStatusChanged();
     void visualizersEnabledChanged();
     void playerBarVisualizerChanged();
     void trackListVisualizerChanged();
@@ -505,6 +515,8 @@ private:
     bool m_performanceMode = false;
     bool m_noShapes = false;
     QString m_themeSource = QStringLiteral("spotify");
+    bool m_alternateAppIcon{false};
+    QString m_appIconStatus;
     QString m_themeMode = QStringLiteral("system");
     QString m_matugenColorsPath = QString();
     bool m_showWindowControls = true;

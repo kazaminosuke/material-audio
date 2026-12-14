@@ -110,7 +110,7 @@ SettingsPage {
         StatusRow {
             text: qsTr("Library")
             note: Session.libraryNeedsAuthorizationUpgrade
-                  ? qsTr("reconnect once to let Swiftify edit playlists and save songs")
+                  ? qsTr("reconnect once to let Material Audio edit playlists and save songs")
                   : qsTr("your playlists, saved songs and search come through the Spotify app whose Client ID is above.")
             value: qsTranslate("SpotifySession", Session.libraryStatus)
             good: Session.libraryConnected && !Session.libraryNeedsAuthorizationUpgrade
@@ -148,7 +148,7 @@ SettingsPage {
                 headline: qsTr("Log Out of Spotify?")
                 symbol: "logout"
                 iconShape: "ghostish"
-                body: qsTr("swiftify forgets your library and playback logins on this computer. you can connect again any time.")
+                body: qsTr("Material Audio forgets your library and playback logins on this computer. you can connect again any time.")
 
                 buttons: [
                     TextButton {
@@ -271,7 +271,7 @@ SettingsPage {
             SettingRow {
                 available: YouTubeMusic.extensionManifestPath.length > 0
                 text: qsTr("Finish connecting in Firefox")
-                note: qsTr("In the Firefox window opened for Swiftify, sign in to YouTube Music. In about:debugging, choose This Firefox and Load Temporary Add-on. Copy the manifest path and select it in Firefox. Open the Swiftify add-on and paste the pairing code to approve the connection.")
+                note: qsTr("In the Firefox window opened for Material Audio, sign in to YouTube Music. In about:debugging, choose This Firefox and Load Temporary Add-on. Copy the manifest path and select it in Firefox. Open the Material Audio add-on and paste the pairing code to approve the connection.")
 
                 Flow {
                     width: parent.width

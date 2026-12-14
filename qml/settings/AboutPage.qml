@@ -42,7 +42,7 @@ SettingsPage {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 56
                     height: 56
-                    source: "qrc:/qt/qml/Swiftify/resources/swiftify-icon.png"
+                    source: Settings.appIconSource
                     sourceSize: Qt.size(112, 112)
                     smooth: true
                     mipmap: true
@@ -56,7 +56,7 @@ SettingsPage {
                     spacing: 2
 
                     StyledText {
-                        text: "Swiftify " + App.version
+                        text: "Material Audio " + App.version
                         font.pixelSize: Appearance.fontSize.larger
                         font.weight: Font.DemiBold
 

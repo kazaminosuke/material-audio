@@ -20,6 +20,7 @@
 #include "app/Translations.h"
 
 #include <QSettings>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -30,6 +31,38 @@ class SettingsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void iconPreferenceSurvivesRestartWithoutChangingExistingPreferences()
+    {
+        QTemporaryDir directory;
+        const auto path = directory.filePath(QStringLiteral("Swiftify.ini"));
+        // Do not touch a desktop locator, even when this test is run outside CI.
+        const auto original = qgetenv("APPIMAGE");
+        const auto restore = qScopeGuard([original] {
+            if (original.isNull()) qunsetenv("APPIMAGE");
+            else qputenv("APPIMAGE", original);
+        });
+        qputenv("APPIMAGE", "branding-test-fixture");
+        {
+            Settings settings(path);
+            settings.setValue(QStringLiteral("existingPreference"), true);
+            QVERIFY(!settings.alternateAppIcon());
+            QSignalSpy changed(&settings, &Settings::appIconChanged);
+            settings.chooseAppIcon(true);
+            settings.chooseAppIcon(true);
+            QCOMPARE(changed.count(), 1);
+            QVERIFY(settings.appIconSource().endsWith(QStringLiteral("material-audio-alternate.png")));
+        }
+        {
+            Settings settings(path);
+            QVERIFY(settings.alternateAppIcon());
+            QVERIFY(settings.value(QStringLiteral("existingPreference")).toBool());
+            settings.chooseAppIcon(false);
+        }
+        Settings settings(path);
+        QVERIFY(!settings.alternateAppIcon());
+        QVERIFY(settings.appIconSource().endsWith(QStringLiteral("swiftify-icon.png")));
+    }
+
     void lyricsTimingModePreservesScopeAndLegacyOptIn()
     {
         QTemporaryDir directory;

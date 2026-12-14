@@ -19,6 +19,7 @@
 #include "app/Settings.h"
 #include "app/ErrorCenter.h"
 #include "app/Logging.h"
+#include "app/LauncherIcon.h"
 #include "app/Paths.h"
 #include "app/Translations.h"
 
@@ -26,6 +27,8 @@
 #include <QQmlEngine>
 #include <QRegularExpression>
 #include <QUrl>
+#include <QFileInfo>
+#include <QStandardPaths>
 
 #include <algorithm>
 #include <cmath>
@@ -292,6 +295,7 @@ void Settings::load()
         }
     }
     {
+        m_alternateAppIcon = stored<bool>(m_store, "alternateAppIcon", false);
         const QString raw = stored<QString>(m_store, "themeMode", m_themeMode);
         m_themeMode = oneOf(raw, {QStringLiteral("system"), QStringLiteral("light"), QStringLiteral("dark")}, QStringLiteral("system"));
     }
@@ -1020,6 +1024,51 @@ void Settings::setThemeSource(const QString &raw)
     m_themeSource = value;
     m_store.setValue(QStringLiteral("themeSource"), value);
     emit themeSourceChanged();
+}
+
+QString Settings::appIconSource() const
+{
+    return launcherIcon::resource(m_alternateAppIcon);
+}
+
+QString Settings::appIconStatus() const
+{
+    return m_appIconStatus;
+}
+
+void Settings::chooseAppIcon(bool alternate)
+{
+    if (m_alternateAppIcon != alternate) {
+        m_alternateAppIcon = alternate;
+        m_store.setValue(QStringLiteral("alternateAppIcon"), alternate);
+        emit appIconChanged();
+    }
+#ifdef Q_OS_LINUX
+    const auto result = qEnvironmentVariableIsSet("APPIMAGE") || qEnvironmentVariableIsSet("SNAP")
+        || QFileInfo::exists(QStringLiteral("/.flatpak-info"))
+        ? launcherIcon::Result::ExternalLauncher
+        : launcherIcon::applyLinux(alternate,
+            QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation),
+            QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation));
+    switch (result) {
+    case launcherIcon::Result::Applied:
+        m_appIconStatus = tr("Launcher updated. It may need to refresh before showing the new icon.");
+        break;
+    case launcherIcon::Result::NotRegistered:
+        m_appIconStatus = tr("No compatible launcher was found. The icon changed only inside the app.");
+        break;
+    case launcherIcon::Result::Unmanaged:
+        m_appIconStatus = tr("Your custom launcher was left unchanged. The icon changed only inside the app.");
+        break;
+    case launcherIcon::Result::WriteFailed:
+        m_appIconStatus = tr("The launcher could not be updated. The icon changed only inside the app.");
+        break;
+    case launcherIcon::Result::ExternalLauncher:
+        m_appIconStatus = tr("This package manages its own launcher. The icon changed only inside the app.");
+        break;
+    }
+    emit appIconStatusChanged();
+#endif
 }
 
 void Settings::setThemeMode(const QString &raw)

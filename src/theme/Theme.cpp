@@ -334,7 +334,7 @@ QList<ThemeOption> Theme::themeOptions(bool dark) const
                           QStringLiteral("Desktop"),
 #endif
                           desktop ? *desktop : rolesFromSeed(QColor::fromRgba(kAccent), dark, true)));
-    options.append(option(QStringLiteral("builtin"), QStringLiteral("Swiftify"), rolesFromSeed(QColor::fromRgba(kAccent), dark, true)));
+    options.append(option(QStringLiteral("builtin"), QStringLiteral("Material Audio"), rolesFromSeed(QColor::fromRgba(kAccent), dark, true)));
     for (const themes::Family &family : themes::families()) {
         options.append(option(family.id, family.name, themes::roles(dark ? family.dark : family.light, dark)));
     }

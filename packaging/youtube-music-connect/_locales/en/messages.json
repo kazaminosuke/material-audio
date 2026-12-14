@@ -1,10 +1,10 @@
 {
-  "description": { "message": "Share the open YouTube Music session once with Swiftify on this device." },
-  "label": { "message": "Swiftify connection code" },
+  "description": { "message": "Share the open YouTube Music session once with Material Audio on this device." },
+  "label": { "message": "Material Audio connection code" },
   "send": { "message": "Share session" },
-  "invalid": { "message": "Enter the connection code shown in Swiftify." },
+  "invalid": { "message": "Enter the connection code shown in Material Audio." },
   "tab": { "message": "Open the signed-in YouTube Music tab." },
   "login": { "message": "Sign in to YouTube Music before sharing." },
-  "sent": { "message": "The session was sent. Check the connection status in Swiftify." },
-  "failed": { "message": "Could not send the session. Check that Swiftify is waiting to connect." }
+  "sent": { "message": "The session was sent. Check the connection status in Material Audio." },
+  "failed": { "message": "Could not send the session. Check that Material Audio is waiting to connect." }
 }

@@ -108,7 +108,7 @@ public:
     bool canQuit() const { return true; }
     bool canRaise() const { return true; }
     bool hasTrackList() const { return false; }
-    QString identity() const { return QStringLiteral("Swiftify"); }
+    QString identity() const { return QStringLiteral("Material Audio"); }
     QString desktopEntry() const { return QStringLiteral("swiftify"); }
     QStringList supportedUriSchemes() const { return {}; }
     QStringList supportedMimeTypes() const { return {}; }

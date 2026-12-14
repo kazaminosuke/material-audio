@@ -273,7 +273,7 @@ private slots:
         QCOMPARE(message.value(QStringLiteral("cmd")).toString(), QStringLiteral("SET_ACTIVITY"));
         auto activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
         QCOMPARE(activity.value(QStringLiteral("type")).toInt(), 2);
-        QCOMPARE(activity.value(QStringLiteral("name")).toString(), QStringLiteral("Swiftify"));
+        QCOMPARE(activity.value(QStringLiteral("name")).toString(), QStringLiteral("Material Audio"));
         QCOMPARE(activity.value(QStringLiteral("details")).toString(), QStringLiteral("Listening to local music"));
         QVERIFY(!activity.contains(QStringLiteral("state")));
         QVERIFY(!activity.contains(QStringLiteral("timestamps")));
@@ -287,7 +287,7 @@ private slots:
         message = {};
         QTRY_VERIFY(read());
         activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
-        QCOMPARE(activity.value(QStringLiteral("name")).toString(), QStringLiteral("Swiftify"));
+        QCOMPARE(activity.value(QStringLiteral("name")).toString(), QStringLiteral("Material Audio"));
         QCOMPARE(activity.value(QStringLiteral("details")).toString(), QStringLiteral("Listening to local music"));
         QCOMPARE(activity.value(QStringLiteral("state")).toString(), QStringLiteral("Paused"));
         QVERIFY(!activity.contains(QStringLiteral("timestamps")));

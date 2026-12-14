@@ -340,7 +340,7 @@ endif()
 
 file(GLOB_RECURSE SWIFTIFY_QML CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
     qml/*.qml)
-set(SWIFTIFY_QML_RESOURCES resources/swiftify-icon.png resources/cameo.png)
+set(SWIFTIFY_QML_RESOURCES resources/swiftify-icon.png resources/material-audio-alternate.png resources/cameo.png)
 file(GLOB SWIFTIFY_SINGLETONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
     qml/design/*.qml)
 set_source_files_properties(${SWIFTIFY_SINGLETONS} PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -512,6 +512,11 @@ if(WIN32)
     set_source_files_properties(packaging/icons/swiftify.rc
         PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/swiftify.ico)
     target_sources(swiftify PRIVATE packaging/icons/swiftify.rc)
+    add_subdirectory(packaging/windows)
+    install(FILES packaging/icons/material-audio/alternate.ico
+        DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME material-audio-alternate.ico)
+    install(FILES packaging/windows/README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/swiftify
+        RENAME START-MENU-ja.md)
 endif()
 if(MINGW)
     # qt's WinMain shim reads msvcrt's __argc, which a mingw on ucrt (as
@@ -523,46 +528,28 @@ endif()
 # icon, and an identifier apart from the swift app's (com.addenator.Swiftify)
 if(APPLE)
     set(SWIFTIFY_ICON_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons)
-    # the swift app's icon composer icon, compiled as xcode compiles it: an
-    # asset catalog that macos 26 draws with its glass and its dark and tinted
-    # looks, and an .icns for older systems. without xcode's actool, an .icns
-    # made from the rendered pngs instead.
-    execute_process(COMMAND xcrun --find actool
-        OUTPUT_VARIABLE SWIFTIFY_ACTOOL OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    if(SWIFTIFY_ACTOOL)
-        set(SWIFTIFY_ICON_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/icon)
-        file(GLOB SWIFTIFY_ICON_PARTS LIST_DIRECTORIES false CONFIGURE_DEPENDS ${SWIFTIFY_ICON_SOURCE}/swiftify.icon/*
-            ${SWIFTIFY_ICON_SOURCE}/swiftify.icon/Assets/*)
-        add_custom_command(OUTPUT ${SWIFTIFY_ICON_OUTPUT}/Assets.car ${SWIFTIFY_ICON_OUTPUT}/swiftify.icns
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${SWIFTIFY_ICON_OUTPUT}
-            COMMAND ${SWIFTIFY_ACTOOL} --compile ${SWIFTIFY_ICON_OUTPUT} --platform macosx
-                --minimum-deployment-target 13.0 --app-icon swiftify
-                --output-partial-info-plist ${SWIFTIFY_ICON_OUTPUT}/icon.plist
-                ${SWIFTIFY_ICON_SOURCE}/swiftify.icon > /dev/null
-            DEPENDS ${SWIFTIFY_ICON_PARTS}
-            COMMENT "Compiling the app icon")
-        set(SWIFTIFY_ICON_FILES ${SWIFTIFY_ICON_OUTPUT}/Assets.car ${SWIFTIFY_ICON_OUTPUT}/swiftify.icns)
-    else()
-        set(SWIFTIFY_ICONSET ${CMAKE_CURRENT_BINARY_DIR}/swiftify.iconset)
-        set(SWIFTIFY_ICNS ${CMAKE_CURRENT_BINARY_DIR}/swiftify.icns)
-        add_custom_command(OUTPUT ${SWIFTIFY_ICNS}
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${SWIFTIFY_ICONSET}
-            COMMAND sips -z 16 16 ${SWIFTIFY_ICON_SOURCE}/swiftify-32.png --out ${SWIFTIFY_ICONSET}/icon_16x16.png > /dev/null
-            COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-32.png ${SWIFTIFY_ICONSET}/icon_16x16@2x.png
-            COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-32.png ${SWIFTIFY_ICONSET}/icon_32x32.png
-            COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-64.png ${SWIFTIFY_ICONSET}/icon_32x32@2x.png
-            COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-128.png ${SWIFTIFY_ICONSET}/icon_128x128.png
-            COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-256.png ${SWIFTIFY_ICONSET}/icon_128x128@2x.png
-            COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-256.png ${SWIFTIFY_ICONSET}/icon_256x256.png
-            COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-512.png ${SWIFTIFY_ICONSET}/icon_256x256@2x.png
-            COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-512.png ${SWIFTIFY_ICONSET}/icon_512x512.png
-            COMMAND iconutil --convert icns --output ${SWIFTIFY_ICNS} ${SWIFTIFY_ICONSET}
-            DEPENDS ${SWIFTIFY_ICON_SOURCE}/swiftify-32.png ${SWIFTIFY_ICON_SOURCE}/swiftify-64.png
-                ${SWIFTIFY_ICON_SOURCE}/swiftify-128.png ${SWIFTIFY_ICON_SOURCE}/swiftify-256.png
-                ${SWIFTIFY_ICON_SOURCE}/swiftify-512.png
-            COMMENT "Making the app icon")
-        set(SWIFTIFY_ICON_FILES ${SWIFTIFY_ICNS})
-    endif()
+    # Build an ordinary multi-size .icns from the approved artwork. Keep the
+    # bundle ID and resource filename so existing installs do not migrate.
+    set(SWIFTIFY_ICONSET ${CMAKE_CURRENT_BINARY_DIR}/swiftify.iconset)
+    set(SWIFTIFY_ICNS ${CMAKE_CURRENT_BINARY_DIR}/swiftify.icns)
+    add_custom_command(OUTPUT ${SWIFTIFY_ICNS}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${SWIFTIFY_ICONSET}
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-16.png ${SWIFTIFY_ICONSET}/icon_16x16.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-32.png ${SWIFTIFY_ICONSET}/icon_16x16@2x.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-32.png ${SWIFTIFY_ICONSET}/icon_32x32.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-64.png ${SWIFTIFY_ICONSET}/icon_32x32@2x.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-128.png ${SWIFTIFY_ICONSET}/icon_128x128.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-256.png ${SWIFTIFY_ICONSET}/icon_128x128@2x.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-256.png ${SWIFTIFY_ICONSET}/icon_256x256.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-512.png ${SWIFTIFY_ICONSET}/icon_256x256@2x.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/swiftify-512.png ${SWIFTIFY_ICONSET}/icon_512x512.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${SWIFTIFY_ICON_SOURCE}/material-audio/default-1024.png ${SWIFTIFY_ICONSET}/icon_512x512@2x.png
+        COMMAND iconutil --convert icns --output ${SWIFTIFY_ICNS} ${SWIFTIFY_ICONSET}
+        DEPENDS ${SWIFTIFY_ICON_SOURCE}/swiftify-16.png ${SWIFTIFY_ICON_SOURCE}/swiftify-32.png ${SWIFTIFY_ICON_SOURCE}/swiftify-64.png
+            ${SWIFTIFY_ICON_SOURCE}/swiftify-128.png ${SWIFTIFY_ICON_SOURCE}/swiftify-256.png
+            ${SWIFTIFY_ICON_SOURCE}/swiftify-512.png ${SWIFTIFY_ICON_SOURCE}/material-audio/default-1024.png
+        COMMENT "Making the app icon")
+    set(SWIFTIFY_ICON_FILES ${SWIFTIFY_ICNS})
     set_source_files_properties(${SWIFTIFY_ICON_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(swiftify PRIVATE ${SWIFTIFY_ICON_FILES})
     if(SWIFTIFY_ICON_FONT)
@@ -581,7 +568,7 @@ if(APPLE)
     set_target_properties(swiftify PROPERTIES
         MACOSX_BUNDLE ON
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Info.plist.in
-        MACOSX_BUNDLE_BUNDLE_NAME Swiftify
+        MACOSX_BUNDLE_BUNDLE_NAME "Material Audio"
         MACOSX_BUNDLE_GUI_IDENTIFIER dev.addenator.Swiftify.Qt
         MACOSX_BUNDLE_ICON_FILE swiftify.icns
         MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
@@ -679,9 +666,12 @@ if(NOT APPLE AND NOT WIN32)
     # the desktop entry's name is the wayland app id (see main.cpp), which is
     # how hyprland and the tray match the window to its icon
     install(FILES packaging/swiftify.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-    foreach(size 32 48 64 128 256 512)
-        install(FILES packaging/icons/swiftify-${size}.png
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
-            RENAME swiftify.png)
+    foreach(size 16 24 32 48 64 128 256 512)
+        set(icon_dest ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps)
+        foreach(name swiftify material-audio)
+            install(FILES packaging/icons/swiftify-${size}.png DESTINATION ${icon_dest} RENAME ${name}.png)
+        endforeach()
+        install(FILES packaging/icons/material-audio/alternate-${size}.png
+            DESTINATION ${icon_dest} RENAME material-audio-alternate.png)
     endforeach()
 endif()

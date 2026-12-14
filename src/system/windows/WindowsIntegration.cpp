@@ -17,6 +17,7 @@
  */
 
 #include "system/windows/WindowsIntegration.h"
+#include "system/windows/WindowsIdentity.h"
 
 #include "playback/PlaybackController.h"
 #include "theme/Theme.h"
@@ -252,7 +253,7 @@ struct WindowsIntegration::Native {
 
 void WindowsIntegration::initializeProcess()
 {
-    SetCurrentProcessExplicitAppUserModelID(L"dev.addenator.Swiftify.Qt");
+    SetCurrentProcessExplicitAppUserModelID(windowsAppId);
     const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
     if ((err && err != INVALID_HANDLE_VALUE && GetFileType(err) != FILE_TYPE_UNKNOWN)
         || AttachConsole(ATTACH_PARENT_PROCESS)) {
@@ -462,7 +463,8 @@ void WindowsIntegration::updateButtons()
         m_native->taskbar->ThumbBarUpdateButtons(handle, UINT(buttons.size()), buttons.data());
     }
     const Song song = m_player->currentSong();
-    const QString tooltip = m_player->hasSong() ? song.name + QStringLiteral(" — ") + song.artists : QStringLiteral("Swiftify");
+    const QString tooltip = m_player->hasSong() ? song.name + QStringLiteral(" — ") + song.artists
+                                               : QApplication::applicationDisplayName();
     m_native->taskbar->SetThumbnailTooltip(handle, reinterpret_cast<LPCWSTR>(tooltip.utf16()));
     updateProgress();
 }

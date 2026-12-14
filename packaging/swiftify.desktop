@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Swiftify
+Name=Material Audio
 GenericName=Music Player
 Comment=Play YouTube Music and local files
 Exec=swiftify
-Icon=swiftify
+Icon=material-audio
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 Keywords=youtube;music;player;lyrics;

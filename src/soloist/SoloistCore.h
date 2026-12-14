@@ -40,7 +40,7 @@ struct SoloistConfig {
     QString program;
     QString apiKey;
     QString dataDirectory;
-    QString deviceName = QStringLiteral("Swiftify");
+    QString deviceName = QStringLiteral("Material Audio");
 };
 
 /// plays spotify songs through spotify soloist, spotify's own connect client,

@@ -112,7 +112,7 @@ Flickable {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
-            text: qsTr("Swiftify needs a Client ID from your own Spotify developer app. You only have to set this up once.")
+            text: qsTr("Material Audio needs a Client ID from your own Spotify developer app. You only have to set this up once.")
             color: Appearance.colors.onSurfaceVariant
         }
 
@@ -136,7 +136,7 @@ Flickable {
 
             Step {
                 number: 2
-                title: qsTr("Add Swiftify's redirect URI")
+                title: qsTr("Add Material Audio's redirect URI")
                 detail: qsTr("In the app settings, add this exact address under Redirect URIs, then save:")
             }
 
@@ -205,10 +205,10 @@ Flickable {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             text: Session.libraryConnected && !Session.connected
-                  ? qsTr("Your library is connected. Now connect playback so Swiftify can play music.")
+                  ? qsTr("Your library is connected. Now connect playback so Material Audio can play music.")
                   : Session.connected && !Session.libraryConnected
                     ? qsTr("Playback is connected. Now connect your library to see your music.")
-                    : qsTr("Connect Library first, then Connect Playback so Swiftify can play music.")
+                    : qsTr("Connect Library first, then Connect Playback so Material Audio can play music.")
             font.pixelSize: Appearance.fontSize.smaller
             color: Session.libraryConnected !== Session.connected ? Appearance.colors.primary
                                                                   : Appearance.colors.onSurfaceVariant

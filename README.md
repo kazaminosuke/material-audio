@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="packaging/icons/swiftify-256.png" width="128" alt="Swiftify icon">
+<img src="packaging/icons/swiftify-256.png" width="128" alt="Material Audio icon">
 
-# Swiftify
+# Material Audio
 
 A Qt Quick desktop music player with a Rust audio engine and Material 3 Expressive UI.
 This fork is developing fully native YouTube Music playback alongside a local music library.
@@ -18,6 +18,9 @@ library; Spotify is optional and off in the CachyOS release. See the
 [feature audit](docs/feature-audit.md) and [roadmap](docs/development-roadmap.md)
 for what is verified, and [AGENTS.md](AGENTS.md) for the requirements. It is a
 fork of [Swiftify](https://github.com/swiftify-org/swiftify).
+
+For the app rename, alternate icons and upgrade compatibility, see the
+[branding and migration notes (日本語)](docs/branding-migration-ja.md).
 
 The desktop application includes a local library and playlists, metadata
 editing, visualizers, EQ, ReplayGain, independent tempo and pitch, and
@@ -41,7 +44,7 @@ most four jobs) and install it for your user, without root:
 tools/build-cachyos-release.sh --install
 ```
 
-Swiftify then starts from the application launcher or as `swiftify` in a
+Material Audio then starts from the application launcher or as `swiftify` in a
 terminal. The app lives in `~/.local/opt/swiftify`; settings, data, cache and
 the YouTube Music sign-in stay in their usual places, so running the same
 command again updates without losing them. The staged
@@ -55,7 +58,7 @@ The Linux packaging workflow produces the `linux-disabled` Artifact for a
 trial with Spotify excluded at build time. The [CachyOS trial guide](docs/cachyos-trial.md)
 covers download, checksum, a separate profile and hardware checks.
 
-Start Swiftify and add local audio through the library. To display local lyrics,
+Start Material Audio and add local audio through the library. To display local lyrics,
 place a same-stem `.lrc` or `.ttml` sidecar next to the recording. Enhanced
 LRC and TTML support word cues, and the lyrics controls save timing corrections
 per track. See [synchronized lyrics](docs/synchronized-lyrics.md) for file
@@ -114,13 +117,13 @@ with `SWIFTIFY_DESKTOP_INTEGRATION`.
 
 ### YouTube Music and local files
 
-Swiftify opens YouTube Music by default. Search and browse in the main window
-and play through Swiftify's Rust audio engine. Local Files opens the local
+Material Audio opens YouTube Music by default. Search and browse in the main window
+and play through the Rust audio engine. Local Files opens the local
 library in the same window. Launch with `--local-only` for a local workspace
 without YouTube Music catalogue requests.
 
 On Linux, open Settings → Account to connect YouTube Music using Firefox and
-the desktop Secret Service. Follow the pairing steps in Settings. Swiftify keeps
+the desktop Secret Service. Follow the pairing steps in Settings. Material Audio keeps
 the session in the desktop keyring and uses Firefox only to sign in. Playback
 and catalogue access are native. See the [CachyOS integration notes](docs/youtube-music-integration.md)
 for the pairing requirements, development commands and verification status.
@@ -146,7 +149,7 @@ for service-specific instructions.
 
 ## Playback controls
 
-An existing Swiftify process handles these commands from a second invocation.
+An existing Material Audio process handles these commands from a second invocation.
 
 | Flag | Action |
 | --- | --- |
@@ -176,4 +179,4 @@ timing run on your computer: see [AI features](docs/ai-features.md).
 
 Swiftify was developed by [shred0s](https://github.com/shred0s) and the
 [upstream contributors](https://github.com/swiftify-org/swiftify/graphs/contributors).
-Swiftify is licensed under GPL-3.0-or-later. [License](LICENSE) · [Dependency notices](packaging/licenses/)
+Material Audio is licensed under GPL-3.0-or-later. [License](LICENSE) · [Dependency notices](packaging/licenses/)

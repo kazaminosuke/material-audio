@@ -409,7 +409,7 @@ void DiscordPresence::update()
     const bool playing = m_player->isPlaying();
     if (song.isLocalFile()) {
         QJsonObject activity {{QStringLiteral("type"), 2},
-                              {QStringLiteral("name"), QStringLiteral("Swiftify")},
+                              {QStringLiteral("name"), QStringLiteral("Material Audio")},
                               {QStringLiteral("details"), tr("Listening to local music")},
                               {QStringLiteral("instance"), false}};
         if (!playing) activity.insert(QStringLiteral("state"), tr("Paused"));
@@ -421,7 +421,7 @@ void DiscordPresence::update()
     }
     const QString title = fitText(song.name);
     QJsonObject activity {{QStringLiteral("type"), 2},
-                          {QStringLiteral("name"), QStringLiteral("Swiftify")},
+                          {QStringLiteral("name"), QStringLiteral("Material Audio")},
                           {QStringLiteral("details"), title.isEmpty() ? QStringLiteral("Listening to music") : title},
                           {QStringLiteral("instance"), false}};
     const QString state = fitText(playing ? song.artists

@@ -45,7 +45,7 @@ ContentSection {
         note: TabletSpeaker.busyPort > 0 ? qsTr("TCP port %1 is in use. Free it or choose another port and pair again.").arg(TabletSpeaker.busyPort)
             : TabletSpeaker.status === -2 ? qsTr("No private IPv4 address found.")
             : TabletSpeaker.status === -1 ? qsTr("Connection closed. Pair again or switch to PC.")
-            : qsTr("Choose the PC’s Wi-Fi address to start encrypted audio. Requires the Swiftify receiver on iPad.")
+            : qsTr("Choose the PC’s Wi-Fi address to start encrypted audio. Requires the Material Audio Receiver on iPad.")
         TextButton {
             id: choose
             enabled: !TabletSpeaker.pairingBusy && !portField.pending
@@ -93,7 +93,7 @@ ContentSection {
             : TabletSpeaker.awaitingReconnect ? qsTr("Waiting for iPad to reconnect")
             : qsTr("Waiting for iPad")
         note: showingCode
-            ? qsTr("Scan in SwiftifyReceiver or enter the code below. Keep both private. They disappear after one minute.")
+            ? qsTr("Scan in Material Audio Receiver or enter the code below. Keep both private. They disappear after one minute.")
             : "TCP " + TabletSpeaker.activePort + " · " + qsTr("Switch to PC to stop sharing audio.")
         control: TextButton {
             objectName: "tabletRevealCode"

@@ -212,6 +212,14 @@ rm -rf "${PACKAGE:?}"
 cp -a "$APPDIR/usr" "$PACKAGE"
 bash "$AI_RUNTIME" bundle "$PACKAGE" "$WORK"
 bash "$AI_RUNTIME" verify "$PACKAGE"
+install -m 0755 "$SOURCE/packaging/cachyos/install.sh" "$SOURCE/packaging/cachyos/uninstall.sh" "$PACKAGE/"
+install -m 0644 "$SOURCE/docs/branding-migration-ja.md" "$PACKAGE/BRANDING.md"
+{
+    echo "version=$VERSION"
+    echo "commit=$(git -C "$SOURCE" rev-parse --short HEAD 2>/dev/null || echo source)"
+    echo "spotify=${SPOTIFY,,}"
+    echo "ai=vulkan"
+} > "$PACKAGE/BUILD-INFO"
 
 provenance="$PACKAGE/share/licenses/swiftify/build-provenance.txt"
 if [[ "$SPOTIFY" == OFF ]]; then

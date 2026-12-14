@@ -252,11 +252,11 @@ void setupAudioEnvironment()
 {
     if (!qEnvironmentVariableIsSet("PIPEWIRE_ALSA")) {
         qputenv("PIPEWIRE_ALSA",
-                "{ application.name=\"Swiftify\" application.icon-name=\"swiftify\" node.name=\"Swiftify\" "
-                "node.description=\"Swiftify\" media.name=\"Playback\" media.role=\"music\" }");
+                "{ application.name=\"Material Audio\" application.icon-name=\"swiftify\" node.name=\"Swiftify\" "
+                "node.description=\"Material Audio\" media.name=\"Playback\" media.role=\"music\" }");
     }
     if (!qEnvironmentVariableIsSet("PULSE_PROP")) {
-        qputenv("PULSE_PROP", "application.name=Swiftify application.icon_name=swiftify media.role=music");
+        qputenv("PULSE_PROP", "application.name=\"Material Audio\" application.icon_name=swiftify media.role=music");
     }
 }
 #endif
@@ -269,7 +269,7 @@ int main(int argc, char *argv[])
     // before anything of the app's is read or started
     for (int index = 1; index < argc; ++index) {
         if (qstrcmp(argv[index], "--version") == 0) {
-            std::puts("Swiftify " SWIFTIFY_VERSION);
+            std::puts("Material Audio " SWIFTIFY_VERSION);
             return EXIT_SUCCESS;
         }
     }
@@ -294,6 +294,7 @@ int main(int argc, char *argv[])
 #else
     QGuiApplication application(argc, argv);
 #endif
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("Material Audio"));
     const QStringList arguments = QCoreApplication::arguments();
     const QString command = SingleInstance::commandFrom(arguments);
 #ifdef Q_OS_WIN
@@ -302,11 +303,6 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_UNIX
     quitGracefullyOnSignals(application);
 #endif
-#ifndef Q_OS_MACOS
-    // x11 shows this; wayland goes by the desktop entry, macos by the bundle
-    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Swiftify/resources/swiftify-icon.png")));
-#endif
-
     // the plain style: every control swiftify shows is drawn by its own components.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     fonts::loadIconFont();
@@ -341,6 +337,16 @@ int main(int argc, char *argv[])
 #endif
 
     Settings settings(nullptr);
+#ifndef Q_OS_MACOS
+    const auto applyAppIcon = [&settings] {
+        // Native icon APIs take a Qt-resource path, unlike QML's qrc: URLs.
+        const QIcon icon(settings.appIconSource().mid(3));
+        QGuiApplication::setWindowIcon(icon);
+        for (QWindow *window : QGuiApplication::topLevelWindows()) window->setIcon(icon);
+    };
+    applyAppIcon();
+    QObject::connect(&settings, &Settings::appIconChanged, &application, applyAppIcon);
+#endif
     Translations translations(&settings);
     Theme theme(&settings);
 

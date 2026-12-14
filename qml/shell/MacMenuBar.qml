@@ -39,7 +39,7 @@ Platform.MenuBar {
         title: qsTr("File")
 
         Platform.MenuItem {
-            text: qsTr("About Swiftify")
+            text: qsTr("About Material Audio")
             role: Platform.MenuItem.AboutRole
             onTriggered: UiState.settingsRequested()
         }
@@ -50,7 +50,7 @@ Platform.MenuBar {
             onTriggered: UiState.settingsRequested()
         }
         Platform.MenuItem {
-            text: qsTr("Quit Swiftify")
+            text: qsTr("Quit Material Audio")
             role: Platform.MenuItem.QuitRole
             shortcut: StandardKey.Quit
             onTriggered: App.quit()
@@ -250,7 +250,7 @@ Platform.MenuBar {
         }
         Platform.MenuSeparator {}
         Platform.MenuItem {
-            text: "Swiftify"
+            text: "Material Audio"
             onTriggered: root.showWindowRequested()
         }
     }

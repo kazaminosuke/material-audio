@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<rect width="1024" height="1024" fill="#FFF0DF"/>
+<g transform="translate(25 -6) rotate(-12 512 512)">
+<circle cx="590" cy="512" r="303" fill="#1D2450"/>
+<circle cx="590" cy="512" r="126" fill="#FF8449"/>
+<circle cx="590" cy="512" r="49" fill="#1D2450"/>
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="0.38" y2="0.98">
+<stop offset="0" stop-color="#3678DE"/>
+<stop offset="1" stop-color="#3F33B7"/>
+</linearGradient><clipPath id="paper-edge"><path d="M246 209 H475 C525 209 541 238 512 279 C451 359 396 390 396 512 C396 634 451 665 512 745 C541 786 525 815 475 815 H246 C161 815 122 772 122 701 V323 C122 252 161 209 246 209Z"/></clipPath>
+</defs>
+<path d="M246 209 H475 C525 209 541 238 512 279 C451 359 396 390 396 512 C396 634 451 665 512 745 C541 786 525 815 475 815 H246 C161 815 122 772 122 701 V323 C122 252 161 209 246 209Z" fill="url(#g)"/>
+<path d="M122 468C211 458 273 413 378 392L396 482C293 510 233 564 122 575Z" fill="#7AEDEC" clip-path="url(#paper-edge)"/>
+</g>
+</svg>

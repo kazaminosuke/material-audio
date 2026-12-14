@@ -1,12 +1,14 @@
 # the build downloads corrosion, both fonts and the rust crates, so it needs
 # the network
 Name:           swiftify
-Version:        0.25.0
+Version:        0.26.2
 Release:        1%{?dist}
-Summary:        A Spotify player for Wayland, in Material 3 after end4
+Summary:        Material Audio, a native desktop music player
 License:        GPL-3.0-or-later AND Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0 AND OFL-1.1 AND Unicode-3.0 AND Zlib
-URL:            https://github.com/swiftify-org/swiftify
-Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+URL:            https://github.com/kazaminosuke/swiftify
+# Create from the exact tested downstream commit, not the upstream Swiftify tag:
+# git archive --prefix=swiftify-0.26.2/ -o swiftify-0.26.2.tar.gz HEAD
+Source0:        %{name}-%{version}.tar.gz
 
 # off like in the arch package
 %global _lto_cflags %{nil}
@@ -77,5 +79,6 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
 %{_datadir}/%{name}/
 %{_datadir}/applications/%{name}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
+%{_datadir}/icons/hicolor/*/apps/material-audio*.png
 
 %changelog

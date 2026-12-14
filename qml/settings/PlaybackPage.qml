@@ -115,7 +115,7 @@ SettingsPage {
 
         SettingRow {
             text: qsTr("Play through")
-            note: qsTr("Swiftify moves its own playback to the chosen device, and back to it whenever it reconnects. Other apps are not affected.")
+            note: qsTr("Material Audio moves its own playback to the chosen device, and back to it whenever it reconnects. Other apps are not affected.")
 
             TextButton {
                 id: deviceButton
@@ -168,7 +168,7 @@ SettingsPage {
         ConfigSwitch {
             objectName: "songNotificationsSwitch"
             text: qsTr("Announce each song")
-            note: qsTr("A desktop notification with the cover names each song as it starts, while Swiftify is in the background.")
+            note: qsTr("A desktop notification with the cover names each song as it starts, while Material Audio is in the background.")
             checked: Settings.songNotifications
             onToggledTo: (checked) => Settings.songNotifications = checked
         }

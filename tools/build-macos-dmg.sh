@@ -167,7 +167,7 @@ ditto "$APP" "$STAGE/Swiftify.app"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$OUT/$NAME.dmg"
 for attempt in 1 2 3; do
-    if hdiutil create -volname Swiftify -srcfolder "$STAGE" -fs HFS+ -format UDZO "$OUT/$NAME.dmg"; then
+    if hdiutil create -volname "Material Audio" -srcfolder "$STAGE" -fs HFS+ -format UDZO "$OUT/$NAME.dmg"; then
         break
     fi
     [[ $attempt -lt 3 ]] || fail "hdiutil could not make the dmg"
