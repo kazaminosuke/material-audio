@@ -162,6 +162,16 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(&m_lyricsPriority, &QTimer::timeout, this, &PlaybackController::prefetchNextLyrics);
     m_pollTimer.setInterval(250);
     connect(&m_pollTimer, &QTimer::timeout, this, &PlaybackController::pollPlayback);
+    m_lyricBoundary.setSingleShot(true);
+    m_lyricBoundary.setTimerType(Qt::PreciseTimer);
+    connect(&m_lyricBoundary, &QTimer::timeout, this, [this] {
+        if (!m_currentSong || !m_playing || !m_localClock || m_loading || m_seekRequest.isRunning()) return;
+        const auto clock = m_core->playbackClock();
+        // The regular playback poll owns clock changes, seek recovery and
+        // output stalls. This timer can only advance the active local clock.
+        if (!clock.local || clock.revision != m_clockRevision || clock.positionMs <= m_livePositionMs) return;
+        setLivePosition(clock.positionMs);
+    });
     m_ytHistoryTimer.setSingleShot(true);
     connect(&m_ytHistoryTimer, &QTimer::timeout, this, &PlaybackController::triggerYoutubeHistoryReport);
     m_networkRetryTimer.setSingleShot(true);
@@ -587,6 +597,7 @@ void PlaybackController::setPlaying(bool playing)
         return;
     }
     m_playing = playing;
+    if (!playing) m_lyricBoundary.stop();
     emit playingChanged();
     updatePlaybackWorkers();
     updateYoutubeHistoryTimer();
@@ -601,6 +612,7 @@ void PlaybackController::setLoading(bool loading)
 {
     if (m_loading != loading) {
         m_loading = loading;
+        if (loading) m_lyricBoundary.stop();
         emit loadingChanged();
         updateYoutubeHistoryTimer();
     }
@@ -2714,6 +2726,7 @@ void PlaybackController::updateActiveLyricLine()
     const bool changedWord = word != m_activeLyricWord;
     m_activeLyricIndex = index;
     m_activeLyricWord = word;
+    scheduleLyricBoundary(position, index);
     if (changedLine) {
         emit activeLyricIndexChanged();
     }
@@ -2723,6 +2736,21 @@ void PlaybackController::updateActiveLyricLine()
     if (changedWord) {
         emit activeLyricWordChanged();
     }
+}
+
+void PlaybackController::scheduleLyricBoundary(qint64 positionMs, int index)
+{
+    // Only the local clock can be read between polls; Spotify's position
+    // arrives with each poll, so a timer could not see further than it.
+    const qint64 next = m_playing && m_localClock && !m_loading && m_lyrics && !m_seekRequest.isRunning()
+        ? m_lyrics->nextChange(index, positionMs) : -1;
+    const qint64 wait = next - positionMs;
+    // A boundary beyond the next poll is left to it: the poll re-plans.
+    if (next < 0 || wait > m_pollTimer.interval()) {
+        m_lyricBoundary.stop();
+        return;
+    }
+    m_lyricBoundary.start(int(std::max<qint64>(1, wait)));
 }
 
 qreal PlaybackController::lyricPlayheadMs() const

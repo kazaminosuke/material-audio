@@ -596,6 +596,10 @@ private:
     int m_networkRetries = 0;
     quint32 m_networkRetryPositionMs = 0;
     QTimer m_pollTimer;
+    /// wakes at the next lyric line or word boundary, so a line lights up on
+    /// time rather than at the next poll, up to a poll interval late
+    QTimer m_lyricBoundary;
+    void scheduleLyricBoundary(qint64 positionMs, int index);
     QTimer m_checkpointTimer;
     QTimer m_saveTimer;
 

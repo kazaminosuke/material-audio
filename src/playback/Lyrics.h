@@ -87,6 +87,10 @@ struct Lyrics {
     /// `positionMs`: those begun along with it, and any it was begun over
     std::pair<int, int> sungLines(int index, qint64 positionMs) const;
     int wordIndex(int line, qint64 positionMs) const;
+    /// the first time after `positionMs` at which lineIndex, sungLines or
+    /// wordIndex can give another answer, or -1 when none will. `index` is the
+    /// line at `positionMs`.
+    qint64 nextChange(int index, qint64 positionMs) const;
 };
 
 class LyricsModel : public QAbstractListModel {
