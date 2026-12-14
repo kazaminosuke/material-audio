@@ -3343,6 +3343,7 @@ private slots:
         QCOMPARE(rig.player.activeQueue().first().uri, playing);
     }
 
+#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
     // an album's or playlist's own speed, curve, crossfade and silence
     // skipping play over the settings while it plays, and only then
     void aPlaylistPlaysWithItsOwnProfile()
@@ -3513,6 +3514,7 @@ private slots:
         QCOMPARE(sound.tempo(), AudioShaping::kMaximumTempo);
         QCOMPARE(sound.pitch(), 0.0);
     }
+#endif
 
     void storedVolumeThatIsNotANumberStartsAtTheDefault()
     {
@@ -4194,6 +4196,7 @@ private slots:
         QCOMPARE(historyRecorded.count(), 1);
     }
 
+#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
     // the waveform and tempo follow the song playing, not the one before;
     // a YouTube Music song heard whole is kept and shows whole next time
     void theWaveformFollowsTheSongAndIsKeptOnceWhole()
@@ -4292,6 +4295,7 @@ private slots:
         QVERIFY(!rig.core.analysesWaveform && !rig.core.analysesTempo);
         QVERIFY(!analysis.isAvailable());
     }
+#endif
 
     void waveformBarsTakeTheLoudestStepUnderThem()
     {
