@@ -457,8 +457,13 @@ ApplicationWindow {
                 externalArtworkFlight: immersiveCover.flying
                 onImmersiveRequested: {
                     window.artworkOpenedFromBar = !Appearance.reduceMotion && !Appearance.performanceMode
-                        && Player.hasSong && Player.currentArtworkUrl.toString().length > 0
+                        && Player.hasSong
                     window.immersiveArtworkSong = window.artworkOpenedFromBar ? Player.currentSong.uri : ""
+                    if (window.artworkOpenedFromBar && !window.barContainer) {
+                        window.captureBarOrigin()
+                        window.barProgress = 0
+                        window.barContainer = true
+                    }
                     UiState.immersiveOpen = true
                 }
             }
@@ -483,7 +488,9 @@ ApplicationWindow {
             anchors.topMargin: 8 + (window.inAppWindowControls && Settings.windowControlsOnRight ? 36 : 0)
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 8
-            width: fits && !UiState.immersiveOpen ? panelWidth * fraction : 0
+            // The bar owns the landing rectangle, so don't recenter the
+            // sheet (and its cover) underneath the moving container.
+            width: fits && (!UiState.immersiveOpen || window.barContainer) ? panelWidth * fraction : 0
             clip: true
             // shut, it is hidden rather than only cut to nothing: the lyrics
             // in it went on following the song, unseen
@@ -684,50 +691,125 @@ ApplicationWindow {
     readonly property list<string> revealShapes: ["cookie9", "cookie6", "clover4", "clover8", "sunny", "verySunny",
                                                   "softBurst", "burst", "flower", "puffy", "pentagon", "gem"]
 
-    // A cover tap adds a shared artwork on top of the existing shape reveal.
-    // Wait for the asynchronous destination layout rather than guessing its
-    // geometry; until then the normal player bar still draws its cover.
+    // A player-bar activation uses its cover as the origin of the whole
+    // transition, not just an extra image over the unrelated centre burst.
     property bool artworkOpenedFromBar: false
     property bool immersiveArtworkPending: false
     property string immersiveArtworkSong: ""
+    property bool barContainer: false
+    property real barProgress: 0
+    property int barDuration: 440
+    property rect barOrigin
+
+    function captureBarOrigin() {
+        const cover = playerBar.flightArtwork
+        barOrigin = cover.mapToItem(viewport, 0, 0, cover.width, cover.height)
+    }
 
     function startImmersiveArtwork() {
-        if (!immersiveArtworkPending || !UiState.immersiveOpen || immersive.status !== Loader.Ready) return
+        if (!immersiveArtworkPending || !barContainer || !UiState.immersiveOpen
+                || immersive.status !== Loader.Ready) return
         immersiveArtworkPending = false
-        if (Appearance.reduceMotion || Appearance.performanceMode || !Player.hasSong
-            || Player.currentSong.uri !== immersiveArtworkSong) return
+        if (Appearance.reduceMotion || !Player.hasSong
+                || Player.currentSong.uri !== immersiveArtworkSong) {
+            finishBarContainer()
+            return
+        }
+        prepareBarMotion()
         const destination = immersive.item as ImmersivePlayer
-        if (destination && destination.flightArtwork) immersiveCover.start(playerBar.flightArtwork)
+        if (destination && destination.flightArtwork)
+            immersiveCover.start(playerBar.flightArtwork)
+        barMotion.start()
+    }
+
+    function prepareBarMotion() {
+        barMotion.to = UiState.immersiveOpen ? 1 : 0
+        barDuration = Math.max(1, Math.round(
+            (UiState.immersiveOpen ? 440 : 380) * Math.abs(barMotion.to - barProgress)))
+    }
+
+    function finishBarContainer() {
+        barMotion.stop()
+        barProgress = UiState.immersiveOpen ? 1 : 0
+        immersiveReveal = barProgress
+        if (!UiState.immersiveOpen) {
+            immersiveCover.cancel()
+            barContainer = false
+            App.trimMemory()
+        } else if (Appearance.reduceMotion) {
+            // The next close uses the ordinary reduced-motion fade.
+            barContainer = false
+        }
+    }
+
+    NumberAnimation {
+        id: barMotion
+        target: window
+        property: "barProgress"
+        duration: window.barDuration
+        easing.type: Easing.BezierSpline
+        // Keep the reveal edge monotonic; only the cover uses the spring.
+        easing.bezierCurve: Appearance.curves.emphasized
+        onFinished: window.finishBarContainer()
+    }
+
+    Connections {
+        target: Appearance
+        function onReduceMotionChanged() {
+            if (Appearance.reduceMotion && window.barContainer) {
+                window.immersiveArtworkPending = false
+                immersiveCover.cancel()
+                window.finishBarContainer()
+            }
+        }
     }
 
     Connections {
         target: UiState
         function onImmersiveOpenChanged() {
-            if (UiState.immersiveOpen) {
-                // with no shapes it opens through a plain circle
-                window.revealShape = Settings.noShapes ? "circle"
-                    : window.revealShapes[Math.floor(Math.random() * window.revealShapes.length)]
-            }
+            barMotion.stop()
             openMotion.stop()
             fadeInMotion.stop()
             closeMotion.stop()
+            if (UiState.immersiveOpen && window.artworkOpenedFromBar) {
+                window.immersiveFade = 1
+                window.immersiveReveal = 0.01
+                window.immersiveArtworkPending = true
+                Qt.callLater(window.startImmersiveArtwork)
+                return
+            }
+            window.immersiveArtworkPending = false
+            if (!UiState.immersiveOpen && window.barContainer) {
+                const from = immersive.item as ImmersivePlayer
+                const returning = Player.hasSong && Player.currentSong.uri === window.immersiveArtworkSong
+                window.artworkOpenedFromBar = false
+                if (Appearance.reduceMotion || window.barProgress === 0) {
+                    window.finishBarContainer()
+                    return
+                }
+                window.immersiveReveal = 0.99
+                window.captureBarOrigin()
+                window.prepareBarMotion()
+                if (returning && from && from.flightArtwork)
+                    immersiveCover.start(from.flightArtwork)
+                else immersiveCover.cancel()
+                barMotion.start()
+                return
+            }
+            if (window.barContainer) {
+                window.barContainer = false
+                window.barProgress = 0
+            }
+            immersiveCover.cancel()
+            window.artworkOpenedFromBar = false
             window.revealSpinStart = window.revealSpin % (2 * Math.PI)
             window.revealSpin = window.revealSpinStart
             if (UiState.immersiveOpen) {
-                window.immersiveArtworkPending = window.artworkOpenedFromBar
-                if (!window.immersiveArtworkPending) immersiveCover.cancel()
+                window.revealShape = Settings.noShapes ? "circle"
+                    : window.revealShapes[Math.floor(Math.random() * window.revealShapes.length)]
                 openMotion.start()
-                Qt.callLater(window.startImmersiveArtwork)
             } else {
-                window.immersiveArtworkPending = false
-                const from = immersive.item as ImmersivePlayer
-                const returning = window.artworkOpenedFromBar && Player.hasSong
-                    && Player.currentSong.uri === window.immersiveArtworkSong
-                window.artworkOpenedFromBar = false
                 closeMotion.start()
-                if (returning && from && from.flightArtwork && !Appearance.reduceMotion && !Appearance.performanceMode)
-                    immersiveCover.start(from.flightArtwork)
-                else immersiveCover.cancel()
             }
         }
     }
@@ -828,14 +910,27 @@ ApplicationWindow {
         PropertyAction { target: window; property: "immersiveFade"; value: 1 }
     }
 
-    // the immersive player opens through a shape that grows from the middle
-    // of the window and closes through the same shape shrinking away. it is
-    // only built while it shows, and only drawn through the shape while it
-    // opens or closes.
+    // For the player-bar path, grow a clip from the mini cover around a
+    // full-sized layout. It doesn't reflow controls or lyrics each frame.
+    Item {
+        id: barClip
+        parent: viewport
+        readonly property real fraction: window.barContainer ? window.barProgress : 1
+        x: window.barContainer ? window.barOrigin.x * (1 - fraction) : 0
+        y: window.barContainer ? window.barOrigin.y * (1 - fraction) : 0
+        width: window.barOrigin.width * (1 - fraction) + viewport.width * fraction
+        height: window.barOrigin.height * (1 - fraction) + viewport.height * fraction
+        clip: fraction < 1
+    }
+
+    // Other entry points keep the existing centre shape reveal.
     Loader {
         id: immersive
-        parent: viewport
-        anchors.fill: parent
+        parent: barClip
+        x: -barClip.x
+        y: -barClip.y
+        width: viewport.width
+        height: viewport.height
         visible: window.onScreen && window.immersiveReveal > 0
         active: window.immersiveReveal > 0
         // built a little at a time between frames while the shape grows,
@@ -843,7 +938,8 @@ ApplicationWindow {
         // up the window for most of a tenth of a second
         asynchronous: true
         focus: UiState.immersiveOpen
-        opacity: window.immersiveFade
+        opacity: window.barContainer ? Math.min(1, window.barProgress * 2.5)
+                                     : window.immersiveFade
         onLoaded: {
             Qt.callLater(window.startImmersiveArtwork)
             if (window.immersiveFades && UiState.immersiveOpen && !openMotion.running && window.immersiveReveal < 1) {
@@ -854,7 +950,7 @@ ApplicationWindow {
         // only while the shape moves: a layer stays enabled on a hidden
         // item, and this one is the window's size, 16 MB on a retina screen
         // held for as long as the app ran once the player had first opened
-        layer.enabled: window.immersiveReveal > 0 && window.immersiveReveal < 1
+        layer.enabled: !window.barContainer && window.immersiveReveal > 0 && window.immersiveReveal < 1
         layer.effect: ShaderEffect {
             property variant source
             property size itemSize: Qt.size(width, height)
@@ -886,8 +982,8 @@ ApplicationWindow {
         destination: UiState.immersiveOpen
             ? (immersive.item ? (immersive.item as ImmersivePlayer).flightArtwork : null)
             : playerBar.flightArtwork
-        hold: UiState.immersiveOpen && window.immersiveReveal < 1
-        duration: 470
+        hold: UiState.immersiveOpen && window.barContainer && window.immersiveReveal < 1
+        duration: window.barDuration
     }
 
     WindowControls {

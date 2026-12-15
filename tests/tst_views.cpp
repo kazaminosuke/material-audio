@@ -764,9 +764,18 @@ private slots:
         QCOMPARE(expanded->opacity(), 1.0);
     }
 
+    void playerBarSharesArtworkWithTheLoadedImmersivePlayer_data()
+    {
+        QTest::addColumn<bool>("artworkAvailable");
+        QTest::newRow("album-art") << true;
+        QTest::newRow("generated-cover") << false;
+    }
+
     void playerBarSharesArtworkWithTheLoadedImmersivePlayer()
     {
+        QFETCH(bool, artworkAvailable);
         Rig rig;
+        rig.player.setSidePanel(QStringLiteral("lyrics"));
         rig.settings.setImmersivePlayerPanel(QStringLiteral("artwork"));
         const auto path = rig.directory.filePath(QStringLiteral("cover.png"));
         QImage artwork(128, 128, QImage::Format_RGB32);
@@ -774,7 +783,7 @@ private slots:
         QVERIFY(artwork.save(path));
         Song song;
         song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("cover.flac"))).toString();
-        song.artworkUrl = QUrl::fromLocalFile(path);
+        if (artworkAvailable) song.artworkUrl = QUrl::fromLocalFile(path);
         song.durationMs = 200'000;
         rig.player.play(song, {song});
         Rig::settle();
@@ -794,24 +803,49 @@ private slots:
         QVERIFY(bar && flight && state);
         auto *cover = bar->property("flightArtwork").value<QQuickItem *>();
         QVERIFY(cover);
-        QTRY_VERIFY(cover->isVisible() && cover->property("ready").toBool());
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                          cover->mapToScene(cover->boundingRect().center()).toPoint());
+        QTRY_VERIFY(cover->isVisible());
+        if (artworkAvailable) QTRY_VERIFY(cover->property("ready").toBool());
+        const auto source = cover->mapToScene(cover->boundingRect().center()).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, source);
+        QVERIFY(window->property("barContainer").toBool());
+        // An open lyrics pane must not teleport the mini cover sideways
+        // while the destination is still loading.
+        QCOMPARE(cover->mapToScene(cover->boundingRect().center()).toPoint(), source);
         QTRY_VERIFY(flight->property("flying").toBool());
         QTRY_VERIFY(flight->property("currentBox").toRectF().width() > cover->width());
+        const auto redCoverInTransit = [window, flight, cover] {
+            if (!flight->property("flying").toBool()) return false;
+            const auto box = flight->property("currentBox").toRectF();
+            if (box.width() < cover->width() + 25 || box.width() > 200) return false;
+            const auto frame = window->grabWindow();
+            const auto point = (flight->mapToScene(box.center()) * frame.devicePixelRatio()).toPoint();
+            if (!frame.rect().contains(point)) return false;
+            const auto pixel = frame.pixelColor(point);
+            return pixel.red() > 110 && pixel.red() > pixel.green() + 50
+                && pixel.red() > pixel.blue() + 50;
+        };
+        // Don't mistake item geometry for pixels: use an actual rendered
+        // frame on the RHI renderer (software Quick omits the cover shader).
+        const bool checkPixels = artworkAvailable
+            && window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software;
+        if (checkPixels) QTRY_VERIFY_WITH_TIMEOUT(redCoverInTransit(), 500);
         QTRY_COMPARE(window->property("immersiveReveal").toReal(), 1.0);
+        QCOMPARE(window->property("barProgress").toReal(), 1.0);
         QTRY_VERIFY(!flight->property("flying").toBool());
         QVERIFY(state->setProperty("immersiveOpen", false));
         QVERIFY(flight->property("flying").toBool());
         QCOMPARE(flight->property("destination").value<QQuickItem *>(), cover);
+        if (checkPixels) QTRY_VERIFY_WITH_TIMEOUT(redCoverInTransit(), 500);
         QTRY_COMPARE(window->property("immersiveReveal").toReal(), 0.0);
         QVERIFY(!flight->property("flying").toBool());
         QVERIFY(!bar->property("externalArtworkFlight").toBool());
+        QVERIFY(!window->property("barContainer").toBool());
 
         rig.settings.setReduceMotion(true);
         QSignalSpy moved(flight, SIGNAL(flyingChanged()));
         QVERIFY(moved.isValid());
-        QVERIFY(QMetaObject::invokeMethod(bar, "immersiveRequested"));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, source);
+        QVERIFY(!window->property("barContainer").toBool());
         QTRY_COMPARE(window->property("immersiveReveal").toReal(), 1.0);
         QVERIFY(state->setProperty("immersiveOpen", false));
         QTRY_COMPARE(window->property("immersiveReveal").toReal(), 0.0);
