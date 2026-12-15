@@ -767,15 +767,18 @@ private slots:
     void playerBarSharesArtworkWithTheLoadedImmersivePlayer_data()
     {
         QTest::addColumn<bool>("artworkAvailable");
-        QTest::newRow("album-art") << true;
-        QTest::newRow("generated-cover") << false;
+        QTest::addColumn<bool>("lyricsPane");
+        QTest::newRow("album-art-with-lyrics") << true << true;
+        QTest::newRow("album-art-without-lyrics") << true << false;
+        QTest::newRow("generated-cover") << false << true;
     }
 
     void playerBarSharesArtworkWithTheLoadedImmersivePlayer()
     {
         QFETCH(bool, artworkAvailable);
+        QFETCH(bool, lyricsPane);
         Rig rig;
-        rig.player.setSidePanel(QStringLiteral("lyrics"));
+        rig.player.setSidePanel(lyricsPane ? QStringLiteral("lyrics") : QString());
         rig.settings.setImmersivePlayerPanel(QStringLiteral("artwork"));
         const auto path = rig.directory.filePath(QStringLiteral("cover.png"));
         QImage artwork(128, 128, QImage::Format_RGB32);
@@ -800,7 +803,20 @@ private slots:
         auto *bar = window->findChild<QQuickItem *>(QStringLiteral("mainPlayerBar"));
         auto *flight = window->findChild<QQuickItem *>(QStringLiteral("mainImmersiveCoverFlight"));
         auto *state = rig.engine.singletonInstance<QObject *>("Swiftify", "UiState");
-        QVERIFY(bar && flight && state);
+        auto *shell = window->findChild<QQuickItem *>(QStringLiteral("mainShell"));
+        auto *stage = window->findChild<QQuickItem *>(QStringLiteral("immersiveStage"));
+        auto *clip = window->findChild<QQuickItem *>(QStringLiteral("immersiveBarClip"));
+        auto *loader = window->findChild<QQuickItem *>(QStringLiteral("immersiveLoader"));
+        auto *inspector = window->findChild<QQuickItem *>(QStringLiteral("mainInspector"));
+        QVERIFY(bar && flight && state && shell && stage && clip && loader && inspector);
+        QCOMPARE(stage->parentItem(), shell->parentItem());
+        QCOMPARE(clip->parentItem(), stage);
+        QCOMPARE(loader->parentItem(), clip);
+        QCOMPARE(flight->parentItem(), stage);
+        QVERIFY(stage->z() > shell->z());
+        QVERIFY(flight->z() > clip->z());
+        QVERIFY(!stage->clip());
+        QCOMPARE(inspector->width() > 0, lyricsPane);
         auto *cover = bar->property("flightArtwork").value<QQuickItem *>();
         QVERIFY(cover);
         QTRY_VERIFY(cover->isVisible());
@@ -812,17 +828,24 @@ private slots:
         // while the destination is still loading.
         QCOMPARE(cover->mapToScene(cover->boundingRect().center()).toPoint(), source);
         QTRY_VERIFY(flight->property("flying").toBool());
+        QCOMPARE(loader->opacity(), 1.0);
         QTRY_VERIFY(flight->property("currentBox").toRectF().width() > cover->width());
         const auto redCoverInTransit = [window, flight, cover] {
             if (!flight->property("flying").toBool()) return false;
             const auto box = flight->property("currentBox").toRectF();
             if (box.width() < cover->width() + 25 || box.width() > 200) return false;
             const auto frame = window->grabWindow();
-            const auto point = (flight->mapToScene(box.center()) * frame.devicePixelRatio()).toPoint();
-            if (!frame.rect().contains(point)) return false;
-            const auto pixel = frame.pixelColor(point);
-            return pixel.red() > 110 && pixel.red() > pixel.green() + 50
-                && pixel.red() > pixel.blue() + 50;
+            // Test more than the centre, so a partially clipped cover can't
+            // pass just because a thin strip above the shell is still visible.
+            for (const qreal offset : {-0.22, 0.0, 0.22}) {
+                const QPointF sample = box.center() + QPointF(box.width() * offset, 0);
+                const auto point = (flight->mapToScene(sample) * frame.devicePixelRatio()).toPoint();
+                if (!frame.rect().contains(point)) return false;
+                const auto pixel = frame.pixelColor(point);
+                if (pixel.red() <= 110 || pixel.red() <= pixel.green() + 50
+                    || pixel.red() <= pixel.blue() + 50) return false;
+            }
+            return true;
         };
         // Don't mistake item geometry for pixels: use an actual rendered
         // frame on the RHI renderer (software Quick omits the cover shader).
@@ -835,6 +858,7 @@ private slots:
         QVERIFY(state->setProperty("immersiveOpen", false));
         QVERIFY(flight->property("flying").toBool());
         QCOMPARE(flight->property("destination").value<QQuickItem *>(), cover);
+        QCOMPARE(loader->opacity(), 1.0);
         if (checkPixels) QTRY_VERIFY_WITH_TIMEOUT(redCoverInTransit(), 500);
         QTRY_COMPARE(window->property("immersiveReveal").toReal(), 0.0);
         QVERIFY(!flight->property("flying").toBool());

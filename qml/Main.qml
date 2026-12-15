@@ -309,8 +309,10 @@ ApplicationWindow {
 
     Item {
         id: shell
+        objectName: "mainShell"
         parent: viewport
         anchors.fill: parent
+        z: 0
         // nothing under the opaque immersive player is drawn, or animates
         visible: window.onScreen && !Session.evaluatingStoredLogin && window.immersiveReveal < 1
 
@@ -643,6 +645,7 @@ ApplicationWindow {
     Loader {
         id: startup
         parent: viewport
+        z: 1
         property bool fading: false
         anchors.fill: parent
         active: Session.evaluatingStoredLogin || fading
@@ -910,22 +913,37 @@ ApplicationWindow {
         PropertyAction { target: window; property: "immersiveFade"; value: 1 }
     }
 
-    // For the player-bar path, grow a clip from the mini cover around a
-    // full-sized layout. It doesn't reflow controls or lyrics each frame.
+    // Reparented siblings at the same z can stack in insertion order, not
+    // in QML declaration order. Keep the entire immersive scene above the
+    // shell, and the moving cover above its clip, in one named layer.
+    Item {
+        id: immersiveStage
+        objectName: "immersiveStage"
+        parent: viewport
+        anchors.fill: parent
+        z: window.barContainer && window.immersiveReveal > 0 && window.immersiveReveal < 1 ? 4 : 2
+    }
+
+    // Grow the clip around a full-sized layout. The cover stays in the
+    // unclipped stage, so neither direction can crop it at the reveal edge.
     Item {
         id: barClip
-        parent: viewport
+        objectName: "immersiveBarClip"
+        parent: immersiveStage
+        z: 0
         readonly property real fraction: window.barContainer ? window.barProgress : 1
         x: window.barContainer ? window.barOrigin.x * (1 - fraction) : 0
         y: window.barContainer ? window.barOrigin.y * (1 - fraction) : 0
         width: window.barOrigin.width * (1 - fraction) + viewport.width * fraction
         height: window.barOrigin.height * (1 - fraction) + viewport.height * fraction
         clip: fraction < 1
+        visible: fraction > 0
     }
 
     // Other entry points keep the existing centre shape reveal.
     Loader {
         id: immersive
+        objectName: "immersiveLoader"
         parent: barClip
         x: -barClip.x
         y: -barClip.y
@@ -938,8 +956,9 @@ ApplicationWindow {
         // up the window for most of a tenth of a second
         asynchronous: true
         focus: UiState.immersiveOpen
-        opacity: window.barContainer ? Math.min(1, window.barProgress * 2.5)
-                                     : window.immersiveFade
+        // The clip already reveals the surface. Fading that whole surface
+        // would let the old page and inspector show through the open part.
+        opacity: window.barContainer ? 1 : window.immersiveFade
         onLoaded: {
             Qt.callLater(window.startImmersiveArtwork)
             if (window.immersiveFades && UiState.immersiveOpen && !openMotion.running && window.immersiveReveal < 1) {
@@ -977,8 +996,9 @@ ApplicationWindow {
     PlayerCoverFlight {
         id: immersiveCover
         objectName: "mainImmersiveCoverFlight"
-        parent: viewport
+        parent: immersiveStage
         anchors.fill: parent
+        z: 1
         destination: UiState.immersiveOpen
             ? (immersive.item ? (immersive.item as ImmersivePlayer).flightArtwork : null)
             : playerBar.flightArtwork
@@ -990,8 +1010,8 @@ ApplicationWindow {
         id: appWindowControls
         parent: viewport
         objectName: "appWindowControls"
-        // over the immersive player, which fills the window under them
-        z: 1
+        // Keep real window controls accessible during every transition.
+        z: 5
         x: Settings.windowControlsOnRight ? parent.width - width - 12 : 12
         y: 8
         visible: window.inAppWindowControls && window.visibility !== Window.FullScreen
@@ -1003,20 +1023,22 @@ ApplicationWindow {
     Toast {
         id: toast
         parent: viewport
+        z: 3
         anchors.centerIn: parent
     }
 
-    // over everything, the immersive player included
+    // Decorative overlays are above the settled player, not its cover flight.
     CornerCameo {
         parent: viewport
+        z: 3
         anchors.fill: parent
     }
 
-    // little bursts of shapes from what was just done, over everything in
-    // this window (UiState.burst)
+    // little bursts of shapes from what was just done (UiState.burst)
     Item {
         id: bursts
         parent: viewport
+        z: 3
         anchors.fill: parent
 
         function sceneOf(item: Item): Item {
