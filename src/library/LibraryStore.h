@@ -106,6 +106,7 @@ class LibraryStore : public QObject {
     Q_PROPERTY(Page page READ page NOTIFY destinationChanged FINAL)
     Q_PROPERTY(QString selectedPlaylistId READ selectedPlaylistId NOTIFY destinationChanged FINAL)
     Q_PROPERTY(swiftify::Playlist selectedPlaylist READ selectedPlaylist NOTIFY selectedPlaylistChanged FINAL)
+    Q_PROPERTY(QString selectedPlaylistShareLink READ selectedPlaylistShareLink NOTIFY selectedPlaylistChanged FINAL)
     Q_PROPERTY(bool selectedPlaylistEditable READ isSelectedPlaylistEditable NOTIFY selectedPlaylistChanged FINAL)
     Q_PROPERTY(swiftify::Album currentAlbum READ currentAlbum NOTIFY browseDetailsChanged FINAL)
     Q_PROPERTY(swiftify::Artist currentArtist READ currentArtist NOTIFY browseDetailsChanged FINAL)
@@ -236,6 +237,7 @@ public:
     Page page() const { return m_destination.page; }
     QString selectedPlaylistId() const { return m_destination.page == Page::Playlist ? m_destination.playlistId : QString(); }
     Playlist selectedPlaylist() const;
+    QString selectedPlaylistShareLink() const;
     bool isSelectedPlaylistEditable() const;
     Album currentAlbum() const { return m_destination.album; }
     Artist currentArtist() const { return m_destination.artist; }
@@ -377,7 +379,6 @@ public:
     Q_INVOKABLE void refreshYoutubeHome();
     Q_INVOKABLE void showSearch();
     Q_INVOKABLE void openYoutubeMusicLink(const QString &text);
-    Q_INVOKABLE QString selectedYoutubePlaylistLink() const;
     Q_INVOKABLE void showSavedSongs();
     Q_INVOKABLE void showLikedSongs();
     Q_INVOKABLE void refreshYoutubeCollection();

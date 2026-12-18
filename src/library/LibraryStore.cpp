@@ -1412,11 +1412,13 @@ void LibraryStore::openYoutubeMusicLink(const QString &text)
     }
 }
 
-QString LibraryStore::selectedYoutubePlaylistLink() const
+QString LibraryStore::selectedPlaylistShareLink() const
 {
     const Playlist playlist = selectedPlaylist();
-    if (!m_youtubeMusic || !playlist.isValid() || playlist.isLocal() || playlist.isSmart()) return {};
-    return youtubeMusicShareLink(YouTubeMusicLink::Kind::Playlist, playlist.id);
+    if (!playlist.isValid() || playlist.isLocal() || playlist.isSmart()) return {};
+    if (m_youtubeMusic) return youtubeMusicShareLink(YouTubeMusicLink::Kind::Playlist, playlist.id);
+    if (!m_session->isEnabled()) return {};
+    return QStringLiteral("https://open.spotify.com/playlist/") + playlist.id;
 }
 
 QCoro::Task<> LibraryStore::loadYoutubeLinkedTrack(QString id, CancelToken token)

@@ -4613,6 +4613,39 @@ private slots:
         QCOMPARE(rig.library.playlistSortReversed(), false);
     }
 
+    void playlistToolbarSharesTheCurrentProvider_data()
+    {
+        QTest::addColumn<bool>("youtube");
+        QTest::newRow("YouTube Music, Spotify disabled") << true;
+        QTest::newRow("Spotify") << false;
+    }
+
+    void playlistToolbarSharesTheCurrentProvider()
+    {
+        QFETCH(bool, youtube);
+        Rig rig(!youtube, youtube);
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swiftify\n"
+                          "TopBar { window: Window { visible: false } }", QUrl());
+        std::unique_ptr<QObject> bar(component.create());
+        QVERIFY2(bar, qPrintable(component.errorString()));
+        const auto link = [&] { return bar->property("playlistLink").toString(); };
+        // Keep the same toolbar alive: reselecting must not copy the previous URL.
+        for (const QString &id : {QStringLiteral("PLfirst"), QStringLiteral("PLsecond")}) {
+            Playlist playlist;
+            playlist.id = id;
+            playlist.uri = (youtube ? QStringLiteral("youtube:playlist:") : QStringLiteral("spotify:playlist:")) + id;
+            rig.library.selectPlaylist(playlist);
+            const auto origin = youtube ? QStringLiteral("https://music.youtube.com/playlist?list=")
+                                        : QStringLiteral("https://open.spotify.com/playlist/");
+            QCOMPARE(link(), origin + id);
+            while (const auto request = rig.core.take(QStringLiteral("youtubeRequest")))
+                request->succeed(QStringLiteral("{}"));
+        }
+        rig.library.selectPlaylist(rig.localFiles.createPlaylist(QStringLiteral("Offline"), {}, {}, {}));
+        QVERIFY(link().isEmpty());
+    }
+
     void topBarSortMenuTogglesReverseAndArrow()
     {
         Rig rig;

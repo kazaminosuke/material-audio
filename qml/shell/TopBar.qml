@@ -41,7 +41,7 @@ Item {
     readonly property real searchRightEdge: rightControls.x - 8
     // Reserve the collapsed field's space even while its overlay is focused.
     readonly property real reservedSearchWidth: Math.max(40, Math.min(340, searchRightEdge - searchLeftEdge - (onPlaylist ? playlistActions.implicitWidth + 8 : 0)))
-    readonly property string playlistLink: "https://open.spotify.com/playlist/" + Library.selectedPlaylist.id
+    readonly property string playlistLink: Library.selectedPlaylistShareLink
 
     function focusSearch() {
         if (search.visible) {
@@ -150,7 +150,7 @@ Item {
             }
             ToolbarButton {
                 effect: ToolbarButton.Pop
-                Reveal.shown: !Library.selectedPlaylist.isLocal && !Library.selectedPlaylist.isSmart
+                Reveal.shown: root.playlistLink.length > 0
                 size: root.buttonSize
                 iconSize: root.compact ? 19 : 26
                 shape: "cookie6"
@@ -351,14 +351,14 @@ Item {
                 onTriggered: trackPicker.pickFolder()
             }
             StyledMenuItem {
-                visible: Library.youtubeMusic && !Library.selectedPlaylist.isLocal && !Library.selectedPlaylist.isSmart
+                visible: Library.youtubeMusic && root.playlistLink.length > 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("Copy Link")
                 symbol: "link"
-                onTriggered: App.copyToClipboard(Library.selectedYoutubePlaylistLink())
+                onTriggered: App.copyToClipboard(root.playlistLink)
             }
             StyledMenuItem {
-                visible: Session.enabled && !Library.selectedPlaylist.isLocal && !Library.selectedPlaylist.isSmart
+                visible: !Library.youtubeMusic && Session.enabled && root.playlistLink.length > 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("Open in Spotify")
                 symbol: "open_in_new"
