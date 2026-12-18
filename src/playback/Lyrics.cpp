@@ -824,11 +824,15 @@ void Lyrics::markRests(quint32 durationMs)
     };
     rest(0, lines.first().startTimeMs);
     qint64 sungUntil = 0;
+    qsizetype next = 0;
     for (qsizetype index = 0; index < lines.size(); ++index) {
         auto &line = lines[index];
-        // the next to begin after this one, and not with it
-        qsizetype next = index + 1;
-        while (next < lines.size() && lines.at(next).startTimeMs <= line.startTimeMs) ++next;
+        // Coincident cues share the next distinct start. A large group of
+        // identical provider timestamps must not rescan the group for every row.
+        if (index == next) {
+            ++next;
+            while (next < lines.size() && lines.at(next).startTimeMs == line.startTimeMs) ++next;
+        }
         const bool last = next >= lines.size();
         const qint64 until = last ? qint64(durationMs) : qint64(lines.at(next).startTimeMs);
 

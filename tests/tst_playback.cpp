@@ -2375,6 +2375,29 @@ private slots:
         QCOMPARE(withCue->lines.first().endTimeMs, 4000u);
     }
 
+    void simultaneousCuesShareOneGapWithoutLosingTextOrder()
+    {
+        Lyrics lyrics;
+        lyrics.synchronized = true;
+        for (quint32 i = 0; i < 128; ++i) {
+            LyricLine line;
+            line.words = QString::number(i);
+            line.startTimeMs = 1000;
+            line.endTimeMs = 2000 + i;
+            line.hasKnownEnd = true;
+            lyrics.lines.append(line);
+        }
+        lyrics.lines.append({10'000, 12'000, QStringLiteral("tail"), {}, true});
+        lyrics.markRests(12'000);
+        QCOMPARE(lyrics.lines.size(), 130);
+        for (int i = 0; i < 128; ++i) QCOMPARE(lyrics.lines.at(i).words, QString::number(i));
+        const auto &rest = lyrics.lines.at(128);
+        QVERIFY(rest.rest);
+        QCOMPARE(rest.startTimeMs, 2127u);
+        QCOMPARE(rest.endTimeMs, 10'000u);
+        QCOMPARE(lyrics.lines.last().words, QStringLiteral("tail"));
+    }
+
     void restsAreWhereNothingIsSung()
     {
         const auto rests = [](const Lyrics &lyrics) {
