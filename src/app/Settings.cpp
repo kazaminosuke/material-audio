@@ -68,8 +68,10 @@ double bounded(double value, double low, double high, double fallback)
 template <typename T>
 T stored(const QSettings &store, const char *key, const T &fallback)
 {
-    const QVariant value = store.value(QLatin1StringView(key));
-    return value.isValid() && value.canConvert<T>() ? value.value<T>() : fallback;
+    QVariant value = store.value(QLatin1StringView(key));
+    // INI settings may be strings; canConvert() describes the type pair,
+    // not whether this particular value is a valid number.
+    return value.isValid() && value.convert(QMetaType::fromType<T>()) ? value.value<T>() : fallback;
 }
 
 } // namespace
@@ -256,8 +258,12 @@ void Settings::load()
     m_shuffleMode = stored<QString>(m_store, "shuffleMode", m_shuffleMode);
     m_historyPausedUntil = stored<qint64>(m_store, "historyPausedUntil", m_historyPausedUntil);
     m_youtubeHistory = stored<bool>(m_store, "youtubeHistory", m_youtubeHistory);
-    m_replayGainUntaggedDb = (std::isfinite(stored<double>(m_store, "replayGainUntaggedDb", m_replayGainUntaggedDb)) ? std::clamp(stored<double>(m_store, "replayGainUntaggedDb", m_replayGainUntaggedDb), -15.0, 15.0) : 0.0);
-    m_replayGainPreampDb = (std::isfinite(stored<double>(m_store, "replayGainPreampDb", m_replayGainPreampDb)) ? std::clamp(stored<double>(m_store, "replayGainPreampDb", m_replayGainPreampDb), -15.0, 15.0) : 0.0);
+    const auto loadReplayGain = [this](const char *key, double fallback) {
+        const double db = stored<double>(m_store, key, fallback);
+        return std::isfinite(db) ? std::clamp(db, -15.0, 15.0) : 0.0;
+    };
+    m_replayGainUntaggedDb = loadReplayGain("replayGainUntaggedDb", m_replayGainUntaggedDb);
+    m_replayGainPreampDb = loadReplayGain("replayGainPreampDb", m_replayGainPreampDb);
     m_replayGainMode = oneOf(stored<QString>(m_store, "replayGainMode", m_replayGainMode), {QStringLiteral("auto"), QStringLiteral("album"), QStringLiteral("track")}, QStringLiteral("auto"));
     m_youtubeAutoplay = stored<bool>(m_store, "youtubeAutoplay", m_youtubeAutoplay);
     m_resumeLongSongs = stored<bool>(m_store, "resumeLongSongs", m_resumeLongSongs);

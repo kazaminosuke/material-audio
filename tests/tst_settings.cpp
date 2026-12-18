@@ -420,6 +420,26 @@ private slots:
         QCOMPARE(QSettings(path, QSettings::IniFormat).value(QStringLiteral("zoom")).toDouble(), 1.25);
     }
 
+    void malformedNumbersKeepPreferencesAtTheirDefaults()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath(QStringLiteral("Swiftify.ini"));
+        {
+            QSettings ini(path, QSettings::IniFormat);
+            for (const char *key : {"zoom", "lyricsLookahead", "crossfadeDurationSeconds"}) {
+                ini.setValue(QLatin1StringView(key), QStringLiteral("invalid"));
+            }
+            ini.setValue(QStringLiteral("lyricsGlobalOffsetMs"), QStringLiteral("-275"));
+        }
+        const Settings defaults(directory.filePath(QStringLiteral("defaults.ini")));
+        Settings restored(path);
+        QCOMPARE(restored.zoom(), defaults.zoom());
+        QCOMPARE(restored.lyricsLookahead(), defaults.lyricsLookahead());
+        QCOMPARE(restored.crossfadeDurationSeconds(), defaults.crossfadeDurationSeconds());
+        QCOMPARE(restored.lyricsGlobalOffsetMs(), -275);
+    }
+
     void changesNotifyOnceAndPersistUnderTheMacKeys()
     {
         QTemporaryDir directory;
