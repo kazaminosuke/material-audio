@@ -1479,6 +1479,33 @@ private slots:
         QVERIFY(!play->property("iconOnly").toBool());
     }
 
+    void minimizingStopsPresentationWorkButNotAudio()
+    {
+        Rig rig;
+        rig.settings.setVisualizersEnabled(true);
+        rig.settings.setPlayerBarVisualizer(true);
+        rig.playSomething();
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        auto *state = rig.engine.singletonInstance<QObject *>("Swiftify", "UiState");
+        QVERIFY(state);
+        QTRY_VERIFY(rig.core.spectrumEnabled && state->property("spinning").toBool());
+
+        window->showMinimized();
+        QTRY_COMPARE(window->visibility(), QWindow::Minimized);
+        QVERIFY(window->isVisible()); // Unlike hiding to the tray.
+        QTRY_VERIFY(!rig.core.spectrumEnabled && !state->property("spinning").toBool());
+        QVERIFY(rig.player.isPlaying());
+        window->showNormal();
+        QTRY_VERIFY(rig.core.spectrumEnabled && state->property("spinning").toBool());
+        window->hide();
+        QTRY_VERIFY(!rig.core.spectrumEnabled && !state->property("spinning").toBool());
+        QVERIFY(rig.player.isPlaying());
+    }
+
     void theSeekBarMovesBetweenPlayerUpdates()
     {
         Rig rig;

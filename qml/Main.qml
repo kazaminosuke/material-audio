@@ -1094,14 +1094,14 @@ ApplicationWindow {
     Binding {
         target: UiState
         property: "spinning"
-        value: Player.playing && window.visible
+        value: Player.playing && window.onScreen
     }
 
     // the analysis runs only while the window could show it
     Binding {
         target: Player
         property: "visualizerPresentationActive"
-        value: window.visible && (UiState.immersiveOpen
+        value: window.onScreen && (UiState.immersiveOpen
                ? Settings.immersiveVisualizer || Settings.livingBackdrop
                : Settings.playerBarVisualizer || Settings.trackListVisualizer)
     }
