@@ -3760,14 +3760,15 @@ private slots:
 
     void mprisCancelsAPendingYoutubeRetry_data()
     {
-        QTest::addColumn<bool>("stop");
-        QTest::newRow("Pause") << false;
-        QTest::newRow("Stop") << true;
+        QTest::addColumn<QString>("command");
+        QTest::newRow("Pause") << QStringLiteral("Pause");
+        QTest::newRow("Stop") << QStringLiteral("Stop");
+        QTest::newRow("PlayPause") << QStringLiteral("PlayPause");
     }
 
     void mprisCancelsAPendingYoutubeRetry()
     {
-        QFETCH(bool, stop);
+        QFETCH(QString, command);
         RadioRig rig;
         Mpris mpris(&rig.player);
         auto *controls = mpris.findChild<MprisPlayerAdaptor *>();
@@ -3780,10 +3781,33 @@ private slots:
         first->fail(QStringLiteral("Could not communicate with YouTube Music."));
         Rig::settle();
         QVERIFY(rig.player.isReconnecting());
-        if (stop) controls->Stop();
+        if (command == QStringLiteral("Stop")) controls->Stop();
+        else if (command == QStringLiteral("PlayPause")) controls->PlayPause();
         else controls->Pause();
         QVERIFY(!rig.player.isReconnecting());
         QVERIFY(!rig.player.isPlaying());
+        QVERIFY(!rig.player.isLoading());
+    }
+
+    void mediaToggleWhileLoadingWithdrawsPlay()
+    {
+        Rig rig;
+        Mpris mpris(&rig.player);
+        auto *controls = mpris.findChild<MprisPlayerAdaptor *>();
+        QVERIFY(controls);
+        const auto queue = makeQueue(1);
+        rig.player.play(queue[0], queue);
+        Rig::settle();
+        auto pending = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(pending);
+        controls->PlayPause();
+        pending->succeed();
+        Rig::settle();
+        QVERIFY(!rig.player.isPlaying());
+        QVERIFY(!rig.core.sounding);
+        controls->PlayPause();
+        rig.finishLoading();
+        QVERIFY(rig.core.sounding);
     }
 
     void mediaNextWhileLoadingKeepsTheRequestToPlay()

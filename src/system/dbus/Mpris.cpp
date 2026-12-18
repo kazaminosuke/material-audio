@@ -338,7 +338,9 @@ void MprisPlayerAdaptor::Pause()
 
 void MprisPlayerAdaptor::PlayPause()
 {
-    if (m_mpris->player()->isPlaying()) {
+    // A second media-key press must be able to stop the first, even while
+    // buffering or awaiting a network retry. Explicit Play still retries now.
+    if (m_mpris->player()->hasPlaybackIntent()) {
         m_mpris->player()->pause();
     } else if (!m_mpris->startIsRefused()) {
         m_mpris->player()->togglePlayback();
