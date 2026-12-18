@@ -2349,6 +2349,32 @@ private slots:
         QCOMPARE(lyrics->nextChange(0, 1300), 1800);
     }
 
+    void recomputingRestsDoesNotSerializeGuessedLineEnds()
+    {
+        auto lyrics = Lyrics::fromLrc(QStringLiteral("[00:01]short\n[00:20]next"));
+        QVERIFY(lyrics);
+        lyrics->markRests(30'000);
+        QVERIFY(lyrics->lines.at(1).rest);
+        QVERIFY(!lyrics->lines.first().hasKnownEnd);
+        const auto original = lyrics->toTtml();
+
+        // Preload, actual playback and duration updates may all mark the same lyrics.
+        lyrics->markRests(30'000);
+        QCOMPARE(lyrics->toTtml(), original);
+        lyrics->markRests(29'800);
+        QVERIFY(!lyrics->lines.first().hasKnownEnd);
+        QCOMPARE(lyrics->lines.last().endTimeMs, 29'800u);
+        QCOMPARE(lyrics->toTtml(), original);
+
+        // An explicit instrumental break from the lyric provider does set the end.
+        auto withCue = Lyrics::fromLrc(QStringLiteral("[00:01]short\n[00:04]♪\n[00:20]next"));
+        QVERIFY(withCue);
+        withCue->markRests(30'000);
+        withCue->markRests(30'000);
+        QVERIFY(withCue->lines.first().hasKnownEnd);
+        QCOMPARE(withCue->lines.first().endTimeMs, 4000u);
+    }
+
     void restsAreWhereNothingIsSung()
     {
         const auto rests = [](const Lyrics &lyrics) {

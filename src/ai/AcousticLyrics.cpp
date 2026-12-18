@@ -161,9 +161,6 @@ Correction overlay(const Lyrics &original, const QList<int> &rows, QList<int> st
         moved = true;
     }
     if (!moved) return {Status::Unchanged, {}};
-    // Remove stale synthetic rests before reconstructing them from the
-    // updated lines; their previous positions are not acoustic evidence.
-    selected.lines.removeIf([](const LyricLine &line) { return line.rest; });
     selected.markRests(quint32(durationMs));
     return {Status::Applied, std::move(selected)};
 }

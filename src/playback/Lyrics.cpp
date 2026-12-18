@@ -783,8 +783,10 @@ void Lyrics::markRests(quint32 durationMs)
     QList<LyricLine> sung;
     sung.reserve(lines.size() + 4);
     for (auto &line : lines) {
-        const bool silent = line.rest || (line.background.isEmpty()
-            && std::none_of(line.words.cbegin(), line.words.cend(), [](QChar ch) { return ch.isLetterOrNumber(); }));
+        // Our own rests are display hints, not provider-supplied end times.
+        if (line.rest) continue;
+        const bool silent = line.background.isEmpty()
+            && std::none_of(line.words.cbegin(), line.words.cend(), [](QChar ch) { return ch.isLetterOrNumber(); });
         if (!silent) {
             sung.append(std::move(line));
         } else if (!sung.isEmpty() && !sung.last().hasKnownEnd && line.startTimeMs > sung.last().startTimeMs) {
