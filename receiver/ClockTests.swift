@@ -76,6 +76,7 @@ import Foundation
         checkNetworkMargin()
         checkLongPlayout()
         checkRenderDrift()
+        checkReconnectAfterBriefSessions()
         checkOutputSafety()
         checkPlaybackActivity()
         print("PASS: permission wait, handshake deadlines, invitation validation, endian roundtrip, clock outliers, 1000 jittered frames, delay, expiry, gap and flush")
@@ -280,6 +281,23 @@ import Foundation
             precondition(ppm < 0 ? (bridges == 2 && skips == 0) : (skips == 4 && bridges == 0))
             print("PASS: simulated 300 s, \(ppm) ppm, \(bridges) timed gaps, \(skips) skipped blocks, peak offset \(peak) µs")
         }
+    }
+
+    static func checkReconnectAfterBriefSessions() {
+        var budget = ReconnectBudget()
+        for (i, expected) in [1, 2, 4, 8, 8, 8, 8, 8, 8, 8, 8].enumerated() {
+            // A peer on a flapping connection completes authentication, then
+            // drops again after just one heartbeat each time.
+            budget.authenticatedEcho(at: Int64(i) * 10_000_000)
+            precondition(budget.retryDelay() == expected, "short-lived sessions reset backoff")
+        }
+        budget.authenticatedEcho(at: 120_000_000)
+        precondition(budget.retryDelay() == nil)
+        budget = ReconnectBudget() // an explicit user-initiated connection
+        precondition(budget.retryDelay() == 1)
+        for second in 0...5 { budget.authenticatedEcho(at: Int64(second) * 1_000_000) }
+        precondition(budget.retryDelay() == 1, "a healthy session must restore the budget")
+        print("PASS: bounded authenticated reconnects, exponential backoff, stable-session recovery")
     }
 
     static func checkOutputSafety() {

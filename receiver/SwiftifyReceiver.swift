@@ -141,7 +141,7 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
     private var link: NWConnection?
     private var serial: UInt64 = 0
     private var attempt: UInt64 = 0
-    private var failures = 0
+    private var reconnect = ReconnectBudget()
     private var clock = LinkClock()
     private var cipher: SymmetricKey?
     private var proofPrefix = Data()
@@ -245,7 +245,7 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         invite = invitation
         endpoint = "\(invitation.host):\(invitation.port)"
         reason = nil
-        failures = 0
+        reconnect = ReconnectBudget()
         active = true
         refreshOutput()
         start()
@@ -290,8 +290,7 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
             default: reason = "Cannot reach the PC. Check Wi-Fi and the address."
             }
         }
-        failures += 1
-        guard failures < 12 else {
+        guard let seconds = reconnect.retryDelay() else {
             active = false
             invite = nil
             state = .failed
@@ -299,7 +298,6 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         }
         state = .reconnecting
         let ticket = attempt
-        let seconds = min(8, 1 << min(3, failures - 1))
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { [weak self] in
             guard let self, self.attempt == ticket, self.active else { return }
             self.start()
@@ -309,7 +307,7 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
     private func enter(_ phase: ConnectionWatch.Phase) {
         switch phase {
         case .idle: state = .disconnected
-        case .connecting: state = failures > 0 ? .reconnecting : .connecting
+        case .connecting: state = reconnect.failures > 0 ? .reconnecting : .connecting
         case .permission:
             state = .failed
             reason = "Allow Local Network access for Material Audio Receiver in Settings to connect."
@@ -444,10 +442,10 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
             clock.observe(sent: Int64(echoed), arrived: now, server: Int64(server))
             if watch.phase != .streaming, clock.offset != nil {
                 enter(.streaming)
-                failures = 0
                 if let invite { pairing.authenticated(invite) }
                 checkActivity()
             }
+            if watch.phase == .streaming { reconnect.authenticatedEcho(at: now) }
         case 70 where data.count == 1: // F
             flush()
         case 80 where data.count > 13 && (data.count - 13) % 8 == 0: // P

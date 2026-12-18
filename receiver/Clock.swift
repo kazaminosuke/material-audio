@@ -324,6 +324,31 @@ struct ConnectionWatch {
     }
 }
 
+/// One retry budget per explicit connection. A normal disconnect after a
+/// healthy session should still get the full budget.
+struct ReconnectBudget {
+    private(set) var failures = 0
+    private var firstEcho: Int64?
+
+    mutating func authenticatedEcho(at now: Int64) {
+        guard failures > 0 else { return }
+        // One encrypted clock echo proves the pairing, not the stability of
+        // the link. Keep exponential backoff across authenticate/drop cycles.
+        if let firstEcho {
+            if now - firstEcho >= 5_000_000 { failures = 0 }
+        } else {
+            firstEcho = now
+        }
+    }
+
+    mutating func retryDelay() -> Int? {
+        firstEcho = nil
+        failures += 1
+        guard failures < 12 else { return nil }
+        return 1 << min(3, failures - 1)
+    }
+}
+
 struct Invitation: Equatable, Sendable {
     let host: String
     let port: UInt16
