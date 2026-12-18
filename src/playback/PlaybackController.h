@@ -174,6 +174,7 @@ public:
     RepeatMode repeatMode() const { return m_repeatMode; }
     bool canSkipBackward() const;
     bool canSkipForward() const;
+    bool canSelectPreviousSong() const;
     SongListModel *upNext() const { return m_upNext; }
     SongListModel *previouslyPlayed() const { return m_previouslyPlayed; }
     QList<Song> upNextSongs() const;
@@ -305,6 +306,8 @@ public:
     /// play from where it is, rebuilding the output or reloading as needed
     Q_INVOKABLE void resume();
     Q_INVOKABLE void skipForward();
+    /// External media controls change the selection without waking a paused player.
+    void skipFromMediaSession(bool forward);
     /// restarts the song when more than 3 s in, otherwise goes back one
     Q_INVOKABLE void skipBackward();
     /// always leaves the current song
@@ -430,8 +433,9 @@ private:
     void setPlayingCollection(const SongListModel *model);
     /// `songs` in the order the shuffle mode in the settings draws
     QList<Song> shuffledSongs(const QList<Song> &songs) const;
+    enum class StartMode { Play, Park };
     void startPlayback(Song song, bool recordHistory = true, bool fromSearch = false,
-                       quint32 crossfadeDurationMs = 0, quint32 initialPositionMs = 0);
+                       quint32 crossfadeDurationMs = 0, quint32 initialPositionMs = 0, StartMode mode = StartMode::Play);
     QCoro::Task<> runStartPlayback(Song song, CancelToken token, bool fromSearch, bool steppingBack,
                                    quint32 crossfadeDurationMs, quint32 initialPositionMs);
     QCoro::Task<> runResume(CancelToken token);
@@ -487,7 +491,8 @@ private:
     std::optional<Song> playableFrom(int index, int direction, bool allowWrap) const;
     std::optional<Song> nextQueueSong(bool allowWrap) const;
     /// plays the preceding song, false when there is none
-    bool stepBack();
+    void selectNext(StartMode mode);
+    bool stepBack(StartMode mode = StartMode::Play);
     /// `song` would not load because the service will not play it here. it is
     /// marked so, and the queue goes on the way it was going, or forwards
     /// when nothing is left that way. false when nothing playable is left, or

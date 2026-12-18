@@ -742,16 +742,12 @@ std::optional<Song> PlaybackController::precedingSong() const
 
 bool PlaybackController::canSkipBackward() const
 {
-    if (!m_currentSong) {
-        return false;
-    }
-    if (m_remote) {
-        return true;
-    }
-    if (m_livePositionMs > kRestartThresholdMs) {
-        return true;
-    }
-    return precedingSong().has_value();
+    return m_currentSong && (m_livePositionMs > kRestartThresholdMs || canSelectPreviousSong());
+}
+
+bool PlaybackController::canSelectPreviousSong() const
+{
+    return m_currentSong && (m_remote || precedingSong().has_value());
 }
 
 bool PlaybackController::canSkipForward() const
@@ -1304,7 +1300,7 @@ void PlaybackController::playFromQueue(Song song)
 }
 
 void PlaybackController::startPlayback(Song song, bool recordHistory, bool fromSearch,
-                                       quint32 crossfadeDurationMs, quint32 initialPositionMs)
+                                       quint32 crossfadeDurationMs, quint32 initialPositionMs, StartMode mode)
 {
     m_resumeQueueAtTail = false;
     const bool anotherSong = !m_currentSong || !m_currentSong->isSameInstance(song);
@@ -1349,7 +1345,8 @@ void PlaybackController::startPlayback(Song song, bool recordHistory, bool fromS
     m_ytHeardElapsed.invalidate();
     m_ytHistoryTimer.stop();
     m_playbackNeedsLoad = true;
-    m_restoredPlayback = false;
+    const bool parked = mode == StartMode::Park;
+    m_restoredPlayback = parked; // same seek-before-first-load semantics as a restored queue
     m_resumePositionMs = initialPositionMs;
     // the same occurrence loaded again (a retry, a reload after a lost device)
     // keeps the lyrics it already has
@@ -1360,13 +1357,18 @@ void PlaybackController::startPlayback(Song song, bool recordHistory, bool fromS
     }
     setCurrentSong(song, crossfadeDurationMs);
     setPlaying(false);
-    setLoading(true);
+    setLoading(!parked);
+    if (parked) setStatus(QStringLiteral("Paused"));
     setLivePosition(initialPositionMs);
-    setDuration(initialPositionMs > 0 ? quint32(std::max(0, song.durationMs)) : 0);
+    setDuration(parked || initialPositionMs > 0 ? quint32(std::max(0, song.durationMs)) : 0);
     if (!sameOccurrence) loadLyrics(song);
     queueDidChange();
     syncMediaSession();
 
+    if (parked) {
+        m_playbackRequest.finish(token);
+        return;
+    }
     detach(runStartPlayback(song, token, fromSearch, steppingBack, crossfadeDurationMs, initialPositionMs));
     if (resumedLongSong) {
         emit longSongResumed(int(initialPositionMs));
@@ -1769,7 +1771,7 @@ void PlaybackController::skipToPreviousSong()
     stepBack();
 }
 
-bool PlaybackController::stepBack()
+bool PlaybackController::stepBack(StartMode mode)
 {
     const std::optional<Song> previous = precedingSong();
     if (!previous) {
@@ -1782,7 +1784,7 @@ bool PlaybackController::stepBack()
         m_history.erase(std::prev(at.base()), m_history.cend());
     }
     m_steppingBack = true;
-    startPlayback(*previous, false);
+    startPlayback(*previous, false, false, 0, 0, mode);
     return true;
 }
 
@@ -1826,8 +1828,25 @@ void PlaybackController::skipForward()
     if (m_remote && m_core->skipRemote(true)) {
         return;
     }
+    selectNext(StartMode::Play);
+}
+
+void PlaybackController::selectNext(StartMode mode)
+{
     if (const auto next = nextQueueSong(m_repeatMode == RepeatMode::All)) {
-        startPlayback(*next);
+        startPlayback(*next, true, false, 0, 0, mode);
+    }
+}
+
+void PlaybackController::skipFromMediaSession(bool forward)
+{
+    if (!m_currentSong) return;
+    if (m_remote && m_core->skipRemote(forward)) return;
+    const auto mode = m_playing ? StartMode::Play : StartMode::Park;
+    if (forward) {
+        selectNext(mode);
+    } else {
+        stepBack(mode);
     }
 }
 

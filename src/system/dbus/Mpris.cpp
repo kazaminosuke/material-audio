@@ -123,7 +123,7 @@ bool Mpris::canGoNext() const
 
 bool Mpris::canGoPrevious() const
 {
-    return m_player->canSkipBackward();
+    return m_player->canSelectPreviousSong();
 }
 
 QString Mpris::playbackStatus() const
@@ -321,12 +321,12 @@ void MprisPlayerAdaptor::setVolume(double volume)
 
 void MprisPlayerAdaptor::Next()
 {
-    m_mpris->player()->skipForward();
+    m_mpris->player()->skipFromMediaSession(true);
 }
 
 void MprisPlayerAdaptor::Previous()
 {
-    m_mpris->player()->skipBackward();
+    m_mpris->player()->skipFromMediaSession(false);
 }
 
 void MprisPlayerAdaptor::Pause()

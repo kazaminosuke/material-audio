@@ -3777,6 +3777,46 @@ private slots:
         QVERIFY(!rig.player.isPlaying());
     }
 
+    void mprisCanBrowseTheQueueWithoutStartingAudio()
+    {
+        Rig rig;
+        Mpris mpris(&rig.player);
+        auto *controls = mpris.findChild<MprisPlayerAdaptor *>();
+        QVERIFY(controls);
+        const auto queue = makeQueue(3);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.player.seek(5'000);
+        controls->Pause();
+
+        controls->Next();
+        Rig::settle();
+        QCOMPARE(rig.player.currentSong().uri, queue[1].uri);
+        QCOMPARE(mpris.playbackStatus(), QStringLiteral("Paused"));
+        QVERIFY(!rig.player.isLoading());
+        QVERIFY(!rig.core.take(QStringLiteral("playFile")));
+        QVERIFY(!rig.core.sounding);
+
+        controls->Next();
+        controls->Previous();
+        Rig::settle();
+        QCOMPARE(rig.player.currentSong().uri, queue[1].uri);
+        QVERIFY(!rig.core.take(QStringLiteral("playFile")));
+        QVERIFY(!rig.core.sounding);
+        // Seek is parked on the selected occurrence, not sent to the old decoder.
+        rig.player.seek(7'000);
+        QCOMPARE(rig.core.position, 5'000u);
+        controls->Play();
+        rig.finishLoading();
+        QCOMPARE(rig.core.position, 7'000u);
+        QCOMPARE(mpris.playbackStatus(), QStringLiteral("Playing"));
+
+        controls->Next();
+        rig.finishLoading();
+        QCOMPARE(rig.player.currentSong().uri, queue[2].uri);
+        QVERIFY(rig.core.sounding);
+    }
+
     void mprisReflectsPlaybackStateAndControls()
     {
         Rig rig;
