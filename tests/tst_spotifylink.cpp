@@ -17,6 +17,7 @@
  */
 
 #include "spotify/SpotifyLink.h"
+#include "spotify/SpotifyTypes.h"
 
 #include "youtube/YouTubeMusicLink.h"
 
@@ -47,6 +48,19 @@ private:
     }
 
 private slots:
+    void playlistsWithNoOwnerUseTheirOwnProvider()
+    {
+        Playlist playlist;
+        playlist.id = QStringLiteral("PLexample");
+        playlist.uri = QStringLiteral("youtube:playlist:PLexample");
+        QCOMPARE(playlist.ownerDisplayName(), QStringLiteral("YouTube Music"));
+        playlist.ownerName = QStringLiteral("A listener");
+        QCOMPARE(playlist.ownerDisplayName(), QStringLiteral("A listener"));
+        playlist.uri = QStringLiteral("spotify:playlist:4uLU6hMCjMI75M1A2tKUQC");
+        playlist.ownerName.clear();
+        QCOMPARE(playlist.ownerDisplayName(), QStringLiteral("Spotify"));
+    }
+
     void youtubeMusicLinkOpeningAndSharing()
     {
         using YoutubeKind = YouTubeMusicLink::Kind;

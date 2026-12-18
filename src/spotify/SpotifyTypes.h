@@ -189,7 +189,11 @@ public:
     bool isSmart() const { return id.startsWith(QLatin1StringView("smart:")); }
     bool isYoutubeMusic() const { return uri.startsWith(QLatin1StringView("youtube:playlist:")); }
     bool operator==(const Playlist &) const = default;
-    QString ownerDisplayName() const { return ownerName.isEmpty() ? QStringLiteral("Spotify") : ownerName; }
+    QString ownerDisplayName() const
+    {
+        if (!ownerName.isEmpty()) return ownerName;
+        return isYoutubeMusic() ? QStringLiteral("YouTube Music") : QStringLiteral("Spotify");
+    }
     bool canModify(const QString &currentUserId) const
     {
         return isCollaborative || (!currentUserId.isEmpty() && ownerId == currentUserId);
