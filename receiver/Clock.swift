@@ -314,11 +314,28 @@ struct ConnectionWatch {
     enum Phase { case idle, connecting, permission, handshake, streaming }
     private(set) var phase = Phase.idle
     private(set) var generation: UInt64 = 0
+    private var renderCheckPending = false
+
+    /// PCM packets can arrive far more often than the UI samples the device.
+    /// Reserve one render check at a time, and none on an idle connection.
+    mutating func requestRenderCheck(playing: Bool, state: ReceiverState) -> UInt64? {
+        guard phase == .streaming, !renderCheckPending,
+              playing || state == .receiving || state == .playing else { return nil }
+        renderCheckPending = true
+        return generation
+    }
+
+    mutating func takeRenderCheck(_ ticket: UInt64) -> Bool {
+        guard renderCheckPending, generation == ticket else { return false }
+        renderCheckPending = false
+        return true
+    }
 
     /// Only an actual TCP connect or handshake needs a deadline.
     mutating func enter(_ next: Phase) -> UInt64? {
         guard next != phase else { return nil }
         phase = next
+        renderCheckPending = false
         generation &+= 1
         return next == .connecting || next == .handshake ? generation : nil
     }

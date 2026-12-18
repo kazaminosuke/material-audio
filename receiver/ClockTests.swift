@@ -76,6 +76,7 @@ import Foundation
         checkNetworkMargin()
         checkLongPlayout()
         checkRenderDrift()
+        checkIdleRenderMonitoring()
         checkReconnectAfterBriefSessions()
         checkOutputSafety()
         checkPlaybackActivity()
@@ -281,6 +282,24 @@ import Foundation
             precondition(ppm < 0 ? (bridges == 2 && skips == 0) : (skips == 4 && bridges == 0))
             print("PASS: simulated 300 s, \(ppm) ppm, \(bridges) timed gaps, \(skips) skipped blocks, peak offset \(peak) µs")
         }
+    }
+
+    static func checkIdleRenderMonitoring() {
+        var watch = ConnectionWatch()
+        _ = watch.enter(.streaming)
+        precondition(watch.requestRenderCheck(playing: false, state: .waiting) == nil)
+        let first = watch.requestRenderCheck(playing: false, state: .receiving)!
+        for _ in 0..<100 {
+            precondition(watch.requestRenderCheck(playing: true, state: .playing) == nil)
+        }
+        _ = watch.enter(.idle)
+        _ = watch.enter(.streaming)
+        let afterReconnect = watch.requestRenderCheck(playing: true, state: .waiting)!
+        precondition(!watch.takeRenderCheck(first)) // a previous link must not consume the new timer
+        precondition(watch.takeRenderCheck(afterReconnect))
+        precondition(!watch.takeRenderCheck(afterReconnect))
+        precondition(watch.requestRenderCheck(playing: false, state: .waiting) == nil)
+        print("PASS: idle graph sleeps; burst PCM schedules one check; stale reconnect timer ignored")
     }
 
     static func checkReconnectAfterBriefSessions() {

@@ -443,7 +443,6 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
             if watch.phase != .streaming, clock.offset != nil {
                 enter(.streaming)
                 if let invite { pairing.authenticated(invite) }
-                checkActivity()
             }
             if watch.phase == .streaming { reconnect.authenticatedEcho(at: now) }
         case 70 where data.count == 1: // F
@@ -482,9 +481,9 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
 
     // Check actual render progress at UI cadence, not for every PCM packet.
     private func checkActivity() {
-        let ticket = attempt
+        guard let ticket = watch.requestRenderCheck(playing: player.isPlaying, state: state) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
-            guard let self, self.attempt == ticket, self.watch.phase == .streaming else { return }
+            guard let self, self.watch.takeRenderCheck(ticket) else { return }
             let instant = self.now
             var rendering = false
             var observed = false
@@ -557,7 +556,10 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
         defer {
             if signal {
                 activity.signal(at: now)
-                if state == .waiting { state = .receiving }
+                if state == .waiting {
+                    state = .receiving
+                    checkActivity()
+                }
             }
         }
         // Do not activate the session (or interrupt other apps) on idle PCM.
