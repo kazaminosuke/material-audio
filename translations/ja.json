@@ -1163,6 +1163,7 @@
   "Waiting for playback": "再生開始待ち",
   "Waiting for another lyrics task": "ほかの歌詞処理の完了待ち",
   "Waiting for more memory or less load": "メモリや処理能力に余裕ができるまで待機中",
+  "Skipped: not enough resources to confirm timing": "見送り：処理負荷が高く、タイミングを再確認できませんでした",
   "Fetching lyrics…": "歌詞を取得中…",
   "Fetching audio…": "音声を取得中…",
   "Aligning with AI…": "AIでタイミングを補正中…",

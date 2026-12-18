@@ -758,6 +758,41 @@ private slots:
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
     }
 
+    void transientPressureBeforeConfirmationDoesNotBlacklistTheSong_data()
+    {
+        QTest::addColumn<bool>("recover");
+        QTest::newRow("recovers") << true;
+        QTest::newRow("still constrained on retry") << false;
+    }
+
+    void transientPressureBeforeConfirmationDoesNotBlacklistTheSong()
+    {
+        QFETCH(bool, recover);
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        const auto song = rig.song(u"Busy"_s, "[00:02.700]clock-trace\n[00:04]second");
+        const auto state = [&] {
+            return rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString();
+        };
+        // Available at the start, then constrained after the audio has been fetched.
+        rig.core.onHear = [&] { rig.tools.ready = recover && rig.core.heard.size() == 2; };
+        rig.play(song);
+        QTRY_VERIFY(rig.timingTargets().size() == 1 && !rig.tools.isPreparing());
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 2700u);
+        rig.tools.ready = true;
+        QTRY_COMPARE_WITH_TIMEOUT(state(), recover ? u"applied"_s : u"resourceLimit"_s, 6000);
+        QCOMPARE(rig.core.heard.count(song.localPath()), 2);
+        QCOMPARE(rig.timingTargets().size(), recover ? 3 : 2);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, recover ? 500u : 2700u);
+        if (!recover) {
+            rig.tools.ready = true;
+            rig.player.durationChanged();
+            QTest::qWait(2600); // A failed confirmation must not start an unbounded re-inference loop.
+            QCOMPARE(rig.core.heard.count(song.localPath()), 2);
+        }
+    }
+
     void automaticCorrectionUsesAcousticEvidence_data()
     {
         QTest::addColumn<QByteArray>("source");

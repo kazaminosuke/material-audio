@@ -1137,6 +1137,7 @@
   "Waiting for playback": "Warten auf Wiedergabe",
   "Waiting for another lyrics task": "Andere Textaufgabe läuft",
   "Waiting for more memory or less load": "Warten auf freien Speicher oder weniger Last",
+  "Skipped: not enough resources to confirm timing": "Übersprungen: nicht genügend Ressourcen zur Bestätigung des Timings",
   "Fetching lyrics…": "Liedtext wird abgerufen…",
   "Fetching audio…": "Audio wird abgerufen…",
   "Aligning with AI…": "KI synchronisiert…",

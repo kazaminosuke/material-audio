@@ -39,6 +39,7 @@ SettingRow {
             case "paused": return qsTr("Waiting for playback")
             case "foreground": return qsTr("Waiting for another lyrics task")
             case "busy": return qsTr("Waiting for more memory or less load")
+            case "resourceLimit": return qsTr("Skipped: not enough resources to confirm timing")
             case "lyrics": return qsTr("Fetching lyrics…")
             case "audio": return qsTr("Fetching audio…")
             case "inference": return qsTr("Aligning with AI…")

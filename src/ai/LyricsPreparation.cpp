@@ -641,7 +641,10 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
                             check.isEmpty() ? QJsonObject{{u"lines"_s, QJsonArray{}}} : check, shiftMs);
                     }
                 } else {
-                    state = u"busy"_s;
+                    // A temporary resource spike between passes is not evidence
+                    // against the song. Reuse the existing bounded retry budget.
+                    state = u"resourceLimit"_s;
+                    transient = true;
                 }
             }
             switch (candidate.status) {
@@ -693,7 +696,8 @@ void LyricsTools::rememberFailure(const QString &uri, const QByteArray &key, int
     if (retry) {
         const bool audio = state == "audioFailed"_L1
             || (state == "timeout"_L1 && m_preparingState == "audio"_L1);
-        state = audio ? u"audioRetry"_s : u"aiRetry"_s;
+        if (state == "resourceLimit"_L1) state = u"busy"_s;
+        else state = audio ? u"audioRetry"_s : u"aiRetry"_s;
         QTimer::singleShot(2'100, this, &LyricsTools::schedulePreparation);
     }
     const auto expiry = retry ? QDeadlineTimer(2'000) : QDeadlineTimer(QDeadlineTimer::Forever);

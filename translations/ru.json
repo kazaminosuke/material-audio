@@ -1153,6 +1153,7 @@
   "Waiting for playback": "Ожидание воспроизведения",
   "Waiting for another lyrics task": "Выполняется другая обработка текста",
   "Waiting for more memory or less load": "Ожидание свободной памяти или снижения нагрузки",
+  "Skipped: not enough resources to confirm timing": "Пропущено: недостаточно ресурсов для проверки синхронизации",
   "Fetching lyrics…": "Загружается текст…",
   "Fetching audio…": "Загружается аудио…",
   "Aligning with AI…": "ИИ синхронизирует текст…",
