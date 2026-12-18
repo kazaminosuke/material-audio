@@ -1842,7 +1842,7 @@ void PlaybackController::skipFromMediaSession(bool forward)
 {
     if (!m_currentSong) return;
     if (m_remote && m_core->skipRemote(forward)) return;
-    const auto mode = m_playing ? StartMode::Play : StartMode::Park;
+    const auto mode = hasPlaybackIntent() ? StartMode::Play : StartMode::Park;
     if (forward) {
         selectNext(mode);
     } else {

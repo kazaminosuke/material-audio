@@ -3777,6 +3777,36 @@ private slots:
         QVERIFY(!rig.player.isPlaying());
     }
 
+    void mediaNextWhileLoadingKeepsTheRequestToPlay()
+    {
+        Rig rig;
+        Mpris mpris(&rig.player);
+        auto *controls = mpris.findChild<MprisPlayerAdaptor *>();
+        QVERIFY(controls);
+        const auto queue = makeQueue(3);
+        rig.player.play(queue[0], queue);
+        Rig::settle();
+        auto first = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(first);
+        controls->Next();
+        Rig::settle();
+        auto second = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(second);
+        controls->Next();
+        Rig::settle();
+        auto last = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(last);
+        QCOMPARE(rig.player.currentSong().uri, queue[2].uri);
+        QVERIFY(rig.player.isLoading());
+        second->succeed();
+        first->succeed();
+        Rig::settle();
+        QVERIFY(rig.player.isLoading());
+        last->succeed();
+        QTRY_VERIFY(rig.player.isPlaying());
+        QCOMPARE(rig.player.currentSong().uri, queue[2].uri);
+    }
+
     void mprisCanBrowseTheQueueWithoutStartingAudio()
     {
         Rig rig;
