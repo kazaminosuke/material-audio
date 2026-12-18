@@ -21,6 +21,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <utility>
 
 namespace swiftify {
 
@@ -62,10 +63,20 @@ QString folded(const QString &text)
 bool FoldCache::contains(const QString &text, const QString &foldedTerm)
 {
     auto found = m_folded.constFind(text);
-    if (found != m_folded.constEnd()) return found->contains(foldedTerm);
-    // a library's worth of titles, artists and albums; past that it starts over
-    if (m_folded.size() > 100'000) m_folded.clear();
-    return m_folded.insert(text, folded(text))->contains(foldedTerm);
+    if (found == m_folded.constEnd()) {
+        // a library's worth of titles, artists and albums; past that it starts over
+        if (m_folded.size() > 100'000) m_folded.clear();
+        FieldText field {folded(text), {}};
+        const auto punctuation = [](QChar c) { return c.isPunct(); };
+        if (std::any_of(field.literal.cbegin(), field.literal.cend(), punctuation)) {
+            field.withoutPunctuation = field.literal;
+            field.withoutPunctuation.removeIf(punctuation);
+            field.withoutPunctuation = field.withoutPunctuation.simplified();
+        }
+        found = m_folded.insert(text, std::move(field));
+    }
+    return found->literal.contains(foldedTerm)
+        || (!found->withoutPunctuation.isEmpty() && found->withoutPunctuation.contains(foldedTerm));
 }
 
 } // namespace textmatch

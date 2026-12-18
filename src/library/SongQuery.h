@@ -45,7 +45,11 @@ public:
     void clear() { m_folded.clear(); }
 
 private:
-    QHash<QString, QString> m_folded;
+    struct FieldText {
+        QString literal;
+        QString withoutPunctuation; // only populated for fields that have punctuation
+    };
+    QHash<QString, FieldText> m_folded;
 };
 
 } // namespace textmatch
@@ -59,6 +63,8 @@ private:
 ///   title:word     in the title (t:), artist: (a:), album: (al:)
 ///   time>3:00      longer than three minutes; <, >=, <=, or time:3:00
 ///
+/// Punctuation in metadata can be omitted, but explicitly typed punctuation
+/// stays literal. Spaces and kana voicing remain significant.
 /// A key it doesn't know, as in "Re:Zero", is part of the word.
 class SongQuery {
 public:

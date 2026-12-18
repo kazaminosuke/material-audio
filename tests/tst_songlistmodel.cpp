@@ -130,6 +130,45 @@ private slots:
         QCOMPARE(model.totalDurationMs(), 200 * 180'000);
     }
 
+    void punctuationInListFilters_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::addColumn<bool>("accept");
+        QTest::newRow("omitted-apostrophe") << u"dont"_s << true;
+        QTest::newRow("artist-slash") << u"a:acdc"_s << true;
+        QTest::newRow("Japanese-middle-dot") << u"al:あおぞら"_s << true;
+        QTest::newRow("negation") << u"-a:acdc"_s << false;
+        QTest::newRow("phrase") << u"title:\"dont stop\""_s << true;
+        QTest::newRow("punctuation-only-literal") << u"/"_s << true;
+        QTest::newRow("absent-punctuation") << u"!"_s << false;
+        QTest::newRow("explicitly-different-punctuation") << u"a:AC.DC"_s << false;
+        QTest::newRow("keep-word-boundaries") << u"title:dontstop"_s << false;
+        QTest::newRow("keep-kana-voicing") << u"al:あおそら"_s << false;
+    }
+
+    void punctuationInListFilters()
+    {
+        QFETCH(QString, query);
+        QFETCH(bool, accept);
+        Song song;
+        song.name = u"Don’t Stop"_s;
+        song.artists = u"AC/DC"_s;
+        song.albumName = u"アオ・ゾラ"_s;
+        textmatch::FoldCache cache;
+        const SongQuery parsed(query);
+        QCOMPARE(parsed.matches(song, cache), accept);
+        QCOMPARE(parsed.matches(song, cache), accept); // cached metadata
+    }
+
+    void punctuationInAlbumArtistAndPlaylistLists()
+    {
+        textmatch::FoldCache cache;
+        QVERIFY(SongQuery(u"acdc"_s).matchesAny({u"AC/DC"_s}, cache));
+        QVERIFY(!SongQuery(u"-acdc"_s).matchesAny({u"AC/DC"_s}, cache));
+        QVERIFY(SongQuery(u"\"blue hour\""_s).matchesAny({u"Blue - Hour"_s}, cache));
+        QVERIFY(!SongQuery(u"++"_s).matchesAny({u"AC/DC"_s}, cache));
+    }
+
     void repeatedFilterAndQueueAdvance()
     {
         constexpr int count = 10'000;
