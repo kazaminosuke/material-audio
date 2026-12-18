@@ -331,7 +331,7 @@ void MprisPlayerAdaptor::Previous()
 
 void MprisPlayerAdaptor::Pause()
 {
-    if (m_mpris->player()->isPlaying() || m_mpris->player()->isLoading()) {
+    if (m_mpris->player()->hasPlaybackIntent()) {
         m_mpris->player()->pause();
     }
 }
@@ -347,9 +347,7 @@ void MprisPlayerAdaptor::PlayPause()
 
 void MprisPlayerAdaptor::Stop()
 {
-    if (m_mpris->player()->isPlaying() || m_mpris->player()->isLoading()) {
-        m_mpris->player()->pause();
-    }
+    Pause();
 }
 
 void MprisPlayerAdaptor::Play()

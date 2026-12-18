@@ -1322,9 +1322,13 @@ void PlaybackController::startPlayback(Song song, bool recordHistory, bool fromS
         initialPositionMs = longSongResumePosition(song);
         resumedLongSong = initialPositionMs > 0;
     }
-    if (!m_currentSong || !m_currentSong->isSameInstance(song)) {
-        // another song: a retry pending for the last one no longer applies
+    // An explicit start takes ownership even when it retries the same song.
+    // Otherwise the old backoff can start a second load over this one.
+    if (m_networkRetryTimer.isActive()) {
         m_networkRetryTimer.stop();
+        emit streamFormatChanged();
+    }
+    if (anotherSong) {
         m_networkRetries = 0;
         setStreamFormat({});
     }
@@ -1589,7 +1593,7 @@ void PlaybackController::pause()
 
 void PlaybackController::resume()
 {
-    if (!m_currentSong) {
+    if (!m_currentSong || m_playbackRequest.isRunning()) {
         return;
     }
     // pause may have withdrawn the load before this song reached the core, or
@@ -1665,8 +1669,9 @@ void PlaybackController::invalidateAudioOutput()
 void PlaybackController::prepareForSleep()
 {
     m_resumeQueueAtTail = false;
-    // a machine that sleeps mid-song would wake up playing it. stop before it goes.
-    if (m_playing) {
+    // Withdraw pending starts too: a load completion or a reconnect timer
+    // delivered after wake must not restart sound without a new Play.
+    if (hasPlaybackIntent()) {
         pause();
     }
     m_session->markPlaybackConnectionSuspect();

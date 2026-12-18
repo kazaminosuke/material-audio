@@ -375,6 +375,8 @@ public:
 
     QString streamFormat() const { return m_streamFormat; }
     bool isReconnecting() const { return m_networkRetryTimer.isActive(); }
+    /// A load, output restart or scheduled retry can still make sound even when paused in the UI.
+    bool hasPlaybackIntent() const { return m_playing || m_playbackRequest.isRunning() || isReconnecting(); }
 
 signals:
     void streamFormatChanged();

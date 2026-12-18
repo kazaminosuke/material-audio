@@ -1324,6 +1324,23 @@ private slots:
         QVERIFY(!rig.core.sounding);
     }
 
+    void sleepWithdrawsAnUnfinishedLoad()
+    {
+        Rig rig;
+        const auto queue = makeQueue(1);
+        rig.player.play(queue[0], queue);
+        Rig::settle();
+        const auto load = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(load);
+        QVERIFY(rig.player.isLoading());
+        rig.player.prepareForSleep();
+        load->succeed();
+        Rig::settle();
+        QVERIFY(!rig.player.isLoading());
+        QVERIFY(!rig.player.isPlaying());
+        QVERIFY(!rig.core.sounding);
+    }
+
     void aSongOutsideTheQueuePlaysAlone()
     {
         Rig rig;
@@ -2797,6 +2814,48 @@ private slots:
         QTRY_COMPARE(rig.player.streamFormat(), QStringLiteral("Opus · 135 kbps · 48 kHz · itag 251 · loudness -1.8 dB"));
     }
 
+    void aManualYoutubeRetryOwnsThePendingLoad()
+    {
+        RadioRig rig;
+        const auto song = youtubeSong(1);
+        rig.player.play(song, {song});
+        Rig::settle();
+        auto first = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(first);
+        first->fail(QStringLiteral("Could not communicate with YouTube Music."));
+        Rig::settle();
+        QVERIFY(rig.player.isReconnecting());
+
+        rig.player.resume();
+        Rig::settle();
+        auto manual = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(manual);
+        QVERIFY(!rig.player.isReconnecting());
+        // Repeated Play commands while this request is pending don't enqueue a
+        // second load, even though the track isn't audible yet.
+        rig.player.resume();
+        Rig::settle();
+        QVERIFY(!rig.core.take(QStringLiteral("playTrack")));
+        manual->succeed();
+        QTRY_VERIFY(rig.player.isPlaying());
+    }
+
+    void sleepWithdrawsAPendingYoutubeRetry()
+    {
+        RadioRig rig;
+        const auto song = youtubeSong(1);
+        rig.player.play(song, {song});
+        Rig::settle();
+        auto first = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(first);
+        first->fail(QStringLiteral("Could not communicate with YouTube Music."));
+        Rig::settle();
+        QVERIFY(rig.player.isReconnecting());
+        rig.player.prepareForSleep();
+        QVERIFY(!rig.player.isReconnecting());
+        QVERIFY(!rig.player.isPlaying());
+    }
+
     void aDroppedYoutubeConnectionIsRetriedUntilPaused()
     {
         RadioRig rig;
@@ -3688,6 +3747,34 @@ private slots:
         QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
         QCOMPARE(server.calls.size(), 1);
         QCOMPARE(server.calls[0].imageSignature, QStringLiteral("(iiibiiay)"));
+    }
+
+    void mprisCancelsAPendingYoutubeRetry_data()
+    {
+        QTest::addColumn<bool>("stop");
+        QTest::newRow("Pause") << false;
+        QTest::newRow("Stop") << true;
+    }
+
+    void mprisCancelsAPendingYoutubeRetry()
+    {
+        QFETCH(bool, stop);
+        RadioRig rig;
+        Mpris mpris(&rig.player);
+        auto *controls = mpris.findChild<MprisPlayerAdaptor *>();
+        QVERIFY(controls);
+        const auto song = youtubeSong(1);
+        rig.player.play(song, {song});
+        Rig::settle();
+        auto first = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(first);
+        first->fail(QStringLiteral("Could not communicate with YouTube Music."));
+        Rig::settle();
+        QVERIFY(rig.player.isReconnecting());
+        if (stop) controls->Stop();
+        else controls->Pause();
+        QVERIFY(!rig.player.isReconnecting());
+        QVERIFY(!rig.player.isPlaying());
     }
 
     void mprisReflectsPlaybackStateAndControls()
