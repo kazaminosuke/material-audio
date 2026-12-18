@@ -1481,7 +1481,7 @@ private slots:
 
     void minimizingStopsPresentationWorkButNotAudio()
     {
-        Rig rig;
+        Rig rig(true, false, Rig::RenderMode::Window);
         rig.settings.setVisualizersEnabled(true);
         rig.settings.setPlayerBarVisualizer(true);
         rig.playSomething();
@@ -4644,13 +4644,17 @@ private slots:
     {
         QTest::addColumn<bool>("youtube");
         QTest::newRow("YouTube Music, Spotify disabled") << true;
+#ifdef SWIFTIFY_HAS_SPOTIFY
         QTest::newRow("Spotify") << false;
+#else
+        QTest::newRow("Spotify unavailable in this build") << false;
+#endif
     }
 
     void playlistToolbarSharesTheCurrentProvider()
     {
         QFETCH(bool, youtube);
-        Rig rig(!youtube, youtube);
+        Rig rig(!youtube, youtube, Rig::RenderMode::Window);
         QQmlComponent component(&rig.engine);
         component.setData("import QtQuick\nimport Swiftify\n"
                           "TopBar { window: Window { visible: false } }", QUrl());
@@ -4665,7 +4669,11 @@ private slots:
             rig.library.selectPlaylist(playlist);
             const auto origin = youtube ? QStringLiteral("https://music.youtube.com/playlist?list=")
                                         : QStringLiteral("https://open.spotify.com/playlist/");
+#ifdef SWIFTIFY_HAS_SPOTIFY
             QCOMPARE(link(), origin + id);
+#else
+            QCOMPARE(link(), youtube ? origin + id : QString());
+#endif
             while (const auto request = rig.core.take(QStringLiteral("youtubeRequest")))
                 request->succeed(QStringLiteral("{}"));
         }
