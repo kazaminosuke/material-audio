@@ -84,18 +84,18 @@ impl PlaybackMedia {
                 return format!("could not open audio input: {}", error.kind());
             }
             #[cfg(feature = "youtube-music")]
-            if let Some(reason) = error.get_ref()
-                .and_then(|cause| cause.downcast_ref::<crate::http_audio::AudioFetchError>())
-            {
-                return format!("could not fetch audio stream: {reason}");
-            }
-            // Do not expand a generic I/O error that could contain a signed URL.
-            format!("could not fetch audio stream: {}", error.kind())
+            { crate::http_audio::describe_fetch_error(&error) }
+            #[cfg(not(feature = "youtube-music"))]
+            { format!("could not fetch audio stream: {}", error.kind()) }
         })?;
         let failure = input.read_failure();
         let seek_failure = input.seek_failure();
         let opened = open_media(input.with_cancellation(cancellation.clone()));
         if let Some(kind) = failure.kind() {
+            #[cfg(feature = "youtube-music")]
+            if !self.is_local() {
+                return Err(crate::http_audio::describe_fetch_error(&kind.into()));
+            }
             let action = if self.is_local() { "read audio input" } else { "fetch audio stream" };
             return Err(format!("could not {action}: {kind}"));
         }

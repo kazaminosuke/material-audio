@@ -1520,7 +1520,8 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
         syncMediaSession();
         const bool transient = song.isYoutubeMusic()
             && (failure.contains(QLatin1StringView("Could not communicate with YouTube Music"))
-                || failure.contains(QLatin1StringView("returned HTTP 5")));
+                || failure.contains(QLatin1StringView("returned HTTP 5"))
+                || failure.startsWith(QLatin1StringView("temporary audio fetch failure: ")));
         if (transient) {
             m_playbackNeedsLoad = true;
             m_resumePositionMs = initialPositionMs;

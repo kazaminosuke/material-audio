@@ -198,6 +198,10 @@ impl RemoteObject {
                 self.denied.store(true, Ordering::Release);
                 return Err(fetch_error(io::ErrorKind::PermissionDenied, "CDN refused access"));
             }
+            code @ (StatusCode::REQUEST_TIMEOUT | StatusCode::INTERNAL_SERVER_ERROR | StatusCode::BAD_GATEWAY
+                | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT) => {
+                return Err(io::Error::new(io::ErrorKind::ResourceBusy, AudioFetchError::Status(code)));
+            }
             StatusCode::PARTIAL_CONTENT => {}
             StatusCode::NO_CONTENT => {
                 return Err(fetch_error(io::ErrorKind::UnexpectedEof, "empty CDN response"));
@@ -226,20 +230,44 @@ impl RemoteObject {
     }
 }
 
-/// Only these static reasons may be surfaced to the listener.
+/// Never propagate arbitrary server text or a signed URL across the audio boundary.
 #[derive(Debug)]
-pub(crate) struct AudioFetchError(&'static str);
+enum AudioFetchError {
+    Reason(&'static str),
+    Status(StatusCode),
+}
 
 impl std::fmt::Display for AudioFetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
+        match self {
+            Self::Reason(reason) => f.write_str(reason),
+            Self::Status(status) => write!(f, "CDN returned HTTP {}", status.as_u16()),
+        }
     }
 }
 
 impl std::error::Error for AudioFetchError {}
 
 fn fetch_error(kind: io::ErrorKind, reason: &'static str) -> io::Error {
-    io::Error::new(kind, AudioFetchError(reason))
+    io::Error::new(kind, AudioFetchError::Reason(reason))
+}
+
+/// A fixed category for the player's existing bounded reconnect policy. Keep the
+/// reason separate from the category and do not retry denials or malformed media.
+pub(crate) fn describe_fetch_error(error: &io::Error) -> String {
+    let kind = error.kind();
+    let category = if matches!(kind, io::ErrorKind::ResourceBusy | io::ErrorKind::TimedOut
+        | io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable) {
+        "temporary audio fetch failure"
+    } else {
+        "could not fetch audio stream"
+    };
+    if let Some(reason) = error.get_ref().and_then(|cause| cause.downcast_ref::<AudioFetchError>()) {
+        format!("{category}: {reason}")
+    } else {
+        format!("{category}: {kind}")
+    }
 }
 
 fn redirect_target(
@@ -715,6 +743,42 @@ mod tests {
         assert_eq!(tail, b"gh");
         old.read_exact(&mut first_two).unwrap();
         assert_eq!(&first_two, b"cd");
+    }
+
+    #[test]
+    fn temporary_gateway_failure_does_not_poison_a_fresh_range_read() {
+        const AUDIO: &[u8] = include_bytes!("../../native-audio/tests/audio/sweep.m4a");
+        let len = AUDIO.len();
+        let range = format!("0-{}", len - 1);
+        let (_runtime, source, server) = loopback_provider(len as u64, move |listener| {
+            let mut failed = expect_range(&listener, "/media", &range);
+            failed.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            drop(failed);
+            let mut retry = expect_range(&listener, "/media", &range);
+            write!(retry, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {range}/{len}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n").unwrap();
+            retry.write_all(AUDIO).unwrap();
+        });
+        let error = source.open().err().expect("first request must fail");
+        let decoder = swiftify_native_audio::decode::open_media(source.open().unwrap()).unwrap();
+        server.join().unwrap();
+        assert_eq!(decoder.sample_rate(), 48_000);
+        assert!(decoder.filter(|sample| sample.abs() > 0.001).count() > 1_000);
+        assert_eq!(error.kind(), io::ErrorKind::ResourceBusy);
+        assert_eq!(describe_fetch_error(&error), "temporary audio fetch failure: CDN returned HTTP 503");
+    }
+
+    #[test]
+    fn only_transient_fetch_reasons_trigger_player_reconnect() {
+        for kind in [io::ErrorKind::TimedOut, io::ErrorKind::ConnectionRefused, io::ErrorKind::ConnectionReset,
+                     io::ErrorKind::NetworkUnreachable, io::ErrorKind::HostUnreachable] {
+            let e = io::Error::new(kind, "opaque locator must not be shown");
+            assert_eq!(describe_fetch_error(&e), format!("temporary audio fetch failure: {kind}"));
+        }
+        for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::InvalidData, io::ErrorKind::UnexpectedEof,
+                     io::ErrorKind::ConnectionAborted] {
+            let e = io::Error::new(kind, "opaque locator must not be shown");
+            assert_eq!(describe_fetch_error(&e), format!("could not fetch audio stream: {kind}"));
+        }
     }
 
     #[test]

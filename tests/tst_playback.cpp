@@ -2814,15 +2814,24 @@ private slots:
         QTRY_COMPARE(rig.player.streamFormat(), QStringLiteral("Opus · 135 kbps · 48 kHz · itag 251 · loudness -1.8 dB"));
     }
 
+    void aManualYoutubeRetryOwnsThePendingLoad_data()
+    {
+        QTest::addColumn<QString>("failure");
+        QTest::newRow("catalogue") << QStringLiteral("Could not communicate with YouTube Music.");
+        QTest::newRow("CDN gateway") << QStringLiteral("temporary audio fetch failure: CDN returned HTTP 503");
+        QTest::newRow("CDN timeout") << QStringLiteral("temporary audio fetch failure: timed out");
+    }
+
     void aManualYoutubeRetryOwnsThePendingLoad()
     {
+        QFETCH(QString, failure);
         RadioRig rig;
         const auto song = youtubeSong(1);
         rig.player.play(song, {song});
         Rig::settle();
         auto first = rig.core.take(QStringLiteral("playTrack"));
         QVERIFY(first);
-        first->fail(QStringLiteral("Could not communicate with YouTube Music."));
+        first->fail(failure);
         Rig::settle();
         QVERIFY(rig.player.isReconnecting());
 
