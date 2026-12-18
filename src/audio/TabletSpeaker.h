@@ -61,6 +61,8 @@ signals:
     void changed();
     void addressesChanged();
     void portChanged();
+protected:
+    void updateAddresses(const QStringList &addresses);
 private:
     enum class PairingAction { Save, Resume, Forget };
     void runPairing(PairingAction action);

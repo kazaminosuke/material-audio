@@ -27,6 +27,30 @@ class TabletQrTest : public QObject {
     }
 
 private slots:
+    void addressRefreshRecoversAfterConnectingToWifi()
+    {
+        struct TestSpeaker : swiftify::TabletSpeaker {
+            using TabletSpeaker::updateAddresses;
+        } speaker;
+        QSignalSpy changed(&speaker, &swiftify::TabletSpeaker::changed);
+        QSignalSpy addresses(&speaker, &swiftify::TabletSpeaker::addressesChanged);
+        speaker.updateAddresses({});
+        QCOMPARE(speaker.status(), -2);
+        QCOMPARE(changed.size(), 1);
+        const QStringList available{QStringLiteral("192.168.1.4")};
+        speaker.updateAddresses(available);
+        QCOMPARE(speaker.addresses(), available);
+        QCOMPARE(speaker.status(), 0);
+        QCOMPARE(changed.size(), 2);
+        speaker.updateAddresses(available);
+        QCOMPARE(changed.size(), 2);
+        QCOMPARE(addresses.size(), 1);
+        speaker.updateAddresses({});
+        QCOMPARE(speaker.status(), -2);
+        QCOMPARE(changed.size(), 3);
+        QCOMPARE(addresses.size(), 2);
+    }
+
     void portIsPersistentButNeverStartsAListener()
     {
         QTemporaryDir temp;

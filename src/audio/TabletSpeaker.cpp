@@ -201,12 +201,21 @@ void TabletSpeaker::runPairing(PairingAction action)
 
 void TabletSpeaker::refresh()
 {
-    m_addresses = privateAddresses();
-    if (m_addresses.isEmpty() && m_invitation.isEmpty()) {
-        m_status = -2;
-        emit changed();
+    updateAddresses(privateAddresses());
+}
+
+void TabletSpeaker::updateAddresses(const QStringList &addresses)
+{
+    const bool listChanged = m_addresses != addresses;
+    m_addresses = addresses;
+    if (m_invitation.isEmpty()) {
+        const int next = m_addresses.isEmpty() ? -2 : (m_status == -2 ? 0 : m_status);
+        if (next != m_status) {
+            m_status = next;
+            emit changed();
+        }
     }
-    emit addressesChanged();
+    if (listChanged) emit addressesChanged();
 }
 
 int TabletSpeaker::activePort() const
