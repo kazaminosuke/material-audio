@@ -2814,6 +2814,24 @@ private slots:
         QTRY_COMPARE(rig.player.streamFormat(), QStringLiteral("Opus · 135 kbps · 48 kHz · itag 251 · loudness -1.8 dB"));
     }
 
+    void exhaustedCdnRetriesShowTheTranslatedStreamError()
+    {
+        RadioRig rig;
+        const auto song = youtubeSong(1);
+        rig.player.play(song, {song});
+        for (int attempt = 0; attempt <= 4; ++attempt) {
+            if (attempt) rig.player.resume(); // take the retry now instead of waiting
+            Rig::settle();
+            auto pending = rig.core.take(QStringLiteral("playTrack"));
+            QVERIFY(pending);
+            pending->fail(QStringLiteral("temporary audio fetch failure: CDN returned HTTP 503"));
+            Rig::settle();
+            QCOMPARE(rig.player.isReconnecting(), attempt < 4);
+        }
+        QCOMPARE(rig.errors.message(), PlaybackController::tr("The audio input stopped responding."));
+        QVERIFY(!rig.player.isPlaying());
+    }
+
     void aManualYoutubeRetryOwnsThePendingLoad_data()
     {
         QTest::addColumn<QString>("failure");

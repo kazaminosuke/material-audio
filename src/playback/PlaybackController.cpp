@@ -63,6 +63,8 @@ namespace {
 
 PlaybackController *s_instance = nullptr;
 
+/// Operation category from http_audio::describe_fetch_error; details stay in the log.
+constexpr QLatin1StringView kTemporaryAudioFetch{"temporary audio fetch failure: "};
 /// the core's word for a stream cut off by a refusal (local_seek in lib.rs)
 const QString kStreamRefused = QStringLiteral("YouTube Music stopped sending this song.");
 const QString kCatchphrase = QStringLiteral("i mean i guess bro");
@@ -484,6 +486,11 @@ PlaybackController *PlaybackController::create(QQmlEngine *, QJSEngine *)
 void PlaybackController::reportError(const QString &context, const QString &message)
 {
     qCWarning(lcPlayer).noquote() << context << ':' << message;
+    if (message.startsWith(kTemporaryAudioFetch)) {
+        // Keep the diagnostic HTTP/I/O detail in the log, not in the UI.
+        m_errors->show(tr("The audio input stopped responding."));
+        return;
+    }
     // without an account YouTube Music sends the first minute or so of some songs
     m_errors->show(message == kStreamRefused && !m_youtubeSignedIn
                        ? tr("YouTube Music stopped sending this song. Connecting your account may let it play on.")
@@ -1521,7 +1528,7 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
         const bool transient = song.isYoutubeMusic()
             && (failure.contains(QLatin1StringView("Could not communicate with YouTube Music"))
                 || failure.contains(QLatin1StringView("returned HTTP 5"))
-                || failure.startsWith(QLatin1StringView("temporary audio fetch failure: ")));
+                || failure.startsWith(kTemporaryAudioFetch));
         if (transient) {
             m_playbackNeedsLoad = true;
             m_resumePositionMs = initialPositionMs;
