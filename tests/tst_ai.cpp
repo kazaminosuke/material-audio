@@ -40,6 +40,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <memory>
+
 using namespace swiftify;
 using namespace swiftify::testing;
 using namespace Qt::StringLiterals;
@@ -2344,6 +2346,41 @@ time.sleep(60)
         auto second = helper.run({}, {}, {});
         QTRY_VERIFY_WITH_TIMEOUT(second.isReady(), 8'000);
         QCOMPARE(QCoro::waitFor(second).value(u"number"_s).toInt(), 2);
+    }
+
+    void helperGoingAwayLetsItsCallersFinish()
+    {
+        QTemporaryDir directory;
+        QFile script(directory.filePath(u"helper"_s));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        // takes the work and never answers
+        script.write(R"(#!/usr/bin/env python3
+import sys
+for line in sys.stdin:
+    pass
+)");
+        script.close();
+        QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        auto helper = std::make_unique<AiHelper>(script.fileName());
+        auto running = helper->run({}, {}, {});
+        auto waiting = helper->run({}, {}, {});
+        QTRY_VERIFY(helper->isRunning());
+        QVERIFY(!running.isReady());
+        QVERIFY(!waiting.isReady());
+
+        helper.reset();
+        // both are woken, as cancelled, rather than left waiting for ever;
+        // a coroutine woken by a signal resumes from the event loop
+        for (auto *task : {&running, &waiting}) {
+            QTRY_VERIFY(task->isReady());
+            bool cancelled = false;
+            try {
+                QCoro::waitFor(*task);
+            } catch (const Cancelled &) {
+                cancelled = true;
+            }
+            QVERIFY(cancelled);
+        }
     }
 
 private:

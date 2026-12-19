@@ -46,11 +46,15 @@ Rectangle {
 
     function finishDrag() {
         if (from < 0) return
-        const source = from
         const slot = to
         const moving = fromSong
+        // The queue can change under a drag (a song ends, one is queued):
+        // the slots are measured on the rows as they are now, so the moving
+        // song's row must be too, not the one it started from.
+        const source = Player.upNext.indexOfInstance(moving.instanceId)
         from = -1
         to = -1
+        if (source < 0) return
         // Either side of the original row is a no-op. Removing that row
         // shifts all later insertion slots back by one.
         if (slot >= 0 && slot !== source && slot !== source + 1) {

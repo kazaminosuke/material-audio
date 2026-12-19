@@ -422,6 +422,31 @@ private slots:
         QVERIFY(playbackstate::encode({debug}, {}, {}, debug, 0, 0, false, 0).isEmpty());
     }
 
+    void aSongThatCannotBeRestoredIsLeftOutOfTheSnapshotNotTheQueue()
+    {
+        auto songs = makeQueue(4);
+        // a podcast episode, say: it plays, but a snapshot cannot bring it back
+        songs[1].uri = QStringLiteral("spotify:episode:4rOoJ6Egrf8K2IrywzwOMk");
+        const QList<Song> shuffled {songs[3], songs[1], songs[2], songs[0]};
+        const auto bytes = playbackstate::encode(songs, shuffled, {songs[1], songs[0]}, songs[2], 1000, 200000, true, 0);
+        QVERIFY(!bytes.isEmpty());
+        const auto snapshot = playbackstate::decode(bytes);
+        QVERIFY(snapshot);
+        QCOMPARE(snapshot->queue.size(), 3);
+        QCOMPARE(snapshot->queue.at(snapshot->currentIndex).name, songs[2].name);
+        QCOMPARE(snapshot->queue.at(0).name, songs[0].name);
+        QCOMPARE(snapshot->queue.at(1).name, songs[2].name);
+        QCOMPARE(snapshot->queue.at(2).name, songs[3].name);
+        // the shuffled order keeps the rest in their order
+        QCOMPARE(snapshot->shuffled.size(), 3);
+        QCOMPARE(snapshot->shuffled.at(0).name, songs[3].name);
+        QCOMPARE(snapshot->shuffled.at(1).name, songs[2].name);
+        QCOMPARE(snapshot->shuffled.at(2).name, songs[0].name);
+        QCOMPARE(snapshot->history.size(), 1);
+        QCOMPARE(snapshot->history.at(0).name, songs[0].name);
+        QCOMPARE(snapshot->positionMs, 1000u);
+    }
+
     void playingASongLoadsItAndStartsIt()
     {
         Rig rig;

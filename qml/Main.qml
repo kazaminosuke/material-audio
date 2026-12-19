@@ -1153,13 +1153,20 @@ ApplicationWindow {
     LoginDialog {}
 
     // dialogs seldom opened are built when asked for, and let go of once
-    // they have closed
+    // they have closed: unless one was opened again before the let-go ran
+    function releaseClosed(loader: Loader): bool {
+        const dialog = loader.item as StyledDialog
+        if (dialog && dialog.visible) return false
+        loader.active = false
+        return true
+    }
+
     Loader {
         id: lyricsToolsDialog
         active: false
         sourceComponent: LyricsToolsDialog {
             onClosed: Qt.callLater(() => {
-                lyricsToolsDialog.active = false
+                window.releaseClosed(lyricsToolsDialog)
             })
         }
     }
@@ -1169,7 +1176,7 @@ ApplicationWindow {
         active: false
         sourceComponent: LyricsFinderDialog {
             onClosed: Qt.callLater(() => {
-                lyricsFinderDialog.active = false
+                window.releaseClosed(lyricsFinderDialog)
             })
         }
     }
@@ -1179,7 +1186,7 @@ ApplicationWindow {
         active: false
         sourceComponent: LyricsEditorDialog {
             onClosed: Qt.callLater(() => {
-                lyricsEditorDialog.active = false
+                window.releaseClosed(lyricsEditorDialog)
             })
         }
     }
@@ -1189,7 +1196,7 @@ ApplicationWindow {
         active: false
         sourceComponent: PlaybackProfileDialog {
             onClosed: Qt.callLater(() => {
-                profileDialog.active = false
+                window.releaseClosed(profileDialog)
             })
         }
     }
@@ -1199,8 +1206,7 @@ ApplicationWindow {
         active: false
         sourceComponent: DeletePlaylistDialog {
             onClosed: Qt.callLater(() => {
-                deleteDialog.active = false
-                App.trimMemory()
+                if (window.releaseClosed(deleteDialog)) App.trimMemory()
             })
         }
     }
@@ -1210,8 +1216,7 @@ ApplicationWindow {
         active: false
         sourceComponent: PlaylistEditor {
             onClosed: Qt.callLater(() => {
-                playlistEditor.active = false
-                App.trimMemory()
+                if (window.releaseClosed(playlistEditor)) App.trimMemory()
             })
         }
     }
@@ -1221,8 +1226,7 @@ ApplicationWindow {
         active: false
         sourceComponent: SmartPlaylistEditor {
             onClosed: Qt.callLater(() => {
-                smartEditor.active = false
-                App.trimMemory()
+                if (window.releaseClosed(smartEditor)) App.trimMemory()
             })
         }
     }
@@ -1232,8 +1236,7 @@ ApplicationWindow {
         active: false
         sourceComponent: LocalTrackEditor {
             onClosed: Qt.callLater(() => {
-                trackEditor.active = false
-                App.trimMemory()
+                if (window.releaseClosed(trackEditor)) App.trimMemory()
             })
         }
     }
