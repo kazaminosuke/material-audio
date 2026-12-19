@@ -528,7 +528,9 @@ fn retry_delay(value: Option<&str>, now: SystemTime) -> Duration {
                 })
         })
         .unwrap_or(Duration::from_secs(60))
-        .max(Duration::from_secs(15))
+        // A huge or far-future Retry-After would otherwise keep a provider
+        // silent until the app restarts; an hour is the longest it may ask.
+        .clamp(Duration::from_secs(15), Duration::from_secs(60 * 60))
 }
 
 fn https_service_url(url: &Url) -> bool {
@@ -3233,6 +3235,8 @@ mod tests {
             Duration::from_secs(120)
         );
         assert_eq!(retry_delay(None, now), Duration::from_secs(60));
+        assert_eq!(retry_delay(Some("99999999999"), now), Duration::from_secs(3600));
+        assert_eq!(retry_delay(Some("Fri, 01 Jan 2100 00:00:00 GMT"), now), Duration::from_secs(3600));
     }
 
     #[test]
