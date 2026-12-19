@@ -227,7 +227,7 @@ impl Helper {
                 let mut timed = timing::lay(self.reader()?, &scores, &lines, known.as_deref())?;
                 drop(scores);
                 let mut diagnostics = None;
-                if singing && (known.is_none() || timed.anchored || timed.confidence >= 0.4) {
+                if singing && (known.is_none() || timed.anchored || timed.confidence >= 0.3) {
                     // On CPU, drop the coarse weights before spawning the CPU-only
                     // second pass to keep peak RAM bounded. On GPU, the coarse
                     // weights live in VRAM while TIFA runs on CPU, so keeping

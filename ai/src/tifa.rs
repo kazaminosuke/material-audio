@@ -33,6 +33,7 @@ const PHONES: usize = 512;
 const MAX_LINES: usize = 512;
 const MAX_WINDOWS: usize = 128;
 const MAX_ALT_RETRIES: usize = 16;
+const MIN_COARSE_CONF: f32 = 0.30;
 // Same noticeable-change threshold as the preview in LyricsTools.
 const NOTICEABLE: u32 = 120;
 
@@ -74,7 +75,7 @@ fn plan(lines: &[TimedLine], counts: &[usize], duration: u32) -> Vec<Window> {
             if count == 0
                 || phones + count > PHONES
                 || !line.heard
-                || line.confidence < 0.4
+                || line.confidence < MIN_COARSE_CONF
                 || line.words.is_empty()
                 || line.start >= line.end
                 || line.end > duration
@@ -165,19 +166,19 @@ fn candidate(
     // Forced paths can exist even over rests. Similarity isn't a calibrated
     // confidence. Require acoustic support AND coarse clock agreement; keep
     // the whole original row when a middle word or terminal vowel drifts.
-    // Do not enforce a blanket 250 ms veto when Stage 1 was uncertain and TIFA
-    // has strong, clean acoustic support across the line (common on UTAU/Vocaloid).
-    let start_limit = if coarse.confidence < 0.72
-        && clarity >= 0.50
+    // Do not enforce a blanket 250 ms veto when TIFA has strong, clean acoustic
+    // support across the line (common on UTAU/Vocaloid), and avoid any hard
+    // coarse-confidence cliff between Pass 1 and Pass 2.
+    let start_limit = if clarity >= 0.50
         && spans.first().is_some_and(|s| s.mean >= 0.25)
         && weak_phones * 10 <= spans.len()
     {
-        550
+        520
     } else {
         250
     };
     if !coarse.heard
-        || coarse.confidence < 0.4
+        || coarse.confidence < MIN_COARSE_CONF
         || start.abs_diff(coarse.start) > start_limit
         || end < base_end(coarse).saturating_sub(900)
         || end > coarse.end.saturating_add(900)
@@ -333,7 +334,7 @@ fn refine(
             continue;
         }
         if !coarse[i].heard
-            || coarse[i].confidence < 0.4
+            || coarse[i].confidence < MIN_COARSE_CONF
             || coarse[i].words.is_empty()
             || coarse[i].start >= coarse[i].end
             || coarse[i].end > duration
@@ -488,7 +489,7 @@ pub fn apply(
     if text.is_empty()
         || text.len() > MAX_LINES
         || text.len() != timed.lines.len()
-        || timed.confidence < 0.4
+        || timed.confidence < MIN_COARSE_CONF
         || !text.iter().any(|line| line.chars().any(is_kana))
     {
         return ignored();
@@ -795,9 +796,13 @@ mod tests {
         };
         let pinned = candidate(&base, &vowel(), &[weak_first], true).unwrap();
         assert_eq!(pinned.line.start, 500);
-        // Catastrophic jump (> 250 ms), too-short line (< 60 ms), or weak onset
+        // Catastrophic jump (> 520 ms), too-short line (< 60 ms), or weak onset
         // pinned past the first phone's end are all rejected.
-        assert!(candidate(&base, &vowel(), &[span(200, 950)], true).is_none());
+        let wide = TimedLine {
+            confidence: 0.95,
+            ..line(1000, 1800)
+        };
+        assert!(candidate(&wide, &vowel(), &[span(450, 1400)], true).is_none());
         assert!(candidate(&base, &vowel(), &[span(450, 500)], true).is_none());
         assert!(
             candidate(
@@ -914,8 +919,23 @@ mod tests {
             )
             .is_none()
         );
-        // Beyond 550 ms is still rejected
+        // Beyond 520 ms is still rejected
         assert!(candidate(&uncertain, &vowel(), &[span(400, 1200)], false).is_none());
+        // No 0.72 coarse-confidence cliff: a 0.74 line with strong TIFA clarity
+        // and a 480 ms onset refinement stays consistent across Pass 1 and Pass 2.
+        let borderline = TimedLine {
+            confidence: 0.74,
+            ..line(1000, 1600)
+        };
+        let refined = candidate(&borderline, &vowel(), &[span(520, 1200)], false).unwrap();
+        assert_eq!(refined.line.start, 520);
+        // Sub-0.40 Pass-2 dips (>= 0.30) still enter TIFA planning and refinement.
+        let pass2_dip = TimedLine {
+            confidence: 0.35,
+            ..line(1000, 1600)
+        };
+        assert_eq!(plan(std::slice::from_ref(&pass2_dip), &[1], 5000).len(), 1);
+        assert!(candidate(&pass2_dip, &vowel(), &[span(980, 1550)], false).is_some());
     }
 
     #[test]

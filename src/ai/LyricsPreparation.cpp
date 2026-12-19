@@ -174,6 +174,19 @@ bool tifaSupportedUntimed(const QJsonObject &result, qsizetype rows)
     return clear >= req;
 }
 
+/// Weak free alignment pinned against both recording edges provides no
+/// independent evidence of intro/outro timing (mirrors `tifa::suspect_clock`).
+bool suspectUntimedClock(const QJsonObject &result, qsizetype rows, int duration)
+{
+    if (rows < 4 || duration <= 0 || tifaSupportedUntimed(result, rows)) return false;
+    if (result.value("confidence"_L1).toDouble() >= 0.6) return false;
+    const auto lines = result.value("lines"_L1).toArray();
+    if (lines.size() != rows) return false;
+    const int firstStart = lines.first().toObject().value("start"_L1).toInt(-1);
+    const int lastEnd = lines.last().toObject().value("end"_L1).toInt(-1);
+    return firstStart >= 0 && firstStart <= 120 && lastEnd >= 0 && duration - lastEnd <= 120;
+}
+
 /// A confidence score alone cannot establish that the recording matches.
 /// Bounds and coverage for generation from untimed words. Existing line
 /// times instead use the two-pass acoustic validation below.
@@ -183,6 +196,7 @@ bool plausibleUntimed(const Lyrics &lyrics, const QList<int> &rows, const QJsonO
     if (lines.isEmpty() || lines.size() != rows.size()) return false;
     if (result.value("confidence"_L1).toDouble() < 0.5 && !tifaSupportedUntimed(result, rows.size()))
         return false;
+    if (suspectUntimedClock(result, rows.size(), duration)) return false;
     int heard = 0, last = -1;
     for (qsizetype i = 0; i < rows.size(); ++i) {
         const auto line = lines.at(i).toObject();
@@ -642,9 +656,10 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
             const auto tifa = r.value("tifa"_L1).toObject();
             return !model.refiner.isEmpty() && (tifa.isEmpty() || tifa.value("state"_L1).toString() == "fallback"_L1);
         };
-        const auto weak = [&rows](const QJsonObject &r) {
+        const auto weak = [&rows, effectiveDuration](const QJsonObject &r) {
             return r.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1
-                || (r.value("confidence"_L1).toDouble() < 0.5 && !tifaSupportedUntimed(r, rows.size()));
+                || (r.value("confidence"_L1).toDouble() < 0.5 && !tifaSupportedUntimed(r, rows.size()))
+                || suspectUntimedClock(r, rows.size(), effectiveDuration);
         };
         const bool deferredRefiner = lyrics.synchronized && !target.refiner.isEmpty()
             && result.value("tifa"_L1).toObject().isEmpty() && !result.value("anchored"_L1).toBool();

@@ -105,7 +105,16 @@ for line in sys.stdin.buffer:
             at += 1000
         if job.get("known") and lines == ["right"]:
             timed = [dict(start=job["known"][0] + 10, end=9000, words=[])]
-        song_conf = 0.1 if "weak" in lines else (0.44 if tifa_clear else (0.60 if moderate else 0.9))
+        if "edge-pinned" in lines and not job.get("known"):
+            dur_ms = int(job["samples"] // 16)
+            step = max(1, (dur_ms - 60) // max(1, len(lines)))
+            timed = []
+            for idx, words in enumerate(lines):
+                s = 30 + idx * step
+                e = (dur_ms - 30) if idx == len(lines) - 1 else (s + max(100, step - 50))
+                timed.append(dict(start=s, end=e, heard=True, confidence=0.52,
+                                  words=[dict(at=0, length=len(words.encode("utf-16-le")) // 2, start=s, end=e)]))
+        song_conf = 0.1 if "weak" in lines else (0.52 if "edge-pinned" in lines else (0.44 if tifa_clear else (0.60 if moderate else 0.9)))
         result = dict(lines=timed, confidence=song_conf, agreement=1)
         if job.get("modelId") in ("hubert-ja", "mms-300m"):
             result["backend"] = "rten-cpu"
@@ -900,6 +909,15 @@ private slots:
         plain.play(plain.song(u"Untimed weak"_s, "きみのうた\nsynth-tifa"));
         QTRY_COMPARE(plain.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"weak"_s);
         QVERIFY(!plain.tools.isPreviewing());
+
+        // Plain w2v-BERT low-confidence free alignment pinned to both recording
+        // edges ([30 ms .. duration - 30 ms]) is rejected as weak even without TIFA.
+        Rig pinned;
+        pinned.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        pinned.core.sound = QByteArray(128'000 * 2, '\1'); // 8 s at 16 kHz s16le matching Rig::song()
+        pinned.play(pinned.song(u"Edge pinned"_s, "edge-pinned\nきみのうた\nほしのうた\nそらのうた"));
+        QTRY_COMPARE(pinned.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"weak"_s);
+        QVERIFY(!pinned.tools.isPreviewing());
     }
 
     void acousticEvidenceHandlesTifaClarityDeadbandsSingleCharAndZeroUnshift()
@@ -1154,6 +1172,201 @@ private slots:
         QCOMPARE(spanRes.status, Status::Applied);
         QCOMPARE(spanRes.lyrics.lines.at(0).startTimeMs, 1000u);
         QCOMPARE(spanRes.lyrics.lines.at(1).startTimeMs, 3000u);
+
+        // 8. Strong-move coherence guard blocks incoherent tens-of-seconds wrong-song
+        //    jumps even when every line clears >= 0.76 (PJSsuite:neg_wrong_song), while
+        //    still allowing genuine 2-line drift, huge constant offsets, and MV steps.
+        const auto twoShort = makeLyrics({{2700u, u"そらのうた"_s}, {5600u, u"うみのうた"_s}});
+        const QJsonObject wrongStrong2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(4550, u"そらのうた"_s, 0.92),
+                makeLine(37660, u"うみのうた"_s, 0.95),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(twoShort, {0, 1}, wrongStrong2, 122'652).status, Status::Disagree);
+
+        // Chaotic 4-line strong wrong song (strictly increasing starts, chaotic deltas) is blocked.
+        const QJsonObject wrongStrong4{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(3000, u"そらのうた"_s, 0.92),  // +2000
+                makeLine(4100, u"うみのうた"_s, 0.90),  // +600
+                makeLine(14000, u"ほしのうた"_s, 0.93), // +8000
+                makeLine(14600, u"かぜのうた"_s, 0.91), // +6100
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(four, {0, 1, 2, 3}, wrongStrong4, 30'000).status, Status::Disagree);
+
+        // Genuine 2-line +20 s global offset and 2-line 0..2000 ms drift still pass.
+        const auto twoDriftSrc = makeLyrics({{2700u, u"そらのうた"_s}, {7600u, u"うみのうた"_s}});
+        const QJsonObject twoDrift1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(2710, u"そらのうた"_s, 0.95),
+                makeLine(5610, u"うみのうた"_s, 0.88),
+            }},
+        };
+        const QJsonObject twoDrift2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(2720, u"そらのうた"_s, 0.94),
+                makeLine(5620, u"うみのうた"_s, 0.87),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(twoDriftSrc, {0, 1}, twoDrift1, 12'000, twoDrift2, 10).status,
+                 Status::Applied);
+
+        const QJsonObject hugeConst1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(22700, u"そらのうた"_s, 0.95),
+                makeLine(25600, u"うみのうた"_s, 0.95),
+            }},
+        };
+        const QJsonObject hugeConst2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(22710, u"そらのうた"_s, 0.95),
+                makeLine(25610, u"うみのうた"_s, 0.95),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(twoShort, {0, 1}, hugeConst1, 40'000, hugeConst2, 10).status,
+                 Status::Applied);
+
+        // Genuine 6-line MV interlude step (first 3 lines at 0, last 3 at +15 s) still passes.
+        const auto mvSong = makeLyrics({
+            {1000u, u"いちばん"_s}, {3000u, u"にばんめ"_s}, {5000u, u"さんばん"_s},
+            {7000u, u"よんばん"_s}, {9000u, u"ごばんめ"_s}, {11000u, u"ろくばん"_s}});
+        const QJsonObject mv1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(1000, u"いちばん"_s, 0.92), makeLine(3000, u"にばんめ"_s, 0.92),
+                makeLine(5000, u"さんばん"_s, 0.92), makeLine(22000, u"よんばん"_s, 0.92),
+                makeLine(24000, u"ごばんめ"_s, 0.92), makeLine(26000, u"ろくばん"_s, 0.92),
+            }},
+        };
+        const QJsonObject mv2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(1010, u"いちばん"_s, 0.92), makeLine(3010, u"にばんめ"_s, 0.92),
+                makeLine(5010, u"さんばん"_s, 0.92), makeLine(22010, u"よんばん"_s, 0.92),
+                makeLine(24010, u"ごばんめ"_s, 0.92), makeLine(26010, u"ろくばん"_s, 0.92),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(mvSong, {0, 1, 2, 3, 4, 5}, mv1, 35'000, mv2, 10).status,
+                 Status::Applied);
+
+        // 9. Pass-2 confidence dip hysteresis applies ONLY when !songNeedsConfirm (U2/T7)
+        //    and NEVER weakens moderate-song Pass-2 rejection.
+        const QJsonObject u2Pass1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"tifa"_s, QJsonObject{{u"accepted"_s, 4}, {u"backend"_s, u"ort-cpu"_s}}},
+            {u"lines"_s, QJsonArray{
+                makeLine(575, u"そらのうた"_s, 0.50, true, 0.72),
+                makeLine(2905, u"うみのうた"_s, 0.64, true, 0.72),
+                makeLine(4810, u"ほしのうた"_s, 0.81, true, 0.74),
+                makeLine(6850, u"かぜのうた"_s, 0.77, true, 0.70),
+            }},
+        };
+        const QJsonObject u2Pass2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(645, u"そらのうた"_s, 0.23), // < 0.35 -> propagated cleanly
+                makeLine(2925, u"うみのうた"_s, 0.36), // >= 0.35, delta 10 ms -> confirmed!
+                makeLine(4850, u"ほしのうた"_s, 0.48), // >= 0.35, delta 30 ms -> confirmed!
+                makeLine(6910, u"かぜのうた"_s, 0.42), // >= 0.35, delta 50 ms -> confirmed!
+            }},
+        };
+        const auto u2Res = acousticLyrics::assess(shifted, {0, 1, 2, 3}, u2Pass1, 12'000, u2Pass2, 10);
+        QCOMPARE(u2Res.status, Status::Applied);
+        QCOMPARE(u2Res.lyrics.lines.at(2).startTimeMs, 4825u);
+
+        // 10. High-clarity TIFA (>= 0.65, conf >= 0.38) promotes U6 L00 directly so a
+        //     uniform -2000 ms shift applies cleanly, while a weak anchored edge line
+        //     without TIFA clarity (T7:neg_wrap_1) and a reversing 4-line drift
+        //     (T4:neg_wrap_1) are both rejected as Disagree.
+        const auto spacing2s = makeLyrics({
+            {3000u, u"そらのうた"_s}, {5000u, u"うみのうた"_s},
+            {7000u, u"ほしのうた"_s}, {9000u, u"かぜのうた"_s}});
+        const QJsonObject u6Tifa1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"tifa"_s, QJsonObject{{u"accepted"_s, 4}, {u"backend"_s, u"ort-cpu"_s}}},
+            {u"lines"_s, QJsonArray{
+                makeLine(1010, u"そらのうた"_s, 0.43, true, 0.73),
+                makeLine(3000, u"うみのうた"_s, 0.74, true, 0.72),
+                makeLine(5010, u"ほしのうた"_s, 0.86, true, 0.73),
+                makeLine(7020, u"かぜのうた"_s, 0.69, true, 0.74),
+            }},
+        };
+        const QJsonObject u6Tifa2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"tifa"_s, QJsonObject{{u"accepted"_s, 4}, {u"backend"_s, u"ort-cpu"_s}}},
+            {u"lines"_s, QJsonArray{
+                makeLine(1020, u"そらのうた"_s, 0.44, true, 0.73),
+                makeLine(3010, u"うみのうた"_s, 0.75, true, 0.72),
+                makeLine(5020, u"ほしのうた"_s, 0.87, true, 0.73),
+                makeLine(7030, u"かぜのうた"_s, 0.70, true, 0.74),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(spacing2s, {0, 1, 2, 3}, u6Tifa1, 12'000, u6Tifa2, 10).status,
+                 Status::Applied);
+
+        // Weak anchored tail edge without TIFA clarity must NEVER exempt a 1-line wrap (T7:neg_wrap_1).
+        const auto wrapVarGap = makeLyrics({
+            {1000u, u"そらのうた"_s}, {2600u, u"うみのうた"_s},
+            {4800u, u"ほしのうた"_s}, {6500u, u"かぜのうた"_s}});
+        const QJsonObject t7Wrap{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(2620, u"そらのうた"_s, 0.85), // +1620 (20 ms from L1)
+                makeLine(4810, u"うみのうた"_s, 0.88), // +2210 (10 ms from L2)
+                makeLine(6530, u"ほしのうた"_s, 0.82), // +1730 (30 ms from L3)
+                makeLine(8365, u"かぜのうた"_s, 0.43), // +1865 (weak anchored edge, no clarity)
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(wrapVarGap, {0, 1, 2, 3}, t7Wrap, 12'000).status, Status::Disagree);
+
+        // 4-line unanchored wrap with a -192 ms reversal on L2->L3 (T4:neg_wrap_1) -> Disagree.
+        const QJsonObject t4Wrap{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(950, u"そらのうた"_s, 0.74),  // -50
+                makeLine(3605, u"うみのうた"_s, 0.69), // +105
+                makeLine(6716, u"ほしのうた"_s, 0.62), // +716
+                makeLine(9024, u"かぜのうた"_s, 0.64), // +524 (-192 ms reversal!)
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(four, {0, 1, 2, 3}, t4Wrap, 12'000).status, Status::Disagree);
+
+        // 11. rten-cpu speech CTC uses calibrated 0.52 moderate floor with full Pass-2
+        //     confirmation, while sub-0.52 wrong songs stay Weak and ggml-vulkan stays at 0.58.
+        const QJsonObject hubertMod1{
+            {u"backend"_s, u"rten-cpu"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(575, u"そらのうた"_s, 0.54),
+                makeLine(2905, u"うみのうた"_s, 0.55),
+                makeLine(4810, u"ほしのうた"_s, 0.56),
+                makeLine(6850, u"かぜのうた"_s, 0.53),
+            }},
+        };
+        const QJsonObject hubertMod2{
+            {u"backend"_s, u"rten-cpu"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(585, u"そらのうた"_s, 0.54),
+                makeLine(2915, u"うみのうた"_s, 0.55),
+                makeLine(4820, u"ほしのうた"_s, 0.56),
+                makeLine(6860, u"かぜのうた"_s, 0.53),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(shifted, {0, 1, 2, 3}, hubertMod1, 12'000).status,
+                 Status::CheckLargeMove);
+        QCOMPARE(acousticLyrics::assess(shifted, {0, 1, 2, 3}, hubertMod1, 12'000, hubertMod2, 10).status,
+                 Status::Applied);
+        QJsonObject w2vSameConf = hubertMod1;
+        w2vSameConf.insert(u"backend"_s, u"ggml-vulkan"_s);
+        QCOMPARE(acousticLyrics::assess(shifted, {0, 1, 2, 3}, w2vSameConf, 12'000).status,
+                 Status::Weak);
     }
 
     void failedSingingStageCannotPoisonLookaheadOrReplaceOriginal()

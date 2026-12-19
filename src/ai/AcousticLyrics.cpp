@@ -24,15 +24,21 @@ constexpr int compensatedLagMs = 55;
 // always requires same-model +10 ms frame-grid re-inference confirmation.
 constexpr double kStrongConfidence = 0.76;
 constexpr double kModerateConfidence = 0.58;
+constexpr double kSpeechModerateConfidence = 0.52;
 constexpr double kTifaModerateClarity = 0.45;
 constexpr double kTifaModerateConfidence = 0.45;
+constexpr double kTifaHighClarity = 0.65;
+constexpr double kTifaHighClarityMinConf = 0.38;
 constexpr double kTifaSupportClarity = 0.55;
 constexpr double kTifaMeanConfidence = 0.48;
+constexpr double kPass2HysteresisConfidence = 0.35;
+constexpr int kPass2HysteresisTolMs = 60;
 
 struct Evidence {
     int start = -1;
     double confidence = 0;
     double clarity = -1;
+    bool baseOk = false;
     bool strong = false;
     bool moderate = false;
     bool valid() const { return strong || moderate; }
@@ -46,10 +52,11 @@ int unshift(int value, int shift)
 }
 
 QList<Evidence> evidence(const Lyrics &original, const QList<int> &rows, const QJsonObject &pass,
-                         int duration, int shift)
+                         int duration, int shift, bool speechCtc)
 {
     const auto lines = pass.value("lines"_L1).toArray();
     if (lines.size() != rows.size()) return {};
+    const double minModConf = speechCtc ? kSpeechModerateConfidence : kModerateConfidence;
     QList<Evidence> result;
     result.reserve(rows.size());
     for (qsizetype i = 0; i < rows.size(); ++i) {
@@ -85,9 +92,10 @@ QList<Evidence> evidence(const Lyrics &original, const QList<int> &rows, const Q
             && total > 0 && matched >= minMatched && matched * 4 >= total * 3;
         const bool strong = baseOk && confidence >= kStrongConfidence;
         const bool moderate = baseOk && !strong
-            && (confidence >= kModerateConfidence
-                || (hasClarity && clarity >= kTifaModerateClarity && confidence >= kTifaModerateConfidence));
-        result.append(Evidence{start, confidence, hasClarity ? clarity : -1.0, strong, moderate});
+            && (confidence >= minModConf
+                || (hasClarity && clarity >= kTifaModerateClarity && confidence >= kTifaModerateConfidence)
+                || (hasClarity && clarity >= kTifaHighClarity && confidence >= kTifaHighClarityMinConf));
+        result.append(Evidence{start, confidence, hasClarity ? clarity : -1.0, baseOk, strong, moderate});
     }
     return result;
 }
@@ -98,23 +106,71 @@ qsizetype needed(qsizetype rows)
     return rows < 3 ? rows : std::max<qsizetype>(2, (rows + 1) / 2);
 }
 
-bool isWrapped(const Lyrics &source, const QList<int> &rows, const QList<int> &observed)
+bool isWrapped(const Lyrics &source, const QList<int> &rows, const QList<int> &observed,
+               const QList<Evidence> &primary, const QList<Evidence> &verified = {})
 {
     const auto supported = std::count_if(observed.cbegin(), observed.cend(), [](int v) { return v >= 0; });
     if (supported <= 0) return false;
+    QList<qint64> residuals;
+    residuals.reserve(supported);
+    int firstObs = -1, lastObs = -1;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        if (observed.at(i) < 0) continue;
+        if (firstObs < 0) firstObs = observed.at(i);
+        lastObs = observed.at(i);
+        residuals.append(qint64(observed.at(i)) - source.lines.at(rows.at(i)).startTimeMs);
+    }
+    const auto mid = residuals.begin() + residuals.size() / 2;
+    std::nth_element(residuals.begin(), mid, residuals.end());
+    const qint64 trend = *mid;
     // A wrapped lyric can match the neighbouring phrase while one end is
     // unsupported. That combination is ambiguous, unlike a plain offset.
     for (const int direction : {-1, 1}) {
-        if (observed.at(direction < 0 ? 0 : observed.size() - 1) >= 0) continue;
+        const qsizetype edge = direction < 0 ? 0 : observed.size() - 1;
+        if (observed.at(edge) >= 0) continue;
         qsizetype adjacent = 0;
+        QList<qint64> constErrs;
+        QList<qint64> wrapErrs;
         for (qsizetype i = 0; i < rows.size(); ++i) {
             const qsizetype near = i + direction;
             if (observed.at(i) < 0 || near < 0 || near >= rows.size()) continue;
-            const auto distance = std::abs(qint64(observed.at(i)) - source.lines.at(rows.at(near)).startTimeMs);
-            const auto same = std::abs(qint64(observed.at(i)) - source.lines.at(rows.at(i)).startTimeMs);
+            const auto obs = qint64(observed.at(i));
+            const auto distance = std::abs(obs - source.lines.at(rows.at(near)).startTimeMs);
+            const auto same = std::abs(obs - source.lines.at(rows.at(i)).startTimeMs);
+            constErrs.append(std::abs((obs - source.lines.at(rows.at(i)).startTimeMs) - trend));
+            wrapErrs.append(distance);
             if (distance <= 160 && same > distance + 20) ++adjacent;
         }
-        if (adjacent > 0 && adjacent * 2 >= supported) return true;
+        if (adjacent <= 0 || adjacent * 2 < supported) continue;
+        // Only exempt an unsupported edge when it has independent TIFA singing
+        // clarity on a tight uniform global shift (never via a weak un-refined
+        // edge line that timing.rs may have anchored onto known[edge] + offset).
+        if (primary.size() == rows.size() && !constErrs.isEmpty()) {
+            std::sort(constErrs.begin(), constErrs.end());
+            std::sort(wrapErrs.begin(), wrapErrs.end());
+            const qint64 medConst = constErrs.at(constErrs.size() / 2);
+            const qint64 maxConst = constErrs.last();
+            const qint64 medWrap = wrapErrs.at(wrapErrs.size() / 2);
+            const bool tightUniformShift = medConst <= medWrap && medConst <= 60 && maxConst <= 120;
+            const auto &edgeEv = primary.at(edge);
+            const bool edgeTifaOk = edgeEv.baseOk
+                && edgeEv.clarity >= kTifaSupportClarity && edgeEv.confidence >= 0.35;
+            const bool edgeOrdered = direction < 0 ? edgeEv.start < firstObs : edgeEv.start > lastObs;
+            const qint64 edgeDelta = qint64(edgeEv.start) - source.lines.at(rows.at(edge)).startTimeMs;
+            bool edgeExempt = tightUniformShift && edgeTifaOk && edgeOrdered
+                && std::abs(edgeDelta - trend) <= 100;
+            if (edgeExempt && !verified.isEmpty()) {
+                if (verified.size() == rows.size()) {
+                    const auto &vEv = verified.at(edge);
+                    edgeExempt = vEv.baseOk && vEv.confidence >= 0.20
+                        && std::abs(edgeEv.start - vEv.start) <= 100;
+                } else {
+                    edgeExempt = false;
+                }
+            }
+            if (edgeExempt) continue;
+        }
+        return true;
     }
     return false;
 }
@@ -134,12 +190,13 @@ bool coherentModerate(const Lyrics &source, const QList<int> &rows, const QList<
     }
     if (deltas.size() < 2) return true;
     auto sorted = deltas;
-    const auto mid = sorted.begin() + sorted.size() / 2;
-    std::nth_element(sorted.begin(), mid, sorted.end());
-    const auto trend = *mid;
+    std::sort(sorted.begin(), sorted.end());
+    const qint64 trend = sorted.size() % 2 == 0
+        ? (sorted.at(sorted.size() / 2 - 1) + sorted.at(sorted.size() / 2)) / 2
+        : sorted.at(sorted.size() / 2);
 
     const auto nearTrend = std::count_if(deltas.cbegin(), deltas.cend(),
-        [trend](qint64 d) { return std::abs(d - trend) <= 450; });
+        [trend](qint64 d) { return std::abs(d - trend) <= 300; });
     const qsizetype reqAgree = deltas.size() <= 2 ? deltas.size() : (deltas.size() * 2 + 2) / 3;
     if (nearTrend >= reqAgree) return true;
 
@@ -148,16 +205,52 @@ bool coherentModerate(const Lyrics &source, const QList<int> &rows, const QList<
         if (std::abs(totalDrift) >= 350) {
             const bool positive = totalDrift > 0;
             qsizetype smoothSteps = 0;
+            bool anyReversal = false;
             const qsizetype steps = deltas.size() - 1;
             for (qsizetype i = 1; i < deltas.size(); ++i) {
                 const auto step = deltas.at(i) - deltas.at(i - 1);
                 const auto gap = std::max<qint64>(1000, srcStarts.at(i) - srcStarts.at(i - 1));
                 const auto maxStep = std::min<qint64>(1500, gap / 2 + 400);
                 const bool sameDir = positive ? step >= -150 : step <= 150;
+                if (!sameDir) anyReversal = true;
                 if (sameDir && std::abs(step) <= maxStep) ++smoothSteps;
             }
-            if (smoothSteps * 3 >= steps * 2) return true;
+            const qsizetype reqSmooth = steps <= 3 ? steps : (steps * 2 + 2) / 3;
+            if (smoothSteps >= reqSmooth && !(steps <= 5 && anyReversal)) return true;
         }
+    }
+    return false;
+}
+
+// Even when every line clears the strong confidence bar (common on sharp
+// acoustic models), large displacements must still form a coherent offset,
+// smooth monotonic drift, or piecewise-constant MV section — never chaotic
+// tens-of-seconds wrong-song jumps.
+bool coherentStrong(const Lyrics &source, const QList<int> &rows, const QList<int> &observed)
+{
+    QList<qint64> deltas;
+    QList<qint64> srcStarts;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        if (observed.at(i) < 0) continue;
+        const auto s = qint64(source.lines.at(rows.at(i)).startTimeMs);
+        deltas.append(qint64(observed.at(i)) - s);
+        srcStarts.append(s);
+    }
+    if (deltas.size() < 2) return true;
+    if (deltas.size() == 2) {
+        const auto step = std::abs(deltas.at(1) - deltas.at(0));
+        const auto gap = std::max<qint64>(1000, srcStarts.at(1) - srcStarts.at(0));
+        const auto maxStep = std::max<qint64>(450, std::min<qint64>(2500, gap * 3 / 4));
+        return step <= maxStep;
+    }
+    if (coherentModerate(source, rows, observed)) return true;
+    if (deltas.size() >= 4) {
+        qsizetype stableSteps = 0;
+        const qsizetype steps = deltas.size() - 1;
+        for (qsizetype i = 1; i < deltas.size(); ++i) {
+            if (std::abs(deltas.at(i) - deltas.at(i - 1)) <= 450) ++stableSteps;
+        }
+        if (stableSteps * 3 >= steps * 2) return true;
     }
     return false;
 }
@@ -389,11 +482,12 @@ Correction assess(const Lyrics &source, const QList<int> &rows, const QJsonObjec
                   int durationMs, const QJsonObject &check, int checkShiftMs)
 {
     if (!source.synchronized || source.originalVersion || rows.isEmpty()) return {};
-    const auto primary = evidence(source, rows, first, durationMs, 0);
+    const auto backend = first.value("backend"_L1).toString();
+    const bool speechCtc = backend == "rten-cpu"_L1;
+    const auto primary = evidence(source, rows, first, durationMs, 0, speechCtc);
     if (primary.size() != rows.size()) return {};
     const auto tifa = first.value("tifa"_L1).toObject();
     if (tifa.value("windows"_L1).toInt() > 0 && tifa.value("accepted"_L1).toInt() == 0) return {};
-    const auto backend = first.value("backend"_L1).toString();
     const bool compensated = backend.startsWith("ggml-"_L1)
         || tifa.value("accepted"_L1).toInt() > 0;
     const int leadMs = compensated ? compensatedLeadMs : uncompensatedLeadMs;
@@ -419,14 +513,26 @@ Correction assess(const Lyrics &source, const QList<int> &rows, const QJsonObjec
     }
     const qsizetype req = needed(rows.size());
     if (supported < req) return {};
-    if (isWrapped(source, rows, observed)) return {Status::Disagree, {}};
+    if (isWrapped(source, rows, observed, primary)) return {Status::Disagree, {}};
 
     const bool songNeedsConfirm = strongSupported < req;
     const qsizetype reqConfirm = rows.size() <= 8 ? std::max(req, (rows.size() * 2 + 2) / 3) : req;
     const double meanConf = confSum / double(rows.size());
-    const double minMean = tifaSupported >= reqConfirm ? kTifaMeanConfidence : kModerateConfidence;
+    const double defaultMinMean = speechCtc ? kSpeechModerateConfidence : kModerateConfidence;
+    const double minMean = tifaSupported >= reqConfirm ? kTifaMeanConfidence : defaultMinMean;
     if (songNeedsConfirm && meanConf < minMean) return {};
     if (songNeedsConfirm && !coherentModerate(source, rows, observed)) return {Status::Disagree, {}};
+    if (!songNeedsConfirm) {
+        bool anyLargeObserved = false;
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            if (observed.at(i) >= 0
+                && std::abs(qint64(observed.at(i)) - source.lines.at(rows.at(i)).startTimeMs) > 350) {
+                anyLargeObserved = true;
+                break;
+            }
+        }
+        if (anyLargeObserved && !coherentStrong(source, rows, observed)) return {Status::Disagree, {}};
+    }
 
     const int localMinMs = songNeedsConfirm ? 350 : 150;
     dropUnstableMoves(source, rows, observed, moves, coherentNegMs, coherentPosMs, localMinMs);
@@ -456,16 +562,28 @@ Correction assess(const Lyrics &source, const QList<int> &rows, const QJsonObjec
         const auto checkTifa = check.value("tifa"_L1).toObject();
         if (checkTifa.value("windows"_L1).toInt() > 0 && checkTifa.value("accepted"_L1).toInt() == 0) return {};
     }
+    const auto checkBackend = check.value("backend"_L1).toString();
+    const bool checkSpeechCtc = checkBackend.isEmpty() ? speechCtc : (checkBackend == "rten-cpu"_L1);
     const auto verified = check.isEmpty() ? QList<Evidence>{}
-                                          : evidence(source, rows, check, durationMs, checkShiftMs);
+                                          : evidence(source, rows, check, durationMs, checkShiftMs, checkSpeechCtc);
+    // When Pass 1 already cleared the strong song bar (!songNeedsConfirm), allow
+    // small Pass-2 frame-grid confidence dips down to 0.35 if timestamps agree
+    // tightly (<= 60 ms). Never relax Pass-2 confidence on moderate songs.
+    const auto pass2Ok = [&](qsizetype i, int refStart, int tolMs) {
+        if (verified.size() != rows.size()) return false;
+        const auto &v = verified.at(i);
+        const int delta = std::abs(refStart - v.start);
+        if (v.valid() && delta <= tolMs) return true;
+        return !songNeedsConfirm && v.baseOk && v.confidence >= kPass2HysteresisConfidence
+            && delta <= std::min(tolMs, kPass2HysteresisTolMs);
+    };
     if (!check.isEmpty() && verified.size() == rows.size()) {
         QList<int> confirmed = observed;
         for (qsizetype i = 0; i < rows.size(); ++i) {
             if (confirmed.at(i) < 0) continue;
-            if (!verified.at(i).valid() || std::abs(confirmed.at(i) - verified.at(i).start) > 100)
-                confirmed[i] = -1;
+            if (!pass2Ok(i, confirmed.at(i), 100)) confirmed[i] = -1;
         }
-        if (isWrapped(source, rows, confirmed)) return {Status::Disagree, {}};
+        if (isWrapped(source, rows, confirmed, primary, verified)) return {Status::Disagree, {}};
     }
     if (songNeedsConfirm && anyCheck) {
         qsizetype consistent = 0;
@@ -485,8 +603,7 @@ Correction assess(const Lyrics &source, const QList<int> &rows, const QJsonObjec
         if (!needsCheck(i)) continue;
         const auto shift = std::abs(qint64(moves.at(i)) - source.lines.at(rows.at(i)).startTimeMs);
         const int tolerance = primary.at(i).strong && shift > largeMs ? 100 : 60;
-        if (verified.size() != rows.size() || !verified.at(i).valid()
-            || std::abs(moves.at(i) - verified.at(i).start) > tolerance) {
+        if (!pass2Ok(i, moves.at(i), tolerance)) {
             moves[i] = -1;
             unconfirmed = true;
         } else {

@@ -539,31 +539,130 @@ impl Laid {
 }
 
 /// how far most lines were heard from their times, going by those heard best;
-/// and how much of what was heard says so
+/// and how much of the remaining lines agree (excluding self-agreement so a
+/// single loud line on a short drifting clip cannot anchor the whole song)
 fn offset(found: &[Found], known: &[u32]) -> (f32, f32) {
     let apart: Vec<(f32, f32)> = found
         .iter()
         .zip(known)
         .filter_map(|(line, &known)| Some((line.start()? - known as f32, line.confidence + 1e-6)))
         .collect();
+    if apart.is_empty() {
+        return (0.0, 0.0);
+    }
+    if apart.len() == 1 {
+        return (apart[0].0, 1.0);
+    }
     let near = |at: f32, (apart, sure): (f32, f32)| {
         sure * (-((apart - at) / TOGETHER_MS).powi(2) / 2.0).exp()
     };
-    let agree = |at: f32| apart.iter().map(|&each| near(at, each)).sum::<f32>();
-    let Some(best) = apart
-        .iter()
-        .map(|each| each.0)
-        .max_by(|&a, &b| agree(a).total_cmp(&agree(b)))
-    else {
+    let peer_stats = |at: f32| {
+        let mut sum = 0.0f32;
+        let mut top = -1.0f32;
+        let mut top_idx = 0usize;
+        for (idx, &each) in apart.iter().enumerate() {
+            let weight = near(at, each);
+            sum += weight;
+            if weight > top {
+                top = weight;
+                top_idx = idx;
+            }
+        }
+        let peer: f32 = apart
+            .iter()
+            .enumerate()
+            .filter(|&(idx, _)| idx != top_idx)
+            .map(|(_, &each)| near(at, each))
+            .sum();
+        let other_total: f32 = apart
+            .iter()
+            .enumerate()
+            .filter(|&(idx, _)| idx != top_idx)
+            .map(|(_, each)| each.1)
+            .sum();
+        (peer, sum, other_total)
+    };
+    let Some(best) = apart.iter().map(|each| each.0).max_by(|&a, &b| {
+        let (peer_a, sum_a, _) = peer_stats(a);
+        let (peer_b, sum_b, _) = peer_stats(b);
+        peer_a
+            .total_cmp(&peer_b)
+            .then_with(|| sum_a.total_cmp(&sum_b))
+    }) else {
         return (0.0, 0.0);
     };
-    let all = agree(best);
+    let (peer, all, other_total) = peer_stats(best);
     let middle = apart
         .iter()
         .map(|&each| near(best, each) * each.0)
         .sum::<f32>()
         / all;
-    (middle, all / apart.iter().map(|each| each.1).sum::<f32>())
+    (middle, peer / other_total.max(1e-6))
+}
+
+fn median_f32(values: &mut [f32]) -> f32 {
+    values.sort_by(f32::total_cmp);
+    let n = values.len();
+    if n.is_multiple_of(2) {
+        0.5 * (values[n / 2 - 1] + values[n / 2])
+    } else {
+        values[n / 2]
+    }
+}
+
+/// Detect monotonic tempo/clock drift across 3+ heard lines so a scalar global
+/// offset does not hard-pin drifting lines onto a single constant shift.
+fn is_monotonic_drift(found: &[Found], known: &[u32], scalar_by: f32) -> bool {
+    let pts: Vec<(f32, f32)> = found
+        .iter()
+        .zip(known)
+        .filter_map(|(line, &at)| Some((at as f32, line.start()? - at as f32)))
+        .collect();
+    let n = pts.len();
+    if n < 3 {
+        return false;
+    }
+    let total_drift = pts[n - 1].1 - pts[0].1;
+    if total_drift.abs() < 350.0 {
+        return false;
+    }
+    let positive = total_drift > 0.0;
+    let steps = n - 1;
+    let mut consistent = 0usize;
+    for pair in pts.windows(2) {
+        let step = pair[1].1 - pair[0].1;
+        let same_dir = if positive {
+            step >= -150.0
+        } else {
+            step <= 150.0
+        };
+        if same_dir {
+            consistent += 1;
+        }
+    }
+    if consistent * 3 < steps * 2 {
+        return false;
+    }
+    let t_mean = pts.iter().map(|&(t, _)| t).sum::<f32>() / n as f32;
+    let d_mean = pts.iter().map(|&(_, d)| d).sum::<f32>() / n as f32;
+    let sxx = pts.iter().map(|&(t, _)| (t - t_mean).powi(2)).sum::<f32>();
+    if sxx < 1.0 {
+        return false;
+    }
+    let sxy = pts
+        .iter()
+        .map(|&(t, d)| (t - t_mean) * (d - d_mean))
+        .sum::<f32>();
+    let slope = sxy / sxx;
+    let intercept = d_mean - slope * t_mean;
+    let mut lin_res: Vec<f32> = pts
+        .iter()
+        .map(|&(t, d)| (d - (intercept + slope * t)).abs())
+        .collect();
+    let mut sca_res: Vec<f32> = pts.iter().map(|&(_, d)| (d - scalar_by).abs()).collect();
+    let lin_med = median_f32(&mut lin_res);
+    let sca_med = median_f32(&mut sca_res);
+    lin_med <= 300.0 && lin_med * 2.0 < sca_med
 }
 
 // The measured 70 ms delay belongs only to the music model.
@@ -618,7 +717,7 @@ pub fn lay(
     if let Some(known) = known.filter(|known| known.len() == lines.len()) {
         let (by, agreed) = offset(&found, known);
         agreement = agreed;
-        if agreed >= AGREED {
+        if agreed >= AGREED && !is_monotonic_drift(&found, known, by) {
             moved = Some(by);
             let expected: Vec<f32> = known.iter().map(|&at| at as f32 + by).collect();
             let anchor = |at: f32| Anchor {
@@ -995,5 +1094,74 @@ mod tests {
         assert!(timed.lines[2].heard);
         assert!((0.58..0.75).contains(&timed.lines[2].confidence));
         assert_eq!(timed.lines[2].start, at(445));
+    }
+
+    #[test]
+    fn drifting_short_clips_are_not_poisoned_by_scalar_anchoring() {
+        let reader = Reader::new().unwrap();
+        // 1. 2-line drifting clip (0 -> +2000 ms): single line cannot self-agree to >= 0.30.
+        let two = lines(&["そらのうた", "うみのうた"]);
+        let scores2 = sung(&[(100, "そらのうた"), (300, "うみのうた")]);
+        let free2 = lay(&reader, &scores2, &two, None).unwrap();
+        let drift2 = [free2.lines[0].start, free2.lines[1].start + 2_000];
+        let timed2 = lay(&reader, &scores2, &two, Some(&drift2)).unwrap();
+        assert!(!timed2.anchored);
+        assert!(timed2.agreement < AGREED);
+        assert_eq!(timed2.lines, free2.lines);
+        // Constant 2-line shift still anchors cleanly.
+        let shift2 = [free2.lines[0].start + 2_000, free2.lines[1].start + 2_000];
+        let anchored2 = lay(&reader, &scores2, &two, Some(&shift2)).unwrap();
+        assert!(anchored2.anchored);
+        assert_eq!(anchored2.offset, Some(-2_000));
+
+        // 2. 4-line linear drift (0 -> +2000 ms): neither self-agreement nor accidental
+        //    2-line coincidence hard-pins the drifting lines onto one constant offset.
+        let four = lines(&["そらのうた", "うみのうた", "ほしのうた", "かぜのうた"]);
+        let scores4 = sung(&[
+            (100, "そらのうた"),
+            (250, "うみのうた"),
+            (400, "ほしのうた"),
+            (550, "かぜのうた"),
+        ]);
+        let free4 = lay(&reader, &scores4, &four, None).unwrap();
+        let drift4 = [
+            free4.lines[0].start,
+            free4.lines[1].start + 667,
+            free4.lines[2].start + 1_333,
+            free4.lines[3].start + 2_000,
+        ];
+        let timed4 = lay(&reader, &scores4, &four, Some(&drift4)).unwrap();
+        assert!(!timed4.anchored);
+        assert_eq!(timed4.lines, free4.lines);
+
+        // 3. Monotonic drift detector catches a 4-line clip where two lines coincide
+        //    while skipping a genuine constant-offset clip with one outlier line.
+        let synth = |deltas: &[f32]| -> (Vec<Found>, Vec<u32>) {
+            let known: Vec<u32> = (0..deltas.len())
+                .map(|i| 1_000 + i as u32 * 2_500)
+                .collect();
+            let found = known
+                .iter()
+                .zip(deltas)
+                .map(|(&k, &d)| Found {
+                    pieces: vec![Some((
+                        (k as f32 + d).max(0.0),
+                        (k as f32 + d + 500.0).max(500.0),
+                    ))],
+                    confidence: 0.75,
+                    reading_hints: Vec::new(),
+                })
+                .collect();
+            (found, known)
+        };
+        let (u5_found, u5_known) = synth(&[410.0, -585.0, -1_969.0, -1_979.0]);
+        let (u5_by, u5_agr) = offset(&u5_found, &u5_known);
+        assert!(u5_agr >= AGREED);
+        assert!(is_monotonic_drift(&u5_found, &u5_known, u5_by));
+
+        let (const_found, const_known) = synth(&[0.0, 0.0, 0.0, 900.0]);
+        let (const_by, const_agr) = offset(&const_found, &const_known);
+        assert!(const_agr >= AGREED);
+        assert!(!is_monotonic_drift(&const_found, &const_known, const_by));
     }
 }

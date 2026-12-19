@@ -35,10 +35,15 @@ COMPENSATED_LAG_MS = 55
 
 STRONG_CONFIDENCE = 0.76
 MODERATE_CONFIDENCE = 0.58
+SPEECH_MODERATE_CONFIDENCE = 0.52
 TIFA_MODERATE_CLARITY = 0.45
 TIFA_MODERATE_CONFIDENCE = 0.45
+TIFA_HIGH_CLARITY = 0.65
+TIFA_HIGH_CLARITY_MIN_CONF = 0.38
 TIFA_SUPPORT_CLARITY = 0.55
 TIFA_MEAN_CONFIDENCE = 0.48
+PASS2_HYSTERESIS_CONFIDENCE = 0.35
+PASS2_HYSTERESIS_TOL_MS = 60
 
 
 @dataclass
@@ -46,6 +51,7 @@ class Evidence:
     start: int = -1
     confidence: float = 0.0
     clarity: float = -1.0
+    base_ok: bool = False
     strong: bool = False
     moderate: bool = False
 
@@ -77,10 +83,12 @@ def extract_evidence(
     duration_ms: int,
     shift_ms: int,
     policy: str,
+    speech_ctc: bool = False,
 ) -> list[Evidence]:
     lines = result.get("lines")
     if not isinstance(lines, list) or len(lines) != len(texts):
         return []
+    min_mod_conf = SPEECH_MODERATE_CONFIDENCE if speech_ctc else MODERATE_CONFIDENCE
     out: list[Evidence] = []
     for text, line in zip(texts, lines):
         if not isinstance(line, dict):
@@ -132,7 +140,7 @@ def extract_evidence(
                 and matched >= 2
                 and matched * 4 >= total * 3
             )
-            out.append(Evidence(start, confidence, -1.0, strong=ok, moderate=False))
+            out.append(Evidence(start, confidence, -1.0, base_ok=ok, strong=ok, moderate=False))
         else:
             min_matched = 1 if total <= 1 else 2
             base_ok = (
@@ -150,11 +158,16 @@ def extract_evidence(
                 base_ok
                 and not strong
                 and (
-                    confidence >= MODERATE_CONFIDENCE
+                    confidence >= min_mod_conf
                     or (
                         has_clarity
                         and clarity >= TIFA_MODERATE_CLARITY
                         and confidence >= TIFA_MODERATE_CONFIDENCE
+                    )
+                    or (
+                        has_clarity
+                        and clarity >= TIFA_HIGH_CLARITY
+                        and confidence >= TIFA_HIGH_CLARITY_MIN_CONF
                     )
                 )
             )
@@ -163,6 +176,7 @@ def extract_evidence(
                     start,
                     confidence,
                     clarity if has_clarity else -1.0,
+                    base_ok=base_ok,
                     strong=strong,
                     moderate=moderate,
                 )
@@ -358,26 +372,73 @@ def _overlay_starts(
     return ("applied" if moved else "unchanged", final_starts)
 
 
-def _is_wrapped(source_starts: list[int], observed: list[int]) -> bool:
+def _is_wrapped(
+    source_starts: list[int],
+    observed: list[int],
+    primary: list[Evidence] | None = None,
+    verified: list[Evidence] | None = None,
+    policy: str = "patched",
+) -> bool:
     n = len(source_starts)
     supported = sum(1 for v in observed if v >= 0)
     if supported <= 0:
         return False
+    residuals = [observed[i] - source_starts[i] for i in range(n) if observed[i] >= 0]
+    residuals.sort()
+    trend = residuals[len(residuals) // 2]
+    obs_vals = [v for v in observed if v >= 0]
+    first_obs = obs_vals[0]
+    last_obs = obs_vals[-1]
     for direction in (-1, 1):
         edge = 0 if direction < 0 else n - 1
         if observed[edge] >= 0:
             continue
         adjacent = 0
+        const_errs: list[int] = []
+        wrap_errs: list[int] = []
         for i in range(n):
             near = i + direction
             if observed[i] < 0 or near < 0 or near >= n:
                 continue
             distance = abs(observed[i] - source_starts[near])
             same = abs(observed[i] - source_starts[i])
+            const_errs.append(abs((observed[i] - source_starts[i]) - trend))
+            wrap_errs.append(distance)
             if distance <= 160 and same > distance + 20:
                 adjacent += 1
-        if adjacent > 0 and adjacent * 2 >= supported:
-            return True
+        if adjacent <= 0 or adjacent * 2 < supported:
+            continue
+        if policy != "legacy" and primary is not None and len(primary) == n and const_errs:
+            const_errs.sort()
+            wrap_errs.sort()
+            med_const = const_errs[len(const_errs) // 2]
+            max_const = const_errs[-1]
+            med_wrap = wrap_errs[len(wrap_errs) // 2]
+            tight_uniform = med_const <= med_wrap and med_const <= 60 and max_const <= 120
+            ev = primary[edge]
+            edge_tifa_ok = (
+                ev.base_ok and ev.clarity >= TIFA_SUPPORT_CLARITY and ev.confidence >= 0.35
+            )
+            edge_ordered = (ev.start < first_obs) if direction < 0 else (ev.start > last_obs)
+            edge_exempt = (
+                tight_uniform
+                and edge_tifa_ok
+                and edge_ordered
+                and abs((ev.start - source_starts[edge]) - trend) <= 100
+            )
+            if edge_exempt and verified:
+                if len(verified) == n:
+                    vev = verified[edge]
+                    edge_exempt = (
+                        vev.base_ok
+                        and vev.confidence >= 0.20
+                        and abs(ev.start - vev.start) <= 100
+                    )
+                else:
+                    edge_exempt = False
+            if edge_exempt:
+                continue
+        return True
     return False
 
 
@@ -391,8 +452,9 @@ def _coherent_moderate(source_starts: list[int], observed: list[int]) -> bool:
     if len(deltas) < 2:
         return True
     ordered = sorted(deltas)
-    trend = ordered[len(ordered) // 2]
-    near = sum(1 for d in deltas if abs(d - trend) <= 450)
+    mid = len(ordered) // 2
+    trend = int((ordered[mid - 1] + ordered[mid]) / 2) if len(ordered) % 2 == 0 else ordered[mid]
+    near = sum(1 for d in deltas if abs(d - trend) <= 300)
     req_agree = len(deltas) if len(deltas) <= 2 else (len(deltas) * 2 + 2) // 3
     if near >= req_agree:
         return True
@@ -401,16 +463,44 @@ def _coherent_moderate(source_starts: list[int], observed: list[int]) -> bool:
         if abs(total_drift) >= 350:
             positive = total_drift > 0
             smooth = 0
+            any_reversal = False
             steps = len(deltas) - 1
             for i in range(1, len(deltas)):
                 step = deltas[i] - deltas[i - 1]
                 gap = max(1000, src[i] - src[i - 1])
                 max_step = min(1500, gap // 2 + 400)
                 same_dir = (step >= -150) if positive else (step <= 150)
+                if not same_dir:
+                    any_reversal = True
                 if same_dir and abs(step) <= max_step:
                     smooth += 1
-            if smooth * 3 >= steps * 2:
+            req_smooth = steps if steps <= 3 else (steps * 2 + 2) // 3
+            if smooth >= req_smooth and not (steps <= 5 and any_reversal):
                 return True
+    return False
+
+
+def _coherent_strong(source_starts: list[int], observed: list[int]) -> bool:
+    deltas = []
+    src = []
+    for s, o in zip(source_starts, observed):
+        if o >= 0:
+            deltas.append(o - s)
+            src.append(s)
+    if len(deltas) < 2:
+        return True
+    if len(deltas) == 2:
+        step = abs(deltas[1] - deltas[0])
+        gap = max(1000, src[1] - src[0])
+        max_step = max(450, min(2500, (gap * 3) // 4))
+        return step <= max_step
+    if _coherent_moderate(source_starts, observed):
+        return True
+    if len(deltas) >= 4:
+        steps = len(deltas) - 1
+        stable = sum(1 for i in range(1, len(deltas)) if abs(deltas[i] - deltas[i - 1]) <= 450)
+        if stable * 3 >= steps * 2:
+            return True
     return False
 
 
@@ -433,7 +523,9 @@ def assess_acoustic(
     if policy != "legacy" and int(tifa.get("windows", 0)) > 0 and int(tifa.get("accepted", 0)) == 0:
         return ("weak", list(source_starts))
 
-    primary = extract_evidence(texts, first, duration_ms, 0, policy)
+    backend = str(first.get("backend", ""))
+    speech_ctc = policy != "legacy" and backend == "rten-cpu"
+    primary = extract_evidence(texts, first, duration_ms, 0, policy, speech_ctc=speech_ctc)
     if len(primary) != n:
         return ("weak", list(source_starts))
 
@@ -443,7 +535,6 @@ def assess_acoustic(
         coherent_neg_ms = -UNCOMPENSATED_LAG_MS
         coherent_pos_ms = 120
     else:
-        backend = str(first.get("backend", ""))
         compensated = backend.startswith("ggml-") or int(tifa.get("accepted", 0)) > 0
         lead_ms = COMPENSATED_LEAD_MS if compensated else UNCOMPENSATED_LEAD_MS
         lag_ms = COMPENSATED_LAG_MS if compensated else UNCOMPENSATED_LAG_MS
@@ -476,17 +567,24 @@ def assess_acoustic(
     req = needed(n)
     if supported < req:
         return ("weak", list(source_starts))
-    if _is_wrapped(source_starts, observed):
+    if _is_wrapped(source_starts, observed, primary, None, policy):
         return ("disagree", list(source_starts))
 
     song_needs_confirm = policy != "legacy" and strong_supported < req
     req_confirm = max(req, (n * 2 + 2) // 3) if n <= 8 else req
     mean_conf = conf_sum / n
-    min_mean = TIFA_MEAN_CONFIDENCE if tifa_supported >= req_confirm else MODERATE_CONFIDENCE
+    default_min_mean = SPEECH_MODERATE_CONFIDENCE if speech_ctc else MODERATE_CONFIDENCE
+    min_mean = TIFA_MEAN_CONFIDENCE if tifa_supported >= req_confirm else default_min_mean
     if song_needs_confirm and mean_conf < min_mean:
         return ("weak", list(source_starts))
     if song_needs_confirm and not _coherent_moderate(source_starts, observed):
         return ("disagree", list(source_starts))
+    if policy != "legacy" and not song_needs_confirm:
+        any_large_observed = any(
+            observed[i] >= 0 and abs(observed[i] - source_starts[i]) > 350 for i in range(n)
+        )
+        if any_large_observed and not _coherent_strong(source_starts, observed):
+            return ("disagree", list(source_starts))
 
     local_min_ms = 350 if song_needs_confirm else 150
     _drop_unstable_moves(
@@ -525,19 +623,37 @@ def assess_acoustic(
             and int(check_tifa.get("accepted", 0)) == 0
         ):
             return ("weak", list(source_starts))
+    check_backend = str(check.get("backend", "")) if check else ""
+    check_speech_ctc = speech_ctc if not check_backend else (policy != "legacy" and check_backend == "rten-cpu")
     verified = (
-        extract_evidence(texts, check, duration_ms, check_shift_ms, policy)
+        extract_evidence(texts, check, duration_ms, check_shift_ms, policy, speech_ctc=check_speech_ctc)
         if check
         else []
     )
+
+    def pass2_ok(idx: int, ref_start: int, tol_ms: int) -> bool:
+        if len(verified) != n:
+            return False
+        v = verified[idx]
+        delta = abs(ref_start - v.start)
+        if v.valid and delta <= tol_ms:
+            return True
+        return (
+            policy != "legacy"
+            and not song_needs_confirm
+            and v.base_ok
+            and v.confidence >= PASS2_HYSTERESIS_CONFIDENCE
+            and delta <= min(tol_ms, PASS2_HYSTERESIS_TOL_MS)
+        )
+
     if policy != "legacy" and check and len(verified) == n:
         confirmed = list(observed)
         for i in range(n):
             if confirmed[i] < 0:
                 continue
-            if not verified[i].valid or abs(confirmed[i] - verified[i].start) > 100:
+            if not pass2_ok(i, confirmed[i], 100):
                 confirmed[i] = -1
-        if _is_wrapped(source_starts, confirmed):
+        if _is_wrapped(source_starts, confirmed, primary, verified, policy):
             return ("disagree", list(source_starts))
 
     if song_needs_confirm and any_check:
@@ -559,7 +675,7 @@ def assess_acoustic(
             continue
         shift = abs(moves[i] - source_starts[i])
         tol = 100 if (policy == "legacy" or (primary[i].strong and shift > large_ms)) else 60
-        if len(verified) != n or not verified[i].valid or abs(moves[i] - verified[i].start) > tol:
+        if not pass2_ok(i, moves[i], tol):
             moves[i] = -1
             unconfirmed = True
         else:
@@ -584,7 +700,9 @@ def assess_acoustic(
     return (status, final_starts)
 
 
-def assess_untimed(result: dict[str, Any], rows: int, policy: str = "patched") -> str:
+def assess_untimed(
+    result: dict[str, Any], rows: int, policy: str = "patched", duration_ms: int = 0
+) -> str:
     tifa = result.get("tifa") if isinstance(result.get("tifa"), dict) else {}
     state = str(tifa.get("state", ""))
     if state == "unreliable":
@@ -593,11 +711,8 @@ def assess_untimed(result: dict[str, Any], rows: int, policy: str = "patched") -
     lines = result.get("lines")
     if not isinstance(lines, list) or len(lines) != rows or rows <= 0:
         return "weak"
-    if conf < 0.5:
-        if policy == "legacy":
-            return "weak"
-        if not tifa or state == "fallback" or conf < 0.40:
-            return "weak"
+    tifa_supported = False
+    if policy != "legacy" and tifa and state != "fallback" and conf >= 0.40:
         clear = sum(
             1
             for ln in lines
@@ -607,7 +722,21 @@ def assess_untimed(result: dict[str, Any], rows: int, policy: str = "patched") -
             and math.isfinite(float(ln["clarity"]))
             and float(ln["clarity"]) >= 0.48
         )
-        if clear < needed(rows):
+        tifa_supported = clear >= needed(rows)
+    if conf < 0.5 and not tifa_supported:
+        return "weak"
+    if (
+        policy != "legacy"
+        and not tifa_supported
+        and rows >= 4
+        and conf < 0.6
+        and duration_ms > 0
+        and isinstance(lines[0], dict)
+        and isinstance(lines[-1], dict)
+    ):
+        first_s = int(lines[0].get("start", -1))
+        last_e = int(lines[-1].get("end", -1))
+        if 0 <= first_s <= 120 and 0 <= last_e and duration_ms - last_e <= 120:
             return "weak"
     heard = sum(1 for ln in lines if isinstance(ln, dict) and bool(ln.get("heard")))
     return "applied" if heard * 4 >= rows * 3 else "weak"
@@ -916,7 +1045,7 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
                 policy_out: dict[str, Any] = {}
                 for pol in policies:
                     if scenario == "untimed":
-                        status = assess_untimed(res1, len(texts), pol)
+                        status = assess_untimed(res1, len(texts), pol, duration_ms=duration_ms)
                         final_starts = [
                             int(ln.get("start", -1)) for ln in res1.get("lines", [])
                         ]
