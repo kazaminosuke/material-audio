@@ -47,14 +47,18 @@ pub fn cards() -> Vec<Card> {
                 LlamaBackendDeviceType::IntegratedGpu => true,
                 _ => return None,
             };
-            // Mesa's software renderer is a processor by another name
-            (!device.description.contains("llvmpipe")).then_some(Card {
-                name: device.description,
-                memory: device.memory_total,
-                free: device.memory_free,
-                integrated,
-                index: device.index,
-            })
+            // Software Vulkan renderers are processors by another name
+            let lower = device.description.to_ascii_lowercase();
+            (!(lower.contains("llvmpipe")
+                || lower.contains("lavapipe")
+                || lower.contains("swiftshader")))
+                .then_some(Card {
+                    name: device.description,
+                    memory: device.memory_total,
+                    free: device.memory_free,
+                    integrated,
+                    index: device.index,
+                })
         })
         .collect();
     cards.sort_by_key(|card| (card.integrated, std::cmp::Reverse(card.free)));

@@ -49,7 +49,8 @@ class AiJob : public QObject {
 
 public:
     quint64 id = 0;
-    QByteArray request;
+    QByteArray header;
+    QByteArray payload;
     std::function<void(const QJsonObject &)> said;
 
 signals:

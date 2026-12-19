@@ -69,7 +69,7 @@ bool hasHeadroom(bool useGpu)
         if (read(device + u"gpu_busy_percent"_s).trimmed().toInt() >= 75) return false;
         const auto total = read(device + u"mem_info_vram_total"_s).trimmed().toLongLong();
         const auto used = read(device + u"mem_info_vram_used"_s).trimmed().toLongLong();
-        if (total > 0 && used > 0 && total - used < 2LL * 1024 * 1024 * 1024) return false;
+        if (total >= 2LL * 1024 * 1024 * 1024 && used > 0 && total - used < 2LL * 1024 * 1024 * 1024) return false;
     }
 #else
     Q_UNUSED(useGpu);
@@ -138,13 +138,34 @@ bool fitsRecording(const Lyrics &lyrics, int duration)
     return true;
 }
 
+/// Independent singing-boundary confirmation when TIFA accepted at least half
+/// of the song's lines with strong acoustic similarity (common on Vocaloid/UTAU).
+bool tifaSupportedUntimed(const QJsonObject &result, qsizetype rows)
+{
+    const auto tifa = result.value("tifa"_L1).toObject();
+    const auto state = tifa.value("state"_L1).toString();
+    if (tifa.isEmpty() || state == "unreliable"_L1 || state == "fallback"_L1) return false;
+    if (result.value("confidence"_L1).toDouble() < 0.40) return false;
+    const auto lines = result.value("lines"_L1).toArray();
+    if (lines.size() != rows || rows <= 0) return false;
+    qsizetype clear = 0;
+    for (const auto &entry : lines) {
+        const auto line = entry.toObject();
+        const double clarity = line.value("clarity"_L1).toDouble(-1.0);
+        if (line.value("heard"_L1).toBool() && std::isfinite(clarity) && clarity >= 0.48) ++clear;
+    }
+    const qsizetype req = rows < 3 ? rows : std::max<qsizetype>(2, (rows + 1) / 2);
+    return clear >= req;
+}
+
 /// A confidence score alone cannot establish that the recording matches.
 /// Bounds and coverage for generation from untimed words. Existing line
 /// times instead use the two-pass acoustic validation below.
 bool plausibleUntimed(const Lyrics &lyrics, const QList<int> &rows, const QJsonObject &result, int duration)
 {
     const auto lines = result.value("lines"_L1).toArray();
-    if (lines.isEmpty() || lines.size() != rows.size() || result.value("confidence"_L1).toDouble() < 0.5)
+    if (lines.isEmpty() || lines.size() != rows.size()) return false;
+    if (result.value("confidence"_L1).toDouble() < 0.5 && !tifaSupportedUntimed(result, rows.size()))
         return false;
     int heard = 0, last = -1;
     for (qsizetype i = 0; i < rows.size(); ++i) {
@@ -589,9 +610,9 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
             const auto tifa = r.value("tifa"_L1).toObject();
             return !model.refiner.isEmpty() && (tifa.isEmpty() || tifa.value("state"_L1).toString() == "fallback"_L1);
         };
-        const auto weak = [](const QJsonObject &r) {
+        const auto weak = [&rows](const QJsonObject &r) {
             return r.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1
-                || r.value("confidence"_L1).toDouble() < 0.5;
+                || (r.value("confidence"_L1).toDouble() < 0.5 && !tifaSupportedUntimed(r, rows.size()));
         };
         const bool deferredRefiner = lyrics.synchronized && !target.refiner.isEmpty()
             && result.value("tifa"_L1).toObject().isEmpty() && !result.value("anchored"_L1).toBool();

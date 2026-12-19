@@ -694,6 +694,7 @@ impl Ear {
         let mut scores = Scores::new(total);
         let mut heard = vec![0f32; frames * LETTERS];
         let mut sung = vec![0f32; frames];
+        let mut clip = vec![0f32; frames * 2 * BANDS];
         let mut done = 0;
         while done < total {
             let from = done.saturating_sub(CONTEXT).min(total - frames);
@@ -702,7 +703,7 @@ impl Ear {
             } else {
                 from + frames - CONTEXT
             };
-            let mut clip = bands[from * 2 * BANDS..(from + frames) * 2 * BANDS].to_vec();
+            clip.copy_from_slice(&bands[from * 2 * BANDS..(from + frames) * 2 * BANDS]);
             sound::even(&mut clip);
             // SAFETY: each is as many bytes as its tensor has
             unsafe {
@@ -799,6 +800,26 @@ fn read(
     let mut bytes = vec![0u8; 2 * row * rows];
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(&mut bytes)?;
+    if kind == sys::GGML_TYPE_F16 && cfg!(target_endian = "little") {
+        if !turned {
+            return Ok(bytes);
+        }
+        let mut out = vec![0u8; bytes.len()];
+        let src = bytes.as_chunks::<2>().0;
+        let dst = out.as_chunks_mut::<2>().0;
+        // a block at a time, as both are walked through
+        const BLOCK: usize = 32;
+        for down in (0..row).step_by(BLOCK) {
+            for across in (0..rows).step_by(BLOCK) {
+                for i in down..(down + BLOCK).min(row) {
+                    for j in across..(across + BLOCK).min(rows) {
+                        dst[j * row + i] = src[i * rows + j];
+                    }
+                }
+            }
+        }
+        return Ok(out);
+    }
     let pairs = bytes.as_chunks::<2>().0;
     let mut halves = vec![0u16; pairs.len()];
     if turned {
@@ -818,14 +839,24 @@ fn read(
             *to = u16::from_le_bytes(*from);
         }
     }
+    drop(bytes);
     if kind == sys::GGML_TYPE_F16 {
-        return Ok(halves.iter().flat_map(|half| half.to_ne_bytes()).collect());
+        let mut out = Vec::with_capacity(halves.len() * 2);
+        for half in halves {
+            out.extend_from_slice(&half.to_ne_bytes());
+        }
+        return Ok(out);
     }
     let mut full = vec![0f32; halves.len()];
     // SAFETY: both are as long as it is told
     unsafe { sys::ggml_fp16_to_fp32_row(halves.as_ptr(), full.as_mut_ptr(), full.len() as i64) };
+    drop(halves);
     if kind == sys::GGML_TYPE_F32 {
-        return Ok(full.iter().flat_map(|value| value.to_ne_bytes()).collect());
+        let mut out = Vec::with_capacity(full.len() * 4);
+        for value in full {
+            out.extend_from_slice(&value.to_ne_bytes());
+        }
+        return Ok(out);
     }
     // SAFETY: the rows are whole blocks of the kind, and there is room for as
     // many bytes as ggml says they make

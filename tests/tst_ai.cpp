@@ -21,6 +21,7 @@
 
 #include "FakeCore.h"
 
+#include "ai/AcousticLyrics.h"
 #include "ai/AiHelper.h"
 #include "ai/AiModels.h"
 #include "ai/LyricsTools.h"
@@ -88,15 +89,22 @@ for line in sys.stdin.buffer:
             continue
         say(id=id, progress=0.5)
         timed, at = [], 510 if phase else 500
+        moderate = "synth-mod" in lines
+        tifa_clear = "synth-tifa" in lines
         for words in lines:
             confident = words not in ("weak", "low-evidence", "別のうた")
             start = at + (400 if phase and "disagree" in lines else 0)
-            timed.append(dict(start=start, end=start + 400, heard=confident, confidence=0.94 if confident else 0.12,
-                              words=[dict(at=0, length=len(words.encode("utf-16-le")) // 2, start=start, end=start + 400)]))
+            conf = 0.12 if not confident else (0.44 if tifa_clear else (0.60 if moderate else 0.94))
+            row = dict(start=start, end=start + 400, heard=confident, confidence=conf,
+                       words=[dict(at=0, length=len(words.encode("utf-16-le")) // 2, start=start, end=start + 400)])
+            if tifa_clear and job.get("modelId") == "tifa-ja-st" and confident:
+                row["clarity"] = 0.56
+            timed.append(row)
             at += 1000
         if job.get("known") and lines == ["right"]:
             timed = [dict(start=job["known"][0] + 10, end=9000, words=[])]
-        result = dict(lines=timed, confidence=0.1 if "weak" in lines else 0.9, agreement=1)
+        song_conf = 0.1 if "weak" in lines else (0.44 if tifa_clear else (0.60 if moderate else 0.9))
+        result = dict(lines=timed, confidence=song_conf, agreement=1)
         if job.get("modelId") in ("hubert-ja", "mms-300m"):
             result["backend"] = "rten-cpu"
         elif "old-helper" not in lines:
@@ -833,6 +841,258 @@ private slots:
         QVERIFY(trace.open(QIODevice::ReadOnly));
         QCOMPARE(trace.readAll(), calls == 1 ? QByteArray("guided\n") : QByteArray("guided\nreframed\n"));
         QVERIFY(!rig.player.keptLyrics(song));
+    }
+
+    void moderateConfidenceRequiresAndAppliesConsistentRecheck()
+    {
+        // A moderate-confidence (0.60) synthetic singing track with a sub-350 ms
+        // offset triggers +10 ms re-inference confirmation instead of skipping as weak.
+        {
+            Rig rig;
+            rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+            const auto song = rig.song(u"Synth ok"_s, "[00:00.700]clock-trace\n[00:01.700]synth-mod");
+            rig.play(song);
+            QTRY_COMPARE(rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"applied"_s);
+            QVERIFY(rig.tools.isPreviewing());
+            QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+            QCOMPARE(rig.timingTargets().size(), 2);
+            QFile trace(rig.directory.filePath(u"helper.clock"_s));
+            QVERIFY(trace.open(QIODevice::ReadOnly));
+            QCOMPARE(trace.readAll(), QByteArray("guided\nreframed\n"));
+        }
+        // When the shifted re-inference disagrees, the moderate track is rejected cleanly.
+        {
+            Rig rig;
+            rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+            const auto song = rig.song(u"Synth disagree"_s,
+                                       "[00:00.700]clock-trace\n[00:01.700]synth-mod\n[00:02.700]disagree");
+            rig.play(song);
+            QTRY_COMPARE(rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"disagree"_s);
+            QVERIFY(!rig.tools.isPreviewing());
+            QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 700u);
+            QCOMPARE(rig.timingTargets().size(), 2);
+        }
+    }
+
+    void untimedSyntheticSongAcceptedWithTifaClarity()
+    {
+        Rig rig(false, true, true);
+        rig.models.chooseEar(rig.models.timing().last()); // tifa-ja-st
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        const auto song = rig.song(u"Untimed synth"_s, "きみのうた\nsynth-tifa");
+        rig.play(song);
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+
+        // Without TIFA clarity, mean confidence 0.44 stays rejected as weak.
+        Rig plain;
+        plain.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        plain.play(plain.song(u"Untimed weak"_s, "きみのうた\nsynth-tifa"));
+        QTRY_COMPARE(plain.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"weak"_s);
+        QVERIFY(!plain.tools.isPreviewing());
+    }
+
+    void acousticEvidenceHandlesTifaClarityDeadbandsSingleCharAndZeroUnshift()
+    {
+        using acousticLyrics::Status;
+        struct Row { quint32 start; QString words; };
+        auto makeLyrics = [](const QList<Row> &items) {
+            Lyrics lyrics;
+            lyrics.synchronized = true;
+            for (const auto &item : items) {
+                LyricLine line;
+                line.startTimeMs = item.start;
+                line.endTimeMs = item.start + 800;
+                line.words = item.words;
+                lyrics.lines.append(line);
+            }
+            return lyrics;
+        };
+        auto makeLine = [](int start, const QString &text, double conf, bool heard = true, double clarity = -1.0) {
+            QJsonObject obj{
+                {u"start"_s, start},
+                {u"end"_s, start + 600},
+                {u"confidence"_s, conf},
+                {u"heard"_s, heard},
+                {u"words"_s, QJsonArray{QJsonObject{
+                    {u"at"_s, 0}, {u"length"_s, int(text.size())}, {u"start"_s, start}, {u"end"_s, start + 600}}}},
+            };
+            if (clarity >= 0.0) obj.insert(u"clarity"_s, clarity);
+            return obj;
+        };
+
+        // 1. TIFA clarity + compensated +90 ms positive move confirms via Pass 2 and applies;
+        //    uncompensated rten-cpu +90 ms stays inside the +105 ms lead deadband.
+        const auto song = makeLyrics({{1000u, u"きみのうた"_s}, {3000u, u"ほしのうた"_s}, {5000u, u"そらのうた"_s}});
+        const QJsonObject tifaPass1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"tifa"_s, QJsonObject{{u"accepted"_s, 3}, {u"backend"_s, u"ort-cpu"_s}}},
+            {u"lines"_s, QJsonArray{
+                makeLine(1090, u"きみのうた"_s, 0.48, true, 0.58),
+                makeLine(3090, u"ほしのうた"_s, 0.49, true, 0.56),
+                makeLine(5090, u"そらのうた"_s, 0.48, true, 0.60),
+            }},
+        };
+        const QJsonObject tifaPass2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"tifa"_s, QJsonObject{{u"accepted"_s, 3}, {u"backend"_s, u"ort-cpu"_s}}},
+            {u"lines"_s, QJsonArray{
+                makeLine(1100, u"きみのうた"_s, 0.48, true, 0.58),
+                makeLine(3100, u"ほしのうた"_s, 0.49, true, 0.56),
+                makeLine(5100, u"そらのうた"_s, 0.48, true, 0.60),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(song, {0, 1, 2}, tifaPass1, 10'000).status, Status::CheckLargeMove);
+        const auto tifaRes = acousticLyrics::assess(song, {0, 1, 2}, tifaPass1, 10'000, tifaPass2, 10);
+        QCOMPARE(tifaRes.status, Status::Applied);
+        QCOMPARE(tifaRes.lyrics.lines.at(0).startTimeMs, 1090u);
+
+        // Only 2/4 TIFA lines on a low-mean (0.53) 4-line track cannot bypass songNeedsConfirm.
+        const auto fourTifa = makeLyrics({
+            {1000u, u"きみのうた"_s}, {3000u, u"ほしのうた"_s}, {5000u, u"そらのうた"_s}, {7000u, u"かぜのうた"_s}});
+        const QJsonObject weakTifaPass{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"tifa"_s, QJsonObject{{u"accepted"_s, 2}, {u"backend"_s, u"ort-cpu"_s}}},
+            {u"lines"_s, QJsonArray{
+                makeLine(1200, u"きみのうた"_s, 0.56, true, 0.60),
+                makeLine(3200, u"ほしのうた"_s, 0.58, true, 0.62),
+                makeLine(5200, u"そらのうた"_s, 0.48),
+                makeLine(7200, u"かぜのうた"_s, 0.50),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(fourTifa, {0, 1, 2, 3}, weakTifaPass, 10'000).status, Status::Weak);
+
+        const QJsonObject hubertPass{
+            {u"backend"_s, u"rten-cpu"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(1090, u"きみのうた"_s, 0.90),
+                makeLine(3090, u"ほしのうた"_s, 0.90),
+                makeLine(5090, u"そらのうた"_s, 0.90),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(song, {0, 1, 2}, hubertPass, 10'000).status, Status::Unchanged);
+
+        // 2. Single-character Japanese lines & start == 0 clamped on +10 ms Pass 2 unshift cleanly.
+        const auto brief = makeLyrics({{500u, u"空"_s}, {2500u, u"海"_s}});
+        const QJsonObject zeroPass1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{makeLine(0, u"空"_s, 0.62), makeLine(2000, u"海"_s, 0.64)}},
+        };
+        const QJsonObject zeroPass2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{makeLine(0, u"空"_s, 0.60), makeLine(2010, u"海"_s, 0.63)}},
+        };
+        QCOMPARE(acousticLyrics::assess(brief, {0, 1}, zeroPass1, 6000).status, Status::CheckLargeMove);
+        const auto zeroRes = acousticLyrics::assess(brief, {0, 1}, zeroPass1, 6000, zeroPass2, 10);
+        QCOMPARE(zeroRes.status, Status::Applied);
+        QCOMPARE(zeroRes.lyrics.lines.at(0).startTimeMs, 0u);
+        QCOMPARE(zeroRes.lyrics.lines.at(1).startTimeMs, 2000u);
+
+        // 3. One-line-shifted (wrapped) negative control stays rejected under moderate confidence.
+        const auto wrapped = makeLyrics({
+            {1000u, u"いちばん"_s}, {3000u, u"にばんめ"_s}, {5000u, u"さんばん"_s}, {7000u, u"よんばん"_s}});
+        const QJsonObject wrappedPass{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(100, u"いちばん"_s, 0.10, false),
+                makeLine(1020, u"にばんめ"_s, 0.62),
+                makeLine(3010, u"さんばん"_s, 0.64),
+                makeLine(5030, u"よんばん"_s, 0.60),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(wrapped, {0, 1, 2, 3}, wrappedPass, 10'000).status, Status::Disagree);
+
+        // 4. Chaotic per-line jumps on a moderate track and unanimous TIFA rejection are blocked,
+        //    while smooth monotonic drift (0 -> +1800 ms) still confirms cleanly.
+        const auto four = makeLyrics({
+            {1000u, u"そらのうた"_s}, {3500u, u"うみのうた"_s}, {6000u, u"ほしのうた"_s}, {8500u, u"かぜのうた"_s}});
+        const QJsonObject chaoticPass{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(2200, u"そらのうた"_s, 0.62),
+                makeLine(2900, u"うみのうた"_s, 0.64),
+                makeLine(8800, u"ほしのうた"_s, 0.63),
+                makeLine(9100, u"かぜのうた"_s, 0.61),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(four, {0, 1, 2, 3}, chaoticPass, 15'000).status, Status::Disagree);
+
+        const QJsonObject tifaZeroPass{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"tifa"_s, QJsonObject{{u"windows"_s, 2}, {u"accepted"_s, 0}, {u"backend"_s, u"ort-cpu"_s}}},
+            {u"lines"_s, QJsonArray{
+                makeLine(1500, u"そらのうた"_s, 0.85),
+                makeLine(4000, u"うみのうた"_s, 0.85),
+                makeLine(6500, u"ほしのうた"_s, 0.85),
+                makeLine(9000, u"かぜのうた"_s, 0.85),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(four, {0, 1, 2, 3}, tifaZeroPass, 15'000).status, Status::Weak);
+
+        const QJsonObject driftPass1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(1000, u"そらのうた"_s, 0.64),
+                makeLine(4100, u"うみのうた"_s, 0.65),
+                makeLine(7200, u"ほしのうた"_s, 0.64),
+                makeLine(10300, u"かぜのうた"_s, 0.66),
+            }},
+        };
+        const QJsonObject driftPass2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(1010, u"そらのうた"_s, 0.63),
+                makeLine(4120, u"うみのうた"_s, 0.64),
+                makeLine(7210, u"ほしのうた"_s, 0.65),
+                makeLine(10320, u"かぜのうた"_s, 0.65),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(four, {0, 1, 2, 3}, driftPass1, 15'000, driftPass2, 10).status,
+                 Status::Applied);
+
+        // 5. Wrapped lyric with an unconfirmed moderate end line and a 4-line moderate
+        //    clip with only 2/4 Pass-2 survival are both rejected as Disagree.
+        const QJsonObject wrapEdge1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(3510, u"そらのうた"_s, 0.98),
+                makeLine(6020, u"うみのうた"_s, 0.99),
+                makeLine(8500, u"ほしのうた"_s, 0.97),
+                makeLine(10200, u"かぜのうた"_s, 0.62),
+            }},
+        };
+        const QJsonObject wrapEdge2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(3520, u"そらのうた"_s, 0.98),
+                makeLine(6030, u"うみのうた"_s, 0.99),
+                makeLine(8510, u"ほしのうた"_s, 0.97),
+                makeLine(10830, u"かぜのうた"_s, 0.56),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(four, {0, 1, 2, 3}, wrapEdge1, 15'000, wrapEdge2, 10).status,
+                 Status::Disagree);
+
+        const QJsonObject halfBreak1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(700, u"そらのうた"_s, 0.62),
+                makeLine(3200, u"うみのうた"_s, 0.62),
+                makeLine(5700, u"ほしのうた"_s, 0.62),
+                makeLine(8200, u"かぜのうた"_s, 0.62),
+            }},
+        };
+        const QJsonObject halfBreak2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(710, u"そらのうた"_s, 0.62),
+                makeLine(3210, u"うみのうた"_s, 0.62),
+                makeLine(5900, u"ほしのうた"_s, 0.60),
+                makeLine(8210, u"かぜのうた"_s, 0.54),
+            }},
+        };
+        QCOMPARE(acousticLyrics::assess(four, {0, 1, 2, 3}, halfBreak1, 15'000, halfBreak2, 10).status,
+                 Status::Disagree);
     }
 
     void failedSingingStageCannotPoisonLookaheadOrReplaceOriginal()

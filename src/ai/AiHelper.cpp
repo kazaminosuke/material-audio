@@ -138,8 +138,8 @@ QCoro::Task<QJsonObject> AiHelper::run(QJsonObject request, QByteArray payload, 
     const auto job = std::make_shared<AiJob>();
     job->id = ++m_lastId;
     request.insert(QStringLiteral("id"), qint64(job->id));
-    job->request = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n' + payload;
-    payload.clear();
+    job->header = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
+    job->payload = std::move(payload);
     job->said = std::move(said);
     const auto withdrawn = std::make_shared<std::function<void()>>([helper = QPointer(this), id = job->id] {
         if (helper) helper->withdraw(id);
@@ -164,7 +164,8 @@ void AiHelper::next()
     }
     m_job = m_waiting.front();
     m_waiting.pop_front();
-    m_process.write(std::exchange(m_job->request, {}));
+    m_process.write(std::exchange(m_job->header, {}));
+    if (auto payload = std::exchange(m_job->payload, {}); !payload.isEmpty()) m_process.write(payload);
 }
 
 void AiHelper::read()

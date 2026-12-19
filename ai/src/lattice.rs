@@ -4,7 +4,10 @@
 //! one: a Viterbi search over a CTC trellis whose targets are a lattice, with
 //! what the lyrics' own times say weighed in.
 
-use crate::scores::{NOTHING, SPACE, Scores};
+use crate::{
+    scores::{FIRST, LETTERS, NOTHING, SPACE, Scores},
+    speech::Voice,
+};
 
 /// the most that is kept to find the way back by, in bytes
 const MOST_CELLS: usize = 1 << 30;
@@ -90,11 +93,30 @@ pub enum Unaligned {
 /// of the ways not taken
 pub type Spans = Vec<Option<(usize, usize)>>;
 
+/// reusable buffers across multiple Viterbi passes on the same song
+#[derive(Default)]
+pub struct Workspace {
+    sung: Vec<f32>,
+    past: Vec<f32>,
+    steps: Vec<u8>,
+}
+
 /// `anchors`, when given, has one for each line
+#[allow(dead_code)]
 pub fn align(
     scores: &Scores,
     lattice: &Lattice,
     anchors: Option<&[Anchor]>,
+) -> Result<Spans, Unaligned> {
+    align_with_workspace(scores, lattice, anchors, &mut Workspace::default())
+}
+
+/// `anchors`, when given, has one for each line; reuses `workspace` buffers
+pub fn align_with_workspace(
+    scores: &Scores,
+    lattice: &Lattice,
+    anchors: Option<&[Anchor]>,
+    workspace: &mut Workspace,
 ) -> Result<Spans, Unaligned> {
     const STAY: u8 = 0;
     const OPEN: u8 = 1;
@@ -103,21 +125,25 @@ pub fn align(
     if count == 0 || frames == 0 {
         return Err(Unaligned::TooShort);
     }
-    if frames
-        .checked_mul(count)
-        .is_none_or(|cells| cells > MOST_CELLS)
-    {
+    let Some(cells) = frames.checked_mul(count).filter(|&c| c <= MOST_CELLS) else {
         return Err(Unaligned::TooLong);
-    }
+    };
     let none = f32::NEG_INFINITY;
     // the likeliest way to be at each letter, or past it, by now
-    let mut sung = vec![none; count];
-    let mut past = vec![none; count];
+    workspace.sung.clear();
+    workspace.sung.resize(count, none);
+    workspace.past.clear();
+    workspace.past.resize(count, none);
+    let sung = &mut workspace.sung[..count];
+    let past = &mut workspace.past[..count];
     let mut before_all = 0.0;
     // how each was come by: for a letter, having stayed, or begun with it, or
     // which of those before it and whether straight from it; and, as the top
     // bit, whether what is past it was it just before
-    let mut steps = vec![0u8; frames * count];
+    if workspace.steps.len() < cells {
+        workspace.steps.resize(cells, 0);
+    }
+    let all_steps = &mut workspace.steps[..cells];
     for t in 0..frames {
         let frame = scores.frame(t);
         // Phoneme models use a CTC blank; the music model also has space.
@@ -126,21 +152,31 @@ pub fn align(
             Some(_) => blank,
             None => blank.max(frame[usize::from(SPACE)]),
         };
-        let steps = &mut steps[t * count..(t + 1) * count];
+        let steps = &mut all_steps[t * count..(t + 1) * count];
         // from the last, so that what comes before is still of the frame before
         for k in (0..count).rev() {
             let letter = lattice.letters[k];
             let (mut best, mut step) = (none, STAY);
             let (first, end) = lattice.before[k];
-            for (index, &from) in lattice.from[first..end].iter().enumerate() {
-                let from = from as usize;
-                let code = 2 + 2 * index as u8;
+            if end == first + 1 {
+                let from = lattice.from[first] as usize;
                 if past[from] > best {
-                    (best, step) = (past[from], code + 1);
+                    (best, step) = (past[from], 3);
                 }
-                // straight after another, if they can be told apart
                 if sung[from] > best && lattice.letters[from] != letter {
-                    (best, step) = (sung[from], code);
+                    (best, step) = (sung[from], 2);
+                }
+            } else {
+                for (index, &from) in lattice.from[first..end].iter().enumerate() {
+                    let from = from as usize;
+                    let code = 2 + 2 * index as u8;
+                    if past[from] > best {
+                        (best, step) = (past[from], code + 1);
+                    }
+                    // straight after another, if they can be told apart
+                    if sung[from] > best && lattice.letters[from] != letter {
+                        (best, step) = (sung[from], code);
+                    }
                 }
             }
             if lattice.opens[k] && before_all > best {
@@ -174,7 +210,7 @@ pub fn align(
     }
     let mut spans: Spans = vec![None; count];
     for t in (0..frames).rev() {
-        let step = steps[t * count + at];
+        let step = all_steps[t * count + at];
         if !singing {
             singing = step & SUNG != 0;
             continue;
@@ -194,21 +230,34 @@ pub fn align(
 }
 
 /// how sure it is of a letter where it was put, 0 to 1: how likely it is
-/// beside the likeliest there, at its best
+/// beside the likeliest real letter/phoneme there, at its best
 pub fn confidence(scores: &Scores, letter: u16, span: (usize, usize)) -> f32 {
+    // Exclude silence, blank, space, and non-letter special tokens (UNKNOWN,
+    // UNK/SOS/EOS, and HuBERT's trailing pau/sil) from competing as rivals.
+    let range = match scores.speech {
+        Some(Voice::Hubert) => 4..46,
+        Some(Voice::Mms) => 4..31,
+        None => usize::from(FIRST)..LETTERS,
+    };
     (span.0..span.1)
         .map(|t| {
             let frame = scores.frame(t);
-            // silence says nothing: between letters it always wins
-            let first = match scores.speech {
-                Some(_) => 1,
-                None => usize::from(SPACE) + 1,
-            };
-            let rival = frame[first..]
+            let rival = frame[range.clone()]
                 .iter()
                 .copied()
                 .fold(f32::NEG_INFINITY, f32::max);
-            (frame[usize::from(letter)] - rival).exp()
+            // A dead-silence/pure-blank frame (all real letters ~1e-5 below
+            // blank) must not score high relative confidence, while preserving
+            // dense-mix synthetic vocals whose true letters sit ~4-6 log-units
+            // below blank.
+            let silence = match scores.speech {
+                Some(_) => frame[usize::from(NOTHING)],
+                None => frame[usize::from(NOTHING)].max(frame[usize::from(SPACE)]),
+            };
+            let floor = silence - 7.5;
+            (frame[usize::from(letter)] - rival.max(floor))
+                .exp()
+                .min(1.0)
         })
         .fold(0.0, f32::max)
 }
@@ -315,5 +364,48 @@ pub mod tests {
         let scores = sure(&[0, 11, 0, 12, 0]);
         assert!(confidence(&scores, 11, (1, 2)) > 0.95);
         assert!(confidence(&scores, 13, (1, 2)) < 0.05);
+    }
+
+    #[test]
+    fn silence_and_unknown_markers_do_not_penalize_confidence() {
+        // w2v-BERT: UNKNOWN(2) spikes above real letter 11
+        let mut scores = Scores::new(1);
+        let mut frame = vec![-12.0; LETTERS];
+        frame[usize::from(crate::scores::UNKNOWN)] = 0.0;
+        frame[11] = -2.0;
+        scores.add(&frame, &[5.0]);
+        let scores = scores.finish().unwrap();
+        assert!(confidence(&scores, 11, (0, 1)) > 0.99);
+
+        // HuBERT: pau(46) / sil(47) / UNK(1) spike above real phoneme 4 ('a')
+        let mut hframe = vec![-12.0; Voice::Hubert.labels()];
+        hframe[1] = 0.0;
+        hframe[46] = 1.0;
+        hframe[47] = 2.0;
+        hframe[4] = -3.0;
+        let hscores = Scores::speech(Voice::Hubert, hframe).unwrap();
+        assert!(confidence(&hscores, 4, (0, 1)) > 0.99);
+    }
+
+    #[test]
+    fn blank_noise_frame_does_not_inflate_confidence() {
+        let mut scores = Scores::new(1);
+        let mut frame = vec![-12.0; LETTERS];
+        frame[usize::from(NOTHING)] = 0.0;
+        frame[11] = -11.0; // highest real letter, yet p ~= 1.6e-5 vs blank
+        scores.add(&frame, &[-9.0]);
+        let scores = scores.finish().unwrap();
+        assert!(confidence(&scores, 11, (0, 1)) < 0.05);
+    }
+
+    #[test]
+    fn workspace_reuse_matches_fresh_alignment() {
+        let scores = sure(&[0, 11, 11, 0, 12, 0, 13, 13, 0]);
+        let lat = lattice(&[&[&[11, 12, 13]]]);
+        let mut ws = Workspace::default();
+        let a = align_with_workspace(&scores, &lat, None, &mut ws).unwrap();
+        let b = align_with_workspace(&scores, &lat, None, &mut ws).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a, align(&scores, &lat, None).unwrap());
     }
 }

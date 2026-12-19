@@ -124,11 +124,13 @@ impl Worker {
         self.send(names.len() as u32)?;
         self.send(audio.len() as u32)?;
         self.channel.write_all(&names)?;
-        let raw: Vec<u8> = audio
-            .iter()
-            .flat_map(|sample| sample.to_le_bytes())
-            .collect();
-        self.channel.write_all(&raw)?;
+        let mut buf = [0u8; 32 * 1024];
+        for chunk in audio.chunks(buf.len() / 2) {
+            for (dst, &sample) in buf.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
+                *dst = sample.to_le_bytes();
+            }
+            self.channel.write_all(&buf[..chunk.len() * 2])?;
+        }
         if self.read()? as usize != phones.len() {
             return Err(invalid());
         }

@@ -141,9 +141,21 @@ fn candidate(
     // confidence. Require acoustic support AND coarse clock agreement; keep
     // the whole original row when a middle word or terminal vowel drifts.
     let clarity = spans.iter().map(|s| s.mean).sum::<f32>() / spans.len() as f32;
+    let weak_phones = spans.iter().filter(|s| s.mean < 0.08).count();
+    // Do not enforce a blanket 250 ms veto when Stage 1 was uncertain and TIFA
+    // has strong, clean acoustic support across the line (common on UTAU/Vocaloid).
+    let start_limit = if coarse.confidence < 0.72
+        && clarity >= 0.50
+        && spans.first().is_some_and(|s| s.mean >= 0.25)
+        && weak_phones * 10 <= spans.len()
+    {
+        550
+    } else {
+        250
+    };
     if !coarse.heard
         || coarse.confidence < 0.4
-        || start.abs_diff(coarse.start) > 250
+        || start.abs_diff(coarse.start) > start_limit
         || end.abs_diff(coarse.end) > 900
         || end.saturating_sub(start) < 60
         || !clarity.is_finite()
@@ -151,7 +163,7 @@ fn candidate(
         || spans
             .iter()
             .any(|s| s.end <= s.start || s.end - s.start > 3200)
-        || spans.iter().filter(|s| s.mean < 0.08).count() * 5 > spans.len()
+        || weak_phones * 5 > spans.len()
         || spans
             .windows(2)
             .any(|w| w[0].end > w[1].start || w[1].start - w[0].end > 2000)
@@ -173,9 +185,10 @@ fn candidate(
         }
     }
     let words = project(&units, spans);
+    let word_limit = start_limit + 150;
     for word in &words {
         if let Some(base) = coarse.words.iter().find(|w| w.at == word.at)
-            && word.start.abs_diff(base.start) > 400
+            && word.start.abs_diff(base.start) > word_limit
         {
             return None;
         }
@@ -193,6 +206,7 @@ fn candidate(
         line: TimedLine {
             start,
             end,
+            clarity: Some(clarity),
             words,
             ..coarse.clone()
         },
@@ -399,6 +413,7 @@ mod tests {
             start,
             end,
             confidence: 0.8,
+            clarity: None,
             heard: true,
             words: vec![TimedWord {
                 at: 0,
@@ -564,6 +579,33 @@ mod tests {
         assert_eq!(accepted.line.end, 950);
         assert!(candidate(&base, &vowel(), &[span(290, 950)], true).is_none());
         assert!(candidate(&base, &vowel(), &[span(440, 500)], true).is_none());
+    }
+
+    #[test]
+    fn strong_tifa_support_can_move_uncertain_coarse_onset_beyond_250ms() {
+        let uncertain = TimedLine {
+            confidence: 0.60,
+            ..line(1000, 1600)
+        };
+        let accepted = candidate(&uncertain, &vowel(), &[span(620, 1200)], false).unwrap();
+        assert_eq!(accepted.line.start, 620);
+        assert_eq!(accepted.line.clarity, Some(0.65));
+        // Weak TIFA clarity still enforces the 250 ms cap
+        assert!(
+            candidate(
+                &uncertain,
+                &vowel(),
+                &[Span {
+                    start: 620,
+                    end: 1200,
+                    mean: 0.42
+                }],
+                false
+            )
+            .is_none()
+        );
+        // Beyond 550 ms is still rejected
+        assert!(candidate(&uncertain, &vowel(), &[span(400, 1200)], false).is_none());
     }
 
     #[test]

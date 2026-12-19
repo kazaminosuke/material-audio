@@ -4,7 +4,7 @@
 //! of pitch, every 10 ms, as Kaldi and the model's own feature extractor
 //! (SeamlessM4T's) work it out.
 
-use std::f32::consts::PI;
+use std::{f32::consts::PI, sync::OnceLock};
 
 /// samples a second
 pub const RATE: usize = 16_000;
@@ -80,20 +80,43 @@ pub(crate) fn transform(re: &mut [f32; FFT], im: &mut [f32; FFT], turns: &[(f32,
     }
 }
 
+struct Tables {
+    window: [f32; FIELD],
+    turns: [(f32, f32); FFT / 2],
+    bands: Vec<(usize, Vec<f32>)>,
+}
+
+fn tables() -> &'static Tables {
+    static TABLES: OnceLock<Tables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let mut window = [0.0f32; FIELD];
+        for (at, value) in window.iter_mut().enumerate() {
+            *value = (0.5 - 0.5 * (2.0 * PI * at as f32 / (FIELD - 1) as f32).cos()).powf(0.85);
+        }
+        let mut turns = [(0.0f32, 0.0f32); FFT / 2];
+        for (at, pair) in turns.iter_mut().enumerate() {
+            let angle = 2.0 * PI * at as f32 / FFT as f32;
+            *pair = (angle.cos(), -angle.sin());
+        }
+        Tables {
+            window,
+            turns,
+            bands: bands(),
+        }
+    })
+}
+
 /// the bands of each 10 ms of `pcm`, one after another
 pub fn features(pcm: &[i16]) -> Vec<f32> {
     if pcm.len() < FIELD {
         return Vec::new();
     }
     let frames = (pcm.len() - FIELD) / HOP + 1;
-    let window: Vec<f32> = (0..FIELD)
-        .map(|at| (0.5 - 0.5 * (2.0 * PI * at as f32 / (FIELD - 1) as f32).cos()).powf(0.85))
-        .collect();
-    let turns: Vec<(f32, f32)> = (0..FFT / 2)
-        .map(|at| 2.0 * PI * at as f32 / FFT as f32)
-        .map(|angle| (angle.cos(), -angle.sin()))
-        .collect();
-    let bands = bands();
+    let Tables {
+        window,
+        turns,
+        bands,
+    } = tables();
     let mut found = Vec::with_capacity(frames * BANDS);
     let mut heard = [0f32; FIELD];
     for frame in 0..frames {
@@ -107,8 +130,8 @@ pub fn features(pcm: &[i16]) -> Vec<f32> {
             let before = heard[at.saturating_sub(1)];
             re[at] = (heard[at] - EMPHASIS * before) * window[at];
         }
-        transform(&mut re, &mut im, &turns);
-        for (start, weights) in &bands {
+        transform(&mut re, &mut im, turns);
+        for (start, weights) in bands {
             let power: f32 = weights
                 .iter()
                 .enumerate()
@@ -129,16 +152,25 @@ pub fn even(features: &mut [f32]) {
     if frames < 2 {
         return;
     }
-    for band in 0..BANDS {
-        let each = || features.iter().skip(band).step_by(BANDS);
-        let mean = each().map(|&value| f64::from(value)).sum::<f64>() / frames as f64;
-        let spread = each()
-            .map(|&value| (f64::from(value) - mean).powi(2))
-            .sum::<f64>()
-            / (frames - 1) as f64;
-        let scale = (spread + 1e-7).sqrt();
-        for value in features.iter_mut().skip(band).step_by(BANDS) {
-            *value = ((f64::from(*value) - mean) / scale) as f32;
+    let active = &mut features[..frames * BANDS];
+    let mut sum = [0.0f64; BANDS];
+    for frame in active.chunks_exact(BANDS) {
+        for (acc, &value) in sum.iter_mut().zip(frame) {
+            *acc += f64::from(value);
+        }
+    }
+    let mean = sum.map(|total| total / frames as f64);
+    let mut spread = [0.0f64; BANDS];
+    for frame in active.chunks_exact(BANDS) {
+        for ((acc, &value), &m) in spread.iter_mut().zip(frame).zip(&mean) {
+            let diff = f64::from(value) - m;
+            *acc += diff * diff;
+        }
+    }
+    let scale = spread.map(|total| (total / (frames - 1) as f64 + 1e-7).sqrt());
+    for frame in active.chunks_exact_mut(BANDS) {
+        for ((value, &m), &sc) in frame.iter_mut().zip(&mean).zip(&scale) {
+            *value = ((f64::from(*value) - m) / sc) as f32;
         }
     }
 }

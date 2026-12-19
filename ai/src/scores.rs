@@ -17,7 +17,7 @@ pub const SPACE: u16 = 1;
 /// one that isn't among them
 pub const UNKNOWN: u16 = 2;
 /// the first that is a letter
-const FIRST: u16 = 3;
+pub const FIRST: u16 = 3;
 
 fn known() -> &'static HashMap<char, u16> {
     static KNOWN: OnceLock<HashMap<char, u16>> = OnceLock::new();
@@ -44,6 +44,13 @@ fn other_kana(c: char) -> Option<char> {
         'ゎ' => 'わ',
         'ゐ' => 'い',
         'ぢ' => 'じ',
+        'ぞ' => 'そ',
+        'ぴ' => 'ピ',
+        'ぷ' => 'プ',
+        'ぺ' => 'へ',
+        'ゔ' => 'ぶ',
+        'ゕ' => 'か',
+        'ゖ' => 'け',
         'ァ' => 'ア',
         'ォ' => 'オ',
         'ヴ' => 'ブ',
@@ -165,6 +172,14 @@ mod tests {
         assert_eq!(letters("Ｉ’ｍ"), letters("i'm"));
         assert_eq!(letters("きゅう"), letters("きゆう"));
         assert_eq!(letters("ヌ"), letters("ぬ"));
+        // kana absent in hiragana map to exact katakana or nearest valid tokens
+        assert_eq!(letters("よぞら").len(), 3);
+        assert_eq!(letters("ぴぷぺ").len(), 3);
+        assert_eq!(letters("ぴ"), letters("ピ"));
+        assert_eq!(letters("ぷ"), letters("プ"));
+        assert_eq!(letters("ゔ"), letters("ぶ"));
+        assert_eq!(letters("ゕゖ").len(), 2);
+        assert_eq!(letters("ゾペ").len(), 2);
         // Hangul is heard by its parts
         assert_eq!(letters("한").len(), 3);
         assert!(letters("♪ ！").is_empty());

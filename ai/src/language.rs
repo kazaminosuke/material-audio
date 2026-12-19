@@ -72,6 +72,11 @@ impl Engine {
         })
     }
 
+    /// frees loaded weights and VRAM without tearing down the llama backend
+    pub fn unload(&mut self) {
+        self.loaded = None;
+    }
+
     /// loads the model unless it already is; the card it runs on
     pub fn load(&mut self, path: &Path, device: Device) -> Result<Option<String>, String> {
         if let Some((known, as_asked, card, _)) = &self.loaded
@@ -81,8 +86,11 @@ impl Engine {
             return Ok(card.clone());
         }
         self.loaded = None;
+        let size = path
+            .metadata()
+            .map_err(|error| format!("model: {error}"))?
+            .len() as usize;
         // the weights, and as much again in part for what it works in
-        let size = path.metadata().map_or(0, |file| file.len() as usize);
         let card = cards::place(device, size / 5 * 6 + (512 << 20))?;
         let params = LlamaModelParams::default();
         let params = match &card {
@@ -101,6 +109,11 @@ impl Engine {
             // a card that is busier than it said
             Err(_) if card.is_some() && device == Device::Auto => {
                 return self.load(path, Device::Cpu);
+            }
+            // Do not mislead GPU-pinned users into redownloading a healthy file
+            // when the graphics driver or VRAM allocation fails.
+            Err(_) if card.is_some() && device == Device::Gpu => {
+                return Err("gpu-load".into());
             }
             Err(error) => return Err(format!("model: {error}")),
         };

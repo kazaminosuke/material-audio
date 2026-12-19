@@ -136,17 +136,28 @@ impl Helper {
                 if samples > timing::LONGEST {
                     return Err("too-long".into());
                 }
-                let mut bytes = vec![0; samples * 2];
-                input
-                    .read_exact(&mut bytes)
-                    .map_err(|error| error.to_string())?;
-                let pcm: Vec<i16> = bytes
-                    .as_chunks()
-                    .0
-                    .iter()
-                    .map(|pair| i16::from_le_bytes(*pair))
-                    .collect();
-                drop(bytes);
+                let mut pcm = Vec::with_capacity(samples);
+                let mut chunk = [0u8; 32 * 1024];
+                let mut remaining = samples * 2;
+                while remaining > 0 {
+                    let take = remaining.min(chunk.len());
+                    input
+                        .read_exact(&mut chunk[..take])
+                        .map_err(|error| error.to_string())?;
+                    pcm.extend(
+                        chunk[..take]
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|pair| i16::from_le_bytes(*pair)),
+                    );
+                    remaining -= take;
+                }
+                // Release translation weights before timing so a 5 GiB GGUF
+                // model cannot starve w2v-BERT VRAM on an 8 GiB GPU.
+                if let Some(engine) = &mut self.engine {
+                    engine.unload();
+                }
                 let singing = model_id.as_deref() == Some("tifa-ja-st");
                 let share = if singing { 0.65 } else { 0.85 };
                 let progress = |part: f32| say(&json!({"id": id, "progress": 0.1 + share * part}));
@@ -200,10 +211,15 @@ impl Helper {
                 let mut timed = timing::lay(self.reader()?, &scores, &lines, known.as_deref())?;
                 drop(scores);
                 let mut diagnostics = None;
-                if singing && (known.is_none() || timed.anchored) {
-                    // Keep inference sequential. Do not retain the coarse
-                    // weights while the CPU-only second pass runs.
-                    self.ear = None;
+                if singing && (known.is_none() || timed.anchored || timed.confidence >= 0.4) {
+                    // On CPU, drop the coarse weights before spawning the CPU-only
+                    // second pass to keep peak RAM bounded. On GPU, the coarse
+                    // weights live in VRAM while TIFA runs on CPU, so keeping
+                    // `self.ear` warm avoids 1.16 GB reloads & Vulkan pipeline
+                    // teardown across sequential lookahead tracks and rechecks.
+                    if self.ear.as_ref().is_some_and(|ear| ear.card.is_none()) {
+                        self.ear = None;
+                    }
                     let update =
                         |part: f32| say(&json!({"id": id, "progress": 0.75 + 0.20 * part}));
                     diagnostics = Some(tifa::apply(
@@ -254,6 +270,8 @@ impl Helper {
                 lines,
                 to,
             } => {
+                // Release timing weights before loading a translation LLM.
+                self.ear = None;
                 let engine = self.engine()?;
                 let card = engine.load(&model, device)?;
                 say(&json!({"id": id, "progress": 0.0, "device": card}));

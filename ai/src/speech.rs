@@ -75,29 +75,146 @@ impl Voice {
                 } else {
                     format!("{}{}", mora.onset, mora.vowel)
                 };
-                self.letters(&spelled)
+                self.letter_ways(&spelled)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default()
             }
         }
     }
 
-    /// the labels of a word in Latin letters
-    fn letters(self, word: &str) -> Vec<u16> {
+    /// the labels of one mora, with singing-aware alternates (e.g. devoiced I/U)
+    fn mora_ways(self, mora: &kana::Mora, next: Option<&kana::Mora>) -> Vec<Vec<u16>> {
+        let primary = self.mora(mora, next);
+        let mut ways = Vec::new();
+        push_unique(&mut ways, primary);
+        if self == Self::Hubert
+            && matches!(
+                mora.onset,
+                "k" | "s" | "sh" | "t" | "ch" | "ts" | "h" | "f" | "p" | "ky" | "hy" | "py" | "fy"
+                    | "ty" | "kw"
+            )
+            && matches!(mora.vowel, "i" | "u")
+        {
+            let devoiced = if mora.vowel == "i" { "I" } else { "U" };
+            let alt: Vec<u16> = [mora.onset, devoiced]
+                .iter()
+                .filter_map(|sound| self.label(sound))
+                .collect();
+            push_unique(&mut ways, alt);
+        }
+        ways
+    }
+
+    /// the labels of a word in Latin letters, with alternate English-to-Japanese paths
+    fn letter_ways(self, word: &str) -> Vec<Vec<u16>> {
         let plain: String = word
             .nfkd()
             .filter(|c| c.is_ascii_alphabetic() || matches!(c, '\'' | '’'))
             .collect();
         let plain = plain.to_ascii_lowercase().replace('’', "'");
+        let mut ways = Vec::new();
         match self {
-            Self::Mms => plain
-                .chars()
-                .filter_map(|c| self.label(c.encode_utf8(&mut [0; 4])))
-                .collect(),
-            Self::Hubert => english(&plain)
-                .iter()
-                .filter_map(|sound| self.label(sound))
-                .collect(),
+            Self::Mms => {
+                let labels: Vec<u16> = plain
+                    .chars()
+                    .filter_map(|c| self.label(c.encode_utf8(&mut [0; 4])))
+                    .collect();
+                push_unique(&mut ways, labels);
+            }
+            Self::Hubert => {
+                for sounds in english_ways(&plain) {
+                    let labels: Vec<u16> = sounds
+                        .iter()
+                        .filter_map(|sound| self.label(sound))
+                        .collect();
+                    push_unique(&mut ways, labels);
+                }
+            }
+        }
+        ways
+    }
+}
+
+fn push_unique(ways: &mut Vec<Vec<u16>>, way: Vec<u16>) {
+    if !way.is_empty() && !ways.contains(&way) {
+        ways.push(way);
+    }
+}
+
+fn encode_sound(
+    voice: Voice,
+    sound: &str,
+    after: Option<&kana::Mora>,
+    collapse_long: bool,
+) -> Vec<u16> {
+    let said = kana::morae(sound);
+    let mut out = Vec::new();
+    for (index, mora) in said.iter().enumerate() {
+        if collapse_long && mora.kana == "ー" && !out.is_empty() {
+            continue;
+        }
+        out.extend(voice.mora(mora, said.get(index + 1).or(after)));
+    }
+    out
+}
+
+fn isolated_people(line: &str, start: usize, end: usize) -> Option<&'static str> {
+    if !line[..start]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace)
+        || !line[end..].chars().next().is_none_or(char::is_whitespace)
+    {
+        return None;
+    }
+    match &line[start..end] {
+        "一人" | "1人" | "１人" => Some("ひとり"),
+        "二人" | "2人" | "２人" => Some("ふたり"),
+        _ => None,
+    }
+}
+
+/// common Japanese-sung English words and letter rules for HuBERT lattice matching
+fn english_ways(word: &str) -> Vec<Vec<&'static str>> {
+    let stripped: String = word.chars().filter(|c| *c != '\'').collect();
+    let presets: Option<&[&[&'static str]]> = match stripped.as_str() {
+        "the" => Some(&[&["z", "a"], &["d", "a"], &["z", "i"]]),
+        "you" => Some(&[&["y", "u"]]),
+        "your" | "youre" => Some(&[&["y", "u", "a"], &["y", "o", "a"]]),
+        "love" => Some(&[&["r", "a", "v"], &["r", "a", "b", "u"]]),
+        "world" => Some(&[&["w", "a", "r", "d"], &["w", "a", "r", "u", "d", "o"]]),
+        "one" => Some(&[&["w", "a", "N"]]),
+        "two" => Some(&[&["t", "u"]]),
+        "are" => Some(&[&["a"]]),
+        "all" => Some(&[&["o", "r"], &["o", "r", "u"]]),
+        "my" => Some(&[&["m", "a", "i"]]),
+        "by" => Some(&[&["b", "a", "i"]]),
+        "why" => Some(&[&["w", "a", "i"]]),
+        "cry" => Some(&[&["k", "u", "r", "a", "i"], &["k", "r", "a", "i"]]),
+        "fly" => Some(&[&["f", "u", "r", "a", "i"], &["f", "r", "a", "i"]]),
+        "sky" => Some(&[&["s", "u", "k", "a", "i"], &["s", "k", "a", "i"]]),
+        "eyes" => Some(&[&["a", "i", "z"]]),
+        "heart" => Some(&[&["h", "a", "t"], &["h", "a", "t", "o"]]),
+        "time" => Some(&[&["t", "a", "i", "m"], &["t", "a", "i", "m", "u"]]),
+        "life" => Some(&[&["r", "a", "i", "f"], &["r", "a", "i", "f", "u"]]),
+        _ => None,
+    };
+    if let Some(options) = presets {
+        return options.iter().map(|opt| opt.to_vec()).collect();
+    }
+    let primary = english(&stripped);
+    let mut ways = vec![primary.clone()];
+    if stripped.contains("th") {
+        let alt: Vec<&'static str> = primary
+            .iter()
+            .map(|&s| if s == "z" { "s" } else { s })
+            .collect();
+        if alt != primary {
+            ways.push(alt);
         }
     }
+    ways
 }
 
 /// roughly the Japanese sounds nearest an English word, letter by letter:
@@ -108,7 +225,13 @@ fn english(word: &str) -> Vec<&'static str> {
     let mut at = 0;
     while at < letters.len() {
         let pair = letters.get(at + 1).copied();
+        let rest = &letters[at..];
         let (taken, said): (usize, &[&'static str]) = match (letters[at], pair) {
+            _ if rest.starts_with(&['t', 'i', 'o', 'n']) => (4, &["sh", "o", "N"]),
+            _ if rest.starts_with(&['i', 'g', 'h']) => (3, &["a", "i"]),
+            ('k', Some('n')) if at == 0 => (2, &["n"]),
+            ('w', Some('r')) if at == 0 => (2, &["r"]),
+            ('q', Some('u')) => (2, &["k", "w"]),
             ('s', Some('h')) => (2, &["sh"]),
             ('c', Some('h')) => (2, &["ch"]),
             ('t', Some('h')) => (2, &["z"]),
@@ -161,13 +284,44 @@ fn english(word: &str) -> Vec<&'static str> {
 
 /// a line in the pieces it can be timed by: words, and a word in kana by its morae
 pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, String> {
-    let words = reader.words(line)?;
+    let mut words: Vec<crate::reading::Word> = Vec::new();
+    for word in reader.words(line)? {
+        if let Some(prev) = words.last_mut()
+            && prev.end == word.start
+            && &line[word.start..word.end] == "人"
+            && let Some(counter) = isolated_people(line, prev.start, word.end)
+        {
+            prev.end = word.end;
+            prev.reading = std::mem::replace(&mut prev.sound, counter.into());
+            prev.reading.push_str(&word.sound);
+        } else {
+            words.push(word);
+        }
+    }
     let utf16 = |from: usize, to: usize| line[from..to].encode_utf16().count();
     let sounds: Vec<Vec<kana::Mora>> = words.iter().map(|word| kana::morae(&word.sound)).collect();
     let mut found: Vec<Piece> = Vec::new();
     for (index, word) in words.iter().enumerate() {
         let text = &line[word.start..word.end];
         let at = utf16(0, word.start);
+        if text == "ー"
+            && let Some(prev) = found.last_mut()
+            && prev.at + prev.length == at
+        {
+            prev.length += utf16(word.start, word.end);
+            if let Some(base) = prev.ways.first().cloned()
+                && let Some(&last) = base.last()
+                && ["a", "i", "u", "e", "o"]
+                    .iter()
+                    .filter_map(|v| voice.label(v))
+                    .any(|label| label == last)
+            {
+                let mut repeated = base;
+                repeated.push(last);
+                push_unique(&mut prev.ways, repeated);
+            }
+            continue;
+        }
         let said = &sounds[index];
         // っ at the end of 歌っ is said as the て after it
         let after = words
@@ -178,39 +332,80 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
             found.push(Piece {
                 at,
                 length: utf16(word.start, word.end),
-                ways: vec![voice.letters(text)],
+                ways: voice.letter_ways(text),
             });
             continue;
         }
-        let labels = |mora: usize| voice.mora(&said[mora], said.get(mora + 1).or(after));
         let written: usize = said.iter().map(|mora| mora.kana.chars().count()).sum();
         if text.chars().all(kana::is_kana) && written == text.chars().count() {
             let mut at = at;
             for (mora, part) in said.iter().enumerate() {
                 let length = part.kana.encode_utf16().count();
-                found.push(Piece {
-                    at,
-                    length,
-                    ways: vec![labels(mora)],
-                });
+                let next_mora = said.get(mora + 1).or(after);
+                if part.kana == "ー"
+                    && let Some(prev) = found.last_mut()
+                    && prev.at + prev.length == at
+                {
+                    // Merge a prolonged vowel into the preceding mora so CTC does
+                    // not force an artificial blank frame mid-note, while keeping
+                    // the re-articulated vowel as an alternate lattice path.
+                    prev.length += length;
+                    let extra = voice.mora(part, next_mora);
+                    if !extra.is_empty()
+                        && let Some(base) = prev.ways.first().cloned()
+                    {
+                        let mut repeated = base;
+                        repeated.extend(extra);
+                        push_unique(&mut prev.ways, repeated);
+                    }
+                } else {
+                    found.push(Piece {
+                        at,
+                        length,
+                        ways: voice.mora_ways(part, next_mora),
+                    });
+                }
                 at += length;
             }
         } else {
+            let mut ways = Vec::new();
+            push_unique(&mut ways, encode_sound(voice, &word.sound, after, true));
+            if word.sound.contains('ー') {
+                push_unique(&mut ways, encode_sound(voice, &word.sound, after, false));
+            }
+            if !word.reading.is_empty() && word.reading != word.sound {
+                push_unique(&mut ways, encode_sound(voice, &word.reading, after, true));
+            }
+            if text.chars().any(kana::is_kanji) {
+                let mut added = 0;
+                for alt in reader.other_sounds(text) {
+                    let encoded = encode_sound(voice, &alt, after, true);
+                    let before = ways.len();
+                    push_unique(&mut ways, encoded);
+                    if ways.len() > before {
+                        added += 1;
+                        if added >= 3 {
+                            break;
+                        }
+                    }
+                }
+            }
             found.push(Piece {
                 at,
                 length: utf16(word.start, word.end),
-                ways: vec![(0..said.len()).flat_map(labels).collect()],
+                ways,
             });
         }
     }
     // what makes no sound of its own goes with the piece before
     let mut merged: Vec<Piece> = Vec::new();
-    for piece in found {
+    for mut piece in found {
+        piece.ways.retain(|way| !way.is_empty());
         match merged.last_mut() {
-            Some(last) if piece.ways[0].is_empty() => {
+            Some(last) if piece.ways.is_empty() => {
                 last.length = piece.at + piece.length - last.at
             }
-            _ if piece.ways[0].is_empty() => {}
+            _ if piece.ways.is_empty() => {}
             _ => merged.push(piece),
         }
     }
@@ -301,7 +496,14 @@ pub fn listen(
         } else {
             (middle - from) / STRIDE
         };
-        let data = logits.to_vec();
+        let owned;
+        let data: &[f32] = match logits.data() {
+            Some(slice) => slice,
+            None => {
+                owned = logits.to_vec();
+                &owned
+            }
+        };
         let first = left.min(frames).checked_mul(labels).ok_or("too-long")?;
         let last = right.min(frames).checked_mul(labels).ok_or("too-long")?;
         let slice = data.get(first..last).ok_or("model: incomplete output")?;
@@ -350,16 +552,46 @@ mod tests {
             assert_eq!((found[0].at, found[0].length), (3, 1));
             assert_eq!((found[3].at, found[3].length), (11, 2));
             for piece in found {
-                let way = &piece.ways[0];
-                assert!(!way.is_empty());
-                assert!(
-                    way.iter()
-                        .all(|&n| (4..voice.labels()).contains(&usize::from(n)))
-                );
+                assert!(!piece.ways.is_empty());
+                for way in &piece.ways {
+                    assert!(!way.is_empty());
+                    assert!(
+                        way.iter()
+                            .all(|&n| (4..voice.labels()).contains(&usize::from(n)))
+                    );
+                }
             }
             assert!(pieces(&reader, voice, "♪").unwrap().is_empty());
             assert!(pieces(&reader, voice, "한글").is_err());
         }
+    }
+
+    #[test]
+    fn singing_multipath_g2p_adds_homographs_held_vowels_and_devoiced_alternates() {
+        let reader = Reader::new().unwrap();
+        // Kanji homographs: 空 has そら, から, くう
+        let sky = pieces(&reader, Voice::Hubert, "空").unwrap();
+        assert!(sky[0].ways.len() >= 2);
+        // Isolated counter unites numeric + 人 to ひとり primary + split alternate
+        let numeric_alone = pieces(&reader, Voice::Hubert, "1人").unwrap();
+        assert_eq!(numeric_alone.len(), 1);
+        assert_eq!((numeric_alone[0].at, numeric_alone[0].length), (0, 2));
+        assert!(numeric_alone[0].ways.len() >= 2);
+        let kanji_alone = pieces(&reader, Voice::Hubert, "一人").unwrap();
+        assert_eq!(kanji_alone.len(), 1);
+        assert_eq!((kanji_alone[0].at, kanji_alone[0].length), (0, 2));
+        // Prolonged vowel ー merges onto preceding kana with continuous primary way
+        for (line, expected_len) in [("かー", 1), ("ハート", 2)] {
+            let held = pieces(&reader, Voice::Hubert, line).unwrap();
+            assert_eq!(held.len(), expected_len);
+            assert_eq!((held[0].at, held[0].length), (0, 2));
+            assert_eq!(held[0].ways[0].len(), 2); // onset + vowel (no forced CTC blank)
+            assert_eq!(held[0].ways[1].len(), 3); // re-articulated vowel alternate
+        }
+        // Voiceless onset + i/u offers devoiced I/U alternate on HuBERT
+        let su = pieces(&reader, Voice::Hubert, "すき").unwrap();
+        assert_eq!(su[0].ways.len(), 2);
+        assert_eq!(su[1].ways.len(), 2);
     }
 
     #[test]

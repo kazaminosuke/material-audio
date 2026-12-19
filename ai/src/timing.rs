@@ -99,6 +99,16 @@ fn pieces(reader: &Reader, line: &str) -> Result<Vec<Piece>, String> {
                 .unwrap_or(chars.len());
             let written = part(end);
             let mut ways = kana_ways(&over.kana);
+            let mut extra = 0;
+            for alt in reader.other_sounds(&written) {
+                if alt != over.kana && !alt.is_empty() {
+                    ways.push(letters(&alt));
+                    extra += 1;
+                    if extra >= 2 {
+                        break;
+                    }
+                }
+            }
             // the kanji themselves, as far as the model knows them
             ways.push(
                 written
@@ -211,6 +221,10 @@ pub struct TimedLine {
     pub end: u32,
     /// 0 to 1; 0 too for a line with nothing to hear
     pub confidence: f32,
+    /// Optional second-pass singing acoustic similarity (TIFA), when refined
+    #[cfg_attr(test, serde(default))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clarity: Option<f32>,
     /// whether it was made out, or only left where the lyrics had it
     pub heard: bool,
     pub words: Vec<TimedWord>,
@@ -362,8 +376,9 @@ pub fn lay(
     if laid.lattice.len() == 0 {
         return Err("no-words".into());
     }
-    let align = |anchors: Option<&[Anchor]>| {
-        lattice::align(scores, &laid.lattice, anchors)
+    let mut workspace = lattice::Workspace::default();
+    let mut align = |anchors: Option<&[Anchor]>| {
+        lattice::align_with_workspace(scores, &laid.lattice, anchors, &mut workspace)
             .map(|spans| laid.find(scores, &spans))
             .map_err(|error| match error {
                 Unaligned::TooShort => "too-many-words".to_owned(),
@@ -389,6 +404,12 @@ pub fn lay(
                 most: MOST_COST,
             };
             let mut anchors: Vec<Anchor> = expected.iter().map(|&at| anchor(at)).collect();
+            // Treat `known` as reference info, not a rigid oracle: a line that
+            // already overcame the soft anchor penalty with solid acoustic
+            // support (especially on 921-class w2v-BERT / synthetic singing)
+            // should survive to downstream consistency checks instead of being
+            // forcibly pinned back to `expected`.
+            let clear = if scores.speech.is_some() { 0.72 } else { 0.62 };
             let believed = |line: &Found, expected: f32| {
                 line.start().is_some_and(|start| {
                     let nearby = if line.confidence < FAINT {
@@ -396,7 +417,7 @@ pub fn lay(
                     } else {
                         NEARBY_MS
                     };
-                    (start - expected).abs() < nearby || line.confidence >= CLEAR
+                    (start - expected).abs() < nearby || line.confidence >= clear
                 })
             };
             let first = align(Some(&anchors))?;
@@ -448,6 +469,7 @@ pub fn lay(
             start,
             end: words.last().map_or(start, |word| word.end),
             confidence: found.confidence,
+            clarity: None,
             heard: heard[index],
             words,
         });
@@ -645,5 +667,57 @@ mod tests {
             assert!(timed.lines[index].heard);
             assert_eq!(timed.lines[index].start, known[index] + 300);
         }
+    }
+
+    #[test]
+    fn moderate_confidence_large_shift_is_not_pinned_back_to_known() {
+        let reader = Reader::new().unwrap();
+        let lines = lines(&["そらのうた", "うみのうた", "ほしのうた", "かぜのうた"]);
+        // Line 2 is genuinely sung 900 ms (45 frames) later than `known` says,
+        // with moderate w2v-BERT confidence (~0.65, below 0.85 CLEAR).
+        let parts: &[(usize, &str, f32)] = &[
+            (100, "そらのうた", 0.0),
+            (250, "うみのうた", 0.0),
+            (445, "ほしのうた", -0.43), // exp(-0.43) ~= 0.65 vs rival
+            (600, "かぜのうた", 0.0),
+        ];
+        let mut total_frames = 700;
+        for &(at, text, _) in parts {
+            total_frames = total_frames.max(at + letters(text).len() * 8 + 50);
+        }
+        let mut scores = Scores::new(total_frames);
+        let mut labels = vec![(0u16, 0.0f32); total_frames];
+        for &(at, text, gap) in parts {
+            let mut cursor = at;
+            for letter in letters(text) {
+                for frame in cursor..cursor + 4 {
+                    labels[frame] = (letter, gap);
+                }
+                cursor += 8;
+            }
+        }
+        for &(letter, gap) in &labels {
+            let mut frame = vec![-12.0f32; LETTERS];
+            if letter == 0 {
+                frame[0] = 0.0;
+            } else if gap < 0.0 {
+                // Rival letter slightly ahead -> confidence ~= exp(gap) ~= 0.65
+                let rival: usize = if letter == 10 { 11 } else { 10 };
+                frame[rival] = 0.0;
+                frame[usize::from(letter)] = gap;
+            } else {
+                frame[usize::from(letter)] = 0.0;
+            }
+            scores.add(&frame, &[if letter == 0 { -9.0 } else { 9.0 }]);
+        }
+        let scores = scores.finish().unwrap();
+        let at = |frame: u32| frame * 20 - LATE_MS as u32;
+        // Line 2 is hinted at frame 400 (900 ms too early!)
+        let known = [at(100), at(250), at(400), at(600)];
+        let timed = lay(&reader, &scores, &lines, Some(&known)).unwrap();
+        assert!(timed.anchored);
+        assert!(timed.lines[2].heard);
+        assert!((0.58..0.75).contains(&timed.lines[2].confidence));
+        assert_eq!(timed.lines[2].start, at(445));
     }
 }
