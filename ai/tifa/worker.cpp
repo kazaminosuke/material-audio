@@ -232,7 +232,7 @@ void listen(const QJsonObject &symbols, tifa::Inference &inference, int length)
     for (const auto &name : names) {
         const auto key = name.toString();
         const auto code = symbols.value(key).toInt();
-        require(key.startsWith("ja/") && code >= 6 && code < 256, "unknown-phone");
+        require((key.startsWith("ja/") || key.startsWith("en/")) && code >= 6 && code < 256, "unknown-phone");
         tokens.push_back(code);
     }
     const auto spans = inference.run(tifa::upsample(take(2 * samples)), std::move(tokens));

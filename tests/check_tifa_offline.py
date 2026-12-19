@@ -66,15 +66,16 @@ def handshake(peer, model):
     return read_exact
 
 
-def run_clip(peer, read_exact, count):
-    labels = json.dumps(["ja/a", "ja/i", "ja/u"][:count]).encode()
-    samples = 8000 * count
-    step = 2 * math.pi * (210 + count * 50) / 16000
+def run_clip(peer, read_exact, count, custom_phones=None):
+    phones = custom_phones if custom_phones is not None else ["ja/a", "ja/i", "ja/u"][:count]
+    labels = json.dumps(phones).encode()
+    samples = 8000 * len(phones)
+    step = 2 * math.pi * (210 + len(phones) * 50) / 16000
     pcm = struct.pack(f"<{samples}h", *(int(18000 * math.sin(step * t)) for t in range(samples)))
     peer.sendall(struct.pack("<II", len(labels), samples) + labels + pcm)
-    assert struct.unpack("<I", read_exact(4))[0] == count
+    assert struct.unpack("<I", read_exact(4))[0] == len(phones)
     previous = 0
-    for _ in range(count):
+    for _ in range(len(phones)):
         begin, end, confidence = struct.unpack("<IIf", read_exact(12))
         assert previous <= begin < end <= samples // 16 and -1.01 <= confidence <= 1.01
         previous = end
@@ -84,6 +85,8 @@ def exchange(peer, model):
     read_exact = handshake(peer, model)
     for count in (1, 2, 3):
         run_clip(peer, read_exact, count)
+    # Verify mixed Japanese + CMUDict English phones under seccomp.
+    run_clip(peer, read_exact, 4, ["ja/a", "en/hh", "en/ah", "en/l", "en/ow"])
     peer.sendall(struct.pack("<I", 0))
 
 
@@ -128,7 +131,7 @@ def check(worker, model, home):
                     proc.kill()
         check_bounded_exit(worker, model, options, {"SWIFTIFY_TIFA_IDLE_MS": "300"})
         check_bounded_exit(worker, model, options, {"SWIFTIFY_TIFA_MAX_RSS_MIB": "1"})
-        print("Three synthetic clips, six ordered intervals, plus idle/RSS bounded clean exits; not an alignment accuracy benchmark.")
+        print("Four synthetic clips (including mixed ja/en phones), eleven ordered intervals, plus idle/RSS bounded clean exits; not an alignment accuracy benchmark.")
     assert not list(Path(home).iterdir()), "worker persisted profile data"
     print("Offline filter control, worker termination and clean temporary profile: OK")
 

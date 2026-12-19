@@ -135,7 +135,13 @@ impl Voice {
                 push_unique(&mut ways, labels);
             }
             Self::Hubert => {
-                for sounds in english_ways(&plain) {
+                let dict = crate::english::hubert_ways(&plain);
+                let paths = if dict.is_empty() {
+                    english_ways(&plain)
+                } else {
+                    dict
+                };
+                for sounds in paths {
                     let labels: Vec<u16> = sounds
                         .iter()
                         .filter_map(|sound| self.label(sound))
@@ -159,14 +165,31 @@ fn encode_sound(
     sound: &str,
     after: Option<&kana::Mora>,
     collapse_long: bool,
+    collapse_singing: bool,
 ) -> Vec<u16> {
     let said = kana::morae(sound);
     let mut out = Vec::new();
+    let mut prev_vowel = "";
     for (index, mora) in said.iter().enumerate() {
         if collapse_long && mora.kana == "ー" && !out.is_empty() {
             continue;
         }
+        if collapse_singing && voice == Voice::Hubert {
+            if mora.is_geminate() && !out.is_empty() {
+                continue;
+            }
+            if mora.onset.is_empty()
+                && ((mora.vowel == "u" && prev_vowel == "o")
+                    || (mora.vowel == "i" && prev_vowel == "e"))
+                && !out.is_empty()
+            {
+                continue;
+            }
+        }
         out.extend(voice.mora(mora, said.get(index + 1).or(after)));
+        if !mora.is_geminate() && !mora.is_nasal() {
+            prev_vowel = mora.vowel;
+        }
     }
     out
 }
@@ -351,7 +374,9 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
         let written: usize = said.iter().map(|mora| mora.kana.chars().count()).sum();
         if text.chars().all(kana::is_kana) && written == text.chars().count() {
             let mut at = at;
-            for (mora, part) in said.iter().enumerate() {
+            let mut mora = 0;
+            while mora < said.len() {
+                let part = &said[mora];
                 let length = part.kana.encode_utf16().count();
                 let next_mora = said.get(mora + 1).or(after);
                 if part.kana == "ー"
@@ -370,28 +395,101 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
                         repeated.extend(extra);
                         push_unique(&mut prev.ways, repeated);
                     }
+                    at += length;
+                    mora += 1;
+                } else if voice == Voice::Hubert
+                    && part.is_geminate()
+                    && let Some(following) = said.get(mora + 1)
+                {
+                    // Optional っ (cl) omission alternate for synthetic vocals that
+                    // use crisp silence cuts instead of a glottal stop.
+                    let next_len = following.kana.encode_utf16().count();
+                    let next_after = said.get(mora + 2).or(after);
+                    let mut combined = Vec::new();
+                    let cl = voice.mora(part, Some(following));
+                    let next_primary = voice.mora(following, next_after);
+                    let mut with_cl = cl;
+                    with_cl.extend_from_slice(&next_primary);
+                    push_unique(&mut combined, with_cl);
+                    push_unique(&mut combined, next_primary);
+                    found.push(Piece {
+                        at,
+                        length: length + next_len,
+                        ways: combined,
+                    });
+                    at += length + next_len;
+                    mora += 2;
+                } else if voice == Voice::Hubert
+                    && part.onset.is_empty()
+                    && matches!(part.vowel, "u" | "i")
+                    && let Some(prev) = found.last_mut()
+                    && prev.at + prev.length == at
+                    && prev.ways.first().is_some_and(|base| {
+                        let target = if part.vowel == "u" { "o" } else { "e" };
+                        voice
+                            .label(target)
+                            .is_some_and(|lbl| base.last() == Some(&lbl))
+                    })
+                {
+                    // Sustained おう -> お / えい -> え singing alternate alongside
+                    // explicit two-vowel articulation.
+                    prev.length += length;
+                    let extra = voice.mora(part, next_mora);
+                    if let Some(base) = prev.ways.first().cloned() {
+                        let mut explicit = base.clone();
+                        explicit.extend(extra);
+                        let mut updated = Vec::new();
+                        push_unique(&mut updated, explicit);
+                        push_unique(&mut updated, base);
+                        for alt in prev.ways.drain(..) {
+                            push_unique(&mut updated, alt);
+                        }
+                        prev.ways = updated;
+                    }
+                    at += length;
+                    mora += 1;
                 } else {
                     found.push(Piece {
                         at,
                         length,
                         ways: voice.mora_ways(part, next_mora),
                     });
+                    at += length;
+                    mora += 1;
                 }
-                at += length;
             }
         } else {
             let mut ways = Vec::new();
-            push_unique(&mut ways, encode_sound(voice, &word.sound, after, true));
+            push_unique(
+                &mut ways,
+                encode_sound(voice, &word.sound, after, true, false),
+            );
+            if voice == Voice::Hubert {
+                push_unique(
+                    &mut ways,
+                    encode_sound(voice, &word.sound, after, true, true),
+                );
+            }
             if word.sound.contains('ー') {
-                push_unique(&mut ways, encode_sound(voice, &word.sound, after, false));
+                push_unique(
+                    &mut ways,
+                    encode_sound(voice, &word.sound, after, false, false),
+                );
             }
             if !word.reading.is_empty() && word.reading != word.sound {
-                push_unique(&mut ways, encode_sound(voice, &word.reading, after, true));
+                push_unique(
+                    &mut ways,
+                    encode_sound(voice, &word.reading, after, true, false),
+                );
             }
             if text.chars().any(kana::is_kanji) {
                 let mut added = 0;
-                for alt in reader.other_sounds(text) {
-                    let encoded = encode_sound(voice, &alt, after, true);
+                for alt in crate::english::singing_alternates(text)
+                    .iter()
+                    .map(|&s| s.to_owned())
+                    .chain(reader.other_sounds(text))
+                {
+                    let encoded = encode_sound(voice, &alt, after, true, false);
                     let before = ways.len();
                     push_unique(&mut ways, encoded);
                     if ways.len() > before {
@@ -602,6 +700,25 @@ mod tests {
         let su = pieces(&reader, Voice::Hubert, "すき").unwrap();
         assert_eq!(su[0].ways.len(), 2);
         assert_eq!(su[1].ways.len(), 2);
+        // Sustained おう / えい offers both two-vowel and sustained singing paths
+        let sou = pieces(&reader, Voice::Hubert, "そう").unwrap();
+        assert_eq!(sou.len(), 1);
+        assert_eq!((sou[0].at, sou[0].length), (0, 2));
+        assert_eq!(sou[0].ways.len(), 2);
+        let tokei = pieces(&reader, Voice::Hubert, "とけい").unwrap();
+        assert_eq!(tokei.len(), 2);
+        assert_eq!((tokei[1].at, tokei[1].length), (1, 2));
+        assert_eq!(tokei[1].ways.len(), 2);
+        // Optional っ (cl) omission alternate for crisp synthetic silence cuts
+        let zutto = pieces(&reader, Voice::Hubert, "ずっと").unwrap();
+        assert_eq!(zutto.len(), 2);
+        assert_eq!((zutto[1].at, zutto[1].length), (1, 2));
+        assert_eq!(zutto[1].ways.len(), 2);
+        // Curated lyric homographs (永遠 -> えいえん / とわ) and CMUDict English paths
+        let eternal = pieces(&reader, Voice::Hubert, "永遠").unwrap();
+        assert!(eternal[0].ways.len() >= 2);
+        let world = pieces(&reader, Voice::Hubert, "world").unwrap();
+        assert!(world[0].ways.len() >= 2);
     }
 
     #[test]

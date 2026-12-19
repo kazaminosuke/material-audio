@@ -100,7 +100,11 @@ fn pieces(reader: &Reader, line: &str) -> Result<Vec<Piece>, String> {
             let written = part(end);
             let mut ways = kana_ways(&over.kana);
             let mut extra = 0;
-            for alt in reader.other_sounds(&written) {
+            for alt in crate::english::singing_alternates(&written)
+                .iter()
+                .map(|&s| s.to_owned())
+                .chain(reader.other_sounds(&written))
+            {
                 if alt != over.kana && !alt.is_empty() {
                     ways.push(letters(&alt));
                     extra += 1;

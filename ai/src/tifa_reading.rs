@@ -112,6 +112,40 @@ fn acronym(text: &str) -> Option<String> {
         .then(|| text.bytes().map(|b| NAMES[usize::from(b - b'A')]).collect())
 }
 
+fn prefer_acronym(word: &str) -> bool {
+    matches!(word.len(), 1..=2)
+        && word.bytes().all(|b| b.is_ascii_uppercase())
+        && !matches!(
+            word,
+            "I" | "AM"
+                | "AN"
+                | "AS"
+                | "AT"
+                | "BE"
+                | "BY"
+                | "DO"
+                | "GO"
+                | "HE"
+                | "HI"
+                | "IF"
+                | "IN"
+                | "IS"
+                | "IT"
+                | "ME"
+                | "MY"
+                | "NO"
+                | "OF"
+                | "OH"
+                | "ON"
+                | "OR"
+                | "SO"
+                | "TO"
+                | "UP"
+                | "US"
+                | "WE"
+        )
+}
+
 fn gap(text: &str) -> Result<(), String> {
     if text.chars().all(|c| {
         c.is_whitespace() || ".,!?;:()[]'’‘“”\"「」『』【】（）！？、。…・〜～‐-―♪♫♬".contains(c)
@@ -206,18 +240,23 @@ impl Prepared {
             {
                 std::mem::swap(&mut word.sound, &mut word.reading);
             }
+            let ascii = normalized.replace('’', "'");
             let sound = if !word.sound.is_empty() {
                 word.sound
-            } else if let Some(kana) = acronym(&normalized) {
+            } else if prefer_acronym(&normalized)
+                && let Some(kana) = acronym(&normalized)
+            {
                 kana
-            } else if normalized.is_ascii()
-                && let Some(phones) = english(&normalized.to_ascii_lowercase())
+            } else if ascii.is_ascii()
+                && let Some(phones) = english(&ascii.to_ascii_lowercase())
                 && !phones.is_empty()
             {
                 self.append(at, source, phones);
                 cursor = word.end;
                 at += utf16(source);
                 continue;
+            } else if let Some(kana) = acronym(&normalized) {
+                kana
             } else {
                 return Err("tifa-unknown-word".into());
             };
@@ -233,7 +272,15 @@ impl Prepared {
             }
             let word_id = self.words.len();
             if self.alternatives.len() < 32 {
-                let mut variants = reader.other_sounds(source);
+                let mut variants: Vec<String> = crate::english::singing_alternates(source)
+                    .iter()
+                    .map(|&s| s.to_owned())
+                    .collect();
+                for alt in reader.other_sounds(source) {
+                    if !variants.contains(&alt) {
+                        variants.push(alt);
+                    }
+                }
                 if word.reading != sound && !word.reading.is_empty() {
                     variants.insert(0, word.reading);
                 }
@@ -271,7 +318,8 @@ impl Prepared {
     }
 }
 
-pub fn prepare(reader: &Reader, line: &str, overrides: &[Override]) -> Result<Prepared, String> {
+#[cfg(test)]
+fn prepare(reader: &Reader, line: &str, overrides: &[Override]) -> Result<Prepared, String> {
     prepare_with_english(reader, line, overrides, |_| None)
 }
 
@@ -524,5 +572,29 @@ mod tests {
         .unwrap();
         assert_eq!(out.words.last().unwrap().at, 2);
         assert_eq!(out.phones.last().unwrap(), "en/ow");
+    }
+
+    #[test]
+    fn cmudict_english_and_singing_homographs_work_in_mixed_lines() {
+        let reader = Reader::new().unwrap();
+        let out = prepare_with_english(
+            &reader,
+            "永遠の don’t LOVE ＡＩ",
+            &[],
+            crate::english::tifa_phones,
+        )
+        .unwrap();
+        assert!(
+            out.alternatives
+                .iter()
+                .any(|x| x.word == 0 && x.phones == ["ja/t", "ja/o", "ja/w", "ja/a"])
+        );
+        assert!(out.phones.iter().any(|p| p == "en/l"));
+        assert!(out.phones.iter().any(|p| p == "en/v"));
+        assert!(out.phones.iter().any(|p| p == "en/d"));
+        assert!(
+            out.phones
+                .ends_with(&["ja/e".into(), "ja/a".into(), "ja/i".into()])
+        );
     }
 }

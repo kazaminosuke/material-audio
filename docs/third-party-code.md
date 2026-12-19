@@ -20,6 +20,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | `src/playback/WeightedShuffle.cpp`（よく聴く曲を先にするシャッフル） | MusicBeatSP `QueueShuffle.kt` の `weightedShuffle`・`weightedScore`・`avoidIdentityShuffle`（`913376c`） | GPL-3.0-only | ファイル先頭の SPDX（`GPL-3.0-only`）、出典、改変の旨と日付 |
 | `spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations` | MusicBeatSP `NetEaseLyrics.kt` の `removePairedChineseTranslationRows`（2026-12-01） | GPL-3.0-only | 関数のコメントとファイル先頭の SPDX（`GPL-3.0-or-later AND GPL-3.0-only`） |
 | `ai/data/kanji.txt`（中国語字体と日本語字体の対応表） | OpenCC の `STCharacters.txt`・`JPShinjitaiCharacters.txt`（`e527f74`） | Apache-2.0 | ファイル先頭の出典と改変の旨、`packaging/licenses/opencc.LICENSE` |
+| `ai/data/cmudict.txt`（日英混在歌唱用の英語発音辞書） | [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict)（`7479086`）から主要語彙を抽出し小文字化・強勢記号除去 | BSD-2-Clause | ファイル先頭の出典・著作権表示と改変の旨、`packaging/licenses/cmudict.LICENSE` |
 | `swiftify-ai` に組み込む辞書 | mecab-ipadic 2.7.0-20070801（Lindera 7.4.0 経由） | NAIST・ICOT の条件 | `packaging/licenses/mecab-ipadic.NOTICE` |
 | `swiftify-ai` に組み込む llama.cpp | llama-cpp-2 0.1.161 に同梱 | MIT | `packaging/licenses/llama.cpp.LICENSE`。ほかの crate は `ai-crates.LICENSE` |
 | `ai/src/ear.rs`・`sound.rs`（聴き取りモデルの推論と特徴量）、`ai/data/letters.txt`・`ear.bin`（語彙と小さな重み） | w2v-bert-2.0-music-lyrics-ctc `1be9145`（mrfakename）、構造は Hugging Face Transformers の Wav2Vec2-BERT | MIT（Transformers は Apache-2.0） | `letters.txt` の先頭、`packaging/licenses/w2v-bert-lyrics.LICENSE` |

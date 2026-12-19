@@ -2,6 +2,9 @@
 
 //! Private stdin/stdout probe; never reads the player or the network.
 #[allow(dead_code)]
+#[path = "../src/english.rs"]
+mod english;
+#[allow(dead_code)]
 #[path = "../src/kana.rs"]
 mod kana;
 #[allow(dead_code)]
@@ -64,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Entry::Special { text, overrides } => (text, overrides),
             };
             let value = if dictionary.is_empty() {
-                tifa_reading::prepare(&reader, &text, &edits)
+                tifa_reading::prepare_with_english(&reader, &text, &edits, english::tifa_phones)
             } else {
                 tifa_reading::prepare_with_english(&reader, &text, &edits, |word| {
                     dictionary.get(word).cloned()

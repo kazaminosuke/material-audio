@@ -377,10 +377,16 @@ pub fn apply(
     let readings = text
         .iter()
         .map(|line| {
-            if line.len() > 4096 || !line.chars().any(|c| is_kana(c) || is_kanji(c)) {
+            if line.len() > 4096
+                || !line
+                    .chars()
+                    .any(|c| is_kana(c) || is_kanji(c) || c.is_ascii_alphabetic())
+            {
                 return None;
             }
-            let parsed = tifa_reading::prepare(reader, line, &[]).ok()?;
+            let parsed =
+                tifa_reading::prepare_with_english(reader, line, &[], crate::english::tifa_phones)
+                    .ok()?;
             (parsed.phones.len() <= PHONES && !parsed.words.is_empty()).then_some(parsed)
         })
         .collect::<Vec<_>>();
