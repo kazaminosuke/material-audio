@@ -193,23 +193,142 @@ void dropUnstableMoves(const Lyrics &source, const QList<int> &rows,
     }
 }
 
+// After Pass-2 confirmation succeeds on a coherent song, unconfirmed lines
+// must not stay at the unshifted source clock (where a large offset collides
+// with confirmed neighbours and triggers a domino revert in overlay()).
+void propagateConfirmed(const Lyrics &source, const QList<int> &rows,
+                        const QList<int> &observed, const QList<bool> &confirmedMove,
+                        const QList<bool> &confirmedKeep, QList<int> &moves,
+                        int leadMs, int lagMs, int durationMs)
+{
+    if (durationMs <= 0) return;
+    const qsizetype n = rows.size();
+    QList<qsizetype> anchors;
+    QList<qint64> anchorDeltas;
+    anchors.reserve(n);
+    anchorDeltas.reserve(n);
+    qsizetype movedCount = 0;
+    for (qsizetype i = 0; i < n; ++i) {
+        if (confirmedMove.at(i) && moves.at(i) >= 0) {
+            ++movedCount;
+            anchors.append(i);
+            anchorDeltas.append(qint64(moves.at(i)) - source.lines.at(rows.at(i)).startTimeMs);
+        } else if (confirmedKeep.at(i) && observed.at(i) >= 0) {
+            anchors.append(i);
+            anchorDeltas.append(qint64(observed.at(i)) - source.lines.at(rows.at(i)).startTimeMs);
+        }
+    }
+    if (movedCount == 0 || anchors.size() < needed(n)) return;
+
+    auto sorted = anchorDeltas;
+    const auto mid = sorted.begin() + sorted.size() / 2;
+    std::nth_element(sorted.begin(), mid, sorted.end());
+    const qint64 trend = *mid;
+    const auto nearTrend = std::count_if(anchorDeltas.cbegin(), anchorDeltas.cend(),
+        [trend](qint64 d) { return std::abs(d - trend) <= 450; });
+    const qsizetype reqAgree = anchorDeltas.size() <= 2 ? anchorDeltas.size()
+                                                        : (anchorDeltas.size() * 2 + 2) / 3;
+    const bool tightGlobal = nearTrend >= reqAgree;
+
+    for (qsizetype i = 0; i < n; ++i) {
+        if (confirmedMove.at(i) || confirmedKeep.at(i)) continue;
+        qsizetype leftPos = -1, rightPos = -1;
+        for (qsizetype a = 0; a < anchors.size(); ++a) {
+            if (anchors.at(a) < i) leftPos = a;
+            else if (anchors.at(a) > i) {
+                rightPos = a;
+                break;
+            }
+        }
+        const qint64 srcI = qint64(source.lines.at(rows.at(i)).startTimeMs);
+        bool hasEst = false;
+        qint64 estDelta = 0;
+        if (leftPos >= 0 && rightPos >= 0) {
+            const qint64 srcL = qint64(source.lines.at(rows.at(anchors.at(leftPos))).startTimeMs);
+            const qint64 srcR = qint64(source.lines.at(rows.at(anchors.at(rightPos))).startTimeMs);
+            const qint64 dL = anchorDeltas.at(leftPos);
+            const qint64 dR = anchorDeltas.at(rightPos);
+            const qint64 span = srcR - srcL;
+            if (span > 0) {
+                estDelta = std::llround(double(dL) + double(dR - dL) * double(srcI - srcL) / double(span));
+            } else {
+                estDelta = (dL + dR) / 2;
+            }
+            hasEst = true;
+        } else if (tightGlobal) {
+            estDelta = trend;
+            hasEst = true;
+        } else if (anchors.size() >= 2) {
+            const qsizetype a = leftPos < 0 ? 0 : anchors.size() - 2;
+            const qsizetype b = a + 1;
+            const qint64 srcA = qint64(source.lines.at(rows.at(anchors.at(a))).startTimeMs);
+            const qint64 srcB = qint64(source.lines.at(rows.at(anchors.at(b))).startTimeMs);
+            const qint64 span = srcB - srcA;
+            if (span > 0) {
+                const qint64 dA = anchorDeltas.at(a);
+                const qint64 dB = anchorDeltas.at(b);
+                double raw = double(dA) + double(dB - dA) * double(srcI - srcA) / double(span);
+                const qint64 nearD = leftPos < 0 ? dA : dB;
+                if ((nearD < 0 && raw > 0.0) || (nearD > 0 && raw < 0.0)) raw = 0.0;
+                estDelta = std::llround(raw);
+                hasEst = true;
+            }
+        }
+        if (!hasEst || (estDelta >= -lagMs && estDelta <= leadMs)) continue;
+        const qint64 cand = std::clamp<qint64>(srcI + estDelta, 0, std::max(0, durationMs - 1));
+        const qint64 loBound = leftPos >= 0
+            ? (confirmedMove.at(anchors.at(leftPos)) ? qint64(moves.at(anchors.at(leftPos)))
+                                                     : qint64(source.lines.at(rows.at(anchors.at(leftPos))).startTimeMs))
+            : qint64(-1);
+        const qint64 hiBound = rightPos >= 0
+            ? (confirmedMove.at(anchors.at(rightPos)) ? qint64(moves.at(anchors.at(rightPos)))
+                                                      : qint64(source.lines.at(rows.at(anchors.at(rightPos))).startTimeMs))
+            : qint64(durationMs);
+        if (cand > loBound && cand < hiBound) moves[i] = int(cand);
+    }
+}
+
 Correction overlay(const Lyrics &original, const QList<int> &rows, QList<int> starts,
+                   const QList<bool> &confirmed, const QList<Evidence> &primaryEvidence,
                    const QJsonArray &primary, int durationMs)
 {
     auto selected = original;
-    // Choose a consistent subset. If moving a line crosses an untouched
-    // neighbour, try leaving it at source time; never sort lyrics into a new
-    // text order. Runs of jointly confirmed lines can still move together.
+    // Choose a consistent subset. If two moved lines cross, prefer dropping
+    // only the unconfirmed or lower-confidence side when that restores order;
+    // never sort lyrics into a new text order.
     for (qsizetype pass = 0; pass < rows.size(); ++pass) {
         bool changed = false;
         for (qsizetype i = 1; i < rows.size(); ++i) {
             const auto left = starts.at(i - 1);
             const auto right = starts.at(i);
             if (left < 0 && right < 0) continue;
-            const auto oldLeft = original.lines.at(rows.at(i - 1)).startTimeMs;
-            const auto oldRight = original.lines.at(rows.at(i)).startTimeMs;
+            const auto oldLeft = qint64(original.lines.at(rows.at(i - 1)).startTimeMs);
+            const auto oldRight = qint64(original.lines.at(rows.at(i)).startTimeMs);
             if ((left >= 0 ? qint64(left) : oldLeft) < (right >= 0 ? qint64(right) : oldRight)) continue;
-            starts[i - 1] = starts[i] = -1;
+            if (left >= 0 && right >= 0) {
+                const bool dropLeftFixes = oldLeft < qint64(right);
+                const bool dropRightFixes = qint64(left) < oldRight;
+                if (dropLeftFixes && !dropRightFixes) {
+                    starts[i - 1] = -1;
+                } else if (dropRightFixes && !dropLeftFixes) {
+                    starts[i] = -1;
+                } else if (dropLeftFixes && dropRightFixes) {
+                    const bool leftConf = confirmed.at(i - 1);
+                    const bool rightConf = confirmed.at(i);
+                    if (leftConf != rightConf) {
+                        if (leftConf) starts[i] = -1;
+                        else starts[i - 1] = -1;
+                    } else if (primaryEvidence.at(i - 1).confidence >= primaryEvidence.at(i).confidence) {
+                        starts[i] = -1;
+                    } else {
+                        starts[i - 1] = -1;
+                    }
+                } else {
+                    starts[i - 1] = starts[i] = -1;
+                }
+            } else {
+                starts[i - 1] = starts[i] = -1;
+            }
             changed = true;
         }
         if (!changed) break;
@@ -218,7 +337,7 @@ Correction overlay(const Lyrics &original, const QList<int> &rows, QList<int> st
     for (qsizetype i = 0; i < rows.size(); ++i) {
         if (starts.at(i) < 0) continue;
         auto &line = selected.lines[rows.at(i)];
-        if (!line.timings.isEmpty() || !line.backgroundTimings.isEmpty() || line.alternate)
+        if (line.timings.size() > 1 || !line.backgroundTimings.isEmpty() || line.alternate)
             return {};
         const auto start = starts.at(i);
         const auto delta = qint64(start) - line.startTimeMs;
@@ -226,33 +345,36 @@ Correction overlay(const Lyrics &original, const QList<int> &rows, QList<int> st
         line.endTimeMs = quint32(std::clamp(qint64(line.endTimeMs) + delta,
                                            qint64(start), qint64(durationMs)));
         // Keep the existing word highlighting when a line itself was
-        // verified. If a second pass adjusted its start, move the first
-        // pass's words by the same small delta, never across the next line.
-        const auto acoustic = primary.at(i).toObject();
-        const auto wordShift = qint64(start) - acoustic.value("start"_L1).toInt();
-        const auto nextStart = i + 1 < rows.size()
-            ? (starts.at(i + 1) >= 0 ? qint64(starts.at(i + 1)) : qint64(original.lines.at(rows.at(i + 1)).startTimeMs))
-            : qint64(durationMs);
-        const auto boundary = std::min(nextStart, qint64(durationMs));
+        // verified. Propagated lines shift cleanly without model word timings.
         QList<LyricWord> timings;
-        for (const auto &entry : acoustic.value("words"_L1).toArray()) {
-            const auto word = entry.toObject();
-            const int at = word.value("at"_L1).toInt(-1);
-            const int length = word.value("length"_L1).toInt();
-            const auto from = qint64(word.value("start"_L1).toInt(-1)) + wordShift;
-            const auto to = qint64(word.value("end"_L1).toInt(-1)) + wordShift;
-            if (at < 0 || length <= 0 || at > line.words.size() || length > line.words.size() - at
-                || from < start || from >= to || to > boundary
-                || (!timings.isEmpty() && from < timings.last().endTimeMs)) {
-                timings.clear();
-                break;
+        if (confirmed.at(i)) {
+            const auto acoustic = primary.at(i).toObject();
+            const auto wordShift = qint64(start) - acoustic.value("start"_L1).toInt();
+            const auto nextStart = i + 1 < rows.size()
+                ? (starts.at(i + 1) >= 0 ? qint64(starts.at(i + 1)) : qint64(original.lines.at(rows.at(i + 1)).startTimeMs))
+                : qint64(durationMs);
+            const auto boundary = std::min(nextStart, qint64(durationMs));
+            for (const auto &entry : acoustic.value("words"_L1).toArray()) {
+                const auto word = entry.toObject();
+                const int at = word.value("at"_L1).toInt(-1);
+                const int length = word.value("length"_L1).toInt();
+                const auto from = qint64(word.value("start"_L1).toInt(-1)) + wordShift;
+                const auto to = qint64(word.value("end"_L1).toInt(-1)) + wordShift;
+                if (at < 0 || length <= 0 || at > line.words.size() || length > line.words.size() - at
+                    || from < start || from >= to || to > boundary
+                    || (!timings.isEmpty() && from < timings.last().endTimeMs)) {
+                    timings.clear();
+                    break;
+                }
+                timings.append({quint32(from), quint32(to), at, length});
             }
-            timings.append({quint32(from), quint32(to), at, length});
         }
         if (!timings.isEmpty()) {
             line.timings = std::move(timings);
             line.endTimeMs = line.timings.last().endTimeMs;
             line.hasKnownEnd = true;
+        } else {
+            line.timings.clear();
         }
         moved = true;
     }
@@ -308,6 +430,10 @@ Correction assess(const Lyrics &source, const QList<int> &rows, const QJsonObjec
 
     const int localMinMs = songNeedsConfirm ? 350 : 150;
     dropUnstableMoves(source, rows, observed, moves, coherentNegMs, coherentPosMs, localMinMs);
+    QList<bool> confirmedKeep(rows.size(), false);
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        if (observed.at(i) >= 0 && moves.at(i) < 0) confirmedKeep[i] = true;
+    }
     // This is a confirmation trigger, not a rejection threshold. Confirm large
     // moves (>350 ms) AND moderate-confidence synthetic/w2v-BERT moves via a
     // second pass on a +10 ms shifted frame grid before accepting.
@@ -367,7 +493,15 @@ Correction assess(const Lyrics &source, const QList<int> &rows, const QJsonObjec
             moves[i] = (moves.at(i) + verified.at(i).start) / 2;
         }
     }
-    auto result = overlay(source, rows, std::move(moves), first.value("lines"_L1).toArray(), durationMs);
+    QList<bool> confirmedMove(rows.size(), false);
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        if (moves.at(i) >= 0) confirmedMove[i] = true;
+    }
+    if (!check.isEmpty()) {
+        propagateConfirmed(source, rows, observed, confirmedMove, confirmedKeep, moves, leadMs, lagMs, durationMs);
+    }
+    auto result = overlay(source, rows, std::move(moves), confirmedMove, primary,
+                          first.value("lines"_L1).toArray(), durationMs);
     if (unconfirmed && result.status == Status::Unchanged) result.status = Status::Disagree;
     return result;
 }

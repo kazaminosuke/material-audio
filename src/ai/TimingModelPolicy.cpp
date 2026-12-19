@@ -15,6 +15,31 @@ constexpr auto kJapaneseModel = "hubert-ja"_L1;
 
 enum class Script { Unsupported, Music, Japanese };
 
+bool isJapaneseOrUnknownTag(const QString &language)
+{
+    const auto tag = language.trimmed().toLower().replace(u'_', u'-').section(u'-', 0, 0);
+    return tag.isEmpty() || tag == "ja"_L1 || tag == "jpn"_L1 || tag == "und"_L1;
+}
+
+/// Script_Common marks that Qt classifies as letters (prolonged sound, repeat
+/// and closing marks) and should not count as an unsupported foreign script.
+bool isIgnoredMark(QChar c)
+{
+    switch (c.unicode()) {
+    case u'ー':
+    case u'ｰ':
+    case u'〆':
+    case u'ﾞ':
+    case u'ﾟ':
+    case u'〳':
+    case u'〴':
+    case u'〵':
+    case u'ʼ':
+    case u'ː': return true;
+    default: return false;
+    }
+}
+
 /// Conservative subset of the CTC letters in ai/data/letters.txt. A language
 /// tag alone cannot establish that HuBERT can sound out the sung words.
 Script scriptOf(const Lyrics &lyrics)
@@ -23,7 +48,7 @@ Script scriptOf(const Lyrics &lyrics)
     for (const auto &line : lyrics.lines) {
         if (line.rest) continue;
         for (const QChar c : line.words) {
-            if (!c.isLetter() || c == u'ー') continue;
+            if (!c.isLetter() || isIgnoredMark(c)) continue;
             switch (c.script()) {
             case QChar::Script_Hiragana:
             case QChar::Script_Katakana: kana = true; break;
@@ -40,8 +65,7 @@ Script scriptOf(const Lyrics &lyrics)
         }
     }
     if (!kana && !han && !other) return Script::Unsupported;
-    const auto lang = lyrics.language.trimmed().toLower().replace(u'_', u'-').section(u'-', 0, 0);
-    if (kana && !other && (lang.isEmpty() || lang == "ja"_L1 || lang == "und"_L1)) return Script::Japanese;
+    if (kana && !other && isJapaneseOrUnknownTag(lyrics.language)) return Script::Japanese;
     return Script::Music;
 }
 
@@ -89,20 +113,33 @@ AiModel *AiModels::timingFor(const Lyrics &lyrics, int durationMs) const
         // This opt-in combination always needs the music model. A wrong
         // language tag, unsupported script or non-Japanese song gets just
         // that first pass. Do not interpret Chinese-only Han as Japanese.
-        const auto tag = lyrics.language.trimmed().toLower().replace(u'_', u'-').section(u'-', 0, 0);
         bool kana = false;
-        if (tag.isEmpty() || tag == "ja"_L1 || tag == "und"_L1) {
+        int jpLetters = 0;
+        int greek = 0;
+        if (isJapaneseOrUnknownTag(lyrics.language)) {
             for (const auto &line : lyrics.lines) {
                 if (line.rest) continue;
                 for (const auto c : line.words) {
-                    if (!c.isLetter() || c == u'ー') continue;
-                    if (c.script() == QChar::Script_Hiragana || c.script() == QChar::Script_Katakana) kana = true;
-                    else if (c.script() != QChar::Script_Han && c.script() != QChar::Script_Latin)
+                    if (!c.isLetter() || isIgnoredMark(c)) continue;
+                    if (c.script() == QChar::Script_Hiragana || c.script() == QChar::Script_Katakana) {
+                        kana = true;
+                        ++jpLetters;
+                    } else if (c.script() == QChar::Script_Han) {
+                        ++jpLetters;
+                    } else if (c.script() == QChar::Script_Latin) {
+                        // Mixed Japanese-English lyrics are supported by TIFA.
+                    } else if (c.script() == QChar::Script_Greek) {
+                        ++greek;
+                    } else {
                         return m_timing.first();
+                    }
                 }
             }
         }
-        return kana ? ear() : m_timing.first();
+        // Isolated Greek symbols (α, β, ω, Δ) in predominantly Japanese lyrics
+        // should not downgrade the whole track from TIFA, while Greek songs still do.
+        const bool okGreek = greek == 0 || (jpLetters >= 3 && greek * 3 <= jpLetters);
+        return kana && okGreek ? ear() : m_timing.first();
     }
     AiModel *music = nullptr;
     AiModel *japanese = nullptr;

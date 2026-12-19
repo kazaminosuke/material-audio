@@ -212,7 +212,102 @@ def _drop_unstable_moves(
         moves[i] = -1
 
 
-def _overlay_starts(source_starts: list[int], starts: list[int]) -> tuple[str, list[int]]:
+def _propagate_confirmed(
+    source_starts: list[int],
+    observed: list[int],
+    confirmed_move: list[bool],
+    confirmed_keep: list[bool],
+    moves: list[int],
+    lead_ms: int,
+    lag_ms: int,
+    duration_ms: int,
+) -> None:
+    if duration_ms <= 0:
+        return
+    n = len(source_starts)
+    anchors: list[int] = []
+    anchor_deltas: list[int] = []
+    moved_count = 0
+    for i in range(n):
+        if confirmed_move[i] and moves[i] >= 0:
+            moved_count += 1
+            anchors.append(i)
+            anchor_deltas.append(moves[i] - source_starts[i])
+        elif confirmed_keep[i] and observed[i] >= 0:
+            anchors.append(i)
+            anchor_deltas.append(observed[i] - source_starts[i])
+    if moved_count == 0 or len(anchors) < needed(n):
+        return
+
+    ordered = sorted(anchor_deltas)
+    trend = ordered[len(ordered) // 2]
+    near = sum(1 for d in anchor_deltas if abs(d - trend) <= 450)
+    req_agree = len(anchor_deltas) if len(anchor_deltas) <= 2 else (len(anchor_deltas) * 2 + 2) // 3
+    tight_global = near >= req_agree
+
+    for i in range(n):
+        if confirmed_move[i] or confirmed_keep[i]:
+            continue
+        left_pos = -1
+        right_pos = -1
+        for a, idx in enumerate(anchors):
+            if idx < i:
+                left_pos = a
+            elif idx > i:
+                right_pos = a
+                break
+        src_i = source_starts[i]
+        est_delta: int | None = None
+        if left_pos >= 0 and right_pos >= 0:
+            src_l = source_starts[anchors[left_pos]]
+            src_r = source_starts[anchors[right_pos]]
+            d_l = anchor_deltas[left_pos]
+            d_r = anchor_deltas[right_pos]
+            span = src_r - src_l
+            if span > 0:
+                est_delta = int(round(d_l + (d_r - d_l) * (src_i - src_l) / span))
+            else:
+                est_delta = (d_l + d_r) // 2
+        elif tight_global:
+            est_delta = trend
+        elif len(anchors) >= 2:
+            a = 0 if left_pos < 0 else len(anchors) - 2
+            b = a + 1
+            src_a = source_starts[anchors[a]]
+            src_b = source_starts[anchors[b]]
+            span = src_b - src_a
+            if span > 0:
+                d_a = anchor_deltas[a]
+                d_b = anchor_deltas[b]
+                raw = d_a + (d_b - d_a) * (src_i - src_a) / span
+                near_d = d_a if left_pos < 0 else d_b
+                if (near_d < 0 and raw > 0.0) or (near_d > 0 and raw < 0.0):
+                    raw = 0.0
+                est_delta = int(round(raw))
+        if est_delta is None or (-lag_ms <= est_delta <= lead_ms):
+            continue
+        cand = max(0, min(duration_ms - 1, src_i + est_delta))
+        lo_bound = (
+            (moves[anchors[left_pos]] if confirmed_move[anchors[left_pos]] else source_starts[anchors[left_pos]])
+            if left_pos >= 0
+            else -1
+        )
+        hi_bound = (
+            (moves[anchors[right_pos]] if confirmed_move[anchors[right_pos]] else source_starts[anchors[right_pos]])
+            if right_pos >= 0
+            else duration_ms
+        )
+        if lo_bound < cand < hi_bound:
+            moves[i] = cand
+
+
+def _overlay_starts(
+    source_starts: list[int],
+    starts: list[int],
+    confirmed: list[bool] | None = None,
+    primary: list[Evidence] | None = None,
+    policy: str = "patched",
+) -> tuple[str, list[int]]:
     n = len(source_starts)
     chosen = list(starts)
     for _ in range(n):
@@ -222,12 +317,37 @@ def _overlay_starts(source_starts: list[int], starts: list[int]) -> tuple[str, l
             right = chosen[i]
             if left < 0 and right < 0:
                 continue
-            eff_left = left if left >= 0 else source_starts[i - 1]
-            eff_right = right if right >= 0 else source_starts[i]
+            old_left = source_starts[i - 1]
+            old_right = source_starts[i]
+            eff_left = left if left >= 0 else old_left
+            eff_right = right if right >= 0 else old_right
             if eff_left < eff_right:
                 continue
-            chosen[i - 1] = -1
-            chosen[i] = -1
+            if policy != "legacy" and left >= 0 and right >= 0:
+                drop_left_fixes = old_left < right
+                drop_right_fixes = left < old_right
+                if drop_left_fixes and not drop_right_fixes:
+                    chosen[i - 1] = -1
+                elif drop_right_fixes and not drop_left_fixes:
+                    chosen[i] = -1
+                elif drop_left_fixes and drop_right_fixes:
+                    left_conf = confirmed[i - 1] if confirmed is not None else False
+                    right_conf = confirmed[i] if confirmed is not None else False
+                    if left_conf != right_conf:
+                        if left_conf:
+                            chosen[i] = -1
+                        else:
+                            chosen[i - 1] = -1
+                    elif primary is not None and primary[i - 1].confidence >= primary[i].confidence:
+                        chosen[i] = -1
+                    else:
+                        chosen[i - 1] = -1
+                else:
+                    chosen[i - 1] = -1
+                    chosen[i] = -1
+            else:
+                chosen[i - 1] = -1
+                chosen[i] = -1
             changed = True
         if not changed:
             break
@@ -372,6 +492,7 @@ def assess_acoustic(
     _drop_unstable_moves(
         source_starts, observed, moves, coherent_neg_ms, coherent_pos_ms, local_min_ms
     )
+    confirmed_keep = [observed[i] >= 0 and moves[i] < 0 for i in range(n)]
 
     large_ms = 350
     if policy == "legacy":
@@ -444,7 +565,20 @@ def assess_acoustic(
         else:
             moves[i] = (moves[i] + verified[i].start) // 2
 
-    status, final_starts = _overlay_starts(source_starts, moves)
+    confirmed_move = [moves[i] >= 0 for i in range(n)]
+    if policy != "legacy" and check:
+        _propagate_confirmed(
+            source_starts,
+            observed,
+            confirmed_move,
+            confirmed_keep,
+            moves,
+            lead_ms,
+            lag_ms,
+            duration_ms,
+        )
+
+    status, final_starts = _overlay_starts(source_starts, moves, confirmed_move, primary, policy)
     if unconfirmed and status == "unchanged":
         status = "disagree"
     return (status, final_starts)
@@ -476,7 +610,7 @@ def assess_untimed(result: dict[str, Any], rows: int, policy: str = "patched") -
         if clear < needed(rows):
             return "weak"
     heard = sum(1 for ln in lines if isinstance(ln, dict) and bool(ln.get("heard")))
-    return "applied" if heard * 2 >= rows else "weak"
+    return "applied" if heard * 4 >= rows * 3 else "weak"
 
 
 def read_rss_mib(pid: int) -> dict[str, float]:

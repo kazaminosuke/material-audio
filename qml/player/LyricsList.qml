@@ -200,19 +200,11 @@ ListView {
     }
 
     onCountChanged: realignAfterLayout()
-    // Item.visible alone stays true when a window is minimized or hidden.
-    // Count each real lyrics surface, not the active/focused window.
-    readonly property bool viewingLyrics: visible && !suspended && width > 0 && height > 0
-        && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
-    onViewingLyricsChanged: LyricsTools.setViewed(list, viewingLyrics)
     onVisibleChanged: realignAfterLayout()
     onHeightChanged: realignAfterLayout()
     onWidthChanged: realignAfterLayout()
     onSuspendedChanged: if (!suspended) realignAfterLayout()
-    Component.onCompleted: {
-        LyricsTools.setViewed(list, viewingLyrics)
-        realignAfterLayout()
-    }
+    Component.onCompleted: realignAfterLayout()
 
     Connections {
         target: Player

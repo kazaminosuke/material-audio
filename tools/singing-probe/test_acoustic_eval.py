@@ -231,6 +231,58 @@ class AcousticEvalPolicyTest(unittest.TestCase):
         st_half, _ = ev.assess_acoustic(texts, source, m1, 12000, policy="patched", check=m2)
         self.assertEqual(st_half, "disagree")
 
+    def test_confirmed_offset_propagates_without_overlay_domino_collapse(self):
+        # Mirrors T5 +2000 ms: line 1 fails Pass 2 while lines 0/2/3 confirm at -2000 ms.
+        # Propagation shifts line 1 cleanly instead of leaving it at +2000 ms to domino-wipe 2 & 3.
+        texts = ["そらのうた", "うみのうた", "ほしのうた", "かぜのうた"]
+        source = [2575, 4905, 6810, 8850]
+        p1 = {
+            "backend": "ggml-vulkan",
+            "lines": [
+                _line(570, texts[0], 0.73),
+                _line(2890, texts[1], 0.65),
+                _line(4810, texts[2], 0.74),
+                _line(6850, texts[3], 0.72),
+            ],
+        }
+        p2 = {
+            "backend": "ggml-vulkan",
+            "lines": [
+                _line(590, texts[0], 0.81),   # unshifted 580 -> avg 575
+                _line(3090, texts[1], 0.60),  # unshifted 3080 -> delta 190 > 60 -> unconfirmed
+                _line(4820, texts[2], 0.75),  # unshifted 4810 -> avg 4810
+                _line(6860, texts[3], 0.74),  # unshifted 6850 -> avg 6850
+            ],
+        }
+        st, starts = ev.assess_acoustic(texts, source, p1, 12000, policy="patched", check=p2)
+        self.assertEqual(st, "applied")
+        self.assertEqual(starts[0], 575)
+        self.assertEqual(starts[2], 4810)
+        self.assertEqual(starts[3], 6850)
+        self.assertTrue(2800 <= starts[1] <= 3000, starts)
+
+        # Untimed heard gate matches production LyricsPreparation.cpp (75% heard).
+        half_heard = {
+            "confidence": 0.85,
+            "lines": [
+                _line(1000, texts[0], 0.85, heard=True),
+                _line(3000, texts[1], 0.85, heard=True),
+                _line(5000, texts[2], 0.10, heard=False),
+                _line(7000, texts[3], 0.10, heard=False),
+            ],
+        }
+        self.assertEqual(ev.assess_untimed(half_heard, 4, "patched"), "weak")
+        three_quarter_heard = {
+            "confidence": 0.85,
+            "lines": [
+                _line(1000, texts[0], 0.85, heard=True),
+                _line(3000, texts[1], 0.85, heard=True),
+                _line(5000, texts[2], 0.85, heard=True),
+                _line(7000, texts[3], 0.10, heard=False),
+            ],
+        }
+        self.assertEqual(ev.assess_untimed(three_quarter_heard, 4, "patched"), "applied")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -849,6 +849,10 @@ void Lyrics::markRests(quint32 durationMs)
             line.hasKnownEnd = false;
         } else if (!told) {
             end = std::max<qint64>(end, until > 0 && !last ? until : end);
+            // Never leave a synthetic +5000 ms fallback end past the recording
+            // duration when the last line starts near the end of the track.
+            if (!line.hasKnownEnd && durationMs > 0 && line.startTimeMs < durationMs && line.endTimeMs > durationMs)
+                line.endTimeMs = durationMs;
         }
         for (const auto &part : line.backgroundTimings) end = std::max<qint64>(end, part.endTimeMs);
         sungUntil = std::max(sungUntil, end);

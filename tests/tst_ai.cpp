@@ -733,6 +733,14 @@ private slots:
             source.language.clear();
             source.lines.first().words = u"君の歌 사랑"_s;
             QCOMPARE(models.timingFor(source, 5000), music);
+            source.lines.first().words = u"君の歌 α"_s;
+            QCOMPARE(models.timingFor(source, 5000), tifa);
+            source.lines.first().words = u"君の歌 αγάπη"_s;
+            QCOMPARE(models.timingFor(source, 5000), music);
+            source.lines.first().words = u"君の歌〆ｰ"_s;
+            source.language = u"jpn"_s;
+            QCOMPARE(models.timingFor(source, 5000), tifa);
+            source.language.clear();
             source.lines.first().words = u"未来"_s;
             QCOMPARE(models.timingFor(source, 5000), music);
             source.lines.first().words = u"未来ー"_s;
@@ -1095,6 +1103,57 @@ private slots:
         };
         QCOMPARE(acousticLyrics::assess(four, {0, 1, 2, 3}, halfBreak1, 15'000, halfBreak2, 10).status,
                  Status::Disagree);
+
+        // 6. After Pass-2 confirmation, an unconfirmed line in a -2000 ms song
+        //    receives the confirmed trend without model word timings and never
+        //    domino-wipes confirmed neighbours in overlay().
+        const auto shifted = makeLyrics({
+            {2575u, u"そらのうた"_s}, {4905u, u"うみのうた"_s},
+            {6810u, u"ほしのうた"_s}, {8850u, u"かぜのうた"_s}});
+        const QJsonObject prop1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(570, u"そらのうた"_s, 0.73),
+                makeLine(2890, u"うみのうた"_s, 0.65),
+                makeLine(4810, u"ほしのうた"_s, 0.74),
+                makeLine(6850, u"かぜのうた"_s, 0.72),
+            }},
+        };
+        const QJsonObject prop2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{
+                makeLine(590, u"そらのうた"_s, 0.81),
+                makeLine(3090, u"うみのうた"_s, 0.60), // +190 ms -> unconfirmed
+                makeLine(4820, u"ほしのうた"_s, 0.75),
+                makeLine(6860, u"かぜのうた"_s, 0.74),
+            }},
+        };
+        const auto propRes = acousticLyrics::assess(shifted, {0, 1, 2, 3}, prop1, 12'000, prop2, 10);
+        QCOMPARE(propRes.status, Status::Applied);
+        QCOMPARE(propRes.lyrics.lines.at(0).startTimeMs, 575u);
+        QVERIFY(propRes.lyrics.lines.at(1).startTimeMs >= 2800u && propRes.lyrics.lines.at(1).startTimeMs <= 3000u);
+        QVERIFY(propRes.lyrics.lines.at(1).timings.isEmpty());
+        QCOMPARE(propRes.lyrics.lines.at(2).startTimeMs, 4810u);
+        QVERIFY(!propRes.lyrics.lines.at(2).timings.isEmpty());
+        QCOMPARE(propRes.lyrics.lines.at(3).startTimeMs, 6850u);
+
+        // 7. Single full-line span TTML (timings.size() == 1) is NOT treated as
+        //    word-synced and clears any stale single span on overlay.
+        auto singleSpan = makeLyrics({{2000u, u"そらのうた"_s}, {4000u, u"うみのうた"_s}});
+        singleSpan.lines[0].timings = {LyricWord{2000u, 2800u, 0, 5}};
+        singleSpan.lines[1].timings = {LyricWord{4000u, 4800u, 0, 5}};
+        const QJsonObject span1{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{makeLine(1000, u"そらのうた"_s, 0.90), makeLine(3000, u"うみのうた"_s, 0.90)}},
+        };
+        const QJsonObject span2{
+            {u"backend"_s, u"ggml-vulkan"_s},
+            {u"lines"_s, QJsonArray{makeLine(1010, u"そらのうた"_s, 0.90), makeLine(3010, u"うみのうた"_s, 0.90)}},
+        };
+        const auto spanRes = acousticLyrics::assess(singleSpan, {0, 1}, span1, 8000, span2, 10);
+        QCOMPARE(spanRes.status, Status::Applied);
+        QCOMPARE(spanRes.lyrics.lines.at(0).startTimeMs, 1000u);
+        QCOMPARE(spanRes.lyrics.lines.at(1).startTimeMs, 3000u);
     }
 
     void failedSingingStageCannotPoisonLookaheadOrReplaceOriginal()
@@ -1397,6 +1456,47 @@ private slots:
         QVERIFY(!rig.tools.isPreviewing());
         QTRY_VERIFY(rig.core.heard.size() == 4 && !rig.tools.isPreparing());
         QVERIFY(!rig.tools.isPreviewing());
+
+        // When decoded PCM exceeds a playing track's live duration (heardMs > durationMs),
+        // prepareTiming caps effectiveDuration to the live duration so it rejects once
+        // instead of caching an un-hittable entry and looping every 400 ms.
+        {
+            Rig live;
+            live.core.sound = QByteArray(1950 * 32, '\1'); // 1950 ms PCM (> 1850 ms live stream)
+            live.core.duration = 1850;
+            auto clipped = live.song(u"Clipped"_s, "one\ntwo"); // helper ends at 1900 ms
+            clipped.durationMs = 1850;
+            live.play(clipped);
+            QTRY_COMPARE(live.player.durationMs(), 1850);
+            live.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+            QTRY_COMPARE(live.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"unsafe"_s);
+            QVERIFY(!live.tools.isPreviewing());
+            QCOMPARE(live.core.heard.size(), 1);
+            QTest::qWait(500);
+            QCOMPARE(live.core.heard.size(), 1);
+        }
+        // On a lookahead track whose catalogue duration is rounded down (1850 ms vs 1950 ms PCM),
+        // prepareTiming caches against heardMs so it becomes ready and previews once played at 1950 ms.
+        {
+            Rig ahead;
+            ahead.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+            ahead.settings.setLyricsLookahead(1);
+            ahead.core.sound = QByteArray(1950 * 32, '\1');
+            ahead.core.duration = 8000;
+            const auto first = ahead.song(u"Lead"_s, "first");
+            auto next = ahead.song(u"Rounded"_s, "one\ntwo"); // helper ends at 1900 ms
+            next.durationMs = 1850;
+            ahead.player.play(first, {first, next});
+            auto play = ahead.core.take(u"playFile"_s);
+            QVERIFY(play);
+            play->succeed();
+            QTRY_COMPARE(ahead.tools.preparationStatus().value(1).toMap().value(u"state"_s).toString(), u"ready"_s);
+            QCOMPARE(ahead.core.heard.count(next.localPath()), 1);
+            ahead.core.duration = 1950;
+            ahead.play(next);
+            QTRY_VERIFY(ahead.tools.isPreviewing());
+            QCOMPARE(ahead.core.heard.count(next.localPath()), 1);
+        }
     }
 
     void automaticAbstentionSkipsOnlyTheUnsupportedSong()
@@ -1901,6 +2001,95 @@ private slots:
         rig.settings.setWordLyrics(!rig.settings.wordLyrics());
         QTRY_COMPARE(stage(2), u"ready"_s);
         QCOMPARE(rig.timingTargets().size(), 6);
+    }
+
+    void untimedOriginalVersionSingleSpanAndLegacyDelayAreAutoPrepared()
+    {
+        // A1: untimed originalVersion (e.g. VocaDB cover lyrics) can be auto-timed.
+        {
+            Rig rig(true);
+            rig.player.setLyricsDirectory(rig.directory.filePath(u"lyrics"_s));
+            rig.settings.setExternalLyricsEnabled(true);
+            rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+            Song song;
+            song.uri = u"youtube:track:vocadb00001"_s;
+            song.name = u"Cover"_s;
+            song.artists = u"Singer"_s;
+            song.durationMs = 8'000;
+            rig.player.play(song, {song});
+            const auto play = rig.core.take(u"playTrack"_s);
+            const auto primary = rig.core.take(u"youtubeRequest"_s);
+            QVERIFY(play && primary);
+            play->succeed();
+            primary->succeed(u"{}"_s);
+            std::shared_ptr<PendingCall> external;
+            QVERIFY(QTest::qWaitFor([&] { return (external = rig.core.take(u"youtubeRequest"_s)) != nullptr; }));
+            external->succeed(uR"({"plainLyrics":"きみのうた\nそらのうた","provider":"VocaDB","originalVersion":true})"_s);
+            QTRY_VERIFY(rig.player.hasLyrics() && rig.player.lyricsOriginalVersion());
+            QTRY_VERIFY(rig.tools.isPreviewing());
+            QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+        }
+        // A2 + A4 + B1: 1-span TTML, legacy global lyricsDelayMs fallback, and
+        // last LRC line starting within 5 s of track end are not silently skipped.
+        {
+            Rig rig;
+            rig.settings.setValue(u"lyricsDelayMs"_s, -125); // legacy global fallback only
+            rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+            Song ttmlSong;
+            ttmlSong.name = u"SingleSpan"_s;
+            ttmlSong.artists = u"Artist"_s;
+            ttmlSong.uri = QUrl::fromLocalFile(rig.directory.filePath(u"SingleSpan.flac"_s)).toString();
+            ttmlSong.durationMs = 8'000;
+            QFile ttml(rig.directory.filePath(u"SingleSpan.ttml"_s));
+            QVERIFY(ttml.open(QIODevice::WriteOnly));
+            ttml.write("<tt><body><div>"
+                       "<p begin=\"1000ms\" end=\"1800ms\"><span begin=\"1000ms\" end=\"1800ms\">きみのうた</span></p>"
+                       "<p begin=\"2000ms\" end=\"2800ms\"><span begin=\"2000ms\" end=\"2800ms\">そらのうた</span></p>"
+                       "</div></body></tt>");
+            ttml.close();
+            rig.play(ttmlSong);
+            QTRY_VERIFY(rig.tools.isPreviewing());
+            QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+            // Explicit per-track offset still overrides automatic preview.
+            rig.player.setLyricsDelayMs(150);
+            QVERIFY(!rig.tools.isPreviewing());
+            QCOMPARE(rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(), u"manual"_s);
+
+            // B1: last line starts within 5 s of track end (synthetic +5000 ms end > durationMs).
+            auto nearEnd = rig.song(u"NearEnd"_s,
+                                    "[00:00.680]きみのうた\n[00:01.680]そらのうた\n[00:05.00]low-evidence");
+            nearEnd.durationMs = 8'000;
+            rig.core.duration = 8'000;
+            rig.play(nearEnd);
+            QTRY_VERIFY(rig.tools.isPreviewing());
+            QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+            QCOMPARE(rig.player.shownLyrics()->lines.last().startTimeMs, 5000u);
+            QVERIFY(rig.player.shownLyrics()->lines.last().endTimeMs <= 8'000u);
+        }
+    }
+
+    void readingsQueueBehindInFlightInferenceWithoutKillingIt()
+    {
+        Rig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.settings.setLyricsLookahead(1);
+        const auto a = rig.song(u"First"_s, "[00:01]うた");
+        const auto b = rig.song(u"Next"_s, "[00:01]hold-queue");
+        rig.player.play(a, {a, b});
+        const auto play = rig.core.take(u"playFile"_s);
+        QVERIFY(play);
+        play->succeed();
+        QTRY_COMPARE(rig.timingTargets().size(), 3); // 2 passes for a + Pass 1 started for b
+        QCOMPARE(rig.tools.preparationStatus().value(1).toMap().value(u"state"_s).toString(), u"inference"_s);
+        // Enabling Furigana while b is mid-inference must NOT SIGKILL b's preparation.
+        rig.tools.setReading(LyricsTools::Furigana);
+        QVERIFY(rig.tools.isPreparing());
+        QFile release(rig.directory.filePath(u"helper.release"_s));
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_COMPARE(rig.shown(0, LyricsModel::RomajiRole).toString(), u"r:うた"_s);
+        QTRY_COMPARE(rig.tools.preparationStatus().value(1).toMap().value(u"state"_s).toString(), u"ready"_s);
+        QCOMPARE(rig.timingTargets().size(), 4); // b Pass 1 was never restarted
     }
 
     void queuedManualOffsetIsSkippedBeforeReadingAudio()

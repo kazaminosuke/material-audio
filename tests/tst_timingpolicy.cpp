@@ -77,6 +77,8 @@ private slots:
         QTest::newRow("mixed Hangul") << u"君のうた 사랑"_s << none << 400000 << u"cpu"_s << music;
         QTest::newRow("han only") << u"春風"_s << u"ja"_s << 400000 << u"cpu"_s << music;
         QTest::newRow("contradictory tag") << japanese << u"zh-TW"_s << 400000 << u"cpu"_s << music;
+        QTest::newRow("jpn tag") << japanese << u"jpn"_s << 400000 << u"cpu"_s << ja;
+        QTest::newRow("script common marks") << u"君のうた〆ｰﾞﾟ〳〵ʼː"_s << none << 400000 << u"cpu"_s << ja;
         QTest::newRow("unsupported script") << u"गीत"_s << none << 400000 << u"cpu"_s << none;
         QTest::newRow("symbols only") << u"♪ ー"_s << u"ja"_s << 400000 << u"cpu"_s << none;
     }

@@ -32,6 +32,12 @@ Item {
 
     property MaterialScheme scheme: PlayerStyle.darkScheme
     readonly property color glow: Qt.rgba(PlayerStyle.primary.r, PlayerStyle.primary.g, PlayerStyle.primary.b, 0.5)
+    // Track the lyrics surface itself, not LyricsList.visible (which hides via
+    // Reveal.shown while loading lyrics or playing an instrumental).
+    readonly property bool viewingLyrics: visible && width > 0 && height > 0
+        && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
+    onViewingLyricsChanged: LyricsTools.setViewed(root, viewingLyrics)
+    Component.onCompleted: LyricsTools.setViewed(root, viewingLyrics)
 
     Column {
         anchors.centerIn: parent

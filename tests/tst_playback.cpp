@@ -2418,6 +2418,14 @@ private slots:
         withCue->markRests(30'000);
         QVERIFY(withCue->lines.first().hasKnownEnd);
         QCOMPARE(withCue->lines.first().endTimeMs, 4000u);
+
+        // Synthetic +5000 ms end on a final line near track end is clamped to durationMs.
+        auto nearEnd = Lyrics::fromLrc(QStringLiteral("[00:01]first\n[00:06]final"));
+        QVERIFY(nearEnd);
+        QCOMPARE(nearEnd->lines.last().endTimeMs, 11'000u);
+        nearEnd->markRests(8'000);
+        QCOMPARE(nearEnd->lines.last().endTimeMs, 8'000u);
+        QVERIFY(!nearEnd->lines.last().hasKnownEnd);
     }
 
     void simultaneousCuesShareOneGapWithoutLosingTextOrder()

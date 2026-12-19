@@ -431,7 +431,10 @@ void LyricsTools::showReadings()
         return;
     }
     if (m_views.isEmpty() || (m_readingTask.isRunning() && m_readingsFor == key)) return;
-    stopPreparation();
+    // Queue lightweight readings behind an in-flight inference/handoff instead
+    // of killing swiftify-ai mid-alignment.
+    if (!m_handoff.isActive() && (!m_preparing.isRunning() || m_preparingState != "inference"_L1))
+        stopPreparation();
     m_readingsFor = key;
     detach(runReadings(key, m_lines, m_readingTask.renew()));
 }

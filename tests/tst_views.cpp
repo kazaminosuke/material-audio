@@ -5283,6 +5283,18 @@ private slots:
         QTRY_VERIFY(rig.player.lyricsPreparationSuspended());
         QVERIFY(side->setProperty("suspended", false));
         QTRY_VERIFY(!rig.player.lyricsPreparationSuspended());
+        // Playing an instrumental (no lyrics) while LyricsPanel stays open must
+        // not suspend lookahead preparation.
+        Song instrumental;
+        instrumental.name = QStringLiteral("Instrumental");
+        instrumental.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("instrumental.flac"))).toString();
+        instrumental.durationMs = 8000;
+        rig.player.play(instrumental, {instrumental});
+        const auto instPlay = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(instPlay);
+        instPlay->succeed();
+        QTRY_VERIFY(!rig.player.isLoadingLyrics() && !rig.player.hasLyrics());
+        QVERIFY(!rig.player.lyricsPreparationSuspended());
         side->setVisible(false);
         QTRY_VERIFY(rig.player.lyricsPreparationSuspended());
     }

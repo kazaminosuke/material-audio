@@ -2837,6 +2837,13 @@ int PlaybackController::savedLyricsDelay(const Song &song) const
                       -kLyricsDelayLimitMs, kLyricsDelayLimitMs);
 }
 
+bool PlaybackController::hasManualLyricsDelay(const Song &song) const
+{
+    const QString key = trackLyricsDelayKey(song);
+    if (!m_settings->contains(key)) return false;
+    return std::clamp(m_settings->value(key, 0).toInt(), -kLyricsDelayLimitMs, kLyricsDelayLimitMs) != 0;
+}
+
 void PlaybackController::restoreLyricsDelay()
 {
     const int delay = m_currentSong ? savedLyricsDelay(*m_currentSong)

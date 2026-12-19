@@ -221,6 +221,9 @@ public:
     /// applied; empty between lines and for unsynchronized lyrics
     Q_INVOKABLE QString lyricLineTextAt(int positionMs) const;
     int savedLyricsDelay(const Song &song) const;
+    /// True only when `song` itself has an explicit non-zero per-track offset
+    /// saved, ignoring the legacy global `lyricsDelayMs` fallback.
+    bool hasManualLyricsDelay(const Song &song) const;
     int lyricsDelayMs() const { return m_lyricsDelayMs; }
     int lyricsOffsetMs() const;
     void setLyricsDelayMs(int delayMs);
