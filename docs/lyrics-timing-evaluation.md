@@ -15,7 +15,7 @@
 | 候補 | 判断根拠 |
 | --- | --- |
 | [w2v-BERT 2.0 Music Lyrics](https://huggingface.co/mrfakename/w2v-bert-2.0-music-lyrics-ctc) | 伴奏つきの歌唱向け。921 ラベル、歌声の有無も出力。従来の既定モデルと Vulkan 経路を維持。 |
-| [Japanese HuBERT v4](https://huggingface.co/air-air/japanese-hubert-base-phoneme-ctc-v4-ONNX) | [prj-beatrice 版](https://huggingface.co/prj-beatrice/japanese-hubert-base-phoneme-ctc-v4)の音素認識モデルを ONNX 化。16 kHz、入力の平均・分散の正規化なし、48 ラベル。日本語の読みと音素を照合する。 |
+| [Japanese HuBERT v4](https://huggingface.co/mikasa0231/japanese-hubert-base-phoneme-ctc-v4-onnx) | [prj-beatrice 版](https://huggingface.co/prj-beatrice/japanese-hubert-base-phoneme-ctc-v4)の音素認識モデルを ONNX 化（MatMul INT8）。16 kHz、入力の平均・分散の正規化なし、48 ラベル。日本語の読みと音素を照合する。 |
 | [MMS 300M](https://huggingface.co/romara-labs/mms-300m-1130-forced-aligner-ONNX) | 発話向け。31 ラベル。区間ごとに正規化して照合する。汎用の多言語ローマ字化機能ではなく、日本語の発音とラテン文字を扱う。非営利利用で明示的に選んだ場合のみ。 |
 | [MusicBeatSP](https://github.com/Kdroidwin/MusicBeatSP/tree/cad0f8ce503b194fe64426c7b28bc84e91f1e8d7/app/src/main/java/com/music/bitchord/data/lyrics) | `CtcModelStore.kt` は MMS FP32（1.26 GB）を別途取得し SHA-256 を照合。`CtcForcedLyricsAligner.kt` は 20 秒窓に前後 2 秒の文脈。今回の Swiftify は旧版の Q8 と 12 秒窓・前後 1 秒、現行の補正処理を組み合わせる。コードの移植はない。 |
 | [Qwen3-ForcedAligner-0.6B](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B) | Apache-2.0、日本語を含む 11 言語で最長 5 分の音声。日本語歌唱の誤差は ASR の認識率からは判断できない。別のランタイム・モデル形式が必要で、今回の比較実行には含めない。 |
@@ -48,7 +48,7 @@
 python3 -B tests/test_benchmark_lyrics.py
 python3 -B tools/benchmark_lyrics.py ./build/swiftify-ai /path/to/manifest.json \
   --model w2v-bert-lyrics=/path/to/model.onnx.data \
-  --model hubert-ja=/path/to/model_q4.onnx --threads 1
+  --model hubert-ja=/path/to/phoneme_ctc.onnx --threads 1
 ```
 
 英語 Wav2Vec2 Base 960h と日本語 XLSR は製品から削除した。以前の数値を再現する場合は、下記の旧ワーカーと同じ入力を使用する。MMS は利用条件を満たす場合に限り、`--model mms-300m=/path/to/model.q8.onnx` を追加する。

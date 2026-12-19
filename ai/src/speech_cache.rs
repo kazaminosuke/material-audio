@@ -24,7 +24,8 @@ struct Identity {
 
 impl Identity {
     fn reusable(&self) -> bool {
-        self.modified.is_some() && self.size <= 64 * 1024 * 1024
+        // Covers Japanese HuBERT v4 INT8 (~122 MB) while excluding MMS 300M (~356 MB).
+        self.modified.is_some() && self.size <= 160 * 1024 * 1024
     }
 
     fn read(path: &Path) -> Result<Self, String> {
@@ -87,7 +88,7 @@ mod tests {
     fn changes_and_unverifiable_weights_disallow_reuse() {
         let original = || Identity {
             path: "test.onnx".into(),
-            size: 63_010_793,
+            size: 121_989_701,
             modified: Some(SystemTime::UNIX_EPOCH),
             #[cfg(unix)]
             inode: 4,
@@ -100,7 +101,7 @@ mod tests {
         let mut key = original();
         key.size += 1;
         assert_ne!(key, original());
-        key.size = 70_000_000;
+        key.size = 200_000_000;
         assert!(!key.reusable());
         let mut key = original();
         key.modified = None;

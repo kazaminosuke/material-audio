@@ -981,6 +981,63 @@ def load_manifests(paths: list[Path]) -> list[dict[str, Any]]:
     return items
 
 
+def _has_kana(texts: list[str]) -> bool:
+    return any(
+        ("\u3040" <= ch <= "\u309f") or ("\u30a0" <= ch <= "\u30ff") or ("\uff65" <= ch <= "\uff9f")
+        for line in texts
+        for ch in line
+    )
+
+
+def _eval_with_policy(
+    session: HelperSession,
+    *,
+    model: Path,
+    model_id: str,
+    device: str,
+    refiner: Path | None,
+    threads: int,
+    texts: list[str],
+    pcm: bytes,
+    known: list[int] | None,
+    duration_ms: int,
+    scenario: str,
+    pol: str,
+    res1: dict[str, Any],
+    pass2_cache: dict[str, Any] | None,
+) -> tuple[str, list[int], bool, dict[str, Any] | None]:
+    if scenario == "untimed":
+        status = assess_untimed(res1, len(texts), pol, duration_ms=duration_ms)
+        final_starts = [int(ln.get("start", -1)) for ln in res1.get("lines", [])]
+        return status, final_starts, False, pass2_cache
+    assert known is not None
+    status, final_starts = assess_acoustic(texts, known, res1, duration_ms, policy=pol)
+    if status != "check_large_move":
+        return status, final_starts, False, pass2_cache
+    if pass2_cache is None:
+        pass2_cache = session.run_timing(
+            model=model,
+            model_id=model_id,
+            device=device,
+            lines=texts,
+            pcm=shift_pcm_plus_10ms(pcm),
+            known=[k + CHECK_SHIFT_MS for k in known],
+            refiner=refiner,
+            threads=threads,
+        )
+    res2 = pass2_cache["result"] or {"lines": []}
+    status, final_starts = assess_acoustic(
+        texts,
+        known,
+        res1,
+        duration_ms,
+        policy=pol,
+        check=res2,
+        check_shift_ms=CHECK_SHIFT_MS,
+    )
+    return status, final_starts, True, pass2_cache
+
+
 def run_eval(args: argparse.Namespace) -> dict[str, Any]:
     items = load_manifests(args.manifest)
     if args.only:
@@ -1042,49 +1099,77 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
                     continue
 
                 pass2_cache: dict[str, Any] | None = None
+                fb_pass1_cache: dict[str, Any] | None = None
+                fb_pass2_cache: dict[str, Any] | None = None
                 policy_out: dict[str, Any] = {}
                 for pol in policies:
-                    if scenario == "untimed":
-                        status = assess_untimed(res1, len(texts), pol, duration_ms=duration_ms)
-                        final_starts = [
-                            int(ln.get("start", -1)) for ln in res1.get("lines", [])
-                        ]
-                        used_pass2 = False
-                    else:
-                        assert known is not None
-                        status, final_starts = assess_acoustic(
-                            texts, known, res1, duration_ms, policy=pol
-                        )
-                        used_pass2 = False
-                        if status == "check_large_move":
-                            if pass2_cache is None:
-                                pass2_cache = session.run_timing(
-                                    model=args.model,
-                                    model_id=args.model_id,
-                                    device=args.device,
-                                    lines=texts,
-                                    pcm=shift_pcm_plus_10ms(pcm),
-                                    known=[k + CHECK_SHIFT_MS for k in known],
-                                    refiner=args.refiner,
-                                    threads=args.threads,
-                                )
-                            used_pass2 = True
-                            res2 = pass2_cache["result"] or {"lines": []}
-                            status, final_starts = assess_acoustic(
-                                texts,
-                                known,
-                                res1,
-                                duration_ms,
-                                policy=pol,
-                                check=res2,
-                                check_shift_ms=CHECK_SHIFT_MS,
+                    status, final_starts, used_pass2, pass2_cache = _eval_with_policy(
+                        session,
+                        model=args.model,
+                        model_id=args.model_id,
+                        device=args.device,
+                        refiner=args.refiner,
+                        threads=args.threads,
+                        texts=texts,
+                        pcm=pcm,
+                        known=known,
+                        duration_ms=duration_ms,
+                        scenario=scenario,
+                        pol=pol,
+                        res1=res1,
+                        pass2_cache=pass2_cache,
+                    )
+                    used_fallback = False
+                    active_res1 = res1
+                    if (
+                        pol == "patched"
+                        and args.fallback_model is not None
+                        and status in ("weak", "disagree")
+                        and _has_kana(texts)
+                    ):
+                        if fb_pass1_cache is None:
+                            fb_pass1_cache = session.run_timing(
+                                model=args.fallback_model,
+                                model_id=args.fallback_model_id,
+                                device=args.fallback_device,
+                                lines=texts,
+                                pcm=pcm,
+                                known=known,
+                                refiner=args.fallback_refiner,
+                                threads=args.threads,
                             )
+                        fb_res1 = fb_pass1_cache["result"]
+                        if isinstance(fb_res1, dict):
+                            fb_status, fb_starts, fb_pass2, fb_pass2_cache = _eval_with_policy(
+                                session,
+                                model=args.fallback_model,
+                                model_id=args.fallback_model_id,
+                                device=args.fallback_device,
+                                refiner=args.fallback_refiner,
+                                threads=args.threads,
+                                texts=texts,
+                                pcm=pcm,
+                                known=known,
+                                duration_ms=duration_ms,
+                                scenario=scenario,
+                                pol=pol,
+                                res1=fb_res1,
+                                pass2_cache=fb_pass2_cache,
+                            )
+                            if fb_status in ("applied", "unchanged"):
+                                status = fb_status
+                                final_starts = fb_starts
+                                used_pass2 = used_pass2 or fb_pass2
+                                used_fallback = True
+                                active_res1 = fb_res1
 
-                    raw_starts = [int(ln.get("start", -1)) for ln in res1.get("lines", [])]
+                    raw_starts = [int(ln.get("start", -1)) for ln in active_res1.get("lines", [])]
                     rec_pol: dict[str, Any] = {
                         "status": status,
                         "pass2": used_pass2,
                     }
+                    if used_fallback:
+                        rec_pol["fallback_model"] = args.fallback_model_id
                     if not scenario.startswith("neg_"):
                         rec_pol["after_err"] = [a - b for a, b in zip(final_starts, gt_starts)]
                         rec_pol["raw_err"] = [a - b for a, b in zip(raw_starts, gt_starts)]
@@ -1326,6 +1411,10 @@ def main() -> None:
     p_eval.add_argument("--model", type=Path, required=True)
     p_eval.add_argument("--model-id", default="w2v-bert-lyrics")
     p_eval.add_argument("--refiner", type=Path)
+    p_eval.add_argument("--fallback-model", type=Path)
+    p_eval.add_argument("--fallback-model-id", default="hubert-ja")
+    p_eval.add_argument("--fallback-refiner", type=Path)
+    p_eval.add_argument("--fallback-device", default="cpu", choices=("auto", "gpu", "cpu"))
     p_eval.add_argument("--device", default="gpu", choices=("auto", "gpu", "cpu"))
     p_eval.add_argument("--threads", type=int, default=3)
     p_eval.add_argument("--policy", default="both", choices=("legacy", "patched", "both"))

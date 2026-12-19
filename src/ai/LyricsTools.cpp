@@ -247,10 +247,27 @@ bool LyricsTools::timingAbstained() const
     return timingEligible() && m_models->automaticTimingModel() && !selectedTimingModel();
 }
 
-LyricsTools::TimingTarget LyricsTools::timingTarget(const AiModel *model) const
+AiModel *LyricsTools::readyModel(QLatin1StringView modelId) const
 {
-    if (model->modelId() == "tifa-ja-st"_L1)
-        return {model->modelId(), m_models->timing().first()->path(), m_models->timingDevice(model), model->path()};
+    for (auto *model : m_models->timing()) {
+        if (model->modelId() == modelId && model->isReady()) return model;
+    }
+    return nullptr;
+}
+
+LyricsTools::TimingTarget LyricsTools::timingTarget(const AiModel *model, const Lyrics *lyrics) const
+{
+    auto *tifa = readyModel("tifa-ja-st"_L1);
+    if (model->modelId() == "tifa-ja-st"_L1) {
+        auto *music = m_models->timing().first();
+        if (music->isReady())
+            return {model->modelId(), music->path(), m_models->timingDevice(model), model->path()};
+        if (auto *hubert = readyModel("hubert-ja"_L1); hubert && m_models->device() != "gpu"_L1)
+            return {u"hubert-ja"_s, hubert->path(), u"cpu"_s, model->path()};
+        return {model->modelId(), music->path(), m_models->timingDevice(model), model->path()};
+    }
+    if (model->modelId() == "hubert-ja"_L1 && tifa && (!lyrics || m_models->supportsSingingRefiner(*lyrics)))
+        return {model->modelId(), model->path(), m_models->timingDevice(model), tifa->path()};
     return {model->modelId(), model->path(), m_models->timingDevice(model), {}};
 }
 
@@ -637,7 +654,8 @@ void LyricsTools::hear(bool anew)
         if (!model || !model->isReady()) return;
     }
     m_skipCurrent = true;
-    m_currentTarget = timingTarget(model);
+    const auto &source = m_player->sourceLyrics();
+    m_currentTarget = timingTarget(model, source ? &*source : nullptr);
     begin(Timing);
     if (m_job == Timing) detach(runHear(anew, m_currentTarget, m_hearing.renew()));
 }
@@ -672,22 +690,54 @@ QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken t
             words.append(line.words);
             known.append(qint64(line.startTimeMs));
         }
-        auto request = target.request();
-        request.insert(u"lines"_s, words);
-        request.insert(u"samples"_s, heard.size() / 2);
-        if (correcting) request.insert(u"known"_s, known);
-        const QJsonObject result =
-            co_await m_helper->run(request, std::move(heard), token, [this, token](const QJsonObject &said) {
-                if (!isCancelled(token)) advance(0.15 + 0.85 * said.value("progress"_L1).toDouble());
+        auto runHelper = [&](const TimingTarget &which, double from, double span) {
+            auto request = which.request();
+            request.insert(u"lines"_s, words);
+            request.insert(u"samples"_s, heard.size() / 2);
+            if (correcting) request.insert(u"known"_s, known);
+            QByteArray pcm = heard;
+            return m_helper->run(std::move(request), std::move(pcm), token, [this, token, from, span](const QJsonObject &said) {
+                if (!isCancelled(token)) advance(from + span * said.value("progress"_L1).toDouble());
             });
+        };
+        TimingTarget active = target;
+        QJsonObject result = co_await runHelper(active, 0.15, 0.85);
         throwIfCancelled(token);
-        recordBackend(target, u"manual"_s, result);
+        recordBackend(active, u"manual"_s, result);
         throwIfCancelled(token);
-        if (!target.refiner.isEmpty() && result.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1) {
+        const auto unreliable = [&](const TimingTarget &which, const QJsonObject &r) {
+            return !which.refiner.isEmpty() && r.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1;
+        };
+        const auto usable = [&](const TimingTarget &which, const QJsonObject &r) -> std::optional<Timed> {
+            if (unreliable(which, r) || (correcting && !r.value("anchored"_L1).toBool())) return std::nullopt;
+            return timed(lyrics, rows, r, duration, correcting);
+        };
+        auto better = usable(active, result);
+        const bool primaryWasMusic = active.modelId == "w2v-bert-lyrics"_L1 || active.modelId == "tifa-ja-st"_L1;
+        if (!better && primaryWasMusic && m_models->device() != "gpu"_L1
+            && m_models->supportsSingingRefiner(lyrics)) {
+            if (auto *hubert = readyModel("hubert-ja"_L1)) {
+                const auto fallbackTarget = timingTarget(hubert, &lyrics);
+                try {
+                    const QJsonObject fallbackResult = co_await runHelper(fallbackTarget, 0.55, 0.45);
+                    throwIfCancelled(token);
+                    recordBackend(fallbackTarget, u"manual"_s, fallbackResult);
+                    throwIfCancelled(token);
+                    if (auto rescued = usable(fallbackTarget, fallbackResult)) {
+                        active = fallbackTarget;
+                        result = fallbackResult;
+                        better = std::move(rescued);
+                    }
+                } catch (const AiError &) {
+                    // Preserve the primary error when the fallback fails.
+                }
+            }
+        }
+        if (unreliable(active, result)) {
             error = u"no-path"_s;
         } else if (correcting && !result.value("anchored"_L1).toBool()) {
             error = u"other-times"_s;
-        } else if (auto better = timed(lyrics, rows, result, duration, correcting)) {
+        } else if (better) {
             if (correcting && !better->isAnyBetter()) {
                 outcome = tr("The lyrics were right already.");
             } else {
@@ -705,7 +755,7 @@ QCoro::Task<> LyricsTools::runHear(bool anew, TimingTarget target, CancelToken t
                 if (!correcting && result.value("confidence"_L1).toDouble() < kSure) {
                     outcome = tr("The words were hard to make out, so this may not be right.");
                 }
-                if (!target.refiner.isEmpty()) {
+                if (active.modelId == "tifa-ja-st"_L1 && !active.refiner.isEmpty()) {
                     const auto detail = result.value("tifa"_L1).toObject();
                     if (detail.isEmpty() || detail.value("state"_L1).toString() == "fallback"_L1)
                         outcome = tr("TIFA could not run. Check its model and runtime. Showing the w2v-BERT preview.");

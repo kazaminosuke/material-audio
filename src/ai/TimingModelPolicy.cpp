@@ -106,40 +106,43 @@ void AiModels::setAutomaticTimingModel(bool automatic)
     emit earChanged();
 }
 
+bool AiModels::supportsSingingRefiner(const Lyrics &lyrics) const
+{
+    // A wrong language tag, unsupported script or non-Japanese song cannot use
+    // Japanese HuBERT / TIFA singing refinement. Do not treat Chinese-only Han as Japanese.
+    if (!isJapaneseOrUnknownTag(lyrics.language)) return false;
+    bool kana = false;
+    int jpLetters = 0;
+    int greek = 0;
+    for (const auto &line : lyrics.lines) {
+        if (line.rest) continue;
+        for (const auto c : line.words) {
+            if (!c.isLetter() || isIgnoredMark(c)) continue;
+            if (c.script() == QChar::Script_Hiragana || c.script() == QChar::Script_Katakana) {
+                kana = true;
+                ++jpLetters;
+            } else if (c.script() == QChar::Script_Han) {
+                ++jpLetters;
+            } else if (c.script() == QChar::Script_Latin) {
+                // Mixed Japanese-English lyrics are supported by HuBERT + TIFA.
+            } else if (c.script() == QChar::Script_Greek) {
+                ++greek;
+            } else {
+                return false;
+            }
+        }
+    }
+    // Isolated Greek symbols (α, β, ω, Δ) in predominantly Japanese lyrics
+    // should not downgrade the whole track, while Greek songs still do.
+    const bool okGreek = greek == 0 || (jpLetters >= 3 && greek * 3 <= jpLetters);
+    return kana && okGreek;
+}
+
 AiModel *AiModels::timingFor(const Lyrics &lyrics, int durationMs) const
 {
     if (!automaticTimingModel()) {
         if (ear()->modelId() != "tifa-ja-st"_L1) return ear();
-        // This opt-in combination always needs the music model. A wrong
-        // language tag, unsupported script or non-Japanese song gets just
-        // that first pass. Do not interpret Chinese-only Han as Japanese.
-        bool kana = false;
-        int jpLetters = 0;
-        int greek = 0;
-        if (isJapaneseOrUnknownTag(lyrics.language)) {
-            for (const auto &line : lyrics.lines) {
-                if (line.rest) continue;
-                for (const auto c : line.words) {
-                    if (!c.isLetter() || isIgnoredMark(c)) continue;
-                    if (c.script() == QChar::Script_Hiragana || c.script() == QChar::Script_Katakana) {
-                        kana = true;
-                        ++jpLetters;
-                    } else if (c.script() == QChar::Script_Han) {
-                        ++jpLetters;
-                    } else if (c.script() == QChar::Script_Latin) {
-                        // Mixed Japanese-English lyrics are supported by TIFA.
-                    } else if (c.script() == QChar::Script_Greek) {
-                        ++greek;
-                    } else {
-                        return m_timing.first();
-                    }
-                }
-            }
-        }
-        // Isolated Greek symbols (α, β, ω, Δ) in predominantly Japanese lyrics
-        // should not downgrade the whole track from TIFA, while Greek songs still do.
-        const bool okGreek = greek == 0 || (jpLetters >= 3 && greek * 3 <= jpLetters);
-        return kana && okGreek ? ear() : m_timing.first();
+        return supportsSingingRefiner(lyrics) ? ear() : m_timing.first();
     }
     AiModel *music = nullptr;
     AiModel *japanese = nullptr;
@@ -156,8 +159,12 @@ AiModel *AiModels::timingFor(const Lyrics &lyrics, int durationMs) const
 QString AiModels::timingDevice(const AiModel *model) const
 {
     // Only the music backend can delegate placement to the GPU-aware helper.
-    // For TIFA this device setting applies to the coarse pass only.
-    return model && (model->modelId() == kMusicModel || model->modelId() == "tifa-ja-st"_L1) ? device() : u"cpu"_s;
+    // For TIFA this device setting applies to the coarse pass only (CPU when backed by HuBERT).
+    if (!model) return u"cpu"_s;
+    if (model->modelId() == kMusicModel) return device();
+    if (model->modelId() == "tifa-ja-st"_L1)
+        return !m_timing.isEmpty() && m_timing.first()->isReady() ? device() : u"cpu"_s;
+    return u"cpu"_s;
 }
 
 } // namespace swiftify

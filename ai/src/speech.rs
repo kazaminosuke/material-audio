@@ -599,6 +599,7 @@ pub fn listen(
     let mask = model.node_id("attention_mask").ok();
     let output = model
         .node_id("logits")
+        .or_else(|err| model.node_id("log_probs").map_err(|_| err))
         .map_err(|error| format!("model: {error}"))?;
     let pool = Arc::new(ThreadPool::with_num_threads(threads));
     let labels = voice.labels();
@@ -823,5 +824,55 @@ mod tests {
                 timing::lay(&reader, &scores, &lines, Some(&[0, 30_000, 60_000, 90_000])).unwrap();
             assert!(!other.anchored);
         }
+    }
+
+    #[test]
+    fn speech_scores_are_idempotent_on_log_probs_and_emit_tifa_metadata() {
+        let reader = Reader::new().unwrap();
+        let width = Voice::Hubert.labels();
+        // Pre-normalized log_probs (as emitted by mikasa0231/phoneme_ctc.onnx)
+        // must remain unchanged through Scores::speech() within f32 precision.
+        let mut raw = vec![-20.0f32; width * 2];
+        raw[0] = 0.0;
+        raw[width + 4] = 0.0;
+        let first = Scores::speech(Voice::Hubert, raw).unwrap();
+        let mut normalized = Vec::with_capacity(width * 2);
+        normalized.extend_from_slice(first.frame(0));
+        normalized.extend_from_slice(first.frame(1));
+        let second = Scores::speech(Voice::Hubert, normalized).unwrap();
+        for f in 0..2 {
+            for (a, b) in first.frame(f).iter().zip(second.frame(f)) {
+                assert!((a - b).abs() < 1e-4, "drift at frame {f}: {a} vs {b}");
+            }
+        }
+        // HuBERT Stage 1 also emits un-inflated raw_end and non-primary
+        // reading_hints so TIFA Stage 2 can refine speech alignments directly.
+        let lines = vec!["永遠".to_owned()];
+        let mut frames = vec![0u16; 50];
+        let alt_pieces = pieces(&reader, Voice::Hubert, "とわ").unwrap();
+        for piece in &alt_pieces {
+            for &label in &piece.ways[0] {
+                frames.extend([label; 5]);
+                frames.extend([0; 5]);
+            }
+        }
+        frames.extend([0; 50]);
+        let mut values = vec![-20.0; width * frames.len()];
+        for (index, &label) in frames.iter().enumerate() {
+            values[index * width + usize::from(label)] = 0.0;
+        }
+        let scores = Scores::speech(Voice::Hubert, values).unwrap();
+        let timed = timing::lay(&reader, &scores, &lines, None).unwrap();
+        assert!(timed.lines[0].heard);
+        assert!(timed.lines[0].raw_end > timed.lines[0].start);
+        assert!(timed.lines[0].raw_end <= timed.lines[0].end);
+        assert_eq!(
+            timed.lines[0].reading_hints,
+            vec![crate::tifa_reading::Override {
+                at: 0,
+                length: 2,
+                kana: "とわ".into(),
+            }]
+        );
     }
 }

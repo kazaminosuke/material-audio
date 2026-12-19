@@ -289,7 +289,7 @@ void LyricsTools::watchPreparation()
         // arriving or leaving cannot invalidate a song's actual routing.
         const auto matches = [this](const TimingTarget &target, const Lyrics &lyrics, int duration) {
             const auto *model = timingModelFor(lyrics, duration);
-            return model && model->isReady() && target == timingTarget(model);
+            return model && model->isReady() && target == timingTarget(model, &lyrics);
         };
         const auto currentMatches = [this, &matches](const TimingTarget &target) {
             const auto &source = m_player->sourceLyrics();
@@ -332,7 +332,7 @@ void LyricsTools::watchPreparation()
             const auto *model = timingModelFor(source, current.durationMs);
             QByteArray key;
             if (model && model->isReady()) {
-                const auto target = timingTarget(model);
+                const auto target = timingTarget(model, &source);
                 key = keyFor(current, source, target.modelId, target.path, target.device, target.refiner,
                              m_settings->automaticLyricsTiming(), m_player->youtubeSessionGeneration());
             }
@@ -354,7 +354,16 @@ void LyricsTools::watchPreparation()
         emit lyricsChanged();
         schedulePreparation();
     });
-    for (auto *model : m_models->timing()) connect(model, &AiModel::changed, this, &LyricsTools::schedulePreparation);
+    for (auto *model : m_models->timing()) {
+        connect(model, &AiModel::changed, this, [this, model] {
+            if (model->modelId() == "hubert-ja"_L1 && model->isReady()) {
+                m_attempts.removeIf([](auto it) {
+                    return it->state == "weak"_L1 || it->state == "disagree"_L1;
+                });
+            }
+            schedulePreparation();
+        });
+    }
 }
 
 void LyricsTools::endSpeechBatch()
@@ -395,7 +404,7 @@ LyricsTools::Plan LyricsTools::plan(const Song &song, const Lyrics &lyrics, bool
     if (song.isLocalFile() && QFileInfo::exists(Lyrics::editedPath(song.localPath()))) return {u"saved"_s};
     const auto *model = timingModelFor(lyrics, song.durationMs);
     if (!model || !model->isReady()) return {u"model"_s};
-    const auto target = timingTarget(model);
+    const auto target = timingTarget(model, &lyrics);
     const auto key = keyFor(song, lyrics, target.modelId, target.path, target.device, target.refiner, scope,
                             m_player->youtubeSessionGeneration());
     if (key.isEmpty()) return {u"size"_s};
@@ -578,14 +587,139 @@ void LyricsTools::prepareNext()
     endSpeechBatch();
 }
 
-QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget target, QByteArray key, CancelToken token)
+QCoro::Task<LyricsTools::PreparationOutcome> LyricsTools::prepareWithTarget(
+    Song song, Lyrics lyrics, TimingTarget target, QByteArray heard, QList<int> rows, QJsonArray words,
+    QJsonArray known, int effectiveDuration, CancelToken token)
 {
     const auto mode = song.uri == m_song.uri ? u"current"_s : u"ahead"_s;
-    Lyrics prepared;
-    int preparedDuration = song.durationMs;
-    QString state = u"unsafe"_s;
-    bool transient = false;
+    PreparationOutcome outcome;
     bool verifying = false;
+    try {
+        auto request = target.request();
+        // Retain only the small HuBERT weights, and only when the next
+        // eligible item is actually queued with the same routing decision.
+        if (target.modelId == "hubert-ja"_L1) {
+            for (const auto &entry : m_player->preparedLyrics()) {
+                if (entry.song.uri == song.uri) continue;
+                const auto next = plan(entry.song, entry.lyrics, false);
+                if (next.state != "waiting"_L1) continue;
+                if (next.target == target) request.insert(u"retainModel"_s, true);
+                break;
+            }
+        }
+        // Leave headroom for the actual player even on large hosts.
+        request.insert(u"threads"_s, std::clamp(QThread::idealThreadCount() / 2, 1, 3));
+        request.insert(u"lines"_s, words);
+        request.insert(u"samples"_s, heard.size() / 2);
+        if (lyrics.synchronized) request.insert(u"known"_s, known);
+        m_preparingState = u"inference"_s;
+        m_prepareWatchdog.start(120'000);
+        emit preparationChanged();
+        throwIfCancelled(token);
+        const auto progress = [this, token](const QJsonObject &) {
+            if (!isCancelled(token)) m_prepareWatchdog.start(120'000);
+        };
+        // Keep one implicitly shared PCM buffer. Use the provider times as
+        // a first-pass hint, and never fetch the song again for confirmation.
+        QByteArray pcm = heard;
+        const QJsonObject result = co_await m_helper->run(request, std::move(pcm), token, progress);
+        throwIfCancelled(token);
+        m_speechLease.stop();
+        if (result.value("retainedModel"_L1).toBool()) m_speechLease.start(5'000);
+        recordBackend(target, mode, result);
+        throwIfCancelled(token);
+        const auto unavailable = [](const TimingTarget &model, const QJsonObject &r) {
+            const auto tifa = r.value("tifa"_L1).toObject();
+            return !model.refiner.isEmpty() && (tifa.isEmpty() || tifa.value("state"_L1).toString() == "fallback"_L1);
+        };
+        const auto weak = [&rows, effectiveDuration](const QJsonObject &r) {
+            return r.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1
+                || (r.value("confidence"_L1).toDouble() < 0.5 && !tifaSupportedUntimed(r, rows.size()))
+                || suspectUntimedClock(r, rows.size(), effectiveDuration);
+        };
+        const bool deferredRefiner = lyrics.synchronized && !target.refiner.isEmpty()
+            && result.value("tifa"_L1).toObject().isEmpty() && !result.value("anchored"_L1).toBool();
+        if (unavailable(target, result) && !deferredRefiner) {
+            // A failed refinement is not a successful coarse prediction.
+            outcome.state = u"singingUnavailable"_s;
+            outcome.transient = true;
+        } else if (!lyrics.synchronized) {
+            if (weak(result)) outcome.state = u"weak"_s;
+            else if (plausibleUntimed(lyrics, rows, result, effectiveDuration)) {
+                auto candidate = timed(lyrics, rows, result, quint32(effectiveDuration), false);
+                if (candidate && fitsRecording(candidate->lyrics, effectiveDuration))
+                    outcome.prepared = std::move(candidate->lyrics);
+            }
+        } else if (result.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1) {
+            outcome.state = u"weak"_s;
+        } else {
+            using Status = acousticLyrics::Status;
+            auto candidate = acousticLyrics::assess(lyrics, rows, result, effectiveDuration);
+            if (candidate.status == Status::CheckLargeMove) {
+                const auto backend = result.value("backend"_L1).toString();
+                const bool useGpuPass2 = target.device != "cpu"_L1
+                    && (backend == "ggml-vulkan"_L1 || backend == "ggml-gpu"_L1);
+                const bool readyAgain = co_await QtConcurrent::run(preparationGuard(useGpuPass2));
+                throwIfCancelled(token);
+                if (readyAgain) {
+                    verifying = true;
+                    // Run the same model once with the same hints on a shifted
+                    // frame grid, then convert its answer to the original clock.
+                    constexpr int shiftMs = 10, bytes = 160 * 2;
+                    if (heard.size() <= bytes) throw AiError(u"too-short"_s);
+                    QByteArray shiftedPcm = heard;
+                    shiftedPcm.chop(bytes);
+                    shiftedPcm.prepend(QByteArray(bytes, '\0'));
+                    QJsonArray shifted;
+                    for (const auto &time : known) shifted.append(time.toInt() + shiftMs);
+                    request.insert(u"known"_s, shifted);
+                    m_speechLease.stop();
+                    m_prepareWatchdog.start(120'000);
+                    const QJsonObject check = co_await m_helper->run(request, std::move(shiftedPcm), token, progress);
+                    throwIfCancelled(token);
+                    if (check.value("retainedModel"_L1).toBool()) m_speechLease.start(5'000);
+                    recordBackend(target, mode, check);
+                    if (check.value("tifa"_L1).toObject().value("state"_L1).toString() == "fallback"_L1) {
+                        outcome.state = u"singingUnavailable"_s;
+                    } else if (check.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1) {
+                        outcome.state = u"weak"_s;
+                    } else {
+                        // An empty helper result cannot authorize a large move.
+                        candidate = acousticLyrics::assess(lyrics, rows, result, effectiveDuration,
+                            check.isEmpty() ? QJsonObject{{u"lines"_s, QJsonArray{}}} : check, shiftMs);
+                    }
+                } else {
+                    // A temporary resource spike between passes is not evidence
+                    // against the song. Reuse the existing bounded retry budget.
+                    outcome.state = u"resourceLimit"_s;
+                    outcome.transient = true;
+                }
+            }
+            switch (candidate.status) {
+            case Status::Applied:
+                if (fitsRecording(candidate.lyrics, effectiveDuration)) outcome.prepared = std::move(candidate.lyrics);
+                break;
+            case Status::CheckLargeMove: break; // confirmation deferred or unavailable
+            case Status::Unchanged: outcome.state = u"unchanged"_s; break;
+            case Status::Disagree: outcome.state = u"disagree"_s; break;
+            case Status::Weak: outcome.state = u"weak"_s; break;
+            }
+        }
+    } catch (const AiError &error) {
+        outcome.transient = !verifying && error.reason() == "helper"_L1;
+        if (error.reason() == "no-gpu"_L1) outcome.state = u"gpu"_s;
+        else if (error.reason() == "gpu-load"_L1) outcome.state = u"gpuLoad"_s;
+        else if (error.reason() == "too-short"_L1) outcome.state = u"audioFailed"_s;
+        else if (error.reason() == "no-words"_L1 || error.reason() == "too-many-words"_L1) outcome.state = u"unsupported"_s;
+        else outcome.state = u"aiFailed"_s;
+    }
+    co_return outcome;
+}
+
+QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget target, QByteArray key, CancelToken token)
+{
+    PreparationOutcome outcome;
+    int preparedDuration = song.durationMs;
     try {
         const bool ready = co_await QtConcurrent::run(preparationGuard(target.device != "cpu"_L1));
         throwIfCancelled(token);
@@ -613,145 +747,55 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
             words.append(line.words);
             known.append(qint64(line.startTimeMs));
         }
-        auto request = target.request();
-        // Retain only the small HuBERT weights, and only when the next
-        // eligible item is actually queued with the same routing decision.
-        if (target.modelId == "hubert-ja"_L1) {
-            for (const auto &entry : m_player->preparedLyrics()) {
-                if (entry.song.uri == song.uri) continue;
-                const auto next = plan(entry.song, entry.lyrics, false);
-                if (next.state != "waiting"_L1) continue;
-                if (next.target == target) request.insert(u"retainModel"_s, true);
-                break;
-            }
-        }
-        // Leave headroom for the actual player even on large hosts.
-        request.insert(u"threads"_s, std::clamp(QThread::idealThreadCount() / 2, 1, 3));
-        request.insert(u"lines"_s, words);
-        request.insert(u"samples"_s, heard.size() / 2);
-        if (lyrics.synchronized) request.insert(u"known"_s, known);
         if (heard.isEmpty() || heard.size() % 2) throw AiError(u"too-short"_s);
         const int heardMs = int(std::min<qsizetype>(heard.size() / 32, 1'000'000));
         const bool liveCurrent = song.uri == m_song.uri && m_player->durationMs() > 0;
         const int effectiveDuration = (!liveCurrent && closeDuration(song.durationMs, heardMs))
             ? std::max(song.durationMs, heardMs) : song.durationMs;
         preparedDuration = effectiveDuration;
-        m_preparingState = u"inference"_s;
-        m_prepareWatchdog.start(120'000);
-        emit preparationChanged();
-        throwIfCancelled(token);
-        const auto progress = [this, token](const QJsonObject &) {
-            if (!isCancelled(token)) m_prepareWatchdog.start(120'000);
-        };
-        // Keep one implicitly shared PCM buffer. Use the provider times as
-        // a first-pass hint, and never fetch the song again for confirmation.
-        QByteArray pcm = lyrics.synchronized ? heard : std::move(heard);
-        const QJsonObject result = co_await m_helper->run(request, std::move(pcm), token, progress);
-        throwIfCancelled(token);
-        m_speechLease.stop();
-        if (result.value("retainedModel"_L1).toBool()) m_speechLease.start(5'000);
-        recordBackend(target, mode, result);
-        throwIfCancelled(token);
-        const auto unavailable = [](const TimingTarget &model, const QJsonObject &r) {
-            const auto tifa = r.value("tifa"_L1).toObject();
-            return !model.refiner.isEmpty() && (tifa.isEmpty() || tifa.value("state"_L1).toString() == "fallback"_L1);
-        };
-        const auto weak = [&rows, effectiveDuration](const QJsonObject &r) {
-            return r.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1
-                || (r.value("confidence"_L1).toDouble() < 0.5 && !tifaSupportedUntimed(r, rows.size()))
-                || suspectUntimedClock(r, rows.size(), effectiveDuration);
-        };
-        const bool deferredRefiner = lyrics.synchronized && !target.refiner.isEmpty()
-            && result.value("tifa"_L1).toObject().isEmpty() && !result.value("anchored"_L1).toBool();
-        if (unavailable(target, result) && !deferredRefiner) {
-            // A failed refinement is not a successful coarse prediction.
-            state = u"singingUnavailable"_s;
-            transient = true;
-        } else if (!lyrics.synchronized) {
-            if (weak(result)) state = u"weak"_s;
-            else if (plausibleUntimed(lyrics, rows, result, effectiveDuration)) {
-                auto candidate = timed(lyrics, rows, result, quint32(effectiveDuration), false);
-                if (candidate && fitsRecording(candidate->lyrics, effectiveDuration))
-                    prepared = std::move(candidate->lyrics);
-            }
-        } else if (result.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1) {
-            state = u"weak"_s;
-        } else {
-            using Status = acousticLyrics::Status;
-            auto candidate = acousticLyrics::assess(lyrics, rows, result, effectiveDuration);
-            if (candidate.status == Status::CheckLargeMove) {
-                const auto backend = result.value("backend"_L1).toString();
-                const bool useGpuPass2 = target.device != "cpu"_L1
-                    && (backend == "ggml-vulkan"_L1 || backend == "ggml-gpu"_L1);
-                const bool readyAgain = co_await QtConcurrent::run(preparationGuard(useGpuPass2));
+        outcome = co_await prepareWithTarget(song, lyrics, target, heard, rows, words, known, effectiveDuration, token);
+        // If w2v-BERT (+ TIFA) cannot align a Japanese track (common on high-pitched
+        // or heavily processed Vocaloid singing), retry Stage 1 with installed CPU
+        // HuBERT v4 (+ TIFA if ready) on the already-decoded PCM under identical safety gates.
+        const bool primaryWasMusic = target.modelId == "w2v-bert-lyrics"_L1 || target.modelId == "tifa-ja-st"_L1;
+        if (outcome.prepared.lines.isEmpty()
+            && (outcome.state == "weak"_L1 || outcome.state == "disagree"_L1)
+            && primaryWasMusic && m_models->device() != "gpu"_L1
+            && m_models->supportsSingingRefiner(lyrics)) {
+            if (readyModel("hubert-ja"_L1)) {
+                const bool cpuReady = co_await QtConcurrent::run(preparationGuard(false));
                 throwIfCancelled(token);
-                if (readyAgain) {
-                    verifying = true;
-                    // Run the same model once with the same hints on a shifted
-                    // frame grid, then convert its answer to the original clock.
-                    constexpr int shiftMs = 10, bytes = 160 * 2;
-                    if (heard.size() <= bytes) throw AiError(u"too-short"_s);
-                    heard.chop(bytes);
-                    heard.prepend(QByteArray(bytes, '\0'));
-                    QJsonArray shifted;
-                    for (const auto &time : known) shifted.append(time.toInt() + shiftMs);
-                    request.insert(u"known"_s, shifted);
-                    m_speechLease.stop();
-                    m_prepareWatchdog.start(120'000);
-                    const QJsonObject check = co_await m_helper->run(request, std::move(heard), token, progress);
-                    throwIfCancelled(token);
-                    if (check.value("retainedModel"_L1).toBool()) m_speechLease.start(5'000);
-                    recordBackend(target, mode, check);
-                    if (check.value("tifa"_L1).toObject().value("state"_L1).toString() == "fallback"_L1) {
-                        state = u"singingUnavailable"_s;
-                    } else if (check.value("tifa"_L1).toObject().value("state"_L1).toString() == "unreliable"_L1) {
-                        state = u"weak"_s;
-                    } else {
-                        // An empty helper result cannot authorize a large move.
-                        candidate = acousticLyrics::assess(lyrics, rows, result, effectiveDuration,
-                            check.isEmpty() ? QJsonObject{{u"lines"_s, QJsonArray{}}} : check, shiftMs);
+                // Re-check readiness and GPU pinning after the async headroom check.
+                if (cpuReady && m_models->device() != "gpu"_L1) {
+                    if (auto *hubert = readyModel("hubert-ja"_L1)) {
+                        const auto fallbackTarget = timingTarget(hubert, &lyrics);
+                        auto fallback = co_await prepareWithTarget(
+                            song, lyrics, fallbackTarget, heard, rows, words, known, effectiveDuration, token);
+                        if (!fallback.prepared.lines.isEmpty() || fallback.state == "unchanged"_L1)
+                            outcome = std::move(fallback);
                     }
-                } else {
-                    // A temporary resource spike between passes is not evidence
-                    // against the song. Reuse the existing bounded retry budget.
-                    state = u"resourceLimit"_s;
-                    transient = true;
                 }
-            }
-            switch (candidate.status) {
-            case Status::Applied:
-                if (fitsRecording(candidate.lyrics, effectiveDuration)) prepared = std::move(candidate.lyrics);
-                break;
-            case Status::CheckLargeMove: break; // confirmation deferred or unavailable
-            case Status::Unchanged: state = u"unchanged"_s; break;
-            case Status::Disagree: state = u"disagree"_s; break;
-            case Status::Weak: state = u"weak"_s; break;
             }
         }
     } catch (const Cancelled &) {
         if (isCancelled(token)) co_return;
-        state = u"audioFailed"_s;
+        outcome.state = u"audioFailed"_s;
     } catch (const AiError &error) {
-        transient = !verifying && error.reason() == "helper"_L1;
-        if (error.reason() == "no-gpu"_L1) state = u"gpu"_s;
-        else if (error.reason() == "gpu-load"_L1) state = u"gpuLoad"_s;
-        else if (error.reason() == "too-short"_L1) state = u"audioFailed"_s;
-        else if (error.reason() == "no-words"_L1 || error.reason() == "too-many-words"_L1) state = u"unsupported"_s;
-        else state = u"aiFailed"_s;
+        outcome.state = error.reason() == "too-short"_L1 ? u"audioFailed"_s : u"aiFailed"_s;
     } catch (const SpotifyError &error) {
-        transient = PlaybackController::transientLyricsError(error);
-        state = u"audioFailed"_s;
+        outcome.transient = PlaybackController::transientLyricsError(error);
+        outcome.state = u"audioFailed"_s;
     }
     if (isCancelled(token)) co_return;
     m_prepareWatchdog.stop();
     m_handoff.stop();
     m_preparing.finish(token);
     m_preparingUri.clear();
-    if (!prepared.lines.isEmpty()) {
+    if (!outcome.prepared.lines.isEmpty()) {
         m_attempts.remove(song.uri);
-        m_preparedTimings.insert(key, new PreparedTiming{preparedDuration, std::move(prepared)});
+        m_preparedTimings.insert(key, new PreparedTiming{preparedDuration, std::move(outcome.prepared)});
     } else {
-        rememberFailure(song.uri, key, song.durationMs, state, transient);
+        rememberFailure(song.uri, key, song.durationMs, outcome.state, outcome.transient);
     }
     schedulePreparation();
 }

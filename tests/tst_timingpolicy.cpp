@@ -170,6 +170,39 @@ private slots:
         QVERIFY(models.ear()->isReady());
     }
 
+    void singingRefinerEligibilityAndFallbackDevice()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Settings settings(dir.filePath(u"tifa.conf"_s));
+        AiModels init(&settings, dir.path(), nullptr, true);
+        for (auto *model : init.timing()) {
+            if (model->modelId() == "hubert-ja"_L1 || model->modelId() == "tifa-ja-st"_L1) {
+                QFile file(model->path());
+                QVERIFY(file.open(QIODevice::WriteOnly));
+                QVERIFY(file.resize(qint64(model->size())));
+            }
+        }
+        AiModels models(&settings, dir.path(), nullptr, true);
+        QVERIFY(models.supportsSingingRefiner(sung(u"君の歌 hello"_s, u"ja"_s)));
+        QVERIFY(models.supportsSingingRefiner(sung(u"君の歌 α"_s, u"jpn"_s)));
+        QVERIFY(!models.supportsSingingRefiner(sung(u"君の歌 αγάπη"_s)));
+        QVERIFY(!models.supportsSingingRefiner(sung(u"未来"_s, u"ja"_s)));
+        QVERIFY(!models.supportsSingingRefiner(sung(u"English only"_s)));
+        QVERIFY(!models.supportsSingingRefiner(sung(u"君の歌"_s, u"zh-CN"_s)));
+        auto *tifa = models.timing().last();
+        QCOMPARE(tifa->modelId(), u"tifa-ja-st"_s);
+        models.setDevice(u"auto"_s);
+        // Without w2v-bert installed, TIFA runs Stage 1 on CPU HuBERT.
+        QCOMPARE(models.timingDevice(tifa), u"cpu"_s);
+        models.chooseEar(tifa);
+        QCOMPARE(models.ear(), tifa);
+        // Japanese tracks use TIFA (backed by HuBERT); English tracks fall back to missing w2v-bert.
+        QCOMPARE(models.timingFor(sung(u"きみのうた"_s), 5000), tifa);
+        QCOMPARE(models.timingFor(sung(u"English"_s), 5000)->modelId(), u"w2v-bert-lyrics"_s);
+        QVERIFY(!models.timingFor(sung(u"English"_s), 5000)->isReady());
+    }
+
 private:
     QTemporaryDir m_data;
 };

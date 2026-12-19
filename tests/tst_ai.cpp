@@ -66,6 +66,10 @@ for line in sys.stdin.buffer:
             if not job["model"].endswith("/w2v-bert-lyrics.data") or not job.get("refiner","").endswith("/tifa-ja-st.zip"):
                 say(id=id, error="bad-pair")
                 continue
+        elif job.get("modelId") == "hubert-ja" and "refiner" in job:
+            if not job["model"].endswith("/hubert-ja.onnx") or not job.get("refiner","").endswith("/tifa-ja-st.zip"):
+                say(id=id, error="bad-pair")
+                continue
         elif "refiner" in job:
             say(id=id, error="unexpected-refiner")
             continue
@@ -93,13 +97,14 @@ for line in sys.stdin.buffer:
         timed, at = [], 510 if phase else 500
         moderate = "synth-mod" in lines
         tifa_clear = "synth-tifa" in lines
+        music_weak = "w2v-weak" in lines and job.get("modelId") in ("w2v-bert-lyrics", "tifa-ja-st")
         for words in lines:
-            confident = words not in ("weak", "low-evidence", "別のうた")
+            confident = not music_weak and words not in ("weak", "low-evidence", "別のうた")
             start = at + (400 if phase and "disagree" in lines else 0)
             conf = 0.12 if not confident else (0.44 if tifa_clear else (0.60 if moderate else 0.94))
             row = dict(start=start, end=start + 400, heard=confident, confidence=conf,
                        words=[dict(at=0, length=len(words.encode("utf-16-le")) // 2, start=start, end=start + 400)])
-            if tifa_clear and job.get("modelId") == "tifa-ja-st" and confident:
+            if tifa_clear and "refiner" in job and confident:
                 row["clarity"] = 0.56
             timed.append(row)
             at += 1000
@@ -114,7 +119,7 @@ for line in sys.stdin.buffer:
                 e = (dur_ms - 30) if idx == len(lines) - 1 else (s + max(100, step - 50))
                 timed.append(dict(start=s, end=e, heard=True, confidence=0.52,
                                   words=[dict(at=0, length=len(words.encode("utf-16-le")) // 2, start=s, end=e)]))
-        song_conf = 0.1 if "weak" in lines else (0.52 if "edge-pinned" in lines else (0.44 if tifa_clear else (0.60 if moderate else 0.9)))
+        song_conf = 0.1 if ("weak" in lines or music_weak) else (0.52 if "edge-pinned" in lines else (0.44 if tifa_clear else (0.60 if moderate else 0.9)))
         result = dict(lines=timed, confidence=song_conf, agreement=1)
         if job.get("modelId") in ("hubert-ja", "mms-300m"):
             result["backend"] = "rten-cpu"
@@ -125,18 +130,20 @@ for line in sys.stdin.buffer:
                 result["backend"] = "ggml-cpu"
                 if job.get("device") == "auto":
                     result["fallback"] = "low-vram" if "low" in lines else "no-gpu"
-        if job.get("modelId") == "tifa-ja-st":
+        if "refiner" in job:
             unavailable = "失敗のうた" in lines and not os.path.isfile(sys.argv[0] + ".fixed")
             result["tifa"] = dict(state="fallback", accepted=0) if unavailable else dict(accepted=len(lines), backend="ort-cpu")
             if "時計のうた" in lines:
-                result["tifa"] = dict(state="unreliable",accepted=0)
+                result["tifa"] = dict(state="unreliable", accepted=0)
         if job.get("known"):
-            result.update(anchored="elsewhere" not in lines, offset=10 if lines == ["right"] else 1200)
+            result.update(anchored="elsewhere" not in lines and not music_weak, offset=10 if lines == ["right"] else 1200)
             if "clock" in lines:
                 result.update(offset=timed[0]["start"] - job["known"][0],
                               agreement=0.749 if "disagree" in lines else 0.75)
         if "別のうた" in lines:
             result["tifa"] = dict(state="unreliable", accepted=0)
+            result.update(anchored=False, agreement=0)
+        if music_weak:
             result.update(anchored=False, agreement=0)
         if job.get("retainModel"):
             result["retainedModel"] = True
@@ -1952,7 +1959,7 @@ private slots:
         QCOMPARE(rig.timingTargets().first(), modelId + u" cpu"_s);
         const auto report = rig.tools.timingBackend();
         QCOMPARE(report.value(u"model"_s).toString(), modelId);
-        QCOMPARE(report.value(u"refined"_s).toBool(), modelId == "tifa-ja-st"_L1);
+        QCOMPARE(report.value(u"refined"_s).toBool(), modelId == "tifa-ja-st"_L1 || modelId == "hubert-ja"_L1);
         const bool speech = modelId == "hubert-ja"_L1 || modelId == "mms-300m"_L1;
         QCOMPARE(report.value(u"backend"_s).toString(), speech ? u"rten-cpu"_s : u"ggml-cpu"_s);
         QVERIFY(!report.contains(u"fallback"_s));
@@ -1978,14 +1985,16 @@ private slots:
         QTRY_COMPARE(state(), u"weak"_s);
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 1000u);
         QVERIFY(!rig.tools.isPreviewing());
-        QCOMPARE(rig.timingTargets().size(), 3);
+        // Japanese weak results on w2v-BERT/TIFA automatically retry CPU HuBERT once.
+        const int expectedTargets = (modelId == "w2v-bert-lyrics"_L1 || modelId == "tifa-ja-st"_L1) ? 4 : 3;
+        QCOMPARE(rig.timingTargets().size(), expectedTargets);
         rig.play(source);
         QTRY_COMPARE(state(), u"manual"_s);
         QCOMPARE(rig.player.lyricsDelayMs(), 100);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), expectedTargets);
         rig.player.setLyricsDelayMs(0);
         QTRY_COMPARE(state(), u"applied"_s);
-        QCOMPARE(rig.timingTargets().size(), 3);
+        QCOMPARE(rig.timingTargets().size(), expectedTargets);
         QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
         QVERIFY(!interactive);
 
@@ -2783,6 +2792,132 @@ for line in sys.stdin:
             }
             QVERIFY(cancelled);
         }
+    }
+
+    void hubertManifestUpgradeRequiresInt8Weights()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Settings settings(dir.filePath(u"upgrade.conf"_s));
+        QString path;
+        {
+            AiModels models(&settings, dir.path());
+            auto *hubert = models.timing().at(1);
+            QCOMPARE(hubert->modelId(), u"hubert-ja"_s);
+            QCOMPARE(hubert->license(), u"Apache-2.0"_s);
+            QCOMPARE(qint64(hubert->size()), qint64(121'989'701));
+            QCOMPARE(hubert->page(), u"https://huggingface.co/mikasa0231/japanese-hubert-base-phoneme-ctc-v4-onnx"_s);
+            path = hubert->path();
+            // Stale 63 MB Q4 weights from the old source must not count as ready.
+            QFile oldFile(path);
+            QVERIFY(oldFile.open(QIODevice::WriteOnly));
+            QVERIFY(oldFile.resize(63'010'793));
+        }
+        {
+            AiModels stale(&settings, dir.path());
+            QCOMPARE(stale.timing().at(1)->state(), AiModel::Absent);
+            QFile updated(path);
+            QVERIFY(updated.open(QIODevice::WriteOnly));
+            QVERIFY(updated.resize(121'989'701));
+        }
+        AiModels ready(&settings, dir.path());
+        QCOMPARE(ready.timing().at(1)->state(), AiModel::Ready);
+    }
+
+    void tifaRunsWithHubertAloneWithoutW2vBert()
+    {
+        Rig rig(false, true, true);
+        rig.models.timing().first()->remove(); // remove w2v-bert-lyrics; keep hubert-ja + tifa-ja-st
+        auto *tifa = rig.models.timing().last();
+        QCOMPARE(tifa->modelId(), u"tifa-ja-st"_s);
+        rig.models.chooseEar(tifa);
+        QCOMPARE(rig.models.ear(), tifa);
+        QCOMPARE(rig.models.timingDevice(tifa), u"cpu"_s);
+
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        rig.play(rig.song(u"ZeroVram"_s, "きみのうた"));
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.timingTargets(), QStringList{u"hubert-ja cpu"_s});
+        const auto report = rig.tools.timingBackend();
+        QCOMPARE(report.value(u"model"_s).toString(), u"hubert-ja"_s);
+        QCOMPARE(report.value(u"backend"_s).toString(), u"rten-cpu"_s);
+        QVERIFY(report.value(u"refined"_s).toBool());
+
+        // Pinning GPU disallows the CPU-only HuBERT anchor for TIFA.
+        rig.models.setDevice(u"gpu"_s);
+        QVERIFY(rig.models.ear() != tifa);
+        QVERIFY(!rig.tools.isPreviewing());
+    }
+
+    void hubertAttachesTifaOnlyOnJapaneseLyrics()
+    {
+        Rig rig(false, true, true);
+        auto *hubert = rig.models.timing().at(1);
+        QCOMPARE(hubert->modelId(), u"hubert-ja"_s);
+        rig.models.chooseEar(hubert);
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+
+        rig.play(rig.song(u"Japanese"_s, "きみのうた"));
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.tools.timingBackend().value(u"model"_s).toString(), u"hubert-ja"_s);
+        QVERIFY(rig.tools.timingBackend().value(u"refined"_s).toBool());
+
+        rig.play(rig.song(u"English"_s, "English words"));
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.tools.timingBackend().value(u"model"_s).toString(), u"hubert-ja"_s);
+        QVERIFY(!rig.tools.timingBackend().value(u"refined"_s).toBool());
+    }
+
+    void japaneseWeakMusicTimingFallsBackToHubertWithTifa()
+    {
+        Rig rig(false, true, true);
+        rig.models.chooseEar(rig.models.timing().last()); // tifa-ja-st (w2v-bert primary + TIFA)
+        rig.models.setDevice(u"auto"_s);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        const auto state = [&] { return rig.tools.preparationStatus().value(0).toMap().value(u"state"_s).toString(); };
+
+        // Primary w2v-bert/TIFA returns weak; HuBERT + TIFA rescues on the same decoded PCM.
+        const auto vocaloid = rig.song(u"Vocaloid"_s, "[00:01]きみのうた\n[00:02]w2v-weak");
+        rig.play(vocaloid);
+        QTRY_COMPARE(state(), u"applied"_s);
+        QVERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard.size(), 1);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
+        QCOMPARE(rig.timingTargets(), (QStringList{u"tifa-ja-st auto"_s, u"hubert-ja cpu"_s, u"hubert-ja cpu"_s}));
+        const auto report = rig.tools.timingBackend();
+        QCOMPARE(report.value(u"model"_s).toString(), u"hubert-ja"_s);
+        QCOMPARE(report.value(u"backend"_s).toString(), u"rten-cpu"_s);
+        QVERIFY(report.value(u"refined"_s).toBool());
+
+        // Non-Japanese lyrics must never fall back to Japanese HuBERT.
+        const auto english = rig.song(u"EnglishWeak"_s, "[00:01]hello\n[00:02]w2v-weak");
+        rig.play(english);
+        QTRY_COMPARE(state(), u"weak"_s);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.timingTargets().size(), 4);
+        QCOMPARE(rig.timingTargets().last(), u"w2v-bert-lyrics auto"_s);
+
+        // GPU-pinned mode must never fall back to CPU-only HuBERT.
+        rig.models.setDevice(u"gpu"_s);
+        const auto gpuSong = rig.song(u"GpuPinned"_s, "[00:01]そらのうた\n[00:02]w2v-weak");
+        rig.play(gpuSong);
+        QTRY_COMPARE(state(), u"weak"_s);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.timingTargets().size(), 5);
+        QCOMPARE(rig.timingTargets().last(), u"tifa-ja-st gpu"_s);
+
+        // Manual timing also rescues Japanese tracks via HuBERT when GPU is not pinned.
+        rig.settings.setAutomaticLyricsTiming(Settings::NoTiming);
+        rig.models.setDevice(u"auto"_s);
+        rig.models.chooseEar(rig.models.timing().first()); // w2v-bert-lyrics
+        const auto manual = rig.song(u"ManualVocaloid"_s, "[00:01]ほしのうた\n[00:02]w2v-weak");
+        rig.play(manual);
+        const int heardBefore = rig.core.heard.size();
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(rig.tools.isManualPreview());
+        QCOMPARE(rig.core.heard.size(), heardBefore + 1);
+        QCOMPARE(rig.tools.timingBackend().value(u"model"_s).toString(), u"hubert-ja"_s);
+        QVERIFY(rig.tools.timingBackend().value(u"refined"_s).toBool());
     }
 
 private:

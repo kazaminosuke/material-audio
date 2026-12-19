@@ -52,6 +52,17 @@ QByteArray digest(const QString &path)
     return hash.result().toHex();
 }
 
+bool hasTifaAnchor(const QList<AiModel *> &timing, const QString &device)
+{
+    if (!timing.isEmpty() && timing.first()->isReady()) return true;
+    if (device != "gpu"_L1) {
+        for (auto *model : timing) {
+            if (model->modelId() == "hubert-ja"_L1 && model->isReady()) return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 // --- a model -----------------------------------------------------------------------
@@ -245,9 +256,9 @@ AiModels::AiModels(Settings *settings, QString directory, QObject *parent, bool 
                    u"model.onnx.data"_s, 1'162'871'602,
                    "2dd380bb6ddaa5581804d18c6da949107f4bf8c12f677c232b02bdd75fb29331"});
     add(m_timing, {u"hubert-ja"_s, u"Japanese HuBERT v4"_s, u"Apache-2.0"_s,
-                   u"air-air/japanese-hubert-base-phoneme-ctc-v4-ONNX"_s, u"a36617c5fbf7cfde02caa067716961c03cf4d87e"_s,
-                   u"onnx/model_q4.onnx"_s, 63'010'793,
-                   "0151f5bd899a86aab0d34c06dba74689e60a95e6dce0a6642b6c005b74aef630"});
+                   u"mikasa0231/japanese-hubert-base-phoneme-ctc-v4-onnx"_s,
+                   u"1d6391f253afc3cb43c1acf527f3018bd8d01419"_s, u"phoneme_ctc.onnx"_s, 121'989'701,
+                   "bd1e2e2459528f1c33be0e8fef98754334dbbad9c4403322667e2feca3b8c177"});
     add(m_timing, {u"mms-300m"_s, u"MMS 300M"_s, u"CC BY-NC 4.0"_s, u"romara-labs/mms-300m-1130-forced-aligner-ONNX"_s,
                    u"f515b917cf1f4f14d12a4768940cd8b4eb3e2119"_s, u"model.q8.onnx"_s, 356'289'622,
                    "bef3271b8f4496fd173da1d2392c4bc7d496e0245cf1e8700481f812795b4abe"});
@@ -278,7 +289,7 @@ void AiModels::refreshEar(AiModel *changed)
     auto *next = m_timing.first();
     for (auto *model : m_timing) {
         if (!model->isReady()) continue;
-        if (model->modelId() == "tifa-ja-st"_L1 && !m_timing.first()->isReady()) continue;
+        if (model->modelId() == "tifa-ja-st"_L1 && !hasTifaAnchor(m_timing, device())) continue;
         if (model->modelId() == chosen) {
             next = model;
             break;
@@ -287,15 +298,20 @@ void AiModels::refreshEar(AiModel *changed)
         // silently substitute a CPU-only model when the user pinned the GPU.
         if (!next->isReady() && model->modelId() == "hubert-ja"_L1 && device() != "gpu"_L1) next = model;
     }
-    // A second local model becoming available can affect a queued song even
-    // when the user's preferred manual selection has not changed.
-    if (std::exchange(m_ear, next) != next || changed == next || (changed && automaticTimingModel())) emit earChanged();
+    // A second local model becoming available or leaving can change a song's
+    // routing or Stage-1 anchor even when m_ear's pointer stays the same.
+    const bool tifaAnchorChanged = changed
+        && (changed->modelId() == "w2v-bert-lyrics"_L1 || changed->modelId() == "hubert-ja"_L1
+            || changed->modelId() == "tifa-ja-st"_L1);
+    if (std::exchange(m_ear, next) != next || changed == next
+        || (changed && (automaticTimingModel() || tifaAnchorChanged)))
+        emit earChanged();
 }
 
 void AiModels::chooseEar(AiModel *model)
 {
     if (!m_timing.contains(model) || !model->isReady()) return;
-    if (model->modelId() == "tifa-ja-st"_L1 && !m_timing.first()->isReady()) return;
+    if (model->modelId() == "tifa-ja-st"_L1 && !hasTifaAnchor(m_timing, device())) return;
     m_settings->setValue(kTimingKey, model->modelId());
     refreshEar();
 }

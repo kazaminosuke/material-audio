@@ -25,6 +25,7 @@
 #include <QCache>
 #include <QDeadlineTimer>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QQmlEngine>
@@ -202,10 +203,19 @@ private:
     };
     int timingDuration() const;
     bool timingEligible() const;
+    AiModel *readyModel(QLatin1StringView modelId) const;
     AiModel *timingModelFor(const Lyrics &lyrics, int durationMs) const;
     AiModel *selectedTimingModel() const;
-    TimingTarget timingTarget(const AiModel *model) const;
+    TimingTarget timingTarget(const AiModel *model, const Lyrics *lyrics = nullptr) const;
     void recordBackend(const TimingTarget &target, const QString &mode, const QJsonObject &result);
+    struct PreparationOutcome {
+        Lyrics prepared;
+        QString state = QStringLiteral("unsafe");
+        bool transient = false;
+    };
+    QCoro::Task<PreparationOutcome> prepareWithTarget(Song song, Lyrics lyrics, TimingTarget target, QByteArray heard,
+                                                      QList<int> rows, QJsonArray words, QJsonArray known,
+                                                      int effectiveDuration, CancelToken token);
     struct Plan {
         QString state;
         QByteArray key;

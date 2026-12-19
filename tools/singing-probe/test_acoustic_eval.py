@@ -418,6 +418,13 @@ class AcousticEvalPolicyTest(unittest.TestCase):
         w2v_same = dict(hub_p1, backend="ggml-vulkan")
         self.assertEqual(ev.assess_acoustic(four_t, shifted, w2v_same, 12000, policy="patched")[0], "weak")
 
+    def test_has_kana_helper_for_japanese_fallback_gate(self):
+        self.assertTrue(ev._has_kana(["きみのうた", "hello"]))
+        self.assertTrue(ev._has_kana(["ボカロ"]))
+        self.assertTrue(ev._has_kana(["ﾊｰﾓﾆｰ"]))
+        self.assertFalse(ev._has_kana(["English only", "line two"]))
+        self.assertFalse(ev._has_kana(["未来", "世界"]))
+
 
 if __name__ == "__main__":
     unittest.main()

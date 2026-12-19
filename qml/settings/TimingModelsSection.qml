@@ -68,7 +68,9 @@ ContentSection {
                 }
             }
             selectable: !AiModels.automaticTimingModel
-                && (modelData.modelId !== "tifa-ja-st" || AiModels.timing[0].state === AiModel.Ready)
+                && (modelData.modelId !== "tifa-ja-st"
+                    || AiModels.timing[0].state === AiModel.Ready
+                    || (AiModels.timing[1].state === AiModel.Ready && AiModels.device !== "gpu"))
             selected: selectable && AiModels.ear === modelData
             onPicked: AiModels.chooseEar(modelData)
         }

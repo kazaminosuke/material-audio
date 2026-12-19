@@ -168,15 +168,16 @@ impl Helper {
                 if let Some(engine) = &mut self.engine {
                     engine.unload();
                 }
-                let singing = model_id.as_deref() == Some("tifa-ja-st");
-                let share = if singing { 0.65 } else { 0.85 };
-                let progress = |part: f32| say(&json!({"id": id, "progress": 0.1 + share * part}));
                 let speech = match model_id.as_deref() {
                     None | Some("w2v-bert-lyrics" | "tifa-ja-st") => None,
                     Some("hubert-ja") => Some(speech::Voice::Hubert),
                     Some("mms-300m") => Some(speech::Voice::Mms),
                     Some(_) => return Err("model: unknown timing model".into()),
                 };
+                let singing = model_id.as_deref() == Some("tifa-ja-st")
+                    || (speech == Some(speech::Voice::Hubert) && refiner.is_some());
+                let share = if singing { 0.65 } else { 0.85 };
+                let progress = |part: f32| say(&json!({"id": id, "progress": 0.1 + share * part}));
                 let (scores, backend, fallback) = if let Some(voice) = speech {
                     // A direct GPU request is not permission to use a CPU-only
                     // engine. The app identifies these models explicitly as CPU.
@@ -184,7 +185,9 @@ impl Helper {
                         return Err("no-gpu".into());
                     }
                     self.ear = None;
-                    self.tifa.clear();
+                    if !singing {
+                        self.tifa.clear();
+                    }
                     say(&json!({"id": id, "progress": 0.1, "device": null}));
                     let scores = speech::listen(&mut warm, &model, voice, &pcm, threads, progress)?;
                     if !retain_model || voice != speech::Voice::Hubert || !warm.can_retain() {

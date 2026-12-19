@@ -140,6 +140,8 @@ public:
     void setAutomaticTimingModel(bool automatic);
     /// Manual: ear(), possibly not installed. Automatic: ready local model or nullptr.
     AiModel *timingFor(const Lyrics &lyrics, int durationMs) const;
+    /// Whether `lyrics` is predominantly Japanese and eligible for Japanese HuBERT / TIFA singing refinement.
+    bool supportsSingingRefiner(const Lyrics &lyrics) const;
     QString timingDevice(const AiModel *model) const;
     AiModel *translator() const;
     Q_INVOKABLE void choose(swiftify::AiModel *translator);

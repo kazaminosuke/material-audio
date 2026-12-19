@@ -29,7 +29,7 @@ python3 -B tests/test_benchmark_lyrics.py
 python3 -B tests/test_paired_lyrics.py
 python3 -B tools/benchmark_lyrics.py ./build/swiftify-ai /path/to/pairs.json \
   --paired --threads 1 --model w2v-bert-lyrics=/path/to/model.onnx.data \
-  --model hubert-ja=/path/to/model_q4.onnx --device cpu --device nvidia
+  --model hubert-ja=/path/to/phoneme_ctc.onnx --device cpu --device nvidia
 ```
 
 既定は CPU のみ。各試行は別プロセスで直列実行する。`--paired` なしの従来形式も使える。
