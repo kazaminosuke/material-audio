@@ -22,11 +22,14 @@
 
 #include <QColor>
 #include <QFont>
+#include <QImage>
 #include <QPointer>
 #include <QQuickItem>
+#include <QRectF>
 #include <QTextLayout>
 #include <QVariantList>
 
+#include <atomic>
 #include <memory>
 
 namespace swiftify {
@@ -76,6 +79,8 @@ public:
     void setRuby(const QVariantList &ruby);
     Qt::Alignment horizontalAlignment() const { return m_alignment; }
     void setHorizontalAlignment(Qt::Alignment alignment);
+    bool isUsingGpuSweep() const { return m_usingGpuSweep.load(std::memory_order_relaxed); }
+    quint64 rasterCount() const { return m_rasterCount; }
 
 signals:
     void textChanged();
@@ -91,6 +96,9 @@ signals:
 
 protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
+    void updatePolish() override;
+    void releaseResources() override;
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) override;
 
 private:
@@ -98,6 +106,9 @@ private:
     void layRuby(const QFont &font, qreal over);
     void updateTimings();
     void invalidateNodes();
+    void markRasterDirty();
+    void rasterize();
+    void computeSweep(qreal sung, float out[4]) const;
     qreal advanceAt(int cursor) const;
     qreal sungAdvance() const;
 
@@ -137,7 +148,13 @@ private:
     qreal m_renderedAdvance = -1;
     bool m_background = false;
     Qt::Alignment m_alignment = Qt::AlignLeft;
-    quint64 m_revision = 0;
+    quint64 m_textRevision = 0;
+    quint64 m_rasterRevision = 0;
+    quint64 m_rasterCount = 0;
+    bool m_rasterDirty = false;
+    QImage m_rasterImage;
+    QRectF m_rasterRect;
+    std::atomic<bool> m_usingGpuSweep{false};
 };
 
 } // namespace swiftify

@@ -6081,6 +6081,118 @@ private slots:
         QVERIFY(!catalogue->property("enabled").toBool());
         QVERIFY(!back->property("enabled").toBool());
     }
+
+    void karaokeShaderRendersInSinglePassWithoutRerasterizingOnColorOrPosition()
+    {
+        Rig rig(false, true);
+        if (!rig.gpu) {
+            QSKIP("no gpu to draw the shaders with");
+        }
+        LyricTextItem label(rig.window->contentItem());
+        rig.window->setColor(Qt::black);
+        QFont font;
+        font.setPixelSize(30);
+        font.setBold(true);
+        label.setFont(font);
+        label.setWidth(175);
+        label.setColor(Qt::white);
+        label.setUpcomingColor(Qt::black);
+        const QString words = QStringLiteral("Wrapped karaoke lyric line across rows");
+        LyricsModel model;
+        model.setLines({{0, 2000, words, {{0, 2000, 0, words.size()}}, true}});
+        label.setModel(&model);
+        label.setText(words);
+        label.setTimedRow(0);
+        QVERIFY(label.lineCount() > 1);
+
+        label.setPositionMs(500);
+        rig.render();
+        const QImage frame = rig.render();
+        QVERIFY(label.isUsingGpuSweep());
+        const quint64 initialRasters = label.rasterCount();
+        QCOMPARE(initialRasters, 1u);
+
+        int bright = 0;
+        int midGradient = 0;
+        const qreal ratio = rig.window->devicePixelRatio();
+        for (int y = 0; y < std::min(frame.height(), qCeil(label.height() * ratio)); ++y) {
+            for (int x = 0; x < std::min(frame.width(), qCeil(label.width() * ratio)); ++x) {
+                const int luma = frame.pixelColor(x, y).lightness();
+                if (luma > 200) ++bright;
+                else if (luma > 25 && luma < 200) ++midGradient;
+            }
+        }
+        QVERIFY(bright > 0);
+        QVERIFY(midGradient > 0);
+
+        // Sweeping position and changing colors must update shader uniforms only (zero re-rasters).
+        for (const qreal pos : {750.0, 1100.0, 1650.0}) {
+            label.setPositionMs(pos);
+            rig.render();
+        }
+        label.setColor(Qt::cyan);
+        label.setUpcomingColor(QColor(40, 40, 40));
+        rig.render();
+        QVERIFY(label.isUsingGpuSweep());
+        QCOMPARE(label.rasterCount(), initialRasters);
+
+        // Turning off timedRow tears down the GPU sweep node cleanly.
+        label.setTimedRow(-1);
+        rig.render();
+        QVERIFY(!label.isUsingGpuSweep());
+    }
+
+    void karaokeShaderSweepsFuriganaWithItsRow()
+    {
+        Rig rig(false, true);
+        if (!rig.gpu) {
+            QSKIP("no gpu to draw the shaders with");
+        }
+        LyricTextItem label(rig.window->contentItem());
+        rig.window->setColor(Qt::black);
+        QFont font;
+        font.setPixelSize(28);
+        font.setBold(true);
+        label.setFont(font);
+        label.setWidth(180);
+        label.setColor(Qt::white);
+        label.setUpcomingColor(Qt::black);
+        const QString words = QStringLiteral("Opening phrase wrapped onto second row");
+        LyricsModel model;
+        model.setLines({{0, 2000, words, {{0, 2000, 0, words.size()}}, true}});
+        label.setModel(&model);
+        label.setText(words);
+        label.setRuby({0, 7, QStringLiteral("TOP"), 28, 6, QStringLiteral("BOT")});
+        label.setTimedRow(0);
+        QVERIFY(label.lineCount() >= 2);
+
+        const auto brightInBand = [&](qreal position, int yFrom, int yTo) {
+            label.setPositionMs(position);
+            rig.render();
+            const QImage frame = rig.render();
+            int count = 0;
+            const qreal ratio = rig.window->devicePixelRatio();
+            const int xLimit = std::min(frame.width(), qCeil(label.width() * ratio));
+            const int startY = std::clamp(qFloor(yFrom * ratio), 0, frame.height());
+            const int endY = std::clamp(qCeil(yTo * ratio), 0, frame.height());
+            for (int y = startY; y < endY; ++y) {
+                for (int x = 0; x < xLimit; ++x) {
+                    if (frame.pixelColor(x, y).lightness() > 140) ++count;
+                }
+            }
+            return count;
+        };
+
+        const int totalH = qCeil(label.height());
+        QCOMPARE(brightInBand(0, 0, totalH), 0);
+        QVERIFY(label.isUsingGpuSweep());
+        // Mid-row-0: top ruby band (above row 0 glyphs) lights up while bottom third stays unlit.
+        QVERIFY(brightInBand(600, 0, 14) > 0);
+        QCOMPARE(brightInBand(600, (totalH * 2) / 3, totalH), 0);
+        // End of line: both top ruby and bottom row are lit.
+        QVERIFY(brightInBand(2000, 0, 14) > 0);
+        QVERIFY(brightInBand(2000, (totalH * 2) / 3, totalH) > 0);
+    }
 };
 
 QTEST_MAIN(ViewsTest)
