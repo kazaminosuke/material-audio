@@ -9,13 +9,14 @@
 //! made out stays where the lyrics had it.
 
 use serde::Serialize;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::{
     kana::{self, is_kana, is_kanji},
     lattice::{self, Anchor, Lattice, Spans, Unaligned},
     reading::Reader,
     scores::{LETTERS, Scores, UNKNOWN, letters},
-    sound, speech,
+    sound, speech, tifa_reading,
 };
 
 const FRAME_MS: f32 = 20.0;
@@ -59,27 +60,101 @@ pub(crate) struct Piece {
     pub at: usize,
     pub length: usize,
     pub ways: Vec<Vec<u16>>,
+    /// Optional kana reading parallel to `ways` for non-trivial kanji/counter choices.
+    pub way_kana: Vec<Option<String>>,
 }
 
-/// the ways some kana may be heard: as they are, as hiragana, and in romaji
+impl Piece {
+    pub(crate) fn simple(at: usize, length: usize, ways: Vec<Vec<u16>>) -> Self {
+        Self {
+            at,
+            length,
+            ways,
+            way_kana: Vec::new(),
+        }
+    }
+}
+
+/// the ways some kana may be heard: as they are, as hiragana, stripped ー,
+/// sustained おう/えい, and in romaji
 fn kana_ways(text: &str) -> Vec<Vec<u16>> {
-    let spelled: Vec<_> = kana::morae(text)
-        .into_iter()
+    let hira = kana::to_hiragana(text);
+    let morae = kana::morae(text);
+    let spelled: Vec<_> = morae
+        .iter()
         .filter(|mora| mora.kana != "ー")
+        .cloned()
         .collect();
     let romaji = kana::romaji(&spelled).replace('\'', "");
-    vec![
-        letters(text),
-        letters(&kana::to_hiragana(text)),
-        letters(&romaji),
-    ]
+    let mut out = vec![letters(text), letters(&hira), letters(&romaji)];
+    if hira.contains('ー') {
+        let stripped = hira.replace('ー', "");
+        if !stripped.is_empty() {
+            out.push(letters(&stripped));
+        }
+    }
+    let mut sustained: Vec<kana::Mora> = Vec::with_capacity(spelled.len());
+    let mut prev_vowel = "";
+    for mora in &spelled {
+        if mora.onset.is_empty()
+            && ((mora.vowel == "u" && prev_vowel == "o")
+                || (mora.vowel == "i" && prev_vowel == "e"))
+            && !sustained.is_empty()
+        {
+            continue;
+        }
+        if !mora.is_geminate() && !mora.is_nasal() {
+            prev_vowel = mora.vowel;
+        }
+        sustained.push(mora.clone());
+    }
+    if sustained.len() < spelled.len() {
+        let short_kana: String = sustained.iter().map(|m| m.kana.as_str()).collect();
+        let short_romaji = kana::romaji(&sustained).replace('\'', "");
+        out.push(letters(&kana::to_hiragana(&short_kana)));
+        out.push(letters(&short_romaji));
+    }
+    out
 }
 
 /// a line in the pieces it can be timed by: kanji by what is read over them,
 /// kana by the mora, Hangul by the syllable, and anything else by the word
 fn pieces(reader: &Reader, line: &str) -> Result<Vec<Piece>, String> {
     let ruby = reader.ruby(line)?;
-    let japanese = line.chars().any(is_kana);
+    let mut words: Vec<crate::reading::Word> = Vec::new();
+    let mut people_flags: Vec<bool> = Vec::new();
+    for word in reader.words(line)? {
+        if let Some(prev) = words.last_mut()
+            && prev.end == word.start
+            && &line[word.start..word.end] == "人"
+            && let Some(counter) = kana::isolated_people(line, prev.start, word.end)
+        {
+            prev.end = word.end;
+            prev.reading = std::mem::replace(&mut prev.sound, counter.into());
+            prev.reading.push_str(&word.sound);
+            if let Some(flag) = people_flags.last_mut() {
+                *flag = true;
+            }
+        } else {
+            words.push(word);
+            people_flags.push(false);
+        }
+    }
+    let word_spans: Vec<(usize, usize, &crate::reading::Word, bool)> = words
+        .iter()
+        .zip(&people_flags)
+        .map(|(w, &is_people)| {
+            (
+                line[..w.start].encode_utf16().count(),
+                line[w.start..w.end].encode_utf16().count(),
+                w,
+                is_people,
+            )
+        })
+        .collect();
+    let japanese = line
+        .chars()
+        .any(|c| is_kana(c) || kana::is_halfwidth_kana(c));
     let chars: Vec<char> = line.chars().collect();
     // where each is, as Qt counts
     let mut places = Vec::with_capacity(chars.len() + 1);
@@ -93,100 +168,199 @@ fn pieces(reader: &Reader, line: &str) -> Result<Vec<Piece>, String> {
         let c = chars[at];
         let part = |end: usize| chars[at..end].iter().collect::<String>();
         let hangul = |c: char| matches!(c, '가'..='힣');
-        let (end, ways) = if let Some(over) = ruby.iter().find(|over| over.at == places[at]) {
-            let end = (at..chars.len())
-                .find(|&end| places[end] >= over.at + over.length)
-                .unwrap_or(chars.len());
-            let written = part(end);
-            let mut ways = kana_ways(&over.kana);
-            let mut extra = 0;
-            for alt in crate::english::singing_alternates(&written)
+        let people_hit = word_spans
+            .iter()
+            .find(|&&(w_at, _, _, is_people)| is_people && w_at == places[at]);
+        let halfwidth_hit = if kana::is_halfwidth_kana(c) {
+            word_spans
                 .iter()
-                .map(|&s| s.to_owned())
-                .chain(reader.other_sounds(&written))
-            {
-                if alt != over.kana && !alt.is_empty() {
-                    ways.push(letters(&alt));
-                    extra += 1;
-                    if extra >= 2 {
-                        break;
+                .find(|&&(w_at, _, _, _)| w_at == places[at])
+        } else {
+            None
+        };
+        type TaggedWay = (Vec<u16>, Option<String>);
+        let (end, raw_ways): (usize, Vec<TaggedWay>) =
+            if let Some(&(w_at, w_len, word, _)) = people_hit {
+                let end = (at..chars.len())
+                    .find(|&end| places[end] >= w_at + w_len)
+                    .unwrap_or(chars.len());
+                let written = part(end);
+                let mut tagged: Vec<TaggedWay> = kana_ways(&word.sound)
+                    .into_iter()
+                    .map(|way| (way, Some(word.sound.clone())))
+                    .collect();
+                if !word.reading.is_empty() && word.reading != word.sound {
+                    tagged.extend(
+                        kana_ways(&word.reading)
+                            .into_iter()
+                            .map(|way| (way, Some(word.reading.clone()))),
+                    );
+                }
+                tagged.push((
+                    written
+                        .chars()
+                        .flat_map(|c| {
+                            let known = letters(&c.to_string());
+                            if known.is_empty() {
+                                vec![UNKNOWN]
+                            } else {
+                                known
+                            }
+                        })
+                        .collect(),
+                    None,
+                ));
+                (end, tagged)
+            } else if let Some(over) = ruby.iter().find(|over| over.at == places[at]) {
+                let end = (at..chars.len())
+                    .find(|&end| places[end] >= over.at + over.length)
+                    .unwrap_or(chars.len());
+                let written = part(end);
+                let mut tagged: Vec<TaggedWay> = kana_ways(&over.kana)
+                    .into_iter()
+                    .map(|way| (way, Some(over.kana.clone())))
+                    .collect();
+                let mut extra = 0;
+                for alt in crate::english::singing_alternates(&written)
+                    .iter()
+                    .map(|&s| s.to_owned())
+                    .chain(reader.other_sounds(&written))
+                {
+                    if alt != over.kana && !alt.is_empty() {
+                        tagged.extend(
+                            kana_ways(&alt)
+                                .into_iter()
+                                .map(|way| (way, Some(alt.clone()))),
+                        );
+                        extra += 1;
+                        if extra >= 2 {
+                            break;
+                        }
                     }
                 }
-            }
-            // the kanji themselves, as far as the model knows them
-            ways.push(
-                written
-                    .chars()
-                    .flat_map(|c| {
-                        let known = letters(&c.to_string());
+                // the kanji themselves, as far as the model knows them
+                tagged.push((
+                    written
+                        .chars()
+                        .flat_map(|c| {
+                            let known = letters(&c.to_string());
+                            if known.is_empty() {
+                                vec![UNKNOWN]
+                            } else {
+                                known
+                            }
+                        })
+                        .collect(),
+                    None,
+                ));
+                (end, tagged)
+            } else if let Some(&(w_at, w_len, word, _)) = halfwidth_hit {
+                let end = (at..chars.len())
+                    .find(|&end| places[end] >= w_at + w_len)
+                    .unwrap_or(chars.len());
+                let tagged = kana_ways(&word.sound)
+                    .into_iter()
+                    .map(|way| (way, None))
+                    .collect();
+                (end, tagged)
+            } else if is_kana(c) {
+                let joins = |c: char| {
+                    matches!(
+                        kana::hiragana(c),
+                        'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'ゃ' | 'ゅ' | 'ょ' | 'ゎ' | 'ー'
+                    )
+                };
+                let doubles = |c: char| kana::hiragana(c) == 'っ';
+                let mut end = at + 1;
+                while end < chars.len()
+                    && is_kana(chars[end])
+                    && (joins(chars[end]) || doubles(chars[end - 1]))
+                {
+                    end += 1;
+                }
+                let span_len = places[end] - places[at];
+                let written = part(end);
+                let mut tagged = Vec::new();
+                // Particles は -> わ, へ -> え: offer spoken sound alongside written kana.
+                if let Some(&(_, _, word, _)) = word_spans.iter().find(|&&(w_at, w_len, w, _)| {
+                    w_at == places[at]
+                        && w_len == span_len
+                        && !w.sound.is_empty()
+                        && w.sound != w.reading
+                }) {
+                    tagged.extend(kana_ways(&word.sound).into_iter().map(|way| (way, None)));
+                }
+                tagged.extend(kana_ways(&written).into_iter().map(|way| (way, None)));
+                (end, tagged)
+            } else if is_kanji(c) {
+                let known = letters(&c.to_string());
+                (
+                    at + 1,
+                    vec![(
                         if known.is_empty() {
                             vec![UNKNOWN]
                         } else {
                             known
-                        }
-                    })
-                    .collect(),
-            );
-            (end, ways)
-        } else if is_kana(c) {
-            let joins = |c: char| {
-                matches!(
-                    kana::hiragana(c),
-                    'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'ゃ' | 'ゅ' | 'ょ' | 'ゎ' | 'ー'
+                        },
+                        None,
+                    )],
                 )
+            } else if hangul(c) {
+                (at + 1, vec![(letters(&part(at + 1)), None)])
+            } else if c.is_alphanumeric() {
+                let mut end = at + 1;
+                while end < chars.len()
+                    && (chars[end].is_alphanumeric()
+                        || matches!(chars[end], '\'' | '’' | '\u{300}'..='\u{36f}'))
+                    && !is_kana(chars[end])
+                    && !kana::is_halfwidth_kana(chars[end])
+                    && !is_kanji(chars[end])
+                    && !hangul(chars[end])
+                {
+                    end += 1;
+                }
+                let written = part(end);
+                let mut tagged = vec![(letters(&written), None)];
+                let normalized: String = written.nfkc().collect();
+                if japanese && normalized.bytes().all(|b| b.is_ascii_digit()) {
+                    tagged.extend(
+                        kana_ways(&kana::number(&normalized))
+                            .into_iter()
+                            .map(|way| (way, None)),
+                    );
+                } else if japanese
+                    && !normalized.is_empty()
+                    && normalized
+                        .bytes()
+                        .all(|b| b.is_ascii_alphabetic() || b == b'\'')
+                {
+                    let lower = normalized.to_ascii_lowercase();
+                    if let Some(acronym) = crate::english::acronym_kana(&normalized)
+                        && (normalized.len() <= 2 || crate::english::tifa_phones(&lower).is_none())
+                    {
+                        tagged.extend(kana_ways(&acronym).into_iter().map(|way| (way, None)));
+                    }
+                    if let Some(kata) = crate::english::katakana_romaji(&lower) {
+                        tagged.push((letters(&kata), None));
+                    }
+                }
+                (end, tagged)
+            } else {
+                (at + 1, Vec::new())
             };
-            let doubles = |c: char| kana::hiragana(c) == 'っ';
-            let mut end = at + 1;
-            while end < chars.len()
-                && is_kana(chars[end])
-                && (joins(chars[end]) || doubles(chars[end - 1]))
-            {
-                end += 1;
+        let mut ways: Vec<Vec<u16>> = Vec::new();
+        let mut way_kana: Vec<Option<String>> = Vec::new();
+        for (way, kana_label) in raw_ways {
+            if !way.is_empty() && !ways.contains(&way) {
+                ways.push(way);
+                way_kana.push(kana_label);
             }
-            (end, kana_ways(&part(end)))
-        } else if is_kanji(c) {
-            let known = letters(&c.to_string());
-            (
-                at + 1,
-                vec![if known.is_empty() {
-                    vec![UNKNOWN]
-                } else {
-                    known
-                }],
-            )
-        } else if hangul(c) {
-            (at + 1, vec![letters(&part(at + 1))])
-        } else if c.is_alphanumeric() {
-            let mut end = at + 1;
-            while end < chars.len()
-                && (chars[end].is_alphanumeric()
-                    || matches!(chars[end], '\'' | '’' | '\u{300}'..='\u{36f}'))
-                && !is_kana(chars[end])
-                && !is_kanji(chars[end])
-                && !hangul(chars[end])
-            {
-                end += 1;
-            }
-            let written = part(end);
-            let mut ways = vec![letters(&written)];
-            if japanese && written.bytes().all(|b| b.is_ascii_digit()) {
-                ways.extend(kana_ways(&kana::number(&written)));
-            }
-            (end, ways)
-        } else {
-            (at + 1, Vec::new())
-        };
-        let mut ways: Vec<Vec<u16>> = ways.into_iter().filter(|way| !way.is_empty()).collect();
-        let mut seen = Vec::new();
-        ways.retain(|way| {
-            let new = !seen.contains(way);
-            seen.push(way.clone());
-            new
-        });
+        }
         found.push(Piece {
             at: places[at],
             length: places[end] - places[at],
             ways,
+            way_kana,
         });
         at = end;
     }
@@ -232,6 +406,12 @@ pub struct TimedLine {
     /// whether it was made out, or only left where the lyrics had it
     pub heard: bool,
     pub words: Vec<TimedWord>,
+    /// Un-inflated acoustic release before `hold()` adds `falls_silent` / `TAIL_MS`.
+    #[serde(skip)]
+    pub(crate) raw_end: u32,
+    /// Optional non-primary kanji readings chosen by Stage 1 for TIFA retry.
+    #[serde(skip)]
+    pub(crate) reading_hints: Vec<tifa_reading::Override>,
 }
 
 #[derive(Debug, Serialize)]
@@ -253,6 +433,7 @@ struct Found {
     /// its pieces' first and last moments, in milliseconds, for those heard
     pieces: Vec<Option<(f32, f32)>>,
     confidence: f32,
+    reading_hints: Vec<tifa_reading::Override>,
 }
 
 impl Found {
@@ -289,28 +470,60 @@ impl Laid {
         Self { lattice, places }
     }
 
-    fn find(&self, scores: &Scores, spans: &Spans) -> Vec<Found> {
+    fn find(&self, line_pieces: &[Vec<Piece>], scores: &Scores, spans: &Spans) -> Vec<Found> {
         let ms = |frame: usize| (frame as f32 * FRAME_MS - latency(scores)).max(0.0);
         self.places
             .iter()
-            .map(|pieces| {
+            .zip(line_pieces)
+            .map(|(pieces, meta)| {
                 let mut sure = Vec::new();
+                let mut reading_hints: Vec<tifa_reading::Override> = Vec::new();
                 let pieces = pieces
                     .iter()
-                    .map(|ways| {
+                    .zip(meta)
+                    .map(|(ways, piece_meta)| {
                         let mut whole: Option<(usize, usize)> = None;
-                        for at in ways.iter().cloned().flatten() {
-                            let Some(span) = spans[at] else {
-                                continue;
-                            };
-                            let letter = self.lattice.letter(at);
-                            if letter != UNKNOWN {
-                                sure.push(lattice::confidence(scores, letter, span));
-                            }
-                            whole =
-                                Some(whole.map_or(span, |whole| {
+                        let mut winner: Option<usize> = None;
+                        let mut piece_sure = Vec::new();
+                        for (way_idx, range) in ways.iter().enumerate() {
+                            for at in range.clone() {
+                                let Some(span) = spans[at] else {
+                                    continue;
+                                };
+                                winner = Some(way_idx);
+                                let letter = self.lattice.letter(at);
+                                if letter != UNKNOWN {
+                                    let c = lattice::confidence(scores, letter, span);
+                                    sure.push(c);
+                                    piece_sure.push(c);
+                                }
+                                whole = Some(whole.map_or(span, |whole| {
                                     (whole.0.min(span.0), whole.1.max(span.1))
                                 }));
+                            }
+                        }
+                        if let Some(way_idx) = winner
+                            && way_idx > 0
+                            && reading_hints.len() < 16
+                            && piece_meta.length > 0
+                            && let Some(Some(kana)) = piece_meta.way_kana.get(way_idx)
+                            && piece_meta.way_kana.first().and_then(Option::as_deref)
+                                != Some(kana.as_str())
+                            && kana.chars().all(is_kana)
+                            && kana.encode_utf16().count() <= 128
+                        {
+                            let piece_conf =
+                                piece_sure.iter().sum::<f32>() / piece_sure.len().max(1) as f32;
+                            let non_overlapping = reading_hints
+                                .last()
+                                .is_none_or(|prev| prev.at + prev.length <= piece_meta.at);
+                            if piece_conf >= 0.55 && non_overlapping {
+                                reading_hints.push(tifa_reading::Override {
+                                    at: piece_meta.at,
+                                    length: piece_meta.length,
+                                    kana: kana.clone(),
+                                });
+                            }
                         }
                         whole.map(|(start, end)| (ms(start), ms(end)))
                     })
@@ -318,6 +531,7 @@ impl Laid {
                 Found {
                     pieces,
                     confidence: sure.iter().sum::<f32>() / sure.len().max(1) as f32,
+                    reading_hints,
                 }
             })
             .collect()
@@ -372,7 +586,13 @@ pub fn lay(
     let lines: Vec<Vec<Piece>> = lines
         .iter()
         .map(|line| match scores.speech {
-            Some(voice) => speech::pieces(reader, voice, line),
+            Some(voice) => match speech::pieces(reader, voice, line) {
+                Ok(parts) => Ok(parts),
+                // Do not abort an entire song because one line has an unsupported script;
+                // `laid.lattice.len() == 0` below still rejects an all-unsupported song.
+                Err(err) if err == "no-words" => Ok(Vec::new()),
+                Err(err) => Err(err),
+            },
             None => pieces(reader, line),
         })
         .collect::<Result<_, _>>()?;
@@ -383,7 +603,7 @@ pub fn lay(
     let mut workspace = lattice::Workspace::default();
     let mut align = |anchors: Option<&[Anchor]>| {
         lattice::align_with_workspace(scores, &laid.lattice, anchors, &mut workspace)
-            .map(|spans| laid.find(scores, &spans))
+            .map(|spans| laid.find(&lines, scores, &spans))
             .map_err(|error| match error {
                 Unaligned::TooShort => "too-many-words".to_owned(),
                 Unaligned::TooLong => "too-long".to_owned(),
@@ -469,13 +689,20 @@ pub fn lay(
             }
         }
         let start = starts[index].map_or(u32::MAX, |start| start.min(length) as u32);
+        let raw_end = words.last().map_or(start, |word| word.end);
         timed.push(TimedLine {
             start,
-            end: words.last().map_or(start, |word| word.end),
+            end: raw_end,
             confidence: found.confidence,
             clarity: None,
             heard: heard[index],
             words,
+            raw_end,
+            reading_hints: if heard[index] {
+                found.reading_hints.clone()
+            } else {
+                Vec::new()
+            },
         });
     }
     hold(&mut timed, length as u32, &scores.voice);
@@ -606,11 +833,58 @@ mod tests {
         assert!(found[0].ways.contains(&letters("yume")));
         assert!(found[0].ways.contains(&letters("夢")));
         let found = pieces(&reader, "カード10枚").unwrap();
-        assert!(found[0].ways.contains(&letters("か")) || found[0].ways.contains(&letters("かー")));
+        assert!(found[0].ways.contains(&letters("か")));
+        assert!(found[0].ways.contains(&letters("かー")));
         assert!(
             found
                 .iter()
                 .any(|piece| piece.ways.contains(&letters("じゅう")))
+        );
+        // Particles は -> わ, へ -> え, fullwidth digits, spaceless 一人,
+        // singing alternates with romaji, and katakana-English in JP lines.
+        let particle = pieces(&reader, "君は空へ").unwrap();
+        assert!(particle[1].ways.contains(&letters("わ")));
+        assert!(particle[1].ways.contains(&letters("wa")));
+        assert!(particle[3].ways.contains(&letters("え")));
+        assert!(particle[3].ways.contains(&letters("e")));
+        let fullwidth_digits = pieces(&reader, "カードの１０枚").unwrap();
+        assert!(
+            fullwidth_digits
+                .iter()
+                .any(|p| p.ways.contains(&letters("じゅう")))
+        );
+        let alone = pieces(&reader, "一人で").unwrap();
+        assert!(alone[0].ways.contains(&letters("ひとり")));
+        assert!(alone[0].ways.contains(&letters("hitori")));
+        let eternal = pieces(&reader, "永遠").unwrap();
+        assert!(eternal[0].ways.contains(&letters("とわ")));
+        assert!(eternal[0].ways.contains(&letters("towa")));
+        let mixed = pieces(&reader, "君の world BPM").unwrap();
+        assert!(mixed.iter().any(|p| p.ways.contains(&letters("warudo"))));
+        assert!(
+            mixed
+                .iter()
+                .any(|p| p.ways.contains(&letters("びーぴーえむ")))
+        );
+    }
+
+    #[test]
+    fn stage1_records_uninflated_raw_end_and_non_primary_reading_hint() {
+        let reader = Reader::new().unwrap();
+        let lines = lines(&["永遠"]);
+        // Sing the secondary poetic reading "とわ" instead of dictionary "えいえん".
+        let scores = sung(&[(50, "とわ")]);
+        let timed = lay(&reader, &scores, &lines, None).unwrap();
+        assert!(timed.lines[0].heard);
+        assert!(timed.lines[0].raw_end > timed.lines[0].start);
+        assert!(timed.lines[0].raw_end <= timed.lines[0].end);
+        assert_eq!(
+            timed.lines[0].reading_hints,
+            vec![tifa_reading::Override {
+                at: 0,
+                length: 2,
+                kana: "とわ".into(),
+            }]
         );
     }
 

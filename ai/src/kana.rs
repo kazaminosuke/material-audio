@@ -3,6 +3,8 @@
 //! Kana to the sounds they stand for: one entry per mora, as an onset and a
 //! vowel in Hepburn romaji, which is also how the timing models spell them.
 
+use unicode_normalization::UnicodeNormalization;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mora {
     /// the kana it is written with
@@ -34,11 +36,19 @@ pub fn hiragana(c: char) -> char {
 }
 
 pub fn to_hiragana(text: &str) -> String {
-    text.chars().map(hiragana).collect()
+    if text.chars().any(is_halfwidth_kana) {
+        text.nfkc().map(hiragana).collect()
+    } else {
+        text.chars().map(hiragana).collect()
+    }
 }
 
 pub fn is_kana(c: char) -> bool {
     matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ー')
+}
+
+pub fn is_halfwidth_kana(c: char) -> bool {
+    matches!(c, 'ｦ'..='ﾟ')
 }
 
 pub fn is_kanji(c: char) -> bool {
@@ -46,7 +56,26 @@ pub fn is_kanji(c: char) -> bool {
 }
 
 pub fn is_japanese(c: char) -> bool {
-    is_kana(c) || is_kanji(c)
+    is_kana(c) || is_halfwidth_kana(c) || is_kanji(c)
+}
+
+/// Standalone 1/2-person counter (`一人`, `二人`, `1人`, `2人`, `１人`, `２人`),
+/// working in normal spaceless Japanese (`一人で`, `二人の`, `もう一人`) while
+/// preserving compounds (`一人称`, `二人三脚`, `一人前`, `十一人`, `11人`, `2人前`).
+pub fn isolated_people(line: &str, start: usize, end: usize) -> Option<&'static str> {
+    let prev_blocks = line[..start]
+        .chars()
+        .next_back()
+        .is_some_and(|c| is_kanji(c) || c.is_numeric());
+    let next_blocks = line[end..].chars().next().is_some_and(is_kanji);
+    if prev_blocks || next_blocks {
+        return None;
+    }
+    match &line[start..end] {
+        "一人" | "1人" | "１人" => Some("ひとり"),
+        "二人" | "2人" | "２人" => Some("ふたり"),
+        _ => None,
+    }
 }
 
 fn plain(c: char) -> Option<(&'static str, &'static str)> {
@@ -119,6 +148,10 @@ fn plain(c: char) -> Option<(&'static str, &'static str)> {
         'ろ' => ("r", "o"),
         'わ' | 'ゎ' => ("w", "a"),
         'ゔ' => ("v", "u"),
+        'ヷ' => ("v", "a"),
+        'ヸ' => ("v", "i"),
+        'ヹ' => ("v", "e"),
+        'ヺ' => ("v", "o"),
         'ん' => ("", "N"),
         'っ' => ("", "cl"),
         _ => return None,
@@ -150,7 +183,7 @@ fn palatal(onset: &str) -> Option<&'static str> {
 /// the onset a kana takes before a small vowel of another sound: ふぁ, てぃ
 fn foreign(base: char, vowel: &str) -> Option<&'static str> {
     Some(match (base, vowel) {
-        ('う', "i" | "e" | "o") => "w",
+        ('う', "a" | "i" | "e" | "o") => "w",
         ('い', "e") => "y",
         ('ふ', "a" | "i" | "e" | "o") => "f",
         ('ゔ', "a" | "i" | "e" | "o") => "v",
@@ -170,6 +203,13 @@ fn foreign(base: char, vowel: &str) -> Option<&'static str> {
 
 /// the morae of a kana string; anything that is not kana is passed over
 pub fn morae(text: &str) -> Vec<Mora> {
+    let normalized;
+    let text = if text.chars().any(is_halfwidth_kana) {
+        normalized = text.nfkc().collect::<String>();
+        normalized.as_str()
+    } else {
+        text
+    };
     let mut found: Vec<Mora> = Vec::new();
     // the last kana written, in hiragana, when a small one may join it
     let mut base = '\0';
@@ -346,6 +386,33 @@ mod tests {
         assert_eq!(spelled("ねぇ"), "nee");
         assert_eq!(spelled("ジェラシー"), "jerashii");
         assert_eq!(spelled("ヴァイオリン"), "vaiorin");
+        assert_eq!(spelled("ヷイオリン"), "vaiorin");
+        assert_eq!(spelled("ヸヹヺ"), "vivevo");
+        assert_eq!(spelled("うぁ"), "wa");
+        assert_eq!(spelled("ウァ"), "wa");
+        assert_eq!(spelled("ｶﾞｯｺｳ"), "gakkou");
+        assert_eq!(spelled("ﾐｸｰ"), "mikuu");
+    }
+
+    #[test]
+    fn isolated_people_works_on_spaceless_japanese_but_keeps_compounds() {
+        for (line, needle, expected) in [
+            ("一人で", "一人", Some("ひとり")),
+            ("二人の", "二人", Some("ふたり")),
+            ("もう一人", "一人", Some("ひとり")),
+            ("1人で", "1人", Some("ひとり")),
+            ("２人の", "２人", Some("ふたり")),
+            ("一人称", "一人", None),
+            ("二人三脚", "二人", None),
+            ("一人前", "一人", None),
+            ("十一人", "一人", None),
+            ("11人", "1人", None),
+            ("2人前", "2人", None),
+        ] {
+            let start = line.find(needle).unwrap();
+            let end = start + needle.len();
+            assert_eq!(isolated_people(line, start, end), expected, "{line}");
+        }
     }
 
     #[test]

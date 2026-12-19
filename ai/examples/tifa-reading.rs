@@ -10,6 +10,7 @@ mod kana;
 #[allow(dead_code)]
 #[path = "../src/reading.rs"]
 mod reading;
+#[allow(dead_code)]
 #[path = "../src/tifa_reading.rs"]
 mod tifa_reading;
 use serde::Deserialize;
@@ -67,7 +68,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Entry::Special { text, overrides } => (text, overrides),
             };
             let value = if dictionary.is_empty() {
-                tifa_reading::prepare_with_english(&reader, &text, &edits, english::tifa_phones)
+                tifa_reading::prepare_with_english(
+                    &reader,
+                    &text,
+                    &edits,
+                    english::tifa_phones_with_fallback,
+                )
             } else {
                 tifa_reading::prepare_with_english(&reader, &text, &edits, |word| {
                     dictionary.get(word).cloned()

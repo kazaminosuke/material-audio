@@ -104,14 +104,51 @@ impl Reader {
     }
 
     fn japanese(&self, text: &str, offset: usize, words: &mut Vec<Word>) -> Result<(), String> {
+        let mapped = text.chars().any(kana::is_halfwidth_kana).then(|| {
+            let mut norm = String::with_capacity(text.len());
+            let mut starts: Vec<usize> = Vec::new();
+            let mut ends: Vec<usize> = Vec::new();
+            let mut iter = text.char_indices().peekable();
+            while let Some((orig_start, c)) = iter.next() {
+                let mut orig_end = orig_start + c.len_utf8();
+                if kana::is_halfwidth_kana(c)
+                    && let Some(&(next_at, next_c)) = iter.peek()
+                    && matches!(next_c, 'ﾞ' | 'ﾟ')
+                {
+                    orig_end = next_at + next_c.len_utf8();
+                    iter.next();
+                }
+                let piece: String = text[orig_start..orig_end].nfkc().collect();
+                for _ in 0..piece.len() {
+                    starts.push(orig_start);
+                    ends.push(orig_end);
+                }
+                norm.push_str(&piece);
+            }
+            starts.push(text.len());
+            ends.push(text.len());
+            (norm, starts, ends)
+        });
+        let seg_text = mapped.as_ref().map_or(text, |(norm, _, _)| norm.as_str());
         let mut tokens = self
             .segmenter
-            .segment(Cow::Borrowed(text))
+            .segment(Cow::Borrowed(seg_text))
             .map_err(|error| error.to_string())?;
         let mut first = true;
         for token in &mut tokens {
-            let (start, end) = (offset + token.byte_start, offset + token.byte_end);
-            let surface = text[token.byte_start..token.byte_end].to_owned();
+            let (start, end) = match &mapped {
+                Some((_, starts, ends)) => {
+                    let orig_start = starts.get(token.byte_start).copied().unwrap_or(text.len());
+                    let orig_end = if token.byte_end > 0 {
+                        ends.get(token.byte_end - 1).copied().unwrap_or(text.len())
+                    } else {
+                        orig_start
+                    };
+                    (offset + orig_start, offset + orig_end.max(orig_start))
+                }
+                None => (offset + token.byte_start, offset + token.byte_end),
+            };
+            let surface = seg_text[token.byte_start..token.byte_end].to_owned();
             let spelled_in_kana = surface.chars().all(is_kana);
             let field = |value: Option<&str>| {
                 value
@@ -378,5 +415,17 @@ mod tests {
         );
         // ranges are counted as Qt counts them, after an emoji too
         assert_eq!(kana_over(&reader, "🎵 夢"), [("夢".into(), "ゆめ".into())]);
+        // halfwidth katakana normalizes cleanly while keeping exact byte spans
+        let hw = "ｶﾞｯｺｳ ﾐｸ";
+        let words = reader.words(hw).unwrap();
+        assert!(!words.is_empty());
+        for word in &words {
+            assert!(hw.is_char_boundary(word.start));
+            assert!(hw.is_char_boundary(word.end));
+            assert!(word.start < word.end);
+        }
+        let combined: String = words.iter().map(|w| w.sound.as_str()).collect();
+        assert_eq!(combined, "がっこうみく");
+        assert_eq!(reader.romaji("ｶﾞｯｺｳ").unwrap().replace(' ', ""), "gakkou");
     }
 }

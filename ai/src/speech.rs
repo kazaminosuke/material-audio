@@ -160,6 +160,21 @@ fn push_unique(ways: &mut Vec<Vec<u16>>, way: Vec<u16>) {
     }
 }
 
+fn is_small_vowel(kana: &str) -> bool {
+    matches!(
+        kana,
+        "ぁ" | "ぃ" | "ぅ" | "ぇ" | "ぉ" | "ァ" | "ィ" | "ゥ" | "ェ" | "ォ"
+    )
+}
+
+fn is_ignored_line_char(c: char) -> bool {
+    matches!(
+        c,
+        'ー' | 'ｰ' | '〆' | '〇' | 'ﾞ' | 'ﾟ' | '〳' | '〴' | '〵' | 'ʼ' | 'ː' | '\u{0370}'
+            ..='\u{03FF}'
+    )
+}
+
 fn encode_sound(
     voice: Voice,
     sound: &str,
@@ -180,7 +195,8 @@ fn encode_sound(
             }
             if mora.onset.is_empty()
                 && ((mora.vowel == "u" && prev_vowel == "o")
-                    || (mora.vowel == "i" && prev_vowel == "e"))
+                    || (mora.vowel == "i" && prev_vowel == "e")
+                    || (is_small_vowel(&mora.kana) && mora.vowel == prev_vowel))
                 && !out.is_empty()
             {
                 continue;
@@ -192,22 +208,6 @@ fn encode_sound(
         }
     }
     out
-}
-
-fn isolated_people(line: &str, start: usize, end: usize) -> Option<&'static str> {
-    if !line[..start]
-        .chars()
-        .next_back()
-        .is_none_or(char::is_whitespace)
-        || !line[end..].chars().next().is_none_or(char::is_whitespace)
-    {
-        return None;
-    }
-    match &line[start..end] {
-        "一人" | "1人" | "１人" => Some("ひとり"),
-        "二人" | "2人" | "２人" => Some("ふたり"),
-        _ => None,
-    }
 }
 
 /// common Japanese-sung English words and letter rules for HuBERT lattice matching
@@ -324,7 +324,7 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
         if let Some(prev) = words.last_mut()
             && prev.end == word.start
             && &line[word.start..word.end] == "人"
-            && let Some(counter) = isolated_people(line, prev.start, word.end)
+            && let Some(counter) = kana::isolated_people(line, prev.start, word.end)
         {
             prev.end = word.end;
             prev.reading = std::mem::replace(&mut prev.sound, counter.into());
@@ -364,11 +364,11 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
             .filter(|next| next.start == word.end)
             .and_then(|_| sounds[index + 1].first());
         if said.is_empty() {
-            found.push(Piece {
+            found.push(Piece::simple(
                 at,
-                length: utf16(word.start, word.end),
-                ways: voice.letter_ways(text),
-            });
+                utf16(word.start, word.end),
+                voice.letter_ways(text),
+            ));
             continue;
         }
         let written: usize = said.iter().map(|mora| mora.kana.chars().count()).sum();
@@ -412,27 +412,52 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
                     with_cl.extend_from_slice(&next_primary);
                     push_unique(&mut combined, with_cl);
                     push_unique(&mut combined, next_primary);
-                    found.push(Piece {
-                        at,
-                        length: length + next_len,
-                        ways: combined,
-                    });
+                    found.push(Piece::simple(at, length + next_len, combined));
                     at += length + next_len;
                     mora += 2;
                 } else if voice == Voice::Hubert
+                    && part.is_geminate()
+                    && said.get(mora + 1).is_none()
+                    && let Some(prev) = found.last_mut()
+                    && prev.at + prev.length == at
+                {
+                    // Word/line-final っ (e.g. あっ, ねっ): allow optional cl omission.
+                    prev.length += length;
+                    let cl = voice.mora(part, after);
+                    if !cl.is_empty()
+                        && let Some(base) = prev.ways.first().cloned()
+                    {
+                        let mut with_cl = base.clone();
+                        with_cl.extend(cl);
+                        let mut updated = Vec::new();
+                        push_unique(&mut updated, with_cl);
+                        push_unique(&mut updated, base);
+                        for alt in prev.ways.drain(..) {
+                            push_unique(&mut updated, alt);
+                        }
+                        prev.ways = updated;
+                    }
+                    at += length;
+                    mora += 1;
+                } else if voice == Voice::Hubert
                     && part.onset.is_empty()
-                    && matches!(part.vowel, "u" | "i")
+                    && (matches!(part.vowel, "u" | "i") || is_small_vowel(&part.kana))
                     && let Some(prev) = found.last_mut()
                     && prev.at + prev.length == at
                     && prev.ways.first().is_some_and(|base| {
-                        let target = if part.vowel == "u" { "o" } else { "e" };
+                        let target = if is_small_vowel(&part.kana) {
+                            part.vowel
+                        } else if part.vowel == "u" {
+                            "o"
+                        } else {
+                            "e"
+                        };
                         voice
                             .label(target)
                             .is_some_and(|lbl| base.last() == Some(&lbl))
                     })
                 {
-                    // Sustained おう -> お / えい -> え singing alternate alongside
-                    // explicit two-vowel articulation.
+                    // Sustained おう -> お / えい -> え and small-vowel draws (ねぇ, はぁ, なぁ).
                     prev.length += length;
                     let extra = voice.mora(part, next_mora);
                     if let Some(base) = prev.ways.first().cloned() {
@@ -449,37 +474,43 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
                     at += length;
                     mora += 1;
                 } else {
-                    found.push(Piece {
-                        at,
-                        length,
-                        ways: voice.mora_ways(part, next_mora),
-                    });
+                    found.push(Piece::simple(at, length, voice.mora_ways(part, next_mora)));
                     at += length;
                     mora += 1;
                 }
             }
         } else {
             let mut ways = Vec::new();
-            push_unique(
-                &mut ways,
+            let mut way_kana: Vec<Option<String>> = Vec::new();
+            let mut add = |way: Vec<u16>, kana_label: Option<&str>| -> bool {
+                if !way.is_empty() && !ways.contains(&way) {
+                    ways.push(way);
+                    way_kana.push(kana_label.map(str::to_owned));
+                    true
+                } else {
+                    false
+                }
+            };
+            add(
                 encode_sound(voice, &word.sound, after, true, false),
+                Some(&word.sound),
             );
             if voice == Voice::Hubert {
-                push_unique(
-                    &mut ways,
+                add(
                     encode_sound(voice, &word.sound, after, true, true),
+                    Some(&word.sound),
                 );
             }
             if word.sound.contains('ー') {
-                push_unique(
-                    &mut ways,
+                add(
                     encode_sound(voice, &word.sound, after, false, false),
+                    Some(&word.sound),
                 );
             }
             if !word.reading.is_empty() && word.reading != word.sound {
-                push_unique(
-                    &mut ways,
+                add(
                     encode_sound(voice, &word.reading, after, true, false),
+                    Some(&word.reading),
                 );
             }
             if text.chars().any(kana::is_kanji) {
@@ -490,9 +521,7 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
                     .chain(reader.other_sounds(text))
                 {
                     let encoded = encode_sound(voice, &alt, after, true, false);
-                    let before = ways.len();
-                    push_unique(&mut ways, encoded);
-                    if ways.len() > before {
+                    if add(encoded, Some(&alt)) {
                         added += 1;
                         if added >= 3 {
                             break;
@@ -504,21 +533,36 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
                 at,
                 length: utf16(word.start, word.end),
                 ways,
+                way_kana,
             });
         }
     }
     // what makes no sound of its own goes with the piece before
     let mut merged: Vec<Piece> = Vec::new();
     for mut piece in found {
-        piece.ways.retain(|way| !way.is_empty());
+        let mut keep_ways = Vec::with_capacity(piece.ways.len());
+        let mut keep_kana = Vec::with_capacity(piece.way_kana.len());
+        for (idx, way) in piece.ways.into_iter().enumerate() {
+            if !way.is_empty() {
+                keep_ways.push(way);
+                keep_kana.push(piece.way_kana.get(idx).cloned().flatten());
+            }
+        }
+        piece.ways = keep_ways;
+        piece.way_kana = keep_kana;
         match merged.last_mut() {
             Some(last) if piece.ways.is_empty() => last.length = piece.at + piece.length - last.at,
             _ if piece.ways.is_empty() => {}
             _ => merged.push(piece),
         }
     }
-    // Do not offer a made-up time for a whole line in an unsupported script.
-    if merged.is_empty() && line.chars().any(char::is_alphanumeric) {
+    // Do not offer a made-up time for a whole line in an unsupported script,
+    // while allowing symbol/prolonged-mark/isolated-Greek lines to stay empty.
+    if merged.is_empty()
+        && line
+            .chars()
+            .any(|c| c.is_alphanumeric() && !is_ignored_line_char(c))
+    {
         return Err("no-words".into());
     }
     Ok(merged)
@@ -670,6 +714,12 @@ mod tests {
                 }
             }
             assert!(pieces(&reader, voice, "♪").unwrap().is_empty());
+            for ignored in ["ーーー", "〆", "〇", "α"] {
+                assert!(
+                    pieces(&reader, voice, ignored).unwrap().is_empty(),
+                    "{ignored}"
+                );
+            }
             assert!(pieces(&reader, voice, "한글").is_err());
         }
     }
@@ -719,6 +769,21 @@ mod tests {
         assert!(eternal[0].ways.len() >= 2);
         let world = pieces(&reader, Voice::Hubert, "world").unwrap();
         assert!(world[0].ways.len() >= 2);
+        // Spaceless Japanese people counter (一人で -> ひとり)
+        let alone = pieces(&reader, Voice::Hubert, "一人で").unwrap();
+        assert_eq!((alone[0].at, alone[0].length), (0, 2));
+        assert!(alone[0].ways.len() >= 2);
+        // Sustained small-vowel draws (ねぇ, はぁ) and line-final っ (あっ, ねっ)
+        for draw in ["ねぇ", "はぁ", "なぁ", "あぁ"] {
+            let parts = pieces(&reader, Voice::Hubert, draw).unwrap();
+            assert_eq!(parts.len(), 1, "{draw}");
+            assert_eq!(parts[0].ways.len(), 2, "{draw}");
+        }
+        for cutoff in ["あっ", "ねっ"] {
+            let parts = pieces(&reader, Voice::Hubert, cutoff).unwrap();
+            assert_eq!(parts.len(), 1, "{cutoff}");
+            assert_eq!(parts[0].ways.len(), 2, "{cutoff}");
+        }
     }
 
     #[test]

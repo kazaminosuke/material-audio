@@ -7,7 +7,7 @@ use crate::{kana, reading::Reader};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Override {
     pub at: usize,
@@ -57,11 +57,13 @@ fn pronounce(sound: &str) -> Result<(Vec<String>, Vec<Range>), String> {
         } else {
             let first = phones.len();
             if !mora.onset.is_empty() {
-                // fy is a valid romaji onset but not in either TIFA vocabulary.
+                // TIFA has ja/f and ja/y separately rather than a fused ja/fy symbol.
                 if mora.onset == "fy" {
-                    return Err("tifa-unsupported-onset".into());
+                    phones.push("ja/f".into());
+                    phones.push("ja/y".into());
+                } else {
+                    phones.push(format!("ja/{}", mora.onset));
                 }
-                phones.push(format!("ja/{}", mora.onset));
             }
             phones.push(format!("ja/{}", mora.vowel));
             morae.push(Range {
@@ -80,36 +82,7 @@ fn pronounce(sound: &str) -> Result<(Vec<String>, Vec<Range>), String> {
 }
 
 fn acronym(text: &str) -> Option<String> {
-    const NAMES: [&str; 26] = [
-        "えー",
-        "びー",
-        "しー",
-        "でぃー",
-        "いー",
-        "えふ",
-        "じー",
-        "えいち",
-        "あい",
-        "じぇー",
-        "けー",
-        "える",
-        "えむ",
-        "えぬ",
-        "おー",
-        "ぴー",
-        "きゅー",
-        "あーる",
-        "えす",
-        "てぃー",
-        "ゆー",
-        "ぶい",
-        "だぶりゅー",
-        "えっくす",
-        "わい",
-        "ぜっと",
-    ];
-    ((1..=5).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_uppercase()))
-        .then(|| text.bytes().map(|b| NAMES[usize::from(b - b'A')]).collect())
+    crate::english::acronym_kana(text)
 }
 
 fn prefer_acronym(word: &str) -> bool {
@@ -148,7 +121,9 @@ fn prefer_acronym(word: &str) -> bool {
 
 fn gap(text: &str) -> Result<(), String> {
     if text.chars().all(|c| {
-        c.is_whitespace() || ".,!?;:()[]'’‘“”\"「」『』【】（）！？、。…・〜～‐-―♪♫♬".contains(c)
+        c.is_whitespace()
+            || ".,!?;:()[]'’‘“”\"「」『』【】（）！？、。…・〜～~‐-―—–−/／×÷*＊&＆+＋=＝%％♡♥★☆《》〈〉〔〕≪≫#@_|｜゛゜\u{3099}\u{309A}♪♫♬♩♭♯◦●○◆◇■□△▲▽▼※→←↑↓"
+                .contains(c)
     }) {
         Ok(())
     } else {
@@ -156,25 +131,75 @@ fn gap(text: &str) -> Result<(), String> {
     }
 }
 
-// Only a standalone counter: preserve compound nouns, larger numbers
-// and surrounding characters even when a user override splits the line.
 fn isolated_people(line: &str, start: usize, end: usize) -> Option<&'static str> {
-    if !line[..start]
-        .chars()
-        .next_back()
-        .is_none_or(char::is_whitespace)
-        || !line[end..].chars().next().is_none_or(char::is_whitespace)
-    {
-        return None;
-    }
-    match &line[start..end] {
-        "一人" | "1人" | "１人" => Some("ひとり"),
-        "二人" | "2人" | "２人" => Some("ふたり"),
-        _ => None,
-    }
+    kana::isolated_people(line, start, end)
 }
 
 impl Prepared {
+    /// Build a variant `Prepared` with one whole word replaced by `alt.phones`.
+    pub fn with_alternative(&self, alt: &Alternative) -> Option<Self> {
+        let target = self.words.get(alt.word)?;
+        if alt.phones.is_empty() {
+            return None;
+        }
+        let old_len = target.after - target.first;
+        let new_len = alt.phones.len();
+        let mut phones = Vec::with_capacity(self.phones.len() - old_len + new_len);
+        phones.extend_from_slice(&self.phones[..target.first]);
+        phones.extend_from_slice(&alt.phones);
+        phones.extend_from_slice(&self.phones[target.after..]);
+        let shift = |idx: usize| -> usize { idx - old_len + new_len };
+        let words = self
+            .words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                if i < alt.word {
+                    w.clone()
+                } else if i == alt.word {
+                    Range {
+                        at: w.at,
+                        length: w.length,
+                        first: w.first,
+                        after: w.first + new_len,
+                    }
+                } else {
+                    Range {
+                        at: w.at,
+                        length: w.length,
+                        first: shift(w.first),
+                        after: shift(w.after),
+                    }
+                }
+            })
+            .collect();
+        // Keep exact mora ranges outside the replaced word; inside it fall back
+        // to the word range since the alternate phone count may differ.
+        let morae = self
+            .morae
+            .iter()
+            .filter_map(|m| {
+                if m.after <= target.first {
+                    Some(m.clone())
+                } else if m.first >= target.after {
+                    Some(Range {
+                        at: m.at,
+                        length: m.length,
+                        first: shift(m.first),
+                        after: shift(m.after),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        Some(Self {
+            phones,
+            words,
+            morae,
+            alternatives: Vec::new(),
+        })
+    }
     fn append(&mut self, at: usize, source: &str, phones: Vec<String>) {
         let first = self.phones.len();
         self.phones.extend(phones);
@@ -241,22 +266,48 @@ impl Prepared {
                 std::mem::swap(&mut word.sound, &mut word.reading);
             }
             let ascii = normalized.replace('’', "'");
+            let lower = ascii.to_ascii_lowercase();
+            let acronym_candidate = acronym(&normalized);
+            // Prefer exact dictionary English for uppercase real words like LOVE,
+            // but spell out OOV uppercase acronyms like BPM/SOS/BGM before fallback.
+            let try_english_before_acronym =
+                acronym_candidate.is_none() || crate::english::tifa_phones(&lower).is_some();
             let sound = if !word.sound.is_empty() {
                 word.sound
             } else if prefer_acronym(&normalized)
-                && let Some(kana) = acronym(&normalized)
+                && let Some(kana) = acronym_candidate
             {
                 kana
             } else if ascii.is_ascii()
-                && let Some(phones) = english(&ascii.to_ascii_lowercase())
+                && try_english_before_acronym
+                && let Some(phones) = english(&lower)
+                && !phones.is_empty()
+            {
+                let word_id = self.words.len();
+                if self.alternatives.len() < 32
+                    && phones.iter().all(|p| p.starts_with("en/"))
+                    && let Some(kata) = crate::english::tifa_katakana_phones(&lower)
+                    && kata != phones
+                {
+                    self.alternatives.push(Alternative {
+                        word: word_id,
+                        phones: kata,
+                    });
+                }
+                self.append(at, source, phones);
+                cursor = word.end;
+                at += utf16(source);
+                continue;
+            } else if let Some(kana) = acronym_candidate {
+                kana
+            } else if ascii.is_ascii()
+                && let Some(phones) = english(&lower)
                 && !phones.is_empty()
             {
                 self.append(at, source, phones);
                 cursor = word.end;
                 at += utf16(source);
                 continue;
-            } else if let Some(kana) = acronym(&normalized) {
-                kana
             } else {
                 return Err("tifa-unknown-word".into());
             };
@@ -556,9 +607,27 @@ mod tests {
     #[test]
     fn do_not_drop_unreadable_words_or_guess_english() {
         let reader = Reader::new().unwrap();
-        for line in ["♪", "ー", "風♡海", "歌 hello", "音 العربية"] {
+        for line in ["♪", "ー", "風§海", "歌 hello", "音 العربية"] {
             assert!(prepare(&reader, line, &[]).is_err());
         }
+        // Common Vocaloid/J-Pop punctuation & symbols are ignored cleanly.
+        for line in [
+            "風♡海",
+            "君×僕",
+            "星★☆夢",
+            "恋〜愛",
+            "100% 歌",
+            "フューチャー",
+        ] {
+            assert!(prepare(&reader, line, &[]).is_ok(), "{line}");
+        }
+        assert_eq!(
+            prepare(&reader, "ふゅ", &[]).unwrap().phones,
+            ["ja/f", "ja/y", "ja/u"]
+        );
+        // Spaceless Japanese counters (一人で / 二人の) resolve cleanly.
+        let alone = prepare(&reader, "一人で歩く", &[]).unwrap();
+        assert!(alone.phones.starts_with(&pronounce("ひとり").unwrap().0));
         let out = prepare_with_english(&reader, "歌 hello", &[], |s| {
             (s == "hello").then(|| {
                 vec![
@@ -579,9 +648,9 @@ mod tests {
         let reader = Reader::new().unwrap();
         let out = prepare_with_english(
             &reader,
-            "永遠の don’t LOVE ＡＩ",
+            "永遠の don’t LOVE BPM vocaloid miku ＡＩ",
             &[],
-            crate::english::tifa_phones,
+            crate::english::tifa_phones_with_fallback,
         )
         .unwrap();
         assert!(
@@ -589,12 +658,29 @@ mod tests {
                 .iter()
                 .any(|x| x.word == 0 && x.phones == ["ja/t", "ja/o", "ja/w", "ja/a"])
         );
+        // LOVE gets both en/* primary and katakana-English ja/* alternative.
         assert!(out.phones.iter().any(|p| p == "en/l"));
         assert!(out.phones.iter().any(|p| p == "en/v"));
+        assert!(
+            out.alternatives
+                .iter()
+                .any(|x| x.phones == ["ja/r", "ja/a", "ja/b", "ja/u"])
+        );
         assert!(out.phones.iter().any(|p| p == "en/d"));
         assert!(
             out.phones
                 .ends_with(&["ja/e".into(), "ja/a".into(), "ja/i".into()])
         );
+        // Splicing an alternative preserves total word count and updates phone indices.
+        let alt = out
+            .alternatives
+            .iter()
+            .find(|x| x.word == 0)
+            .cloned()
+            .unwrap();
+        let spliced = out.with_alternative(&alt).unwrap();
+        assert_eq!(spliced.words.len(), out.words.len());
+        assert_eq!(&spliced.phones[..4], ["ja/t", "ja/o", "ja/w", "ja/a"]);
+        assert_eq!(spliced.words.last().unwrap().after, spliced.phones.len());
     }
 }

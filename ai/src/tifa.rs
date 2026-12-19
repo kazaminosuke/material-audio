@@ -32,8 +32,17 @@ const WINDOW: u32 = 30_000;
 const PHONES: usize = 512;
 const MAX_LINES: usize = 512;
 const MAX_WINDOWS: usize = 128;
+const MAX_ALT_RETRIES: usize = 16;
 // Same noticeable-change threshold as the preview in LyricsTools.
 const NOTICEABLE: u32 = 120;
+
+fn base_end(line: &TimedLine) -> u32 {
+    if line.raw_end > line.start {
+        line.raw_end
+    } else {
+        line.end
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct Span {
@@ -130,12 +139,16 @@ fn candidate(
     spans: &[Span],
     details: bool,
 ) -> Option<Candidate> {
-    // w2v marks onsets more directly than releases. Reuse a clear onset
-    // only where it leaves the first phone intact and both passes agree.
-    // Keep the displayed line, its first word and diagnostic spans in sync.
+    let first = spans.first()?;
+    let clarity = spans.iter().map(|s| s.mean).sum::<f32>() / spans.len() as f32;
+    let weak_phones = spans.iter().filter(|s| s.mean < 0.08).count();
+    let strong_tifa_onset =
+        clarity >= 0.45 && first.mean >= 0.25 && weak_phones * 10 <= spans.len();
+    // Keep TIFA's sharper 10 ms singing onset whenever TIFA has strong onset
+    // clarity; only pin back to coarse.start when w2v is confident AND TIFA's
+    // initial phone is weak/ambiguous.
     let mut anchored;
-    let spans = if coarse.confidence >= crate::timing::CLEAR {
-        let first = spans.first()?;
+    let spans = if coarse.confidence >= crate::timing::CLEAR && !strong_tifa_onset {
         if first.start.abs_diff(coarse.start) > NOTICEABLE
             || first.end.saturating_sub(coarse.start) < 10
         {
@@ -152,8 +165,6 @@ fn candidate(
     // Forced paths can exist even over rests. Similarity isn't a calibrated
     // confidence. Require acoustic support AND coarse clock agreement; keep
     // the whole original row when a middle word or terminal vowel drifts.
-    let clarity = spans.iter().map(|s| s.mean).sum::<f32>() / spans.len() as f32;
-    let weak_phones = spans.iter().filter(|s| s.mean < 0.08).count();
     // Do not enforce a blanket 250 ms veto when Stage 1 was uncertain and TIFA
     // has strong, clean acoustic support across the line (common on UTAU/Vocaloid).
     let start_limit = if coarse.confidence < 0.72
@@ -168,7 +179,8 @@ fn candidate(
     if !coarse.heard
         || coarse.confidence < 0.4
         || start.abs_diff(coarse.start) > start_limit
-        || end.abs_diff(coarse.end) > 900
+        || end < base_end(coarse).saturating_sub(900)
+        || end > coarse.end.saturating_add(900)
         || end.saturating_sub(start) < 60
         || !clarity.is_finite()
         || clarity < 0.35
@@ -251,16 +263,18 @@ fn audible(samples: &[i16]) -> bool {
 fn refine(
     coarse: &mut [TimedLine],
     readings: &[Option<Prepared>],
+    alt_readings: &[Vec<Prepared>],
     audio: &[i16],
     details: bool,
     mut infer: impl FnMut(&[i16], &[&str]) -> std::io::Result<Vec<Span>>,
     progress: impl Fn(f32),
 ) -> std::io::Result<Value> {
+    let duration = (audio.len() / 16) as u32;
     let counts: Vec<_> = readings
         .iter()
         .map(|r| r.as_ref().map_or(0, |r| r.phones.len()))
         .collect();
-    let windows = plan(coarse, &counts, (audio.len() / 16) as u32);
+    let windows = plan(coarse, &counts, duration);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
     let mut chosen: Vec<Option<Candidate>> = (0..coarse.len()).map(|_| None).collect();
     let mut seen = vec![false; coarse.len()];
@@ -304,19 +318,127 @@ fn refine(
         }
         progress((n + 1) as f32 / windows.len() as f32);
     }
-    let mut accepted = 0;
-    let mut rows = Vec::new();
-    for (i, proposal) in chosen.into_iter().enumerate() {
-        let mut detail = Value::Null;
-        if let Some(found) = proposal
-            && (i == 0 || coarse[i - 1].end <= found.line.start)
-            && coarse
-                .get(i + 1)
-                .is_none_or(|next| found.line.end <= next.start)
+    // Bounded single-line retry using Stage-1 winning reading hints and
+    // tifa_reading alternatives (homographs, katakana-English) on missed or
+    // low-clarity lines only.
+    let mut alt_tries = 0usize;
+    for i in 0..coarse.len() {
+        if alt_tries >= MAX_ALT_RETRIES {
+            break;
+        }
+        let Some(alts) = alt_readings.get(i).filter(|list| !list.is_empty()) else {
+            continue;
+        };
+        if chosen[i].as_ref().is_some_and(|c| c.clarity >= 0.55) {
+            continue;
+        }
+        if !coarse[i].heard
+            || coarse[i].confidence < 0.4
+            || coarse[i].words.is_empty()
+            || coarse[i].start >= coarse[i].end
+            || coarse[i].end > duration
         {
-            accepted += 1;
-            coarse[i] = found.line;
-            detail = found.detail;
+            continue;
+        }
+        let w_start = coarse[i].start.saturating_sub(PAD);
+        let w_end = coarse[i].end.saturating_add(PAD).min(duration);
+        let clip_ms = w_end.saturating_sub(w_start);
+        if !(100..=WINDOW).contains(&clip_ms) {
+            continue;
+        }
+        let samples = &audio[16 * w_start as usize..16 * w_end as usize];
+        if !audible(samples) {
+            continue;
+        }
+        for alt in alts {
+            if alt_tries >= MAX_ALT_RETRIES {
+                break;
+            }
+            if alt.phones.is_empty()
+                || alt.phones.len() > PHONES
+                || (clip_ms as usize) < alt.phones.len() * 10
+            {
+                continue;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            alt_tries += 1;
+            let names: Vec<&str> = alt.phones.iter().map(String::as_str).collect();
+            let mut spans = infer(samples, &names)?;
+            if spans.len() != names.len() {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            for span in &mut spans {
+                span.start += w_start;
+                span.end += w_start;
+            }
+            let found = candidate(&coarse[i], alt, &spans, details)
+                .filter(|c| audible(&audio[16 * c.line.start as usize..16 * c.line.end as usize]));
+            if let Some(alt_cand) = found {
+                let better = match &chosen[i] {
+                    None => alt_cand.clarity >= 0.45,
+                    Some(cur) => alt_cand.clarity > cur.clarity + 0.05,
+                };
+                if better {
+                    let clear = alt_cand.clarity >= 0.65;
+                    chosen[i] = Some(alt_cand);
+                    if clear {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    // Right-to-left feasibility pass: check each refined line's end against its
+    // successor's accepted start (not the stale unrefined coarse successor).
+    let mut feasible = vec![false; chosen.len()];
+    let mut next_start = u32::MAX;
+    for i in (0..chosen.len()).rev() {
+        if let Some(found) = &chosen[i]
+            && found.line.end <= next_start
+        {
+            feasible[i] = true;
+            next_start = found.line.start;
+        } else {
+            next_start = coarse[i].start;
+        }
+    }
+    let mut accepted = 0;
+    let mut refined = vec![false; coarse.len()];
+    let mut rows = Vec::new();
+    for i in 0..coarse.len() {
+        let mut detail = Value::Null;
+        if feasible[i]
+            && let Some(found) = chosen[i].take()
+        {
+            let fits_prev = if i == 0 || coarse[i - 1].end <= found.line.start {
+                true
+            } else if !refined[i - 1]
+                && found.line.start > coarse[i - 1].start
+                && found.line.start >= base_end(&coarse[i - 1]).saturating_sub(120)
+                && coarse[i - 1]
+                    .words
+                    .last()
+                    .is_none_or(|w| w.start < found.line.start)
+            {
+                // Trim unrefined predecessor's synthetic hold()/TAIL_MS tail.
+                coarse[i - 1].end = found.line.start;
+                for word in &mut coarse[i - 1].words {
+                    if word.end > found.line.start {
+                        word.end = found.line.start;
+                    }
+                }
+                true
+            } else {
+                false
+            };
+            if fits_prev {
+                accepted += 1;
+                refined[i] = true;
+                coarse[i] = found.line;
+                detail = found.detail;
+            }
         }
         if details {
             rows.push(detail);
@@ -384,12 +506,55 @@ pub fn apply(
             {
                 return None;
             }
-            let parsed =
-                tifa_reading::prepare_with_english(reader, line, &[], crate::english::tifa_phones)
-                    .ok()?;
+            let parsed = tifa_reading::prepare_with_english(
+                reader,
+                line,
+                &[],
+                crate::english::tifa_phones_with_fallback,
+            )
+            .ok()?;
             (parsed.phones.len() <= PHONES && !parsed.words.is_empty()).then_some(parsed)
         })
         .collect::<Vec<_>>();
+    let alt_readings: Vec<Vec<Prepared>> = text
+        .iter()
+        .enumerate()
+        .map(|(i, line)| {
+            let Some(primary) = readings[i].as_ref() else {
+                return Vec::new();
+            };
+            let mut alts: Vec<Prepared> = Vec::new();
+            let push_alt = |alts: &mut Vec<Prepared>, cand: Prepared| {
+                if !cand.phones.is_empty()
+                    && cand.phones.len() <= PHONES
+                    && cand.phones != primary.phones
+                    && !alts.iter().any(|existing| existing.phones == cand.phones)
+                    && alts.len() < 2
+                {
+                    alts.push(cand);
+                }
+            };
+            if !timed.lines[i].reading_hints.is_empty()
+                && let Ok(hinted) = tifa_reading::prepare_with_english(
+                    reader,
+                    line,
+                    &timed.lines[i].reading_hints,
+                    crate::english::tifa_phones_with_fallback,
+                )
+            {
+                push_alt(&mut alts, hinted);
+            }
+            for alt in &primary.alternatives {
+                if alts.len() >= 2 {
+                    break;
+                }
+                if let Some(spliced) = primary.with_alternative(alt) {
+                    push_alt(&mut alts, spliced);
+                }
+            }
+            alts
+        })
+        .collect();
     #[cfg(target_os = "linux")]
     {
         // Lazy: no worker, archive, or second model unless a window passes all
@@ -402,7 +567,15 @@ pub fn apply(
             used = true;
             pool.infer(archive, threads, clip, phones)
         };
-        let outcome = refine(&mut timed.lines, &readings, audio, details, infer, progress);
+        let outcome = refine(
+            &mut timed.lines,
+            &readings,
+            &alt_readings,
+            audio,
+            details,
+            infer,
+            progress,
+        );
         match outcome {
             Ok(mut result) => {
                 pool.finish_song();
@@ -421,7 +594,16 @@ pub fn apply(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (pool, readings, audio, archive, threads, details, progress);
+        let _ = (
+            pool,
+            readings,
+            alt_readings,
+            audio,
+            archive,
+            threads,
+            details,
+            progress,
+        );
         ignored()
     }
 }
@@ -443,6 +625,8 @@ mod tests {
                 start,
                 end,
             }],
+            raw_end: end,
+            reading_hints: Vec::new(),
         }
     }
 
@@ -539,6 +723,7 @@ mod tests {
             let info = refine(
                 &mut lines,
                 &[Some(vowel())],
+                &[Vec::new()],
                 &vec![amplitude; 16_000],
                 false,
                 |_, _| panic!("silent input cannot be evidence"),
@@ -560,6 +745,7 @@ mod tests {
         let bad = refine(
             &mut lines,
             &readings,
+            &[Vec::new(), Vec::new()],
             &audio,
             true,
             |_, _| {
@@ -577,6 +763,7 @@ mod tests {
         let good = refine(
             &mut lines,
             &readings,
+            &[Vec::new(), Vec::new()],
             &audio,
             true,
             |_, _| Ok(vec![span(750, 1200)]),
@@ -589,18 +776,119 @@ mod tests {
     }
 
     #[test]
-    fn keep_strong_initial_onset_without_losing_supported_release() {
+    fn high_clarity_tifa_refines_onset_and_weak_onset_falls_back_to_coarse() {
         let base = TimedLine {
             confidence: 0.95,
             ..line(500, 1300)
         };
-        let accepted = candidate(&base, &vowel(), &[span(420, 950)], true).unwrap();
-        assert_eq!(accepted.line.start, 500);
-        assert_eq!(accepted.line.words[0].start, 500);
-        assert_eq!(accepted.detail["spans"][0], json!([500, 950]));
-        assert_eq!(accepted.line.end, 950);
-        assert!(candidate(&base, &vowel(), &[span(290, 950)], true).is_none());
-        assert!(candidate(&base, &vowel(), &[span(440, 500)], true).is_none());
+        // Strong TIFA onset (mean 0.65) keeps its sharper 10 ms boundary (420).
+        let sharp = candidate(&base, &vowel(), &[span(420, 950)], true).unwrap();
+        assert_eq!(sharp.line.start, 420);
+        assert_eq!(sharp.line.words[0].start, 420);
+        assert_eq!(sharp.detail["spans"][0], json!([420, 950]));
+        assert_eq!(sharp.line.end, 950);
+        // Weak TIFA onset (mean 0.20) on a strong coarse line still pins coarse.start.
+        let weak_first = Span {
+            start: 420,
+            end: 950,
+            mean: 0.40,
+        };
+        let pinned = candidate(&base, &vowel(), &[weak_first], true).unwrap();
+        assert_eq!(pinned.line.start, 500);
+        // Catastrophic jump (> 250 ms), too-short line (< 60 ms), or weak onset
+        // pinned past the first phone's end are all rejected.
+        assert!(candidate(&base, &vowel(), &[span(200, 950)], true).is_none());
+        assert!(candidate(&base, &vowel(), &[span(450, 500)], true).is_none());
+        assert!(
+            candidate(
+                &base,
+                &vowel(),
+                &[Span {
+                    start: 440,
+                    end: 500,
+                    mean: 0.40
+                }],
+                true
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn inflated_coarse_end_tail_trimming_and_alternatives_rescue_lines() {
+        // 1. Inflated hold() end (3200 ms vs raw_end 1300 ms) no longer vetoes TIFA's true 1400 ms release.
+        let inflated = TimedLine {
+            raw_end: 1300,
+            ..line(500, 3200)
+        };
+        let shortened = candidate(&inflated, &vowel(), &[span(500, 1400)], false).unwrap();
+        assert_eq!(shortened.line.end, 1400);
+
+        // 2. Trimming unrefined predecessor's synthetic tail + checking refined successor start.
+        let mut lines = vec![
+            TimedLine {
+                raw_end: 1400,
+                ..line(500, 2000) // unrefined (readings[0] = None), synthetic tail touches 2000
+            },
+            line(2000, 2900), // refined to 1900..3100 (moves earlier into pred tail, ends past old 3000)
+            line(3000, 3800), // refined to 3150..3700 (moved later so line 1 fits!)
+        ];
+        let readings = vec![None, Some(vowel()), Some(vowel())];
+        let audio = vec![100; 16 * 5000];
+        let info = refine(
+            &mut lines,
+            &readings,
+            &[Vec::new(), Vec::new(), Vec::new()],
+            &audio,
+            false,
+            |_clip, phones| {
+                assert_eq!(phones.len(), 2);
+                // window starts at 2000 - 700 = 1300
+                Ok(vec![span(600, 1800), span(1850, 2400)])
+            },
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(info["accepted"], 2);
+        assert_eq!(lines[0].end, 1900); // synthetic tail trimmed cleanly
+        assert_eq!(lines[1].start, 1900);
+        assert_eq!(lines[1].end, 3100);
+        assert_eq!(lines[2].start, 3150);
+
+        // 3. Alternative pronunciation rescues a line whose primary reading failed clarity.
+        let mut alt_lines = vec![line(1000, 1600)];
+        let alt_prep = Prepared {
+            phones: vec!["ja/o".into()],
+            ..vowel()
+        };
+        let info = refine(
+            &mut alt_lines,
+            &[Some(vowel())],
+            &[vec![alt_prep]],
+            &audio,
+            false,
+            |_clip, phones| {
+                // window starts at 1000 - 700 = 300
+                if phones == ["ja/a"] {
+                    Ok(vec![Span {
+                        start: 700,
+                        end: 1300,
+                        mean: 0.20, // rejected (< 0.35)
+                    }])
+                } else {
+                    Ok(vec![Span {
+                        start: 700,
+                        end: 1250,
+                        mean: 0.72, // alternate succeeds!
+                    }])
+                }
+            },
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(info["accepted"], 1);
+        assert_eq!(alt_lines[0].end, 1550);
+        assert_eq!(alt_lines[0].clarity, Some(0.72));
     }
 
     #[test]
