@@ -89,6 +89,7 @@ struct Helper {
     engine: Option<language::Engine>,
     ear: Option<ear::Ear>,
     speech: speech_cache::Cache,
+    tifa: tifa::Pool,
 }
 
 impl Helper {
@@ -113,6 +114,8 @@ impl Helper {
                 .map_or(2, |count| (count.get() / 2).clamp(1, 6)),
             count => count.min(64),
         };
+        // Reap any idle-expired or over-RSS singing worker on every request.
+        self.tifa.reap_if_stale();
         // Every other job, including Release, drops the previous speech
         // model before allocating anything. Errors also end the batch.
         let mut warm = std::mem::take(&mut self.speech);
@@ -121,7 +124,10 @@ impl Helper {
         }
         match request.job {
             Job::About => self.about(),
-            Job::Release => Ok(json!({})),
+            Job::Release => {
+                self.tifa.clear();
+                Ok(json!({}))
+            }
             Job::Timing {
                 model,
                 model_id,
@@ -174,6 +180,7 @@ impl Helper {
                         return Err("no-gpu".into());
                     }
                     self.ear = None;
+                    self.tifa.clear();
                     say(&json!({"id": id, "progress": 0.1, "device": null}));
                     let scores = speech::listen(&mut warm, &model, voice, &pcm, threads, progress)?;
                     if !retain_model || voice != speech::Voice::Hubert || !warm.can_retain() {
@@ -187,7 +194,12 @@ impl Helper {
                         .and_then(|mut ear| ear.reuse(&model, device, threads).then_some(ear));
                     let ear = match retained {
                         Some(ear) => ear,
-                        None => ear::Ear::load(&model, device, threads)?,
+                        None => {
+                            if device == cards::Device::Cpu {
+                                self.tifa.clear();
+                            }
+                            ear::Ear::load(&model, device, threads)?
+                        }
                     };
                     say(
                         &json!({"id": id, "progress": 0.1, "device": ear.card, "fallback": ear.fallback}),
@@ -215,15 +227,21 @@ impl Helper {
                     // On CPU, drop the coarse weights before spawning the CPU-only
                     // second pass to keep peak RAM bounded. On GPU, the coarse
                     // weights live in VRAM while TIFA runs on CPU, so keeping
-                    // `self.ear` warm avoids 1.16 GB reloads & Vulkan pipeline
-                    // teardown across sequential lookahead tracks and rechecks.
-                    if self.ear.as_ref().is_some_and(|ear| ear.card.is_none()) {
+                    // both `self.ear` and `self.tifa` warm avoids reloads across
+                    // sequential lookahead tracks and rechecks.
+                    let ear_on_cpu = self.ear.as_ref().is_some_and(|ear| ear.card.is_none());
+                    if ear_on_cpu {
                         self.ear = None;
                     }
                     let update =
                         |part: f32| say(&json!({"id": id, "progress": 0.75 + 0.20 * part}));
+                    if self.reader.is_none() {
+                        self.reader = Some(Reader::new()?);
+                    }
+                    let reader = self.reader.as_ref().ok_or_else(|| "reader".to_owned())?;
                     diagnostics = Some(tifa::apply(
-                        self.reader()?,
+                        reader,
+                        &mut self.tifa,
                         &lines,
                         &mut timed,
                         &pcm,
@@ -234,6 +252,9 @@ impl Helper {
                         },
                         update,
                     ));
+                    if ear_on_cpu {
+                        self.tifa.clear();
+                    }
                 }
                 let mut result = serde_json::to_value(timed).map_err(|error| error.to_string())?;
                 if warm.can_retain() {
@@ -272,6 +293,7 @@ impl Helper {
             } => {
                 // Release timing weights before loading a translation LLM.
                 self.ear = None;
+                self.tifa.clear();
                 let engine = self.engine()?;
                 let card = engine.load(&model, device)?;
                 say(&json!({"id": id, "progress": 0.0, "device": card}));
@@ -320,6 +342,7 @@ fn main() {
         engine: None,
         ear: None,
         speech: speech_cache::Cache::default(),
+        tifa: tifa::Pool::default(),
     };
     let mut input = io::stdin().lock();
     let mut line = String::new();

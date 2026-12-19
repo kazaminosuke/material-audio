@@ -14,9 +14,16 @@
 
 #include <algorithm>
 #include <bit>
+#include <cerrno>
+#include <charconv>
+#include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <memory>
+#include <poll.h>
 #include <stdexcept>
 #include <string_view>
 #include <unistd.h>
@@ -24,22 +31,120 @@
 namespace {
 using tifa::require;
 
+constexpr uint32_t kVersion = 0x54494601;
+constexpr int kDefaultIdleMs = 45'000;
+constexpr uint64_t kDefaultMaxRssMiB = 1400;
+
+uint64_t boundedEnv(const char *name, uint64_t fallback, uint64_t minVal, uint64_t maxVal)
+{
+    const char *raw = std::getenv(name);
+    if (!raw || !*raw) return fallback;
+    uint64_t parsed = 0;
+    const auto *end = raw + std::strlen(raw);
+    const auto [ptr, ec] = std::from_chars(raw, end, parsed);
+    if (ec != std::errc{} || ptr != end) return fallback;
+    return std::clamp(parsed, minVal, maxVal);
+}
+
+// Read resident memory from procfs (no network syscalls, no disk writes).
+uint64_t currentRssBytes()
+{
+    std::ifstream statm("/proc/self/statm");
+    uint64_t sizePages = 0, residentPages = 0;
+    if (!(statm >> sizePages >> residentPages)) return 0;
+    const long pageSize = ::sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0) return 0;
+    return residentPages * uint64_t(pageSize);
+}
+
+// Raw fd I/O avoids libc FILE buffering desynchronizing with poll() between requests.
+bool tryReadExact(void *dst, size_t size)
+{
+    auto *out = static_cast<char *>(dst);
+    size_t got = 0;
+    while (got < size) {
+        const ssize_t n = ::read(STDIN_FILENO, out + got, size - got);
+        if (n > 0) {
+            got += size_t(n);
+            continue;
+        }
+        if (n == 0) {
+            if (got == 0) return false; // clean EOF between requests
+            throw std::runtime_error("short-input");
+        }
+        if (errno == EINTR) continue;
+        throw std::runtime_error("read");
+    }
+    return true;
+}
+
 QByteArray take(size_t size)
 {
     QByteArray data(qsizetype(size), Qt::Uninitialized);
-    require(fread(data.data(), 1, size, stdin) == size, "short-input");
+    require(tryReadExact(data.data(), size), "short-input");
     return data;
 }
 
 uint32_t number()
 {
-    return qFromLittleEndian<uint32_t>(take(4).constData());
+    uint32_t raw = 0;
+    require(tryReadExact(&raw, sizeof(raw)), "short-input");
+    return qFromLittleEndian(raw);
+}
+
+bool tryNumber(uint32_t &value)
+{
+    uint32_t raw = 0;
+    if (!tryReadExact(&raw, sizeof(raw))) return false;
+    value = qFromLittleEndian(raw);
+    return true;
+}
+
+void writeAll(const void *src, size_t size)
+{
+    const auto *in = static_cast<const char *>(src);
+    size_t sent = 0;
+    while (sent < size) {
+        const ssize_t n = ::write(STDOUT_FILENO, in + sent, size - sent);
+        if (n > 0) {
+            sent += size_t(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        throw std::runtime_error("write");
+    }
+}
+
+void appendU32(QByteArray &buf, uint32_t value)
+{
+    value = qToLittleEndian(value);
+    buf.append(reinterpret_cast<const char *>(&value), sizeof(value));
 }
 
 void send(uint32_t value)
 {
     value = qToLittleEndian(value);
-    require(fwrite(&value, 1, sizeof(value), stdout) == sizeof(value), "write");
+    writeAll(&value, sizeof(value));
+}
+
+// Returns true when stdin is ready (data or EOF/HUP), false on clean idle expiry.
+bool waitForRequest(int timeoutMs)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
+    for (;;) {
+        const auto remaining =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        if (remaining <= 0) return false;
+        struct pollfd pfd {};
+        pfd.fd = STDIN_FILENO;
+        pfd.events = POLLIN;
+        const int rc = ::poll(&pfd, 1, int(std::min<int64_t>(remaining, 60'000)));
+        if (rc == 0) return false;
+        if (rc > 0) return true;
+        if (errno == EINTR) continue;
+        return false;
+    }
 }
 
 void verify(const QByteArray &data, const char *digest)
@@ -123,6 +228,7 @@ void listen(const QJsonObject &symbols, tifa::Inference &inference, int length)
     const auto names = QJsonDocument::fromJson(take(length)).array();
     require(!names.isEmpty() && names.size() <= tifa::maxPhones && names.size() * 160 <= samples, "count");
     std::vector<int64_t> tokens;
+    tokens.reserve(size_t(names.size()));
     for (const auto &name : names) {
         const auto key = name.toString();
         const auto code = symbols.value(key).toInt();
@@ -130,13 +236,15 @@ void listen(const QJsonObject &symbols, tifa::Inference &inference, int length)
         tokens.push_back(code);
     }
     const auto spans = inference.run(tifa::upsample(take(2 * samples)), std::move(tokens));
-    send(uint32_t(spans.size()));
+    QByteArray reply;
+    reply.reserve(qsizetype(4 + spans.size() * 12));
+    appendU32(reply, uint32_t(spans.size()));
     for (const auto &span : spans) {
-        send(10 * span.begin);
-        send(std::min(samples / 16, uint32_t(10 * span.end)));
-        send(std::bit_cast<uint32_t>(span.mean));
+        appendU32(reply, 10 * uint32_t(span.begin));
+        appendU32(reply, std::min(samples / 16, uint32_t(10 * span.end)));
+        appendU32(reply, std::bit_cast<uint32_t>(span.mean));
     }
-    require(fflush(stdout) == 0, "flush");
+    writeAll(reply.constData(), size_t(reply.size()));
 }
 } // namespace
 
@@ -146,6 +254,7 @@ int main(int argc, char **argv)
     // official ORT Linux SDK enables 1DS by default. Disable it before
     // initializing any API, not just after creating the first session.
     if (::setenv("ORT_DISABLE_TELEMETRY", "1", 1) != 0) return 1;
+    std::signal(SIGPIPE, SIG_IGN);
     const auto *runtime = OrtGetApiBase();
     if (!runtime || !runtime->GetApi(ORT_API_VERSION)) return 1;
 #ifdef ORT_API_MANUAL_INIT
@@ -162,21 +271,28 @@ int main(int argc, char **argv)
             return 0;
         }
         if (argc != 1) return 1;
-        require(number() == 0x54494601, "version");
+        // Clamped downward-only bounds (strictly <= production ceiling).
+        const int idleMs = int(boundedEnv("SWIFTIFY_TIFA_IDLE_MS", kDefaultIdleMs, 50, kDefaultIdleMs));
+        const uint64_t maxRssBytes =
+            boundedEnv("SWIFTIFY_TIFA_MAX_RSS_MIB", kDefaultMaxRssMiB, 1, kDefaultMaxRssMiB) * 1024ULL * 1024ULL;
+        require(number() == kVersion, "version");
         const auto threads = number();
         require(threads >= 1 && threads <= 3, "threads");
         auto assets = readModel();
         tifa::Inference inference(assets.front, assets.graph, int(threads));
         assets.front.clear();
         assets.graph.clear();
-        send(0x54494601);
-        require(fflush(stdout) == 0, "flush");
+        send(kVersion);
+        alarm(0);
         for (;;) {
-            alarm(60);
-            const auto length = number();
-            if (!length) return 0;
+            if (!waitForRequest(idleMs)) return 0;
+            uint32_t length = 0;
+            if (!tryNumber(length) || !length) return 0;
             require(length <= 16384, "oversize");
+            alarm(60);
             listen(assets.symbols, inference, int(length));
+            alarm(0);
+            if (currentRssBytes() > maxRssBytes) return 0;
         }
     } catch (...) {
         return 1; // No paths, text or audio dumps. swiftify-ai keeps its first pass.

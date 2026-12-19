@@ -5,6 +5,18 @@
 
 #[cfg(target_os = "linux")]
 mod worker;
+#[cfg(target_os = "linux")]
+pub use worker::Pool;
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Default)]
+pub struct Pool;
+
+#[cfg(not(target_os = "linux"))]
+impl Pool {
+    pub fn clear(&mut self) {}
+    pub fn reap_if_stale(&mut self) {}
+}
 
 use crate::{
     kana::{is_kana, is_kanji},
@@ -338,6 +350,7 @@ pub struct Options<'a> {
 
 pub fn apply(
     reader: &Reader,
+    pool: &mut Pool,
     text: &[String],
     timed: &mut Timed,
     audio: &[i16],
@@ -373,33 +386,36 @@ pub fn apply(
         .collect::<Vec<_>>();
     #[cfg(target_os = "linux")]
     {
-        // Lazy: no worker, archive, or second model unless a window passes
-        // all input guards. Reuse one process for all windows of this song.
-        let mut worker = None;
+        // Lazy: no worker, archive, or second model unless a window passes all
+        // input guards. Reuse the pool's bounded warm worker across songs and
+        // confirmation passes.
+        let spawns_before = pool.spawns();
+        let mut used = false;
         let infer = |clip: &[i16], phones: &[&str]| {
-            if worker.is_none() {
-                let archive = archive.ok_or(std::io::ErrorKind::NotFound)?;
-                worker = Some(worker::Worker::new(archive, threads)?);
-            }
-            worker
-                .as_mut()
-                .ok_or(std::io::ErrorKind::NotFound)?
-                .infer(clip, phones)
+            let archive = archive.ok_or(std::io::ErrorKind::NotFound)?;
+            used = true;
+            pool.infer(archive, threads, clip, phones)
         };
-        match refine(&mut timed.lines, &readings, audio, details, infer, progress) {
+        let outcome = refine(&mut timed.lines, &readings, audio, details, infer, progress);
+        match outcome {
             Ok(mut result) => {
+                pool.finish_song();
                 // Silent windows and rejected anchors do not call the worker.
-                if worker.is_some() {
+                if used {
                     result["backend"] = json!("ort-cpu");
+                    result["reused"] = json!(pool.spawns() == spawns_before);
                 }
                 result
             }
-            Err(_) => json!({"accepted":0, "windows":0, "lines":[], "state":"fallback"}),
+            Err(_) => {
+                pool.clear();
+                json!({"accepted":0, "windows":0, "lines":[], "state":"fallback"})
+            }
         }
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (readings, audio, archive, threads, details, progress);
+        let _ = (pool, readings, audio, archive, threads, details, progress);
         ignored()
     }
 }
@@ -676,8 +692,10 @@ mod tests {
             details: true,
             threads: 3,
         };
+        let mut pool = Pool::default();
         let info = apply(
             &Reader::new().unwrap(),
+            &mut pool,
             &f.lines,
             &mut timed,
             &audio,

@@ -52,13 +52,13 @@ pub fn cards() -> Vec<Card> {
             (!(lower.contains("llvmpipe")
                 || lower.contains("lavapipe")
                 || lower.contains("swiftshader")))
-                .then_some(Card {
-                    name: device.description,
-                    memory: device.memory_total,
-                    free: device.memory_free,
-                    integrated,
-                    index: device.index,
-                })
+            .then_some(Card {
+                name: device.description,
+                memory: device.memory_total,
+                free: device.memory_free,
+                integrated,
+                index: device.index,
+            })
         })
         .collect();
     cards.sort_by_key(|card| (card.integrated, std::cmp::Reverse(card.free)));

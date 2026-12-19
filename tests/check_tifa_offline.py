@@ -42,7 +42,7 @@ def restrict_child():
         raise RuntimeError("seccomp load")
 
 
-def exchange(peer, model):
+def handshake(peer, model):
     def read_exact(size):
         parts = bytearray()
         while len(parts) < size:
@@ -63,19 +63,45 @@ def exchange(peer, model):
         while data := stream.read(65536):
             peer.sendall(data)
     assert struct.unpack("<I", read_exact(4))[0] == 0x54494601
+    return read_exact
+
+
+def run_clip(peer, read_exact, count):
+    labels = json.dumps(["ja/a", "ja/i", "ja/u"][:count]).encode()
+    samples = 8000 * count
+    step = 2 * math.pi * (210 + count * 50) / 16000
+    pcm = struct.pack(f"<{samples}h", *(int(18000 * math.sin(step * t)) for t in range(samples)))
+    peer.sendall(struct.pack("<II", len(labels), samples) + labels + pcm)
+    assert struct.unpack("<I", read_exact(4))[0] == count
+    previous = 0
+    for _ in range(count):
+        begin, end, confidence = struct.unpack("<IIf", read_exact(12))
+        assert previous <= begin < end <= samples // 16 and -1.01 <= confidence <= 1.01
+        previous = end
+
+
+def exchange(peer, model):
+    read_exact = handshake(peer, model)
     for count in (1, 2, 3):
-        labels = json.dumps(["ja/a", "ja/i", "ja/u"][:count]).encode()
-        samples = 8000 * count
-        step = 2 * math.pi * (210 + count * 50) / 16000
-        pcm = struct.pack(f"<{samples}h", *(int(18000 * math.sin(step * t)) for t in range(samples)))
-        peer.sendall(struct.pack("<II", len(labels), samples) + labels + pcm)
-        assert struct.unpack("<I", read_exact(4))[0] == count
-        previous = 0
-        for _ in range(count):
-            begin, end, confidence = struct.unpack("<IIf", read_exact(12))
-            assert previous <= begin < end <= samples // 16 and -1.01 <= confidence <= 1.01
-            previous = end
+        run_clip(peer, read_exact, count)
     peer.sendall(struct.pack("<I", 0))
+
+
+def check_bounded_exit(worker, model, options, extra_env):
+    env = dict(options["env"])
+    env.update(extra_env)
+    bounded = dict(options, env=env)
+    peer, child = socket.socketpair()
+    with peer, child, subprocess.Popen([worker], stdin=child, stdout=child, **bounded) as proc:
+        child.close()
+        try:
+            read_exact = handshake(peer, model)
+            run_clip(peer, read_exact, 1)
+            # Do not send the 0 sentinel: worker must exit cleanly on its own bound.
+            assert proc.wait(timeout=5) == 0 and not proc.stderr.read()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def check(worker, model, home):
@@ -100,7 +126,9 @@ def check(worker, model, home):
             finally:
                 if proc.poll() is None:
                     proc.kill()
-        print("Three synthetic clips, six ordered intervals; not an alignment accuracy benchmark.")
+        check_bounded_exit(worker, model, options, {"SWIFTIFY_TIFA_IDLE_MS": "300"})
+        check_bounded_exit(worker, model, options, {"SWIFTIFY_TIFA_MAX_RSS_MIB": "1"})
+        print("Three synthetic clips, six ordered intervals, plus idle/RSS bounded clean exits; not an alignment accuracy benchmark.")
     assert not list(Path(home).iterdir()), "worker persisted profile data"
     print("Offline filter control, worker termination and clean temporary profile: OK")
 

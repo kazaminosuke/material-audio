@@ -154,21 +154,21 @@ pub fn even(features: &mut [f32]) {
     }
     let active = &mut features[..frames * BANDS];
     let mut sum = [0.0f64; BANDS];
-    for frame in active.chunks_exact(BANDS) {
+    for frame in active.as_chunks::<BANDS>().0 {
         for (acc, &value) in sum.iter_mut().zip(frame) {
             *acc += f64::from(value);
         }
     }
     let mean = sum.map(|total| total / frames as f64);
     let mut spread = [0.0f64; BANDS];
-    for frame in active.chunks_exact(BANDS) {
+    for frame in active.as_chunks::<BANDS>().0 {
         for ((acc, &value), &m) in spread.iter_mut().zip(frame).zip(&mean) {
             let diff = f64::from(value) - m;
             *acc += diff * diff;
         }
     }
     let scale = spread.map(|total| (total / (frames - 1) as f64 + 1e-7).sqrt());
-    for frame in active.chunks_exact_mut(BANDS) {
+    for frame in active.as_chunks_mut::<BANDS>().0 {
         for ((value, &m), &sc) in frame.iter_mut().zip(&mean).zip(&scale) {
             *value = ((f64::from(*value) - m) / sc) as f32;
         }

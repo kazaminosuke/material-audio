@@ -690,9 +690,7 @@ mod tests {
         for &(at, text, gap) in parts {
             let mut cursor = at;
             for letter in letters(text) {
-                for frame in cursor..cursor + 4 {
-                    labels[frame] = (letter, gap);
-                }
+                labels[cursor..cursor + 4].fill((letter, gap));
                 cursor += 8;
             }
         }

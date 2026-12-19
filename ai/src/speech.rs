@@ -91,8 +91,20 @@ impl Voice {
         if self == Self::Hubert
             && matches!(
                 mora.onset,
-                "k" | "s" | "sh" | "t" | "ch" | "ts" | "h" | "f" | "p" | "ky" | "hy" | "py" | "fy"
-                    | "ty" | "kw"
+                "k" | "s"
+                    | "sh"
+                    | "t"
+                    | "ch"
+                    | "ts"
+                    | "h"
+                    | "f"
+                    | "p"
+                    | "ky"
+                    | "hy"
+                    | "py"
+                    | "fy"
+                    | "ty"
+                    | "kw"
             )
             && matches!(mora.vowel, "i" | "u")
         {
@@ -402,9 +414,7 @@ pub fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, S
     for mut piece in found {
         piece.ways.retain(|way| !way.is_empty());
         match merged.last_mut() {
-            Some(last) if piece.ways.is_empty() => {
-                last.length = piece.at + piece.length - last.at
-            }
+            Some(last) if piece.ways.is_empty() => last.length = piece.at + piece.length - last.at,
             _ if piece.ways.is_empty() => {}
             _ => merged.push(piece),
         }
