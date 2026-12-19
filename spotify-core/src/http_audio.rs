@@ -9,7 +9,7 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use reqwest::{
@@ -26,6 +26,9 @@ const MAX_REDIRECTS: usize = 3;
 const MAX_LOCATOR_BYTES: usize = 16 * 1024;
 const DEADLINE: Duration = Duration::from_secs(3);
 const CANCEL_POLL: Duration = Duration::from_millis(10);
+const REDIRECT_TTL: Duration = Duration::from_secs(300);
+const MID_STREAM_RETRY_BACKOFFS: [Duration; 2] =
+    [Duration::from_millis(100), Duration::from_millis(250)];
 
 #[derive(Clone)]
 pub(crate) struct HttpAudio {
@@ -67,6 +70,8 @@ impl HttpAudio {
                 handle,
                 index_blocks,
                 cache: Mutex::new(BlockCache::new(len, index_blocks)),
+                redirect: Mutex::new(None),
+                redirect_ttl: REDIRECT_TTL,
                 miss: tokio::sync::Mutex::new(()),
                 denied: AtomicBool::new(false),
             }),
@@ -74,10 +79,10 @@ impl HttpAudio {
     }
 
     pub(crate) fn prebuffer(&self, cancellation: &MediaCancellation) -> io::Result<()> {
-        self.object.block(0, cancellation)?;
+        self.object.block(0, cancellation, false)?;
         if let Some((first, last)) = self.object.index_blocks {
             for block in first..=last {
-                self.object.block(block, cancellation)?;
+                self.object.block(block, cancellation, false)?;
             }
         }
         Ok(())
@@ -119,6 +124,11 @@ impl MediaProvider for HttpAudio {
     }
 }
 
+struct CachedRedirect {
+    url: Url,
+    cached_at: Instant,
+}
+
 struct RemoteObject {
     client: Client,
     url: Url,
@@ -128,6 +138,8 @@ struct RemoteObject {
     handle: Handle,
     index_blocks: Option<(u64, u64)>,
     cache: Mutex<BlockCache>,
+    redirect: Mutex<Option<CachedRedirect>>,
+    redirect_ttl: Duration,
     miss: tokio::sync::Mutex<()>,
     denied: AtomicBool,
 }
@@ -150,7 +162,42 @@ impl RemoteObject {
             .get(index)
     }
 
-    fn block(&self, index: u64, cancellation: &MediaCancellation) -> io::Result<Arc<[u8]>> {
+    fn cached_redirect(&self) -> Option<Url> {
+        let mut slot = self.redirect.lock().unwrap_or_else(PoisonError::into_inner);
+        match slot.as_ref() {
+            Some(cached) if cached.cached_at.elapsed() < self.redirect_ttl => {
+                Some(cached.url.clone())
+            }
+            Some(_) => {
+                *slot = None;
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn store_redirect(&self, final_url: Url) {
+        let mut slot = self.redirect.lock().unwrap_or_else(PoisonError::into_inner);
+        if final_url == self.url {
+            *slot = None;
+        } else if slot.as_ref().is_none_or(|cached| cached.url != final_url) {
+            *slot = Some(CachedRedirect {
+                url: final_url,
+                cached_at: Instant::now(),
+            });
+        }
+    }
+
+    fn clear_redirect(&self) {
+        *self.redirect.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn block(
+        &self,
+        index: u64,
+        cancellation: &MediaCancellation,
+        retry_transient: bool,
+    ) -> io::Result<Arc<[u8]>> {
         self.check(cancellation)?;
         if let Some(block) = self.cached(index) {
             return Ok(block);
@@ -160,26 +207,42 @@ impl RemoteObject {
         // PCM producer thread. Neither the audio callback nor the async
         // control runtime performs synchronous network I/O.
         self.handle.block_on(async {
-            let fetch = time::timeout(DEADLINE, async {
+            let fetch = async {
                 // At most one in-flight request per locator, including the old
                 // and new decoders while a seek is being prepared.
                 let _miss = self.miss.lock().await;
-                self.check(cancellation)?;
-                if let Some(block) = self.cached(index) {
-                    return Ok(block);
+                let mut attempt = 0;
+                loop {
+                    self.check(cancellation)?;
+                    if let Some(block) = self.cached(index) {
+                        return Ok(block);
+                    }
+                    match self.fetch(index).await {
+                        Ok(block) => {
+                            self.check(cancellation)?;
+                            self.cache
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .insert(index, Arc::clone(&block));
+                            return Ok(block);
+                        }
+                        Err(error)
+                            if retry_transient
+                                && attempt < MID_STREAM_RETRY_BACKOFFS.len()
+                                && is_retryable_mid_stream(&error) =>
+                        {
+                            let delay = MID_STREAM_RETRY_BACKOFFS[attempt];
+                            attempt += 1;
+                            time::sleep(delay).await;
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
-                let block = self.fetch(index).await?;
-                self.check(cancellation)?;
-                self.cache
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(index, Arc::clone(&block));
-                Ok(block)
-            });
+            };
             tokio::select! {
                 biased;
                 _ = cancelled(cancellation) => Err(io::ErrorKind::ConnectionAborted.into()),
-                result = fetch => result.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into())),
+                result = fetch => result,
             }
         })
     }
@@ -187,47 +250,122 @@ impl RemoteObject {
     async fn fetch(&self, index: u64) -> io::Result<Arc<[u8]>> {
         let start = index * BLOCK_BYTES;
         let end = start.saturating_add(BLOCK_BYTES - 1).min(self.len - 1);
+        if let Some(cached) = self.cached_redirect() {
+            match time::timeout(DEADLINE, self.fetch_once(&cached, false, start, end)).await {
+                Ok(Ok((block, final_url))) => {
+                    self.store_redirect(final_url);
+                    return Ok(block);
+                }
+                Ok(Err(_)) | Err(_) => {
+                    // A cached edge redirect can expire, move, or fail transiently.
+                    // Evict it and re-resolve once from the initial locator before
+                    // poisoning `denied` or surfacing a block error.
+                    self.clear_redirect();
+                }
+            }
+        }
+        let (block, final_url) =
+            time::timeout(DEADLINE, self.fetch_once(&self.url, true, start, end))
+                .await
+                .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))?;
+        self.store_redirect(final_url);
+        Ok(block)
+    }
+
+    async fn fetch_once(
+        &self,
+        target: &Url,
+        from_initial: bool,
+        start: u64,
+        end: u64,
+    ) -> io::Result<(Arc<[u8]>, Url)> {
         let wanted = (end - start + 1) as usize;
-        let mut response = request_range(&self.client, &self.url, start, end, self.allow_url).await?;
+        let (mut response, final_url) =
+            request_range(&self.client, target, start, end, self.allow_url).await?;
 
         match response.status() {
             StatusCode::UNAUTHORIZED
             | StatusCode::FORBIDDEN
             | StatusCode::PROXY_AUTHENTICATION_REQUIRED
             | StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS => {
-                self.denied.store(true, Ordering::Release);
-                return Err(fetch_error(io::ErrorKind::PermissionDenied, "CDN refused access"));
+                if from_initial {
+                    self.denied.store(true, Ordering::Release);
+                }
+                return Err(fetch_error(
+                    io::ErrorKind::PermissionDenied,
+                    "CDN refused access",
+                ));
             }
-            code @ (StatusCode::REQUEST_TIMEOUT | StatusCode::INTERNAL_SERVER_ERROR | StatusCode::BAD_GATEWAY
-                | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT) => {
-                return Err(io::Error::new(io::ErrorKind::ResourceBusy, AudioFetchError::Status(code)));
+            code @ (StatusCode::REQUEST_TIMEOUT
+            | StatusCode::INTERNAL_SERVER_ERROR
+            | StatusCode::BAD_GATEWAY
+            | StatusCode::SERVICE_UNAVAILABLE
+            | StatusCode::GATEWAY_TIMEOUT) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::ResourceBusy,
+                    AudioFetchError::Status(code),
+                ));
             }
             StatusCode::PARTIAL_CONTENT => {}
             StatusCode::NO_CONTENT => {
-                return Err(fetch_error(io::ErrorKind::UnexpectedEof, "empty CDN response"));
+                return Err(fetch_error(
+                    io::ErrorKind::UnexpectedEof,
+                    "empty CDN response",
+                ));
             }
-            _ => return Err(fetch_error(io::ErrorKind::InvalidData, "CDN did not return HTTP 206")),
+            _ => {
+                return Err(fetch_error(
+                    io::ErrorKind::InvalidData,
+                    "CDN did not return HTTP 206",
+                ));
+            }
         }
         if response.content_length() == Some(0) {
-            return Err(fetch_error(io::ErrorKind::UnexpectedEof, "empty CDN response"));
+            return Err(fetch_error(
+                io::ErrorKind::UnexpectedEof,
+                "empty CDN response",
+            ));
         }
         if !valid_response(response.headers(), start, end, self.len) {
-            return Err(fetch_error(io::ErrorKind::InvalidData, "CDN returned an invalid byte range"));
+            return Err(fetch_error(
+                io::ErrorKind::InvalidData,
+                "CDN returned an invalid byte range",
+            ));
         }
 
         let mut block = Vec::with_capacity(wanted);
         while let Some(chunk) = response.chunk().await.map_err(request_error)? {
             if chunk.len() > wanted - block.len() {
-                return Err(fetch_error(io::ErrorKind::InvalidData, "CDN response exceeded the requested byte range"));
+                return Err(fetch_error(
+                    io::ErrorKind::InvalidData,
+                    "CDN response exceeded the requested byte range",
+                ));
             }
             block.extend_from_slice(&chunk);
         }
         if block.len() != wanted {
-            let reason = if block.is_empty() { "empty CDN response" } else { "incomplete CDN byte range" };
+            let reason = if block.is_empty() {
+                "empty CDN response"
+            } else {
+                "incomplete CDN byte range"
+            };
             return Err(fetch_error(io::ErrorKind::UnexpectedEof, reason));
         }
-        Ok(Arc::from(block))
+        Ok((Arc::from(block), final_url))
     }
+}
+
+fn is_retryable_mid_stream(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ResourceBusy
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkUnreachable
+    )
 }
 
 /// Never propagate arbitrary server text or a signed URL across the audio boundary.
@@ -294,7 +432,7 @@ async fn request_range(
     start: u64,
     end: u64,
     allow: impl Fn(&Url) -> bool,
-) -> io::Result<Response> {
+) -> io::Result<(Response, Url)> {
     // The client never follows redirects automatically. Recreate the range
     // request at each verified target with no Music cookies/auth or referrer.
     if !allow(initial) {
@@ -316,7 +454,7 @@ async fn request_range(
             StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND | StatusCode::SEE_OTHER
                 | StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
         ) {
-            return Ok(response);
+            return Ok((response, visited.pop().expect("initial URL")));
         }
         let next = redirect_target(current, response.headers(), &allow)?;
         if visited.contains(&next) {
@@ -335,6 +473,17 @@ async fn cancelled(cancellation: &MediaCancellation) {
     }
 }
 
+fn source_io_kind(error: &reqwest::Error) -> Option<io::ErrorKind> {
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io_err) = cause.downcast_ref::<io::Error>() {
+            return Some(io_err.kind());
+        }
+        source = cause.source();
+    }
+    None
+}
+
 fn request_error(error: reqwest::Error) -> io::Error {
     // Reqwest errors can include the signed URL. Keep only a static category.
     let kind = if error.is_timeout() {
@@ -343,6 +492,11 @@ fn request_error(error: reqwest::Error) -> io::Error {
         io::ErrorKind::ConnectionRefused
     } else if error.is_body() {
         io::ErrorKind::UnexpectedEof
+    } else if matches!(
+        source_io_kind(&error),
+        Some(io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe | io::ErrorKind::UnexpectedEof)
+    ) {
+        io::ErrorKind::ConnectionReset
     } else {
         io::ErrorKind::ConnectionAborted
     };
@@ -431,7 +585,7 @@ impl Read for HttpReader {
         let index = self.position / BLOCK_BYTES;
         let block = self
             .object
-            .block(index, &self.cancellation)
+            .block(index, &self.cancellation, true)
             .inspect_err(|error| {
                 self.terminal = Some(error.kind());
             })?;
@@ -553,7 +707,7 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let client = Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().unwrap();
         let result = runtime.block_on(async {
-            let response = time::timeout(DEADLINE, request_range(&client, &root, 0, 7, |url| {
+            let (response, _) = time::timeout(DEADLINE, request_range(&client, &root, 0, 7, |url| {
                 url.origin() == root.origin() && url.path() == "/media"
             })).await.expect("test server deadline")?;
             let status = response.status();
@@ -640,6 +794,14 @@ mod tests {
         len: u64,
         serve: impl FnOnce(TcpListener) + Send + 'static,
     ) -> (tokio::runtime::Runtime, HttpAudio, thread::JoinHandle<()>) {
+        loopback_provider_with_ttl(len, REDIRECT_TTL, serve)
+    }
+
+    fn loopback_provider_with_ttl(
+        len: u64,
+        redirect_ttl: Duration,
+        serve: impl FnOnce(TcpListener) + Send + 'static,
+    ) -> (tokio::runtime::Runtime, HttpAudio, thread::JoinHandle<()>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = Url::parse(&format!("http://{}/media", listener.local_addr().unwrap())).unwrap();
@@ -664,6 +826,8 @@ mod tests {
                 handle: runtime.handle().clone(),
                 index_blocks: None,
                 cache: Mutex::new(BlockCache::new(len, None)),
+                redirect: Mutex::new(None),
+                redirect_ttl,
                 miss: tokio::sync::Mutex::new(()),
                 denied: AtomicBool::new(false),
             }),
@@ -820,5 +984,248 @@ mod tests {
         server.join().unwrap();
         worker.join().unwrap();
         assert_eq!(result.unwrap(), Err(io::ErrorKind::ConnectionAborted));
+    }
+
+    fn write_partial(stream: &mut TcpStream, range: &str, total: u64, body: &[u8]) {
+        write!(
+            stream,
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {range}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        stream.write_all(body).unwrap();
+    }
+
+    #[test]
+    fn redirect_target_is_cached_within_ttl_and_expires_after_ttl() {
+        let len = 2 * BLOCK_BYTES + 4;
+        let ttl = Duration::from_millis(250);
+        let (_runtime, source, server) = loopback_provider_with_ttl(len, ttl, move |listener| {
+            let r0 = format!("0-{}", BLOCK_BYTES - 1);
+            let r1 = format!("{BLOCK_BYTES}-{}", 2 * BLOCK_BYTES - 1);
+            let r2 = format!("{}-{}", 2 * BLOCK_BYTES, len - 1);
+
+            // Block 0: initial URL redirects to edge 1.
+            expect_range(&listener, "/media", &r0)
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: ?edge=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut s0 = expect_range(&listener, "/media?edge=1", &r0);
+            write_partial(&mut s0, &r0, len, &vec![b'a'; BLOCK_BYTES as usize]);
+            drop(s0);
+
+            // Block 1 (within TTL): hits edge 1 directly without revisiting /media.
+            let mut s1 = expect_range(&listener, "/media?edge=1", &r1);
+            write_partial(&mut s1, &r1, len, &vec![b'b'; BLOCK_BYTES as usize]);
+            drop(s1);
+
+            // Block 2 (after TTL expiry): re-resolves from /media to edge 2.
+            expect_range(&listener, "/media", &r2)
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: ?edge=2\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut s2 = expect_range(&listener, "/media?edge=2", &r2);
+            write_partial(&mut s2, &r2, len, b"tail");
+            drop(s2);
+
+            assert!(listener.accept().is_err(), "unexpected extra request");
+        });
+
+        let mut reader = source.open().unwrap();
+        let mut buf = [0u8; 4];
+        reader.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"aaaa");
+
+        reader.seek(SeekFrom::Start(BLOCK_BYTES)).unwrap();
+        reader.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"bbbb");
+
+        thread::sleep(ttl + Duration::from_millis(60));
+        reader.seek(SeekFrom::Start(2 * BLOCK_BYTES)).unwrap();
+        let mut tail = Vec::new();
+        reader.read_to_end(&mut tail).unwrap();
+        assert_eq!(tail, b"tail");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn stale_cached_redirect_403_and_410_reresolve_from_initial_url() {
+        for (stale_reply, fresh_denied) in [
+            (
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                false,
+            ),
+            (
+                "HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                false,
+            ),
+            (
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                true,
+            ),
+        ] {
+            let len = BLOCK_BYTES + 4;
+            let (_runtime, source, server) = loopback_provider(len, move |listener| {
+                let r0 = format!("0-{}", BLOCK_BYTES - 1);
+                let r1 = format!("{BLOCK_BYTES}-{}", len - 1);
+
+                expect_range(&listener, "/media", &r0)
+                    .write_all(b"HTTP/1.1 302 Found\r\nLocation: ?edge=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+                let mut s0 = expect_range(&listener, "/media?edge=1", &r0);
+                write_partial(&mut s0, &r0, len, &vec![b'a'; BLOCK_BYTES as usize]);
+                drop(s0);
+
+                // Block 1 tries cached edge 1 and receives stale 403/410.
+                expect_range(&listener, "/media?edge=1", &r1)
+                    .write_all(stale_reply.as_bytes())
+                    .unwrap();
+
+                // Evicts cache and re-resolves from initial /media -> edge 2.
+                expect_range(&listener, "/media", &r1)
+                    .write_all(b"HTTP/1.1 302 Found\r\nLocation: ?edge=2\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+                let mut s1 = expect_range(&listener, "/media?edge=2", &r1);
+                if fresh_denied {
+                    s1.write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .unwrap();
+                } else {
+                    write_partial(&mut s1, &r1, len, b"tail");
+                }
+                drop(s1);
+                assert!(listener.accept().is_err(), "unexpected extra request");
+            });
+
+            let mut reader = source.open().unwrap();
+            reader.seek(SeekFrom::Start(BLOCK_BYTES)).unwrap();
+            let mut tail = Vec::new();
+            if fresh_denied {
+                assert_eq!(
+                    reader.read_to_end(&mut tail).unwrap_err().kind(),
+                    io::ErrorKind::PermissionDenied
+                );
+                server.join().unwrap();
+                assert_eq!(
+                    source.open().err().unwrap().kind(),
+                    io::ErrorKind::PermissionDenied
+                );
+            } else {
+                reader.read_to_end(&mut tail).unwrap();
+                assert_eq!(tail, b"tail");
+                server.join().unwrap();
+                assert!(source.open().is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn mid_stream_transient_503_and_truncated_body_recover_without_interrupting_reader() {
+        let len = 2 * BLOCK_BYTES + 4;
+        let (_runtime, source, server) = loopback_provider(len, move |listener| {
+            let r0 = format!("0-{}", BLOCK_BYTES - 1);
+            let r1 = format!("{BLOCK_BYTES}-{}", 2 * BLOCK_BYTES - 1);
+            let r2 = format!("{}-{}", 2 * BLOCK_BYTES, len - 1);
+
+            let mut s0 = expect_range(&listener, "/media", &r0);
+            write_partial(&mut s0, &r0, len, &vec![b'a'; BLOCK_BYTES as usize]);
+            drop(s0);
+
+            // Block 1 fails once with 503, then recovers on retry.
+            expect_range(&listener, "/media", &r1)
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut s1 = expect_range(&listener, "/media", &r1);
+            write_partial(&mut s1, &r1, len, &vec![b'b'; BLOCK_BYTES as usize]);
+            drop(s1);
+
+            // Block 2 returns a truncated body, then recovers on retry.
+            let mut s2_short = expect_range(&listener, "/media", &r2);
+            write!(
+                s2_short,
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {r2}/{len}\r\nConnection: close\r\n\r\nta"
+            )
+            .unwrap();
+            drop(s2_short);
+            let mut s2 = expect_range(&listener, "/media", &r2);
+            write_partial(&mut s2, &r2, len, b"tail");
+            drop(s2);
+            assert!(listener.accept().is_err(), "unexpected extra request");
+        });
+
+        let mut reader = source.open().unwrap();
+        let mut all = Vec::new();
+        reader.read_to_end(&mut all).unwrap();
+        server.join().unwrap();
+        assert_eq!(all.len(), len as usize);
+        assert!(all[..BLOCK_BYTES as usize].iter().all(|&b| b == b'a'));
+        assert!(
+            all[BLOCK_BYTES as usize..(2 * BLOCK_BYTES) as usize]
+                .iter()
+                .all(|&b| b == b'b')
+        );
+        assert_eq!(&all[(2 * BLOCK_BYTES) as usize..], b"tail");
+    }
+
+    #[test]
+    fn rapid_seek_cancels_in_flight_block_and_reuses_cached_redirect() {
+        let len = 2 * BLOCK_BYTES + 4;
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (_runtime, source, server) = loopback_provider(len, move |listener| {
+            let r0 = format!("0-{}", BLOCK_BYTES - 1);
+            let r1 = format!("{BLOCK_BYTES}-{}", 2 * BLOCK_BYTES - 1);
+            let r2 = format!("{}-{}", 2 * BLOCK_BYTES, len - 1);
+
+            expect_range(&listener, "/media", &r0)
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: ?edge=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut s0 = expect_range(&listener, "/media?edge=1", &r0);
+            write_partial(&mut s0, &r0, len, &vec![b'a'; BLOCK_BYTES as usize]);
+            drop(s0);
+
+            // Reader A requests block 1 via cached edge 1 and stalls until cancelled.
+            let blocked = expect_range(&listener, "/media?edge=1", &r1);
+            started_tx.send(()).unwrap();
+
+            // Reader B seeks to block 2 and reuses cached edge 1 directly.
+            let mut s2 = expect_range(&listener, "/media?edge=1", &r2);
+            write_partial(&mut s2, &r2, len, b"tail");
+            drop(s2);
+
+            let _ = release_rx.recv_timeout(DEADLINE);
+            drop(blocked);
+            assert!(listener.accept().is_err(), "unexpected extra request");
+        });
+
+        // Prebuffer populates block 0 and caches ?edge=1.
+        source.prebuffer(&MediaCancellation::default()).unwrap();
+
+        let cancel_a = MediaCancellation::default();
+        let source_a = source.clone();
+        let token_a = cancel_a.clone();
+        let (res_tx, res_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let mut reader_a = source_a.open_cancellable(token_a).unwrap();
+            reader_a.seek(SeekFrom::Start(BLOCK_BYTES)).unwrap();
+            let mut byte = [0u8; 1];
+            let kind = reader_a.read(&mut byte).unwrap_err().kind();
+            res_tx.send(kind).unwrap();
+        });
+
+        started_rx.recv_timeout(DEADLINE).unwrap();
+        cancel_a.cancel();
+        assert_eq!(
+            res_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+            io::ErrorKind::ConnectionAborted
+        );
+        worker.join().unwrap();
+
+        let mut reader_b = source.open().unwrap();
+        reader_b.seek(SeekFrom::Start(2 * BLOCK_BYTES)).unwrap();
+        let mut tail = Vec::new();
+        reader_b.read_to_end(&mut tail).unwrap();
+        assert_eq!(tail, b"tail");
+        let _ = release_tx.send(());
+        server.join().unwrap();
     }
 }
