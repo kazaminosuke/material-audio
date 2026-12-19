@@ -17,6 +17,11 @@ use rtrb::{Consumer, Producer, RingBuffer};
 const CLOCK_SPANS: usize = 64;
 const WORK_FRAMES: usize = 512;
 const LATE_BLOCKS: usize = 8;
+/// Ignore sub-2 ms backend callback scheduling jitter in steady state.
+const JITTER_DEADBAND: Duration = Duration::from_millis(2);
+/// Bound per-block wall-duration slew to ±5% (±50 ms/s): imperceptible
+/// visually while tracking DAC drift and recovering latency spikes smoothly.
+const SLEW_DIVISOR: u32 = 20;
 
 #[derive(Clone, Copy, Default)]
 pub struct PcmFrame {
@@ -299,12 +304,28 @@ impl PresentationClock {
         self.frames += frames;
         let estimate = latency.and_then(|delay| at.checked_add(delay));
         let proposed = estimate.unwrap_or(at);
-        // Backend estimates can jitter. Adjacent buffers play in queue order.
-        let start = self
-            .spans
-            .back()
-            .map_or(proposed, |span| span.end.max(proposed));
-        let end = start.checked_add(frame_time(frames, rate)).unwrap_or(start);
+        let nominal = frame_time(frames, rate);
+        // Backend estimates can jitter or spike transiently, and DAC clocks can
+        // drift against monotonic time. Keep spans contiguous and monotonic in
+        // continuous playback while gently slewing duration toward the reported
+        // presentation time whenever the error exceeds the jitter deadband.
+        let (start, duration) = match self.spans.back() {
+            Some(prev) if prev.estimated && estimate.is_some() && at <= prev.end => {
+                let max_step = nominal / SLEW_DIVISOR;
+                if proposed < prev.end {
+                    let lead = prev.end.saturating_duration_since(proposed);
+                    let trim = lead.saturating_sub(JITTER_DEADBAND).min(max_step);
+                    (prev.end, nominal.saturating_sub(trim))
+                } else {
+                    let lag = proposed.saturating_duration_since(prev.end);
+                    let stretch = lag.saturating_sub(JITTER_DEADBAND).min(max_step);
+                    (prev.end, nominal.saturating_add(stretch))
+                }
+            }
+            Some(prev) => (prev.end.max(proposed), nominal),
+            None => (proposed, nominal),
+        };
+        let end = start.checked_add(duration).unwrap_or(start);
         if self.spans.len() == CLOCK_SPANS {
             self.spans.pop_front();
         }
@@ -589,5 +610,248 @@ mod tests {
         let snapshot = buffer.position(None);
         assert_eq!(snapshot.submitted, Duration::from_nanos(20_833));
         assert_eq!(snapshot.input_error, Some(io::ErrorKind::TimedOut));
+    }
+
+    fn check_monotonic_window(
+        clock: &PresentationClock,
+        from: Instant,
+        to: Instant,
+        last: &mut Option<Duration>,
+    ) {
+        let mut cursor = from;
+        while cursor <= to {
+            if let Some(pos) = clock.audible(cursor) {
+                if let Some(prev) = *last {
+                    assert!(
+                        pos >= prev,
+                        "audible clock moved backwards: {prev:?} -> {pos:?}"
+                    );
+                }
+                *last = Some(pos);
+            }
+            cursor += Duration::from_millis(1);
+        }
+    }
+
+    #[test]
+    fn transient_latency_spike_does_not_latch_clock_forward() {
+        let base = Instant::now();
+        let mut clock = PresentationClock::new(Duration::ZERO);
+        let latency = Duration::from_millis(20);
+        let mut last = None;
+
+        // 1) Single-block +120 ms PipeWire/Bluetooth spike.
+        for block in 0..30u64 {
+            let at = base + Duration::from_millis(20 * block);
+            let reported = if block == 5 {
+                Duration::from_millis(140)
+            } else {
+                latency
+            };
+            clock.submit(
+                20,
+                Duration::from_millis(20 * (block + 1)),
+                at,
+                Some(reported),
+                1_000,
+            );
+            check_monotonic_window(&clock, at, at + Duration::from_millis(20), &mut last);
+            if block >= 6 {
+                let sample = clock.audible(at + latency).unwrap();
+                let expected = Duration::from_millis(20 * block);
+                assert!(
+                    sample.abs_diff(expected) <= Duration::from_millis(2),
+                    "single spike latched at block {block}: sample={sample:?} expected={expected:?}"
+                );
+            }
+        }
+
+        // 2) Multi-block (5-callback) +120 ms spike then recovery to normal latency.
+        for block in 30..60u64 {
+            let at = base + Duration::from_millis(20 * block);
+            let reported = if (32..37).contains(&block) {
+                Duration::from_millis(140)
+            } else {
+                latency
+            };
+            clock.submit(
+                20,
+                Duration::from_millis(20 * (block + 1)),
+                at,
+                Some(reported),
+                1_000,
+            );
+            check_monotonic_window(&clock, at, at + Duration::from_millis(20), &mut last);
+            let sample = clock.audible(at + latency).unwrap();
+            let expected = Duration::from_millis(20 * block);
+            assert!(
+                sample.abs_diff(expected) <= Duration::from_millis(7),
+                "multi-block spike perturbed too far at block {block}: {sample:?} vs {expected:?}"
+            );
+            if block >= 45 {
+                assert!(
+                    sample.abs_diff(expected) <= Duration::from_millis(2),
+                    "multi-block spike failed to recover at block {block}: {sample:?} vs {expected:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sustained_dac_drift_stays_bounded_in_both_directions() {
+        for period_us in [19_996u64, 20_004u64] {
+            let base = Instant::now();
+            let mut clock = PresentationClock::new(Duration::ZERO);
+            let latency = Duration::from_millis(20);
+            let mut last = None;
+
+            // Simulate 10 minutes (30,000 × 20 ms blocks) of ±200 ppm DAC drift.
+            for block in 0..30_000u64 {
+                let at = base + Duration::from_micros(period_us * block);
+                clock.submit(
+                    960,
+                    Duration::from_millis(20 * (block + 1)),
+                    at,
+                    Some(latency),
+                    48_000,
+                );
+                let sample = clock.audible(at + latency).unwrap();
+                if let Some(prev) = last {
+                    assert!(
+                        sample >= prev,
+                        "drift moved backwards: {prev:?} -> {sample:?}"
+                    );
+                }
+                last = Some(sample);
+                let expected = Duration::from_millis(20 * block);
+                assert!(
+                    sample.abs_diff(expected) <= Duration::from_micros(2_500),
+                    "period={period_us}us drifted at block {block}: {sample:?} vs {expected:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sustained_latency_step_converges_monotonically_without_backward_jump() {
+        for (initial_ms, next_ms) in [(180u64, 20u64), (20u64, 180u64)] {
+            let base = Instant::now();
+            let mut clock = PresentationClock::new(Duration::ZERO);
+            let mut last = None;
+
+            for block in 0..220u64 {
+                let at = base + Duration::from_millis(20 * block);
+                let delay = Duration::from_millis(if block < 10 { initial_ms } else { next_ms });
+                clock.submit(
+                    20,
+                    Duration::from_millis(20 * (block + 1)),
+                    at,
+                    Some(delay),
+                    1_000,
+                );
+                check_monotonic_window(&clock, at, at + Duration::from_millis(20), &mut last);
+            }
+
+            let final_at = base + Duration::from_millis(20 * 219);
+            let final_delay = Duration::from_millis(next_ms);
+            let sample = clock.audible(final_at + final_delay).unwrap();
+            let expected = Duration::from_millis(20 * 219);
+            assert!(
+                sample.abs_diff(expected) <= Duration::from_millis(2),
+                "step {initial_ms}->{next_ms}ms did not converge: {sample:?} vs {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn steady_state_sub_deadband_jitter_causes_zero_rate_wobble() {
+        let base = Instant::now();
+        let mut clock = PresentationClock::new(Duration::ZERO);
+
+        for block in 0..40u64 {
+            let at = base + Duration::from_millis(20 * block);
+            let delay = if block == 0 {
+                Duration::from_millis(20)
+            } else if block % 2 == 1 {
+                Duration::from_micros(21_500)
+            } else {
+                Duration::from_micros(18_500)
+            };
+            clock.submit(
+                20,
+                Duration::from_millis(20 * (block + 1)),
+                at,
+                Some(delay),
+                1_000,
+            );
+        }
+
+        // Every span should retain exact 20 ms nominal duration with zero drift.
+        for span in &clock.spans {
+            assert_eq!(
+                span.end.duration_since(span.start),
+                Duration::from_millis(20)
+            );
+        }
+        let check_at = base + Duration::from_millis(20 * 39 + 20);
+        assert_eq!(
+            clock.audible(check_at),
+            Some(Duration::from_millis(20 * 39))
+        );
+    }
+
+    #[test]
+    fn pause_resume_seek_and_tempo_changes_remain_monotonic_with_jitter() {
+        let base = Instant::now();
+        let mut clock = PresentationClock::new(Duration::from_millis(1_000));
+        let mut media = Duration::from_millis(1_000);
+        let mut last = None;
+
+        // 2.0x tempo with a transient +100 ms spike.
+        for block in 0..15u64 {
+            let at = base + Duration::from_millis(20 * block);
+            media += Duration::from_millis(40);
+            let delay = if block == 4 {
+                Duration::from_millis(120)
+            } else {
+                Duration::from_millis(20)
+            };
+            clock.submit(20, media, at, Some(delay), 1_000);
+            check_monotonic_window(&clock, at, at + Duration::from_millis(20), &mut last);
+        }
+
+        // Pause for 250 ms and resume with zero-frame submission safety check.
+        let paused_at = base + Duration::from_millis(300);
+        let resumed_at = paused_at + Duration::from_millis(250);
+        let at_pause = clock.audible(paused_at).unwrap();
+        clock.resume(paused_at, resumed_at);
+        assert_eq!(clock.audible(resumed_at), Some(at_pause));
+        clock.submit(0, media, resumed_at, Some(Duration::from_millis(20)), 1_000);
+        assert_eq!(clock.audible(resumed_at), Some(at_pause));
+
+        // 0.5x tempo after resume.
+        let mut resume_last = Some(at_pause);
+        for block in 0..20u64 {
+            let at = resumed_at + Duration::from_millis(20 * block);
+            media += Duration::from_millis(10);
+            clock.submit(20, media, at, Some(Duration::from_millis(20)), 1_000);
+            check_monotonic_window(&clock, at, at + Duration::from_millis(20), &mut resume_last);
+        }
+
+        // Seek creates a fresh PresentationClock and locks immediately to the new latency.
+        let seek_at = resumed_at + Duration::from_millis(500);
+        let mut sought = PresentationClock::new(Duration::from_millis(42_000));
+        sought.submit(
+            20,
+            Duration::from_millis(42_020),
+            seek_at,
+            Some(Duration::from_millis(150)),
+            1_000,
+        );
+        assert_eq!(sought.audible(seek_at + Duration::from_millis(149)), None);
+        assert_eq!(
+            sought.audible(seek_at + Duration::from_millis(160)),
+            Some(Duration::from_millis(42_010))
+        );
     }
 }
