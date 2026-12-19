@@ -48,7 +48,7 @@ runtime_notices() {
         fi
     done
     {
-        echo "Material Audio helpers: GPL-3.0-or-later. See LICENSE, ai-crates.LICENSE and llama.cpp.LICENSE."
+        echo "Material Audio helpers: GPL-3.0-or-later. See LICENSE, ai-crates.LICENSE, llama.cpp.LICENSE, mecab-ipadic.NOTICE, w2v-bert-lyrics.LICENSE, opencc.LICENSE and cmudict.LICENSE."
         echo "Vulkan loader and GPU drivers: supplied by host. No TIFA model weights included."
         echo "ONNX Runtime (MIT) sources: https://github.com/microsoft/onnxruntime/tree/$(cat "$sdk/GIT_COMMIT_ID")"
         echo "See tifa-runtime/ for third-party notices and tifa-runtime/common-licenses/ for license texts."

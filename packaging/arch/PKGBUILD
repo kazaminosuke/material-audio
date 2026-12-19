@@ -1,10 +1,10 @@
 # Builds the checkout this file sits in: run `makepkg -si` from this folder.
 pkgname=swiftify
-pkgver=0.1.1
+pkgver=0.26.2
 pkgrel=1
 pkgdesc='A native desktop music player with Material 3 Expressive UI'
 arch=('x86_64' 'aarch64')
-license=('GPL-3.0-or-later')
+license=('GPL-3.0-or-later' 'GPL-3.0-only')
 depends=('qt6-base>=6.12.1' 'qt6-declarative' 'qt6-wayland' 'qt6-websockets' 'qtkeychain-qt6' 'qcoro' 'libpulse'
          'alsa-lib' 'openssl' 'libsecret' 'hicolor-icon-theme' 'vulkan-icd-loader')
 # clang, and the vulkan ones, are for the helper that runs AI models

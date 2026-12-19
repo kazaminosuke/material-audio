@@ -4,7 +4,7 @@ Name:           swiftify
 Version:        0.26.2
 Release:        1%{?dist}
 Summary:        Material Audio, a native desktop music player
-License:        GPL-3.0-or-later AND Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0 AND OFL-1.1 AND Unicode-3.0 AND Zlib
+License:        GPL-3.0-or-later AND GPL-3.0-only AND Apache-2.0 AND BSD-3-Clause AND ISC AND MIT AND MPL-2.0 AND OFL-1.1 AND Unicode-3.0 AND Unlicense AND Zlib
 URL:            https://github.com/kazaminosuke/swiftify
 # Create from the exact tested downstream commit, not the upstream Swiftify tag:
 # git archive --prefix=swiftify-0.26.2/ -o swiftify-0.26.2.tar.gz HEAD
@@ -35,6 +35,7 @@ BuildRequires:  cmake(QCoro6Core)
 BuildRequires:  cmake(QCoro6Network)
 BuildRequires:  pkgconfig(libpulse)
 BuildRequires:  pkgconfig(alsa)
+BuildRequires:  pkgconfig(libsecret-1)
 # libressl provides pkgconfig(openssl) on opensuse too, and openssl-sys
 # rejects libressl newer than 4.3
 %if 0%{?suse_version}
