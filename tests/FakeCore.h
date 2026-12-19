@@ -123,9 +123,15 @@ public:
         sounding = true;
     }
     void preloadTrack(const QString &, bool) override {}
+    void preloadYoutubeTrack(const QString &uri) override
+    {
+        youtubePreloads.append(uri);
+        log << QStringLiteral("preloadYoutube ") + uri;
+    }
     void setYoutubeAudioQuality(int quality) override { youtubeQuality = quality; }
     QJsonObject youtubeStreamFormat() const override { return streamFormat; }
     int youtubeQuality = -1;
+    QStringList youtubePreloads;
     QJsonObject streamFormat;
     QCoro::Task<> crossfadeTrack(QString uri, quint32) override
     {
@@ -169,6 +175,9 @@ public:
     {
         log << QStringLiteral("seek %1").arg(positionMs);
         position = positionMs;
+        if (localClock) {
+            ++clockRevision;
+        }
     }
     void setVolume(float volume) override { volumeValue = volume; }
     float volume() const override { return volumeValue; }
@@ -212,7 +221,9 @@ public:
     bool sessionIsValid() const override { return sessionValid; }
     bool audioOutputStalled() const override { return stalled; }
     quint32 playbackPositionMs() const override { return position; }
-    PlaybackClock playbackClock() const override { return {position, duration, 0, false, inputError, refused}; }
+    PlaybackClock playbackClock() const override { return {position, duration, clockRevision, localClock, inputError, refused}; }
+    bool localClock = false;
+    quint64 clockRevision = 0;
     /// what plays stopped reading, or was refused the rest
     bool inputError = false;
     bool refused = false;

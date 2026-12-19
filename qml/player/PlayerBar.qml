@@ -182,7 +182,7 @@ Item {
             Connections {
                 target: Player
                 function onCurrentSongChanged() {
-                    if (!Appearance.performanceMode) {
+                    if (artwork.visible && !Appearance.performanceMode) {
                         popIn.restart()
                     }
                 }
@@ -444,7 +444,7 @@ Item {
 
             StyledText {
                 width: parent.width / 2
-                text: Format.playbackTime(seek.displayPositionMs)
+                text: Format.playbackTime(seek.scrubbing ? seek.displayPositionMs : Player.positionMs)
                 tabularNumbers: true
                 font.pixelSize: Appearance.fontSize.smallest
                 font.weight: Font.Medium
@@ -453,7 +453,7 @@ Item {
             StyledText {
                 width: parent.width / 2
                 horizontalAlignment: Text.AlignRight
-                text: "−" + Format.playbackTime(Math.max(seek.durationMs - seek.displayPositionMs, 0))
+                text: "−" + Format.playbackTime(Math.max(seek.durationMs - (seek.scrubbing ? seek.displayPositionMs : Player.positionMs), 0))
                 tabularNumbers: true
                 font.pixelSize: Appearance.fontSize.smallest
                 font.weight: Font.Medium

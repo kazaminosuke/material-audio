@@ -921,6 +921,7 @@ ApplicationWindow {
         objectName: "immersiveStage"
         parent: viewport
         anchors.fill: parent
+        visible: window.onScreen
         z: window.barContainer && window.immersiveReveal > 0 && window.immersiveReveal < 1 ? 4 : 2
     }
 
@@ -1090,6 +1091,14 @@ ApplicationWindow {
         }
     }
 
+    // Update visibility before spinning so minimizing snaps spinSpeed to 0
+    // immediately instead of running a 900 ms animation while hidden.
+    Binding {
+        target: UiState
+        property: "windowOnScreen"
+        value: window.onScreen
+    }
+
     // the squiggles and shapes that turn do so while music plays somewhere seen
     Binding {
         target: UiState
@@ -1252,8 +1261,8 @@ ApplicationWindow {
 
     // StandardKey.Back is "Alt+Left" both on Windows and Linux. Both Shortcuts thus have the
     // same key, which results in neither acting (see "Ctrl+..." Shortcuts)
-    Shortcut { sequence: "Alt+Left"; enabled: App.macOS; onActivated: Library.goBack() }
-    Shortcut { sequences: [StandardKey.Back]; enabled: !App.macOS; onActivated: Library.goBack() }
+    Shortcut { objectName: "shortcutBackMac"; sequence: "Alt+Left"; enabled: App.macOS && !UiState.immersiveOpen; onActivated: Library.goBack() }
+    Shortcut { objectName: "shortcutBack"; sequences: [StandardKey.Back]; enabled: !App.macOS && !UiState.immersiveOpen; onActivated: Library.goBack() }
     // escape closes the page and goes back to the one before. an open menu
     // or dialog takes it first; an active search field releases focus, and
     // the immersive player closes on its own
@@ -1269,9 +1278,9 @@ ApplicationWindow {
         onTapped: Library.goBack()
     }
 
-    Shortcut { sequences: [StandardKey.Find]; enabled: !App.macOS; onActivated: topBar.focusSearch() }
+    Shortcut { objectName: "shortcutFind"; sequences: [StandardKey.Find]; enabled: !App.macOS && !UiState.immersiveOpen; onActivated: topBar.focusSearch() }
 
-    Shortcut { sequences: ["Ctrl+K", "Ctrl+L"]; enabled: !App.macOS; onActivated: topBar.openCatalogueSearch()}
+    Shortcut { objectName: "shortcutCatalogueSearch"; sequences: ["Ctrl+K", "Ctrl+L"]; enabled: !App.macOS && !UiState.immersiveOpen; onActivated: topBar.openCatalogueSearch() }
 
     // spelled out rather than StandardKey.ZoomIn, which holds ctrl + too: the
     // same key twice in one shortcut is ambiguous, and neither acts
@@ -1283,8 +1292,8 @@ ApplicationWindow {
         active: App.nativeMenuBar
         sourceComponent: MacMenuBar {
             window: window
-            onFindRequested: topBar.focusSearch()
-            onCatalogueSearchRequested: topBar.openCatalogueSearch()
+            onFindRequested: if (!UiState.immersiveOpen) topBar.focusSearch()
+            onCatalogueSearchRequested: if (!UiState.immersiveOpen) topBar.openCatalogueSearch()
             // the settings first, if they are open over the window
             onCloseWindowRequested: {
                 const open = settings.item as SettingsDialog

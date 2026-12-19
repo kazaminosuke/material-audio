@@ -375,6 +375,9 @@ public:
     void invalidateAudioOutput();
     /// the machine is about to suspend
     void prepareForSleep();
+    /// active audio playback speed (0.5..2.0), used to schedule lyric boundaries in wall time
+    void setPlaybackTempo(double tempo);
+    double playbackTempo() const { return m_playbackTempo; }
 
     QString streamFormat() const { return m_streamFormat; }
     bool isReconnecting() const { return m_networkRetryTimer.isActive(); }
@@ -606,6 +609,8 @@ private:
     /// wakes at the next lyric line or word boundary, so a line lights up on
     /// time rather than at the next poll, up to a poll interval late
     QTimer m_lyricBoundary;
+    int m_lyricBoundaryRetries = 0;
+    double m_playbackTempo = 1.0;
     void scheduleLyricBoundary(qint64 positionMs, int index);
     QTimer m_checkpointTimer;
     QTimer m_saveTimer;

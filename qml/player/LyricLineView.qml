@@ -52,7 +52,8 @@ Item {
     readonly property LyricsList list: ListView.view as LyricsList
     readonly property bool active: !Player.lyricsSynchronized
         || (index >= Player.firstSungLyric && index <= Player.lastSungLyric)
-    readonly property bool inViewport: list !== null && !suspended
+    readonly property bool inViewport: active && (hasWordTimings || hasBackgroundTimings)
+        && list !== null && !suspended
         && y + height >= list.contentY && y <= list.contentY + list.height
     readonly property real textSize: Math.round((grand ? 30 : 22) * textScale * Settings.lyricsTextScale)
     readonly property real inset: grand ? 24 : 0
@@ -180,7 +181,7 @@ Item {
             Fade {}
         }
 
-        layer.enabled: line.grand && Player.lyricsSynchronized && line.glowStrength > 0.01
+        layer.enabled: line.grand && Player.lyricsSynchronized && line.glowStrength > 0.01 && !Appearance.performanceMode
         layer.effect: MultiEffect {
             shadowEnabled: true
             shadowColor: line.glow

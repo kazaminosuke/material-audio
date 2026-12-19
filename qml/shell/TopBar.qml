@@ -201,7 +201,7 @@ Item {
         anchors.top: search.top
         anchors.bottom: search.bottom
         z: 8
-        visible: search.editing && !!root.backdropSource
+        visible: (search.editing || search.editProgress > 0.001) && !!root.backdropSource
 
         Rectangle {
             anchors.fill: parent
@@ -264,7 +264,7 @@ Item {
         readonly property real expandedWidth: Math.max(40, Math.min(340, root.searchRightEdge - root.searchLeftEdge))
         x: root.searchRightEdge - width
         anchors.verticalCenter: parent.verticalCenter
-        z: editing ? 9 : 0
+        z: editing || editProgress > 0.001 ? 9 : 0
         Reveal.shown: root.searching || root.onPlaylist || root.onSavedSongs
         width: visible ? root.reservedSearchWidth + editProgress * (expandedWidth - root.reservedSearchWidth) : 0
         placeholder: root.searching ? (Library.youtubeMusic ? qsTr("Search YouTube Music") : qsTr("Search Spotify"))

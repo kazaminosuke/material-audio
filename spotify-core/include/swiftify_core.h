@@ -99,6 +99,7 @@ void swiftify_core_youtube_play(const SwiftifyCore *core, uint64_t request_id,
 void swiftify_core_youtube_crossfade(const SwiftifyCore *core, uint64_t request_id,
                                      const char *uri, uint32_t quality, uint32_t fade_ms);
 void swiftify_core_youtube_preload(const SwiftifyCore *core, const char *uri);
+void swiftify_core_youtube_preload_quality(const SwiftifyCore *core, const char *uri, uint32_t quality);
 void swiftify_core_youtube_set_locale(const SwiftifyCore *core, const char *language);
 /* a song as a speech model hears it: base64 of 16-bit little-endian samples,
  * one channel at 16 kHz, of at most its first fifteen minutes. song is a

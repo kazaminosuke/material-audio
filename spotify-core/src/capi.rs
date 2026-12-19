@@ -511,19 +511,20 @@ unsafe fn play_track(
     });
 }
 
-/// Warms the next queued YouTube Music track, or cancels warming on null.
+/// Warms the next queued YouTube Music track at `quality`, or cancels warming on null.
 ///
 /// # Safety
 /// `core` is null or live; `uri` is null or a valid nul-terminated string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn swiftify_core_youtube_preload(
-    core: *const SwiftifyCore, uri: *const c_char,
+pub unsafe extern "C" fn swiftify_core_youtube_preload_quality(
+    core: *const SwiftifyCore, uri: *const c_char, quality: u32,
 ) {
     let Some(handle) = (unsafe { handle(core) }) else { return };
     let Some(music) = handle.music.clone() else { return };
     let ticket = music.begin_prefetch();
     let Some(id) = (unsafe { read_str(uri) }).ok().and_then(|uri| youtube::track_id(&uri).map(str::to_owned))
         else { return };
+    let quality = youtube::Quality::from_code(quality);
     let mut closing = handle.closing.subscribe();
     let automix = handle.core.automix();
     runtime().spawn(async move {
@@ -531,9 +532,20 @@ pub unsafe extern "C" fn swiftify_core_youtube_preload(
         tokio::select! {
             biased;
             _ = closing.changed() => {},
-            _ = music.prefetch(id, ticket, automix) => {},
+            _ = music.prefetch(id, quality, ticket, automix) => {},
         }
     });
+}
+
+/// Warms the next queued YouTube Music track at automatic quality, or cancels warming on null.
+///
+/// # Safety
+/// `core` is null or live; `uri` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_youtube_preload(
+    core: *const SwiftifyCore, uri: *const c_char,
+) {
+    unsafe { swiftify_core_youtube_preload_quality(core, uri, 0) }
 }
 
 /// Sets the locale preference ("ja" / "en") for YouTube Music metadata requests.

@@ -260,6 +260,25 @@ QVariantList AudioDeviceMonitor::outputDevices() const
     return devices;
 }
 
+bool AudioDeviceMonitor::shouldReportSinkLoss(const QString &sinkName, const QString &preferredSink,
+                                              bool preferredConnected, const QString &defaultSink,
+                                              const QString &previousDefaultSink, bool withinDefaultHandover)
+{
+    if (!preferredSink.isEmpty() && preferredConnected) {
+        return sinkName == preferredSink;
+    }
+    return sinkName == defaultSink || (withinDefaultHandover && sinkName == previousDefaultSink);
+}
+
+bool AudioDeviceMonitor::hasPreferredSinkConnected() const
+{
+    if (m_preferredSink.isEmpty()) return false;
+    for (const Sink &sink : m_sinks) {
+        if (sink.name == m_preferredSink) return true;
+    }
+    return false;
+}
+
 void AudioDeviceMonitor::notifyDevices()
 {
     QMetaObject::invokeMethod(this, &AudioDeviceMonitor::devicesChanged, Qt::QueuedConnection);
@@ -311,7 +330,8 @@ void AudioDeviceMonitor::sinkInfo(const pa_sink_info *info, bool initial)
         return;
     }
 
-    const bool isDefault = current.name == m_defaultSink;
+    const bool isTarget = shouldReportSinkLoss(current.name, m_preferredSink, hasPreferredSinkConnected(),
+                                               m_defaultSink, {}, false);
     // the jack the sound was going to has gone: the active port moved away
     // from one that is now unavailable, or the active port itself went dark.
     bool portLost = previous.activePortAvailable && !current.activePortAvailable;
@@ -330,7 +350,7 @@ void AudioDeviceMonitor::sinkInfo(const pa_sink_info *info, bool initial)
     } else if (!previous.activePortAvailable && current.activePortAvailable) {
         notifyArrived();
     }
-    if (portLost && isDefault) {
+    if (portLost && isTarget) {
         notifyLost();
     }
 }
@@ -341,13 +361,14 @@ void AudioDeviceMonitor::sinkRemoved(uint32_t index)
     if (found == m_sinks.cend()) {
         return;
     }
+    const bool preferredConnected = hasPreferredSinkConnected();
     const QString name = found->name;
     m_sinks.remove(index);
     notifyDevices();
-    const bool wasPlayingHere = name == m_defaultSink
-        || (name == m_previousDefaultSink && m_defaultChangedAt.isValid()
-            && m_defaultChangedAt.msecsTo(QDateTime::currentDateTimeUtc()) < kDefaultHandoverMs);
-    if (wasPlayingHere) {
+    const bool withinHandover = m_defaultChangedAt.isValid()
+        && m_defaultChangedAt.msecsTo(QDateTime::currentDateTimeUtc()) < kDefaultHandoverMs;
+    if (shouldReportSinkLoss(name, m_preferredSink, preferredConnected, m_defaultSink,
+                             m_previousDefaultSink, withinHandover)) {
         notifyLost();
     }
 }

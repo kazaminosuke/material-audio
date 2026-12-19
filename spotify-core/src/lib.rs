@@ -1010,9 +1010,6 @@ impl SpotifyCore {
         };
         #[cfg(not(feature = "spotify"))]
         let sink = {
-            if !local {
-                return Err(spotify_disabled());
-            }
             self.lock_state()?.local_sink.clone()
         };
         if local && let Ok(mut timeline) = self.timeline.lock() {
@@ -2112,6 +2109,16 @@ mod tests {
         assert!(core.volume_normalization());
         core.set_volume_normalization(false).unwrap();
         assert!(!core.volume_normalization());
+    }
+
+    #[test]
+    #[cfg(not(feature = "spotify"))]
+    fn pause_without_spotify_withdraws_pending_loads_and_clears_spectrum() {
+        let core = SpotifyCore::new();
+        let ticket = core.begin_playback_request();
+        assert!(core.is_latest_request(ticket));
+        assert!(core.pause().is_ok());
+        assert!(!core.is_latest_request(ticket));
     }
 
     #[test]

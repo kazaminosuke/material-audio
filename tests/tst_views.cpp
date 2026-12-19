@@ -6035,6 +6035,52 @@ private slots:
         QVERIFY(!QFile::exists(file));
 #endif
     }
+
+    void seekBarExtrapolatesAtPlaybackTempo()
+    {
+        Rig rig;
+        rig.playSomething();
+        rig.core.duration = 200'000;
+        QTRY_COMPARE(rig.player.durationMs(), 200'000u);
+        rig.sound.setTempo(2.0);
+        const auto bar = rig.show(QStringLiteral("SeekBar"));
+        QVERIFY(bar);
+        QCOMPARE(bar->property("playbackTempo").toDouble(), 2.0);
+
+        const double initial = bar->property("displayPositionMs").toDouble();
+        QTest::qWait(150);
+        const double moving = bar->property("displayPositionMs").toDouble();
+        QVERIFY2(moving > initial + 190,
+                 qPrintable(QStringLiteral("2x tempo seek bar moved only %1 ms").arg(moving - initial)));
+    }
+
+    void immersiveOpenDisablesHiddenShellShortcuts()
+    {
+        Rig rig;
+        rig.settings.setTrayIcon(false);
+        rig.playSomething();
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *state = rig.engine.singletonInstance<QObject *>("Swiftify", "UiState");
+        auto *find = object->findChild<QObject *>(QStringLiteral("shortcutFind"));
+        auto *catalogue = object->findChild<QObject *>(QStringLiteral("shortcutCatalogueSearch"));
+        auto *back = object->findChild<QObject *>(QStringLiteral("shortcutBack"));
+        QVERIFY(state && find && catalogue && back);
+
+        QVERIFY(state->setProperty("immersiveOpen", false));
+        Rig::settle();
+#ifndef Q_OS_MACOS
+        QVERIFY(find->property("enabled").toBool());
+        QVERIFY(catalogue->property("enabled").toBool());
+        QVERIFY(back->property("enabled").toBool());
+#endif
+        QVERIFY(state->setProperty("immersiveOpen", true));
+        Rig::settle();
+        QVERIFY(!find->property("enabled").toBool());
+        QVERIFY(!catalogue->property("enabled").toBool());
+        QVERIFY(!back->property("enabled").toBool());
+    }
 };
 
 QTEST_MAIN(ViewsTest)

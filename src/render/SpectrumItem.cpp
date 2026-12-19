@@ -328,7 +328,9 @@ void SpectrumItem::setSuspended(bool suspended)
         return;
     }
     m_suspended = suspended;
-    if (!suspended) {
+    if (suspended) {
+        stopFrames();
+    } else {
         retarget();
         ensureFrames();
     }
@@ -598,9 +600,13 @@ void SpectrumItem::itemChange(ItemChange change, const ItemChangeData &value)
     if (change == ItemSceneChange) {
         stopFrames();
     }
-    if (change == ItemVisibleHasChanged && value.boolValue) {
-        retarget();
-        ensureFrames();
+    if (change == ItemVisibleHasChanged) {
+        if (value.boolValue) {
+            retarget();
+            ensureFrames();
+        } else {
+            stopFrames();
+        }
     }
     QQuickItem::itemChange(change, value);
 }

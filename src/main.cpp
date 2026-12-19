@@ -418,6 +418,10 @@ int main(int argc, char *argv[])
         });
     }
     AudioShaping sound(&core, &settings, &session);
+    player.setPlaybackTempo(sound.tempo());
+    QObject::connect(&sound, &AudioShaping::shapingChanged, &player, [&] {
+        player.setPlaybackTempo(sound.tempo());
+    });
     // a playlist's or album's own speed, curve, crossfade and silence
     // skipping, and the skipping the settings choose otherwise
     PlaybackProfiles profiles(&settings, &sound, &player, &core);

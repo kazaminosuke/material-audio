@@ -130,7 +130,7 @@ Item {
             Connections {
                 target: Player
                 function onCurrentSongChanged() {
-                    if (!Appearance.performanceMode && Player.crossfadeMs === 0) {
+                    if (artwork.visible && !Appearance.performanceMode && Player.crossfadeMs === 0) {
                         popIn.restart()
                     }
                 }
@@ -216,7 +216,7 @@ Item {
                 width: Math.min(root.metadataWidth, details.width)
                 spacing: root.compactHorizontal ? 2 : 5
 
-                layer.enabled: true
+                layer.enabled: visible && width > 0 && height > 0 && !Appearance.performanceMode
                 layer.textureSize: Qt.size(Math.ceil(width * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)),
                                            Math.ceil(height * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)))
                 layer.smooth: true
@@ -404,7 +404,7 @@ Item {
                     anchors.verticalCenter: seekLine.verticalCenter
                     width: 42
                     horizontalAlignment: Text.AlignRight
-                    text: Format.playbackTime(seek.displayPositionMs)
+                    text: Format.playbackTime(seek.scrubbing ? seek.displayPositionMs : Player.positionMs)
                 }
                 SeekBar {
                     id: seek
@@ -425,7 +425,7 @@ Item {
                     anchors.right: parent.right
                     anchors.verticalCenter: seekLine.verticalCenter
                     width: 48
-                    text: "−" + Format.playbackTime(Math.max(seek.durationMs - seek.displayPositionMs, 0))
+                    text: "−" + Format.playbackTime(Math.max(seek.durationMs - (seek.scrubbing ? seek.displayPositionMs : Player.positionMs), 0))
                 }
             }
 

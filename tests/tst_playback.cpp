@@ -42,6 +42,9 @@
 #include "playback/WaveformItem.h"
 #include "system/dbus/Mpris.h"
 #include "system/dbus/SongNotifier.h"
+#if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+#include "system/linux/AudioDeviceMonitor.h"
+#endif
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -4722,6 +4725,247 @@ private slots:
         if (auto seekReq = rig.core.take(QStringLiteral("seek"))) seekReq->succeed();
         QTRY_COMPARE(seekSpy.count(), 1);
     }
+
+    void localSeekSyncsClockRevisionAndTempoBoundary()
+    {
+        Rig rig;
+        rig.core.localClock = true;
+        rig.core.clockRevision = 1;
+        rig.core.duration = 200'000;
+        Song song = makeSong(QStringLiteral("clocked"));
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("clocked.flac"))).toString();
+        QFile lyrics(rig.directory.filePath(QStringLiteral("clocked.lrc")));
+        QVERIFY(lyrics.open(QIODevice::WriteOnly));
+        lyrics.write("[00:01.00]one\n[00:05.05]two\n");
+        lyrics.close();
+
+        rig.player.play(song, {song});
+        rig.finishLoading();
+        QVERIFY(rig.player.hasLyrics());
+
+        // Seek advances local clock revision; lyricPlayheadMs must immediately track
+        // the new revision without waiting for the 33 ms poll tick.
+        rig.player.seek(5'000);
+        QCOMPARE(rig.core.clockRevision, 2u);
+        rig.core.position = 5'025;
+        QCOMPARE(rig.player.lyricPlayheadMs(), 5025.0);
+
+        // At 2.0x tempo, a 50 ms media boundary is 25 ms wall-time away (<= 33 ms poll),
+        // so m_lyricBoundary arms and fires promptly when the audible clock crosses it.
+        rig.player.setPlaybackTempo(2.0);
+        QCOMPARE(rig.player.playbackTempo(), 2.0);
+        rig.core.position = 5'060;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.activeLyricIndex(), 1, 500);
+    }
+
+    void invalidatingAudioOutputMidLoadOrReconnectClearsLoadingAndRetry()
+    {
+        // Case 1: unplug while loading must clear spinner and never auto-play.
+        {
+            Rig rig;
+            const auto queue = makeQueue(1);
+            rig.player.play(queue[0], queue);
+            Rig::settle();
+            auto load = rig.core.take(QStringLiteral("playFile"));
+            QVERIFY(load);
+            QVERIFY(rig.player.isLoading());
+
+            rig.player.invalidateAudioOutput();
+            QVERIFY(!rig.player.isLoading());
+            QVERIFY(!rig.player.isPlaying());
+            QCOMPARE(rig.session.status(), QStringLiteral("Paused"));
+            load->succeed();
+            Rig::settle();
+            QVERIFY(!rig.player.isPlaying());
+            QVERIFY(!rig.core.sounding);
+
+            rig.player.resume();
+            Rig::settle();
+            auto restart = rig.core.take(QStringLiteral("restartAudioOutput"));
+            QVERIFY(restart);
+            restart->succeed();
+            rig.finishLoading();
+            QVERIFY(rig.player.isPlaying());
+        }
+
+        // Case 2: unplug while reconnecting must cancel the retry timer.
+        {
+            RadioRig rig;
+            const auto song = youtubeSong(1);
+            rig.player.play(song, {song});
+            Rig::settle();
+            auto load = rig.core.take(QStringLiteral("playTrack"));
+            QVERIFY(load);
+            load->fail(QStringLiteral("Could not communicate with YouTube Music."));
+            Rig::settle();
+            QVERIFY(rig.player.isReconnecting());
+
+            rig.player.invalidateAudioOutput();
+            QVERIFY(!rig.player.isReconnecting());
+            QVERIFY(!rig.player.isLoading());
+            QVERIFY(!rig.player.isPlaying());
+            QCOMPARE(rig.session.status(), QStringLiteral("Paused"));
+        }
+    }
+
+    void audioOutputRestartFailureRemainsReloadable()
+    {
+        Rig rig;
+        const auto queue = makeQueue(1);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        rig.core.position = 42'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.livePositionMs(), 42'000u, 2000);
+
+        rig.player.invalidateAudioOutput();
+        QVERIFY(!rig.player.isPlaying());
+
+        // First resume tears down the old output, then fails while reloading.
+        rig.player.resume();
+        Rig::settle();
+        auto restart = rig.core.take(QStringLiteral("restartAudioOutput"));
+        QVERIFY(restart);
+        restart->succeed();
+        Rig::settle();
+        auto firstLoad = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(firstLoad);
+        firstLoad->fail(QStringLiteral("transient failure"));
+        Rig::settle();
+        QVERIFY(!rig.player.isPlaying());
+
+        // Second resume must reload the track at 42s, not call play() on an empty output.
+        rig.core.log.clear();
+        rig.player.resume();
+        Rig::settle();
+        auto secondLoad = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(secondLoad);
+        secondLoad->succeed();
+        Rig::settle();
+        QVERIFY(rig.player.isPlaying());
+        QVERIFY(rig.core.log.contains(QStringLiteral("seek 42000")));
+    }
+
+    void songEndTimerCuesNextSongParkedWithoutLoading()
+    {
+        Rig rig;
+        const auto queue = makeQueue(2);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        rig.core.position = 199'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.durationMs(), 200'000u, 2000);
+        rig.player.startSleepTimerAtSongEnd(QStringLiteral("none"));
+        rig.core.position = 199'800;
+        rig.core.endOfTrack = true;
+        QTRY_VERIFY_WITH_TIMEOUT(!rig.player.isSleepTimerRunning(), 2000);
+        QVERIFY(!rig.player.isPlaying());
+        QVERIFY(!rig.player.isLoading());
+        QVERIFY(rig.player.currentSong().isSameInstance(queue[1]));
+        // Parked cue must NOT dispatch playFile until the user presses Play.
+        QVERIFY(!rig.core.take(QStringLiteral("playFile")));
+        QVERIFY(!rig.core.sounding);
+
+        rig.player.resume();
+        rig.finishLoading();
+        QVERIFY(rig.player.isPlaying());
+        QVERIFY(rig.player.currentSong().isSameInstance(queue[1]));
+    }
+
+    void youtubeQualityAndSessionChangesRefreshPreload()
+    {
+        RadioRig rig;
+        const Song first = youtubeSong(1);
+        const Song second = youtubeSong(2);
+        rig.player.play(first, {first, second});
+        rig.finishTrack();
+        QCOMPARE(rig.core.youtubePreloads.last(), second.uri);
+        const qsizetype before = rig.core.youtubePreloads.size();
+
+        rig.settings.setYoutubeAudioQuality(QStringLiteral("aac"));
+        QCOMPARE(rig.core.youtubeQuality, 1);
+        QCOMPARE(rig.core.youtubePreloads.size(), before + 1);
+        QCOMPARE(rig.core.youtubePreloads.last(), second.uri);
+
+        // Switching sessions while a local song plays must clear and re-warm the queued YTM track.
+        const Song local = makeSong(QStringLiteral("local"));
+        rig.player.play(local, {local, second});
+        const auto fileCall = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(fileCall);
+        fileCall->succeed();
+        Rig::settle();
+        const qsizetype beforeSession = rig.core.youtubePreloads.size();
+        rig.player.youtubeSessionChanged(false);
+        QCOMPARE(rig.core.youtubePreloads.size(), beforeSession + 1);
+        QCOMPARE(rig.core.youtubePreloads.last(), second.uri);
+    }
+
+    void slidingLyricsWindowPreservesPreparedEntries()
+    {
+        RadioRig rig;
+        rig.settings.setAutomaticLyricsTiming(Settings::UntimedOnly);
+        rig.settings.setLyricsLookahead(2);
+        const Song a = youtubeSong(81);
+        const Song b = youtubeSong(82);
+        const Song c = youtubeSong(83);
+        const Song inserted = youtubeSong(84);
+        const QString words = QStringLiteral(R"({"lines":[{"text":"plain"}],"timed":false})");
+
+        rig.player.play(a, {a, b, c});
+        const auto play = rig.core.take(QStringLiteral("playTrack"));
+        const auto active = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(play && active);
+        play->succeed();
+        Rig::settle();
+        active->succeed(words);
+        Rig::settle();
+        const auto reqB = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(reqB);
+        reqB->succeed(words); // b
+        Rig::settle();
+        const auto reqC = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(reqC);
+        reqC->succeed(words); // c
+        Rig::settle();
+        QCOMPARE(rig.player.preparedLyrics().size(), 2);
+
+        // Insert a manual next track: window becomes [inserted, b].
+        // `c` must be dropped immediately, `b` kept without re-fetching, and `inserted`
+        // placed first in preparedLyrics once ready.
+        rig.player.playNext(inserted);
+        Rig::settle();
+        QCOMPARE(rig.player.preparedLyrics().size(), 1);
+        QCOMPARE(rig.player.preparedLyrics().first().song.uri, b.uri);
+        auto req = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(req && req->argument.contains(inserted.spotifyId()));
+        req->succeed(words);
+        Rig::settle();
+        QCOMPARE(rig.player.preparedLyrics().size(), 2);
+        QCOMPARE(rig.player.preparedLyrics().at(0).song.uri, inserted.uri);
+        QCOMPARE(rig.player.preparedLyrics().at(1).song.uri, b.uri);
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+    }
+
+#if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+    void preferredAudioOutputLossFollowsChosenSink()
+    {
+        const QString speakers = QStringLiteral("alsa_speakers");
+        const QString dac = QStringLiteral("usb_dac");
+        const QString prev = QStringLiteral("bt_old");
+
+        // Following system default: only default (or recent handover default) triggers loss.
+        QVERIFY(AudioDeviceMonitor::shouldReportSinkLoss(speakers, {}, false, speakers, prev, false));
+        QVERIFY(!AudioDeviceMonitor::shouldReportSinkLoss(dac, {}, false, speakers, prev, false));
+        QVERIFY(AudioDeviceMonitor::shouldReportSinkLoss(prev, {}, false, speakers, prev, true));
+
+        // Chosen non-default sink present: unplugging DAC triggers loss; unplugging speakers does not.
+        QVERIFY(AudioDeviceMonitor::shouldReportSinkLoss(dac, dac, true, speakers, prev, false));
+        QVERIFY(!AudioDeviceMonitor::shouldReportSinkLoss(speakers, dac, true, speakers, prev, false));
+
+        // Chosen sink disconnected (stream fell back to default): unplugging default triggers loss.
+        QVERIFY(AudioDeviceMonitor::shouldReportSinkLoss(speakers, dac, false, speakers, prev, false));
+    }
+#endif
 };
 
 QTEST_GUILESS_MAIN(PlaybackTest)

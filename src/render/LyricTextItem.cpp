@@ -152,9 +152,14 @@ void LyricTextItem::setHorizontalAlignment(Qt::Alignment alignment)
 void LyricTextItem::setPositionMs(qreal positionMs)
 {
     if (!std::isfinite(positionMs) || m_positionMs == positionMs) return;
-    const qreal previous = sungAdvance();
     m_positionMs = positionMs;
-    if (std::abs(previous - sungAdvance()) >= 0.001) update();
+    const qreal next = sungAdvance();
+    const qreal total = m_rows.isEmpty() ? 0 : m_rows.constLast().advanceBefore + m_rows.constLast().advance;
+    const bool reachedBoundary = (next != m_renderedAdvance) && (next <= 0 || (total > 0 && next >= total));
+    if (reachedBoundary || std::abs(m_renderedAdvance - next) >= 0.15) {
+        m_renderedAdvance = next;
+        update();
+    }
     emit positionChanged();
 }
 
@@ -180,6 +185,7 @@ void LyricTextItem::relayout()
     m_layout.clearLayout();
     m_kana.clear();
     m_layout.setFont(m_font);
+    m_softness = QFontInfo(m_font).pixelSize() * 0.8;
     QTextOption option = m_layout.textOption();
     option.setAlignment(m_alignment);
     m_layout.setTextOption(option);
@@ -273,6 +279,7 @@ void LyricTextItem::updateTimings()
 void LyricTextItem::invalidateNodes()
 {
     ++m_revision;
+    m_renderedAdvance = -1;
     update();
 }
 
@@ -324,7 +331,7 @@ QSGNode *LyricTextItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         }
     }
     const qreal sung = sungAdvance();
-    const qreal softness = QFontInfo(m_font).pixelSize() * 0.8;
+    const qreal softness = m_softness;
     for (qsizetype index = 0; index * (EdgeSteps + 1) < nodes->sweeps.size(); ++index) {
         auto *const *sweep = nodes->sweeps.constData() + index * (EdgeSteps + 1);
         const auto &row = m_rows.at(index);

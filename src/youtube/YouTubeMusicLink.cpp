@@ -92,9 +92,11 @@ QString youtubeMusicShareLink(YouTubeMusicLink::Kind kind, const QString &id)
     case Kind::Track: return origin + QStringLiteral("/watch?v=") + id;
     case Kind::Album: return origin + QStringLiteral("/browse/") + id;
     case Kind::Artist: return origin + QStringLiteral("/channel/") + id;
-    case Kind::Playlist:
-        return origin + QStringLiteral("/playlist?list=")
-            + (id.startsWith(QLatin1StringView("VL")) ? id.mid(2) : id);
+    case Kind::Playlist: {
+        const QString listId = id.startsWith(QLatin1StringView("VL")) ? id.mid(2) : id;
+        if (listId.isEmpty()) return {};
+        return origin + QStringLiteral("/playlist?list=") + listId;
+    }
     }
     return {};
 }

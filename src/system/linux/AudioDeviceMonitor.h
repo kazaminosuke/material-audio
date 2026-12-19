@@ -65,6 +65,10 @@ public:
     bool isAvailable() const;
     /// a sink name, or empty to follow the system default
     void setPreferredSink(const QString &name);
+    /// whether losing `sinkName` (or its active port) should pause playback
+    static bool shouldReportSinkLoss(const QString &sinkName, const QString &preferredSink, bool preferredConnected,
+                                     const QString &defaultSink, const QString &previousDefaultSink,
+                                     bool withinDefaultHandover);
 
 signals:
     void outputLost();
@@ -94,6 +98,8 @@ private:
     void notifyArrived();
     void notifyDevices();
     void sinkInputInfo(const pa_sink_input_info *info);
+    /// whether the chosen non-default sink is currently present (PA thread)
+    bool hasPreferredSinkConnected() const;
     /// asks for every sink input, to move ours (the mainloop lock is held)
     void applyPreference();
 

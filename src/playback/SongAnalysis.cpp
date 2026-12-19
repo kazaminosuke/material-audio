@@ -68,6 +68,7 @@ SongAnalysis::SongAnalysis(PlaybackController *player, PlaybackCore *core, Setti
     m_timer.setInterval(1000);
     connect(&m_timer, &QTimer::timeout, this, &SongAnalysis::poll);
     connect(m_player, &PlaybackController::currentSongChanged, this, &SongAnalysis::songChanged);
+    connect(m_player, &PlaybackController::playingChanged, this, &SongAnalysis::follow);
     connect(m_settings, &Settings::waveformChanged, this, &SongAnalysis::settingsChanged);
     connect(m_settings, &Settings::tempoAnalysisChanged, this, &SongAnalysis::settingsChanged);
     connect(m_settings, &Settings::automixChanged, this, &SongAnalysis::settingsChanged);
@@ -151,7 +152,10 @@ void SongAnalysis::settingsChanged()
 
 void SongAnalysis::follow()
 {
-    const bool wanted = m_hasSong && isWanted() && !isDone();
+    // Local files analyze offline even while paused; streams only produce new
+    // waveform/tempo data while audio is actively playing.
+    const bool active = m_song.isLocalFile() || m_player->isPlaying();
+    const bool wanted = m_hasSong && isWanted() && !isDone() && active;
     if (wanted && !m_timer.isActive()) {
         m_timer.start();
     } else if (!wanted) {

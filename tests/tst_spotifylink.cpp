@@ -98,6 +98,17 @@ private slots:
             QStringLiteral("youtube:artist:wrong-id"),
         };
         for (const auto &url : invalid) QVERIFY2(!parseYouTubeMusicLink(url), qPrintable(url));
+        QVERIFY(youtubeMusicShareLink(YouTubeMusicLink::Kind::Playlist, QStringLiteral("VL")).isEmpty());
+
+        Song debug;
+        debug.uri = QStringLiteral("swiftify:debug:loading");
+        QVERIFY(debug.shareUrl().isEmpty());
+        Song yt;
+        yt.uri = QStringLiteral("youtube:track:NPdgPZ0u3zQ");
+        QCOMPARE(yt.shareUrl(), QStringLiteral("https://music.youtube.com/watch?v=NPdgPZ0u3zQ"));
+        Song sp;
+        sp.uri = QStringLiteral("spotify:track:") + kId;
+        QCOMPARE(sp.shareUrl(), QStringLiteral("https://open.spotify.com/track/") + kId);
     }
 
 

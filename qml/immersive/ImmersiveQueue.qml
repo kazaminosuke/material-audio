@@ -61,7 +61,7 @@ Item {
 
         OverscrollStretch { target: list }
 
-        layer.enabled: true
+        layer.enabled: visible && width > 0 && height > 0
         layer.textureSize: Qt.size(Math.ceil(width * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)),
                                    Math.ceil(height * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)))
         layer.smooth: true

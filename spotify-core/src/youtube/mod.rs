@@ -158,8 +158,17 @@ pub(super) struct StreamFormat {
 
 struct WarmMedia {
     id: String,
+    quality: Quality,
     loaded: Instant,
     result: Result<ResolvedMedia, YoutubeError>,
+}
+
+impl WarmMedia {
+    fn matches(&self, video_id: &str, quality: Quality) -> bool {
+        self.id == video_id
+            && (matches!(self.result, Err(YoutubeError::Denied))
+                || (self.quality == quality && self.loaded.elapsed() < Duration::from_secs(600)))
+    }
 }
 
 pub(super) struct CancelInput(pub Option<MediaCancellation>);
@@ -236,7 +245,7 @@ impl YoutubeMusic {
         ticket
     }
 
-    pub(super) async fn prefetch(&self, id: String, ticket: u64, automix: Automix) {
+    pub(super) async fn prefetch(&self, id: String, quality: Quality, ticket: u64, automix: Automix) {
         let mut sessions = self.sessions.subscribe();
         let session = sessions.borrow_and_update().clone();
         let mut generation = self.prefetch_generation.subscribe();
@@ -247,7 +256,7 @@ impl YoutubeMusic {
             _ = generation.wait_for(|active| *active != ticket) => return,
             _ = sessions.changed() => return,
             result = async {
-                let resolved = self.resolve_media(&session, &id, Quality::Auto).await?;
+                let resolved = self.resolve_media(&session, &id, quality).await?;
                 let id = id.clone();
                 tokio::task::spawn_blocking(move || {
                     resolved.provider.prebuffer(&input).map_err(|error| match error.kind() {
@@ -269,6 +278,7 @@ impl YoutubeMusic {
         if *generation.borrow() == ticket && !sessions.has_changed().unwrap_or(true) {
             *warm = Some(WarmMedia {
                 id,
+                quality,
                 loaded: Instant::now(),
                 result,
             });
@@ -284,12 +294,7 @@ impl YoutubeMusic {
         let active = sessions.borrow_and_update().clone();
         let ready = {
             let mut warm = self.warm.lock().unwrap_or_else(|error| error.into_inner());
-            let found = warm.take().filter(|item| {
-                item.id == video_id
-                    && (matches!(item.result, Err(YoutubeError::Denied))
-                        || (quality == Quality::Auto
-                            && item.loaded.elapsed() < Duration::from_secs(600)))
-            });
+            let found = warm.take().filter(|item| item.matches(video_id, quality));
             self.prefetch_generation
                 .send_modify(|generation| *generation = generation.wrapping_add(1));
             found
@@ -623,5 +628,36 @@ mod tests {
         let nonsense = json!({"playerConfig": {"audioConfig": {"loudnessDb": f64::MAX}}});
         assert_eq!(content_loudness_db(&nonsense, &offer), None);
         assert_eq!(content_loudness_db(&json!({}), &offer), None);
+    }
+
+    #[test]
+    fn warm_media_matches_prefetched_quality_for_all_modes() {
+        let warm_aac = WarmMedia {
+            id: "abcdefgh123".to_owned(),
+            quality: Quality::Aac,
+            loaded: Instant::now(),
+            result: Err(YoutubeError::Unavailable),
+        };
+        assert!(warm_aac.matches("abcdefgh123", Quality::Aac));
+        assert!(!warm_aac.matches("abcdefgh123", Quality::Auto));
+        assert!(!warm_aac.matches("abcdefgh123", Quality::Low));
+        assert!(!warm_aac.matches("other000001", Quality::Aac));
+
+        let warm_low = WarmMedia {
+            id: "abcdefgh123".to_owned(),
+            quality: Quality::Low,
+            loaded: Instant::now(),
+            result: Err(YoutubeError::Unavailable),
+        };
+        assert!(warm_low.matches("abcdefgh123", Quality::Low));
+        assert!(!warm_low.matches("abcdefgh123", Quality::Auto));
+
+        let denied = WarmMedia {
+            id: "abcdefgh123".to_owned(),
+            quality: Quality::Auto,
+            loaded: Instant::now(),
+            result: Err(YoutubeError::Denied),
+        };
+        assert!(denied.matches("abcdefgh123", Quality::Aac));
     }
 }

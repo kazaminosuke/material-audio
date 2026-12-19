@@ -171,7 +171,15 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
         const auto clock = m_core->playbackClock();
         // The regular playback poll owns clock changes, seek recovery and
         // output stalls. This timer can only advance the active local clock.
-        if (!clock.local || clock.revision != m_clockRevision || clock.positionMs <= m_livePositionMs) return;
+        if (!clock.local || clock.revision != m_clockRevision) return;
+        if (clock.positionMs <= m_livePositionMs) {
+            if (m_lyricBoundaryRetries < 2) {
+                ++m_lyricBoundaryRetries;
+                m_lyricBoundary.start(2);
+            }
+            return;
+        }
+        m_lyricBoundaryRetries = 0;
         setLivePosition(clock.positionMs);
     });
     m_ytHistoryTimer.setSingleShot(true);
@@ -186,7 +194,13 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
         m_core->setYoutubeAudioQuality(quality == QLatin1StringView("aac") ? 1 : quality == QLatin1StringView("low") ? 2 : 0);
     };
     applyQuality();
-    connect(m_settings, &Settings::youtubeAudioQualityChanged, this, applyQuality);
+    connect(m_settings, &Settings::youtubeAudioQualityChanged, this, [this, applyQuality] {
+        applyQuality();
+        if (m_youtubeMusic && !m_youtubePreload.isEmpty()) {
+            m_youtubePreload.clear();
+            preloadNextTrack();
+        }
+    });
     m_sleepTimer.setInterval(250);
     connect(&m_sleepTimer, &QTimer::timeout, this, &PlaybackController::sleepTimerTick);
 
@@ -629,6 +643,9 @@ void PlaybackController::setLivePosition(quint32 positionMs)
 {
     const bool couldRestart = m_livePositionMs > kRestartThresholdMs;
     const bool liveChanged = m_livePositionMs != positionMs;
+    if (liveChanged) {
+        m_lyricBoundaryRetries = 0;
+    }
     m_livePositionMs = positionMs;
     updateActiveLyricLine();
     if (liveChanged) {
@@ -1657,16 +1674,29 @@ void PlaybackController::silenceWithdrawnPlayback()
 
 void PlaybackController::invalidateAudioOutput()
 {
+    const bool hadIntent = hasPlaybackIntent();
     m_resumeQueueAtTail = false;
+    if (m_networkRetryTimer.isActive()) {
+        m_networkRetryTimer.stop();
+        emit streamFormatChanged();
+    }
     cancelPlaybackRequest();
     m_audioOutputNeedsRestart = true;
     // whatever stopped the device may also have dropped the spotify session.
     m_session->markPlaybackConnectionSuspect();
-    if (!m_playing) {
+    const bool wasLoading = m_loading;
+    setLoading(false);
+    if (!m_playing && !wasLoading && !hadIntent) {
         return;
     }
+    if (!m_playing && m_currentSong && !m_playbackNeedsLoad) {
+        m_playbackNeedsLoad = true;
+        m_resumePositionMs = m_livePositionMs;
+    }
     setPlaying(false);
-    setStatus(QStringLiteral("Paused"));
+    if (m_currentSong) {
+        setStatus(QStringLiteral("Paused"));
+    }
     // the core is still convinced it is playing, and its own clock would keep
     // running. stop it, so a later resume starts from a known state.
     try {
@@ -1687,6 +1717,16 @@ void PlaybackController::prepareForSleep()
     m_session->markPlaybackConnectionSuspect();
 }
 
+void PlaybackController::setPlaybackTempo(double tempo)
+{
+    const double clamped = std::isfinite(tempo) ? std::clamp(tempo, 0.5, 2.0) : 1.0;
+    if (qFuzzyCompare(m_playbackTempo, clamped)) {
+        return;
+    }
+    m_playbackTempo = clamped;
+    scheduleLyricBoundary(qint64(m_livePositionMs) - lyricsOffsetMs(), m_activeLyricIndex);
+}
+
 QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
 {
     if (!m_currentSong) {
@@ -1702,6 +1742,11 @@ QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
         co_await m_core->restartAudioOutput();
         throwIfCancelled(token);
         m_audioOutputNeedsRestart = false;
+        // The old audio output was torn down. If reloading fails below, the next
+        // Play must reload from `position` instead of calling core->play() on an
+        // empty output.
+        m_playbackNeedsLoad = true;
+        m_resumePositionMs = position;
 
         if (song.isLocalFile()) {
             applyReplayGain(song);
@@ -1726,6 +1771,12 @@ QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
             }
         }
         m_playbackNeedsLoad = false;
+        m_resumePositionMs = 0;
+        updateStreamFormat(song);
+        if (song.isLocalFile() || song.isYoutubeMusic()) {
+            const auto clock = m_core->playbackClock();
+            if (clock.local) syncPositionAndDuration(clock);
+        }
         setStatus(QStringLiteral("Playing"));
         setPlaying(true);
         m_errors->clear();
@@ -1888,8 +1939,10 @@ QCoro::Task<> PlaybackController::runSeek(quint32 positionMs, CancelToken token)
             co_return;
         }
         const auto clock = m_core->playbackClock();
+        m_seekRequest.finish(token);
         if (clock.local) {
-            setLivePosition(clock.positionMs);
+            syncPositionAndDuration(clock);
+            scheduleLyricBoundary(qint64(m_livePositionMs) - lyricsOffsetMs(), m_activeLyricIndex);
         } else {
             // Clear any end event from before a streaming seek. The local
             // renderer scopes EOF to its current source and clock revision.
@@ -2243,14 +2296,18 @@ void PlaybackController::handleEndOfTrack()
         // the queue ran out before the count did
         endSleepTimer(false);
     } else if (m_sleepAtSongEnd) {
-        // the sleep timer was waiting for this: the next song is cued but
-        // not played, so play carries on from it. repeating one song stops.
+        // the sleep timer was waiting for this: the next song is cued parked
+        // (never loaded or started) so play carries on from it. repeating one song stops.
         const auto next = m_repeatMode == RepeatMode::One ? std::nullopt
                                                           : nextQueueSong(m_repeatMode == RepeatMode::All);
         endSleepTimer(false);
         if (next) {
-            startPlayback(*next);
-            pause();
+            try {
+                m_core->pause();
+            } catch (const SpotifyError &) {
+            }
+            emit pauseRequested();
+            startPlayback(*next, true, false, 0, 0, StartMode::Park);
             return;
         }
     } else if (m_repeatMode == RepeatMode::One) {
@@ -2502,13 +2559,69 @@ void PlaybackController::prefetchNextLyrics()
     // Turning timing on/off changes the purpose of a lookup even if the
     // external-lyrics window stays the same. A visibility change need not.
     if (keys == m_lyricsPrefetchKeys && (keys.isEmpty() || automatic == !m_lyricsLookups.isEmpty())) return;
-    cancelLyricsPrefetch();
-    if (window.isEmpty()) return;
-    m_lyricsPrefetchKeys = keys;
-    if (automatic) {
-        for (const auto &song : std::as_const(window)) m_lyricsLookups.append({song});
+    if (window.isEmpty()) {
+        cancelLyricsPrefetch();
+        return;
     }
-    detach(runPrefetchLyrics(std::move(window), m_lyricsPrefetchRequest.renew()));
+    const bool modeChanged = !m_lyricsPrefetchKeys.isEmpty() && automatic != !m_lyricsLookups.isEmpty();
+    if (modeChanged || m_lyricsPrefetchKeys.isEmpty()) {
+        cancelLyricsPrefetch();
+        m_lyricsPrefetchKeys = keys;
+        if (automatic) {
+            for (const auto &song : std::as_const(window)) m_lyricsLookups.append({song});
+            emit lyricsLookupsChanged();
+        }
+        detach(runPrefetchLyrics(std::move(window), m_lyricsPrefetchRequest.renew()));
+        return;
+    }
+    // Preserve already-resolved entries that stay in the sliding window while
+    // dropping out-of-window entries immediately to release memory.
+    m_lyricsPrefetchRequest.cancel();
+    QHash<QString, PreparedLyrics> keptPrepared;
+    for (auto &entry : m_preparedLyrics) {
+        const QString key = entry.song.uri + u'|' + QString::number(entry.song.durationMs);
+        keptPrepared.insert(key, std::move(entry));
+    }
+    QHash<QString, LyricsLookup::State> keptLookupStates;
+    for (const auto &lookup : std::as_const(m_lyricsLookups)) {
+        const QString key = lookup.song.uri + u'|' + QString::number(lookup.song.durationMs);
+        if (lookup.state == LyricsLookup::Ready || lookup.state == LyricsLookup::Saved
+            || lookup.state == LyricsLookup::Missing) {
+            keptLookupStates.insert(key, lookup.state);
+        }
+    }
+    const bool hadPrepared = !m_preparedLyrics.isEmpty();
+    const bool hadLookups = !m_lyricsLookups.isEmpty();
+    m_preparedLyrics.clear();
+    m_lyricsLookups.clear();
+    QList<Song> missing;
+    for (qsizetype i = 0; i < window.size(); ++i) {
+        const Song &song = window.at(i);
+        const QString &key = keys.at(i);
+        const auto preparedIt = keptPrepared.find(key);
+        if (automatic) {
+            const auto stateIt = keptLookupStates.constFind(key);
+            if (stateIt != keptLookupStates.cend()
+                && (*stateIt != LyricsLookup::Ready || preparedIt != keptPrepared.end())) {
+                m_lyricsLookups.append({song, *stateIt});
+                if (preparedIt != keptPrepared.end()) {
+                    m_preparedLyrics.append(std::move(*preparedIt));
+                }
+                continue;
+            }
+            m_lyricsLookups.append({song, LyricsLookup::Waiting});
+        } else if (preparedIt != keptPrepared.end()) {
+            m_preparedLyrics.append(std::move(*preparedIt));
+            continue;
+        }
+        missing.append(song);
+    }
+    m_lyricsPrefetchKeys = keys;
+    if (hadPrepared || !m_preparedLyrics.isEmpty()) emit preparedLyricsChanged();
+    if (hadLookups || !m_lyricsLookups.isEmpty()) emit lyricsLookupsChanged();
+    if (!missing.isEmpty()) {
+        detach(runPrefetchLyrics(std::move(missing), m_lyricsPrefetchRequest.renew()));
+    }
 }
 
 void PlaybackController::updateLyricsLookup(const Song &song, LyricsLookup::State state)
@@ -2579,7 +2692,20 @@ QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelTo
         }
         if (found.fromExternal) found.lyrics->dropCredits(song.name, song.artists);
         found.lyrics->markRests(quint32(song.durationMs));
-        m_preparedLyrics.append(PreparedLyrics{song, std::move(*found.lyrics)});
+        const QString songKey = song.uri + u'|' + QString::number(song.durationMs);
+        const qsizetype targetPos = m_lyricsPrefetchKeys.indexOf(songKey);
+        auto insertAt = m_preparedLyrics.begin();
+        if (targetPos >= 0) {
+            while (insertAt != m_preparedLyrics.end()) {
+                const QString existingKey = insertAt->song.uri + u'|' + QString::number(insertAt->song.durationMs);
+                const qsizetype existingPos = m_lyricsPrefetchKeys.indexOf(existingKey);
+                if (existingPos >= 0 && existingPos > targetPos) break;
+                ++insertAt;
+            }
+        } else {
+            insertAt = m_preparedLyrics.end();
+        }
+        m_preparedLyrics.insert(insertAt, PreparedLyrics{song, std::move(*found.lyrics)});
         updateLyricsLookup(song, LyricsLookup::Ready);
         if (!isCancelled(token)) emit preparedLyricsChanged();
     }
@@ -2776,15 +2902,22 @@ void PlaybackController::scheduleLyricBoundary(qint64 positionMs, int index)
     // arrives with each poll, so a timer could not see further than it.
     const qint64 next = m_playing && m_localClock && !m_loading && m_lyrics && !m_seekRequest.isRunning()
         ? m_lyrics->nextChange(index, positionMs) : -1;
-    const qint64 wait = next - positionMs;
-    // A boundary beyond the next poll is left to it: the poll re-plans.
-    // Media and wall time can advance at different rates, so the callback
-    // reads the real position and never activates a lyric early.
-    if (next < 0 || wait > m_pollTimer.interval()) {
+    if (next < 0) {
         m_lyricBoundary.stop();
+        m_lyricBoundaryRetries = 0;
         return;
     }
-    m_lyricBoundary.start(int(std::max<qint64>(1, wait)));
+    const qint64 mediaWait = std::max<qint64>(1, next - positionMs);
+    const double tempo = std::clamp(m_playbackTempo, 0.5, 2.0);
+    const qint64 wallWait = std::max<qint64>(1, qint64(std::ceil(double(mediaWait) / tempo)));
+    // A boundary beyond the next poll is left to it: the poll re-plans.
+    // The callback reads the real audible clock and never activates a lyric early.
+    if (wallWait > m_pollTimer.interval()) {
+        m_lyricBoundary.stop();
+        m_lyricBoundaryRetries = 0;
+        return;
+    }
+    m_lyricBoundary.start(int(wallWait));
 }
 
 qreal PlaybackController::lyricPlayheadMs() const
@@ -3331,10 +3464,10 @@ void PlaybackController::youtubeSessionChanged(bool explicitChange)
     emit youtubeLyricsSessionChanged();
     cancelLyricsPrefetch();
     m_lyricsCache.clear();
+    m_youtubePreload.clear();
     const bool streaming = m_currentSong && m_currentSong->isYoutubeMusic();
     if (!explicitChange) {
         if (streaming && !m_restoredPlayback) {
-            m_youtubePreload.clear();
             m_playbackNeedsLoad = true;
             m_resumePositionMs = m_livePositionMs;
             pause();
@@ -3342,6 +3475,8 @@ void PlaybackController::youtubeSessionChanged(bool explicitChange)
                 m_lyricsRequest.cancel();
                 clearLyrics();
             }
+        } else if (m_playing) {
+            preloadNextTrack();
         }
         return;
     }
@@ -3362,7 +3497,6 @@ void PlaybackController::youtubeSessionChanged(bool explicitChange)
         m_resumePositionMs = 0;
         m_playbackNeedsLoad = nextLocal.has_value();
         m_restoredPlayback = nextLocal.has_value();
-        m_youtubePreload.clear();
     }
     const auto streamingSong = [this](const Song &song) {
         if (!song.isYoutubeMusic()) return false;

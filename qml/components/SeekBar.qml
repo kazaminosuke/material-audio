@@ -41,6 +41,7 @@ Item {
     /// along with everything else on the shared tick: told as often, at other
     /// times, the positions had the window drawn once more for each of them
     readonly property bool running: playing && !Appearance.reduceMotion
+    readonly property real playbackTempo: Math.max(0.5, Math.min(2.0, Sound.tempo))
     property real positionAnchorMs: 0
     property real clockAnchor: 0
     property real runningPositionMs: 0
@@ -59,11 +60,18 @@ Item {
 
     Accessible.role: Accessible.Slider
     Accessible.name: qsTr("Playback position")
-    Accessible.description: Format.playbackTime(positionMs) + " / " + Format.playbackTime(durationMs)
+    Accessible.description: Format.playbackTime(scrub.editing && root.scrubPosition >= 0 ? root.scrubPosition : Player.positionMs) + " / " + Format.playbackTime(durationMs)
     Accessible.onIncreaseAction: Player.seekBy(5000)
     Accessible.onDecreaseAction: Player.seekBy(-5000)
 
+    onVisibleChanged: {
+        if (visible) {
+            anchor()
+            advance()
+        }
+    }
     onPositionMsChanged: {
+        if (!visible) return
         anchor()
         // a seek shows at once
         if (!running || Math.abs(positionMs - runningPositionMs) > 250) {
@@ -71,6 +79,11 @@ Item {
         }
     }
     onRunningChanged: {
+        anchor()
+        advance()
+    }
+    onPlaybackTempoChanged: {
+        if (!visible) return
         anchor()
         advance()
     }
@@ -83,7 +96,7 @@ Item {
 
     function advance(): void {
         runningPositionMs = running
-            ? Math.min(durationMs, positionAnchorMs + (progressClock.value - clockAnchor) * 1000)
+            ? Math.min(durationMs, positionAnchorMs + (progressClock.value - clockAnchor) * 1000 * playbackTempo)
             : positionMs
     }
 

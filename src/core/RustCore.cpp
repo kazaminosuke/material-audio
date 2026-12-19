@@ -131,10 +131,10 @@ int RustCore::tabletStatus() const
 void RustCore::open()
 {
     m_core = swiftify_core_new();
-    if (m_tabletOnly) swiftify_core_speaker_stop(m_core, true);
     if (!m_core) {
         qFatal("spotify-core could not start");
     }
+    if (m_tabletOnly) swiftify_core_speaker_stop(m_core, true);
 #ifdef Q_OS_WIN
     // no descriptor to watch on windows: the core calls back from whichever
     // thread finished, and the drain is queued onto this one
@@ -308,7 +308,8 @@ QCoro::Task<> RustCore::playTrack(QString spotifyUri)
 void RustCore::preloadYoutubeTrack(const QString &uri)
 {
     const QByteArray encoded = uri.toUtf8();
-    swiftify_core_youtube_preload(m_core, encoded.isEmpty() ? nullptr : encoded.constData());
+    const quint32 quality = quint32(std::clamp(m_youtubeQuality, 0, 2));
+    swiftify_core_youtube_preload_quality(m_core, encoded.isEmpty() ? nullptr : encoded.constData(), quality);
 }
 
 void RustCore::preloadTrack(const QString &spotifyUri, bool preloadStandby)

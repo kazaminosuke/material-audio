@@ -133,6 +133,8 @@ private:
     QList<Run> m_runs;
     int m_timedRow = -1;
     qreal m_positionMs = 0;
+    qreal m_softness = 0;
+    qreal m_renderedAdvance = -1;
     bool m_background = false;
     Qt::Alignment m_alignment = Qt::AlignLeft;
     quint64 m_revision = 0;

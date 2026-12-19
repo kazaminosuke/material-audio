@@ -29,6 +29,9 @@ QtObject {
 
     property bool immersiveOpen: false
 
+    /// whether the main window is currently on screen; off-screen windows snap
+    /// spinSpeed directly to 0 rather than animating while minimized.
+    property bool windowOnScreen: true
     /// music plays and the window shows it: what the squiggles and shapes
     /// that turn wait for. the main window sets it.
     property bool spinning: false
@@ -36,6 +39,7 @@ QtObject {
     /// stops; a spring here overshot and made the turning lurch
     property real spinSpeed: spinning && !Appearance.reduceMotion ? 0.9 : 0
     Behavior on spinSpeed {
+        enabled: root.windowOnScreen && !Appearance.performanceMode
         NumberAnimation { duration: 900; easing.type: Easing.InOutSine }
     }
     /// one turn shared by everything that spins, so they move together. it
