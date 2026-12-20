@@ -5,7 +5,7 @@ Version:        0.26.2
 Release:        1%{?dist}
 Summary:        Material Audio, a native desktop music player
 License:        GPL-3.0-or-later AND GPL-3.0-only AND Apache-2.0 AND BSD-3-Clause AND ISC AND MIT AND MPL-2.0 AND OFL-1.1 AND Unicode-3.0 AND Unlicense AND Zlib
-URL:            https://github.com/kazaminosuke/swiftify
+URL:            https://github.com/kazaminosuke/material-audio
 # Create from the exact tested downstream commit, not the upstream Swiftify tag:
 # git archive --prefix=swiftify-0.26.2/ -o swiftify-0.26.2.tar.gz HEAD
 Source0:        %{name}-%{version}.tar.gz

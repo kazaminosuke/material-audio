@@ -100,7 +100,7 @@ const AGENT: &str = "lyrics-probe/1.0";
 const AGENT: &str = concat!(
     "Swiftify/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/kazaminosuke/swiftify)"
+    " (https://github.com/kazaminosuke/material-audio)"
 );
 const BROWSER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
