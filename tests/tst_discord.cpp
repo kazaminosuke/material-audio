@@ -369,6 +369,7 @@ private slots:
         QVERIFY(!rig.presence.inactivityTimerActive());
 
         rig.player.pause();
+        QVERIFY(!rig.player.isPlaying());
         QVERIFY(!rig.presence.inactivityTimerActive());
     }
 

@@ -37,7 +37,7 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 
 ### 上流 Swiftify から取り込んだ変更
 
-上流（GPL-3.0-or-later）のコミットを選んで取り込んだもの。本体と同じライセンスで、記録は [docs/history/repository/upstream-2026-12-13.md](docs/history/repository/upstream-2026-12-13.md)。
+上流（GPL-3.0-or-later）のコミットを選んで取り込んだもの。本体と同じライセンスで、記録は [docs/history/repository/upstream-2026-12-13.md](docs/history/repository/upstream-2026-12-13.md) および [docs/history/repository/upstream-2026-12-20.md](docs/history/repository/upstream-2026-12-20.md)。
 
 | 取り込んだ箇所 | 上流のコミット | 作者 |
 | --- | --- | --- |
@@ -46,6 +46,7 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 | タッチ操作・オーバースクロール（`02b4410` ほか） | `70e387d`（#167） | TheFoxyyDev |
 | Windows の音声スレッド優先度（`4d57417`） | `671eaef`（#168） | TheFoxyyDev |
 | 手動で追加した曲を先に再生するキュー（`570d120`、`18b943f`、`ed12ca3` ほか、部分採用） | `32da07b`・`fb02eb5`・`7b5f0ff`・`dd1b5b7`（#169） | 上流 #169 の作者（記録に名前なし） |
+| 再生・歌詞コルーチンと模擬コアの寿命保護・回帰試験（部分採用） | `018262e`（#174） | TheFoxyyDev |
 
 ## 2. 配布形態ごとの同梱物
 
@@ -796,6 +797,7 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 - YouTube Music のバックエンド候補: YouTube.js、NewPipeExtractor、Metrolist、ytm-rs、youtui、InnerTubeX、Refryt など（[`docs/youtube-music-backend.md`](docs/youtube-music-backend.md)）。Refryt は「独立したリゾルバーとタイムアウト設計は参考になる」と書かれているが、実際に取り入れたかは記録から確認できなかった（参考にした可能性はあるが推測）。
 - 機能の比較調査: [`docs/history/source-reviews/`](docs/history/source-reviews/) の各プレーヤー（MusicBeatSP、Strawberry、fooyin など）。
 - 2026-12-18 の再生・歌詞参照レビューと上流再比較: Supersonic、applemusic-like-lyrics（AMLL）、Symphonia、Auxio、fooyin、better-lyrics、Harmony-Music 等（[`docs/history/repository/reference-audit-2026-12-18-ja.md`](docs/history/repository/reference-audit-2026-12-18-ja.md)）、上流 #172・#174・#175（[`docs/history/repository/upstream-2026-12-18.md`](docs/history/repository/upstream-2026-12-18.md)）。MPRIS の一時停止維持（`af1c1d2`）は MPRIS Player 仕様からの独自実装。
+- 2026-12-20 の上流 Swiftify `main`（`d3040ed` / `0.26.11`）全39コミット監査・履歴保持マージ（[`docs/history/repository/upstream-2026-12-20.md`](docs/history/repository/upstream-2026-12-20.md)）: #150・#172・#175 は不採用（新規の第三者依存・クレート・プラグイン追加なし）、#174（`018262e`、GPL-3.0-or-later）の寿命保護と回帰試験のみ選択適用。
 
 カラオケ表示（`6f254b3`）など、参考元が記録に書かれていない機能は載せていない。
 

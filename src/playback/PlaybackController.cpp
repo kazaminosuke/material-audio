@@ -1423,6 +1423,7 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
             m_core->pause();
             while (!isCancelled(token) && isCurrent(song)) {
                 co_await QCoro::sleepFor(std::chrono::milliseconds(250));
+                if (!owner) co_return;
             }
             throw Cancelled();
         }
@@ -1434,6 +1435,7 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
             // whatever took the audio device left our output inert. a new song
             // would load onto it and play silently.
             co_await m_core->restartAudioOutput();
+            if (!owner) co_return;
             throwIfCancelled(token);
             m_audioOutputNeedsRestart = false;
         }
@@ -1456,9 +1458,11 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
                 }
                 retry = true;
             }
+            if (!owner) co_return;
             if (retry) {
                 throwIfCancelled(token);
                 co_await m_core->playFile(song.localPath());
+                if (!owner) co_return;
             }
         } else if (song.isYoutubeMusic()) {
             m_youtubePreload.clear();
@@ -1467,8 +1471,10 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
             } else {
                 co_await m_core->playTrack(song.uri);
             }
+            if (!owner) co_return;
         } else {
             co_await m_session->ensureFreshPlaybackConnection();
+            if (!owner) co_return;
             // another song may have been chosen while the connection was
             // checked. starting this one now would play it under that one,
             // or in its place
@@ -1480,6 +1486,7 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
                     try {
                         co_await m_core->crossfadeTrack(song.uri, crossfadeDurationMs);
                     } catch (const SpotifyError &error) {
+                        if (!owner) co_return;
                         if (error.kind() == SpotifyError::Kind::Superseded) {
                             throw;
                         }
@@ -1493,24 +1500,29 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
             } catch (const SpotifyError &) {
                 retry = true;
             }
+            if (!owner) co_return;
             if (fallbackFromCrossfade && !retry) {
                 try {
                     co_await m_core->playTrack(song.uri);
                 } catch (const SpotifyError &) {
                     retry = true;
                 }
+                if (!owner) co_return;
             }
             if (retry) {
                 throwIfCancelled(token);
                 co_await m_session->ensureFreshPlaybackConnection(true);
+                if (!owner) co_return;
                 throwIfCancelled(token);
                 co_await m_core->playTrack(song.uri);
+                if (!owner) co_return;
             }
         }
         throwIfCancelled(token);
         if (!isCurrent(song)) throw Cancelled();
         if (initialPositionMs > 0) {
             co_await m_core->seekAsync(initialPositionMs);
+            if (!owner) co_return;
             throwIfCancelled(token);
         }
     } catch (const Cancelled &) {
@@ -1740,6 +1752,7 @@ QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
     try {
         setStatus(QStringLiteral("Loading"));
         co_await m_core->restartAudioOutput();
+        if (!owner) co_return;
         throwIfCancelled(token);
         m_audioOutputNeedsRestart = false;
         // The old audio output was torn down. If reloading fails below, the next
@@ -1756,15 +1769,18 @@ QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
         } else {
             // reconnect now instead of waiting for a dead session to time out
             co_await m_session->ensureFreshPlaybackConnection(true);
+            if (!owner) co_return;
             throwIfCancelled(token);
             co_await m_core->playTrack(song.uri);
         }
+        if (!owner) co_return;
         throwIfCancelled(token);
         if (!isCurrent(song)) {
             co_return;
         }
         if (position > 0) {
             co_await m_core->seekAsync(position);
+            if (!owner) co_return;
             throwIfCancelled(token);
             if (!isCurrent(song)) {
                 co_return;
@@ -1933,9 +1949,10 @@ void PlaybackController::seek(int requestedMs)
 
 QCoro::Task<> PlaybackController::runSeek(quint32 positionMs, CancelToken token)
 {
+    const QPointer<PlaybackController> owner(this);
     try {
         co_await m_core->seekAsync(positionMs);
-        if (isCancelled(token)) {
+        if (!owner || isCancelled(token)) {
             co_return;
         }
         const auto clock = m_core->playbackClock();
@@ -1955,20 +1972,22 @@ QCoro::Task<> PlaybackController::runSeek(quint32 positionMs, CancelToken token)
             }
         }
         emit seeked();
+        if (!owner) co_return;
         syncMediaSession();
         schedulePlaybackSave();
     } catch (const Cancelled &) {
-        if (isCancelled(token)) {
+        if (!owner || isCancelled(token)) {
             co_return;
         }
     } catch (const SpotifyError &error) {
-        if (isCancelled(token)) {
+        if (!owner || isCancelled(token)) {
             co_return;
         }
         if (error.kind() != SpotifyError::Kind::Superseded) {
             reportError(QStringLiteral("Seeking playback"), error.message());
         }
     }
+    if (!owner) co_return;
     m_seekRequest.finish(token);
 }
 
@@ -2390,6 +2409,7 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
     Song song, int durationMs, QStringList providers, CancelToken token, bool useCurrentDuration,
     std::function<void(const YoutubeLyrics &)> early)
 {
+    const QPointer<PlaybackController> owner(this);
     YoutubeLyrics found;
     if (!canRequestLyricsFor(song)) co_return found;
     const QString id = song.isYoutubeMusic() ? song.spotifyId() : QString();
@@ -2399,6 +2419,7 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
                                     {QStringLiteral("id"), id}};
             const QString response = co_await m_core->youtubeRequest(
                 QString::fromUtf8(QJsonDocument(query).toJson(QJsonDocument::Compact)), token);
+            if (!owner) co_return {};
             throwIfCancelled(token);
             found.reply = response.toUtf8();
             found.lyrics = Lyrics::fromYoutubeMusic(found.reply);
@@ -2407,6 +2428,7 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
             found.settled = false;
         }
     }
+    if (!owner) co_return {};
     throwIfCancelled(token);
     found.durationMs = durationMs > 0 || !useCurrentDuration ? durationMs : int(m_durationMs);
     const bool timed = found.lyrics && found.lyrics->synchronized;
@@ -2425,6 +2447,7 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
             fallback.insert(QStringLiteral("known"), QJsonDocument::fromJson(found.reply).object());
             if (timed && early) {
                 early(found);
+                if (!owner) co_return {};
                 // A display callback can revoke the provider preference.
                 throwIfCancelled(token);
             }
@@ -2432,6 +2455,7 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
         try {
             const QString alternate = co_await m_core->youtubeRequest(
                 QString::fromUtf8(QJsonDocument(fallback).toJson(QJsonDocument::Compact)), token);
+            if (!owner) co_return {};
             throwIfCancelled(token);
             QByteArray reply = alternate.toUtf8();
             if (auto parsed = Lyrics::fromLrclib(reply, found.durationMs);
@@ -2445,6 +2469,7 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
             found.settled = false;
         }
     }
+    if (!owner) co_return {};
     throwIfCancelled(token);
     co_return found;
 }
@@ -2636,11 +2661,12 @@ void PlaybackController::updateLyricsLookup(const Song &song, LyricsLookup::Stat
 
 QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelToken token, bool retry)
 {
+    const QPointer<PlaybackController> owner(this);
     QList<Song> again;
     for (const Song &song : std::as_const(window)) {
-        if (isCancelled(token)) co_return;
+        if (!owner || isCancelled(token)) co_return;
         updateLyricsLookup(song, LyricsLookup::Fetching);
-        if (isCancelled(token)) co_return;
+        if (!owner || isCancelled(token)) co_return;
         const bool local = song.isLocalFile();
         const QStringList providers = lyricProvidersFor(song);
         // Saved edits always win. Do not search the network for lyrics when
@@ -2653,10 +2679,10 @@ QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelTo
         std::optional<Lyrics> inside;
         if (local) {
             found.lyrics = co_await QtConcurrent::run(&Lyrics::besideFile, song.localPath());
-            if (isCancelled(token)) co_return;
+            if (!owner || isCancelled(token)) co_return;
             if (!found.lyrics) {
                 inside = co_await QtConcurrent::run(&Lyrics::insideFile, song.localPath());
-                if (isCancelled(token)) co_return;
+                if (!owner || isCancelled(token)) co_return;
                 if (inside && (inside->synchronized || providers.isEmpty())) found.lyrics = std::move(inside);
             }
         }
@@ -2667,10 +2693,10 @@ QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelTo
             } else {
                 try {
                     found = co_await fetchYoutubeLyrics(song, song.durationMs, providers, token, false);
-                    if (isCancelled(token)) co_return;
+                    if (!owner || isCancelled(token)) co_return;
                     rememberYoutubeLyrics(key, song, found);
                 } catch (const Cancelled &) {
-                    if (isCancelled(token)) co_return;
+                    if (!owner || isCancelled(token)) co_return;
                     updateLyricsLookup(song, LyricsLookup::Failed);
                     continue;
                 }
@@ -2707,9 +2733,10 @@ QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelTo
         }
         m_preparedLyrics.insert(insertAt, PreparedLyrics{song, std::move(*found.lyrics)});
         updateLyricsLookup(song, LyricsLookup::Ready);
+        if (!owner) co_return;
         if (!isCancelled(token)) emit preparedLyricsChanged();
     }
-    if (isCancelled(token)) co_return;
+    if (!owner || isCancelled(token)) co_return;
     if (!again.isEmpty()) {
         // Finish the rest of the window before the one delayed retry. The
         // same token guards queue changes, pause, logout and feature opt-out.
@@ -2723,6 +2750,7 @@ QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelTo
 
 QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
 {
+    const QPointer<PlaybackController> owner(this);
     YoutubeLyrics found;
     const QStringList providers = lyricProvidersFor(song);
     const int duration = song.durationMs > 0 ? song.durationMs : int(m_durationMs);
@@ -2736,7 +2764,7 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
         std::optional<Lyrics> inside;
         if (!found.lyrics && song.isLocalFile()) {
             inside = co_await QtConcurrent::run(&Lyrics::insideFile, song.localPath());
-            if (isCancelled(token) || !isCurrent(song)) co_return;
+            if (!owner || isCancelled(token) || !isCurrent(song)) co_return;
             if (inside && (inside->synchronized || providers.isEmpty())) found.lyrics = std::move(inside);
         }
         if (!found.lyrics && ((m_youtubeMusic && song.isYoutubeMusic()) || !providers.isEmpty())) {
@@ -2745,30 +2773,33 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
             } else {
                 try {
                     found = co_await fetchYoutubeLyrics(song, duration, providers, token, true,
-                        [this, &shown, &song, &token, duration](const YoutubeLyrics &early) {
-                            if (isCancelled(token) || !isCurrent(song)) return;
+                        [this, owner, &shown, &song, &token, duration](const YoutubeLyrics &early) {
+                            if (!owner || isCancelled(token) || !isCurrent(song)) return;
                             shown = true;
                             showLyrics(early, duration);
                         });
-                    if (isCancelled(token) || !isCurrent(song)) co_return;
+                    if (!owner || isCancelled(token) || !isCurrent(song)) co_return;
                     if (found.retryable && !found.lyrics && !inside
                         && m_settings->automaticLyricsTiming() != Settings::NoTiming) {
                         m_lyricsRetrying = true;
                         emit lyricsLookupsChanged();
+                        if (!owner) co_return;
                         co_await QCoro::sleepFor(std::chrono::seconds(2));
-                        if (isCancelled(token) || !isCurrent(song)) co_return;
+                        if (!owner || isCancelled(token) || !isCurrent(song)) co_return;
                         m_lyricsRetrying = false;
                         emit lyricsLookupsChanged();
+                        if (!owner) co_return;
                         if (!isCancelled(token) && m_playing && !m_loading
                             && m_settings->automaticLyricsTiming() != Settings::NoTiming && providers == lyricProvidersFor(song)) {
                             found = co_await fetchYoutubeLyrics(song, duration, providers, token, true, {});
+                            if (!owner) co_return;
                         }
                     }
                 } catch (const Cancelled &) {
-                    if (isCancelled(token) || !isCurrent(song)) co_return;
+                    if (!owner || isCancelled(token) || !isCurrent(song)) co_return;
                     found.settled = false;
                 }
-                if (isCancelled(token) || !isCurrent(song)) co_return;
+                if (!owner || isCancelled(token) || !isCurrent(song)) co_return;
                 rememberYoutubeLyrics(lyricsKey(song, providers, found.durationMs), song, found);
             }
             m_lyricsAwaitingDuration = found.durationMs <= 0 && !providers.isEmpty()
@@ -2780,13 +2811,15 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
         }
     } else if (m_session->isEnabled()) {
         try {
-            found.lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
+            const QString reply = co_await m_core->lyricsJson(song.uri);
+            if (!owner) co_return;
+            found.lyrics = Lyrics::fromJson(reply.toUtf8());
         } catch (const Cancelled &) {
-            if (isCancelled(token) || !isCurrent(song)) co_return;
+            if (!owner || isCancelled(token) || !isCurrent(song)) co_return;
         } catch (const SpotifyError &) {
         }
     }
-    if (isCancelled(token) || !isCurrent(song)) {
+    if (!owner || isCancelled(token) || !isCurrent(song)) {
         co_return;
     }
     m_lyricsPriority.stop();

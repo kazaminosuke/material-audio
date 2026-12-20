@@ -293,6 +293,28 @@ private slots:
         QTRY_VERIFY(core.sounding);
     }
 
+    void destroyingPlayerMidLoadDoesNotResumeIntoDeadObject()
+    {
+        const Song song = makeSong(QStringLiteral("ephemeral"));
+        {
+            Rig rig;
+            rig.player.play(song, {song});
+            const auto call = rig.core.take(QStringLiteral("playFile"));
+            QVERIFY(call);
+            call->succeed();
+            rig.player.pause();
+        }
+        Rig fresh;
+        Rig::settle();
+        QVERIFY(!fresh.core.sounding);
+        QVERIFY(fresh.core.log.isEmpty());
+        QVERIFY(!fresh.player.isPlaying());
+        fresh.player.play(song, {song});
+        fresh.finishLoading();
+        QVERIFY(fresh.player.isPlaying());
+        QCOMPARE(fresh.player.manualQueueCount(), 0);
+    }
+
     void lastTrackQueueAndPositionSurviveRestartWithoutStartingSound()
     {
         QTemporaryDir directory;
