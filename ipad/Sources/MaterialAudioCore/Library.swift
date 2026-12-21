@@ -156,7 +156,10 @@ public final class LibraryStore {
 
     public func deleteImport(_ id: String) {
         guard let track = saved.imports.first(where: { $0.id == id }) else { return }
-        if let url = url(of: track) { try? FileManager.default.removeItem(at: url) }
+        if let url = url(of: track) {
+            // and the picture kept beside it
+            for file in [url, url.appendingPathExtension("picture")] { try? FileManager.default.removeItem(at: file) }
+        }
         saved.imports.removeAll { $0.id == id }
         saved.liked.removeAll { $0 == id }
         saved.recent.removeAll { $0 == id }

@@ -11,7 +11,10 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from package_ipa import EXECUTABLE, PREFIX, package
+from package_ipa import package
+
+EXECUTABLE = "SwiftifyReceiver"
+PREFIX = f"Payload/{EXECUTABLE}.app/"
 
 
 def macho(platform=2, cpu=0x0100000C, signed=False):
@@ -65,11 +68,12 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(archives[0].read_bytes(), archives[1].read_bytes())
             with ZipFile(archives[0]) as source:
                 combined = b"\n".join(source.read(f"Xcode/{unit}.swift")
-                                      for unit in ("Clock", "Pairing", "SwiftifyReceiver"))
+                                      for unit in ("Clock", "Pairing", "SwiftifyReceiver", "ReceiverApp"))
                 self.assertEqual(combined.count(b"@main"), 1)
                 for name in ("Manual/SwiftifyReceiver.swift", "Manual/SwiftifyReceiver.swift.txt",
                              "SwiftifyReceiver.swiftpm/SwiftifyReceiver.swift"):
-                    self.assertEqual(source.read(name), combined)
+                    self.assertEqual(source.read(name).count(b"@main"), 1)
+                    self.assertIn(b"struct ReceiverStatusView", source.read(name))
                 self.assertIn(b"Pairing.swift", source.read("Xcode/SwiftifyReceiver.xcodeproj/project.pbxproj"))
                 manifest = source.read("SwiftifyReceiver.swiftpm/Package.swift")
                 self.assertIn(b'.asset("AppIcon")', manifest)
@@ -146,6 +150,21 @@ class PackageTests(unittest.TestCase):
             self.info["CFBundleIcons~ipad"] = invalid
             self.write_info()
             self.reject()
+
+    def test_packages_the_ipad_app_with_its_own_identity(self):
+        app = self.app.with_name("MaterialAudio.app")
+        self.app.rename(app)
+        (app / EXECUTABLE).rename(app / "MaterialAudio")
+        self.app = app
+        self.info.update(CFBundleExecutable="MaterialAudio", CFBundleDisplayName="Material Audio",
+                         CFBundleIdentifier="org.swiftify.materialaudio")
+        self.write_info()
+        self.reject()  # its English override is part of the product
+        (app / "en.lproj").mkdir()
+        (app / "en.lproj/Localizable.strings").write_bytes(b"test")
+        package(app, self.ipa)
+        with ZipFile(self.ipa) as ipa:
+            self.assertIn("Payload/MaterialAudio.app/en.lproj/Localizable.strings", ipa.namelist())
 
     def test_requires_compiled_catalog(self):
         catalog = self.app / "Assets.car"

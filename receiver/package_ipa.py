@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Package the receiver's unsigned Release-iphoneos app for re-signing on iPad."""
+"""Package an unsigned Release-iphoneos app of this repository for re-signing on iPad."""
 import argparse
 import plistlib
 import re
@@ -8,11 +8,12 @@ import struct
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-EXECUTABLE = "SwiftifyReceiver"
-PREFIX = f"Payload/{EXECUTABLE}.app/"
-# This target has no embedded dependencies, extensions or signing resources.
-REQUIRED = {EXECUTABLE, "Info.plist", "Assets.car", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings"}
-ALLOWED = REQUIRED | {"PkgInfo"}
+# Neither app has embedded dependencies, extensions or signing resources.
+# executable -> (bundle identifier, display name, extra resources)
+APPS = {
+    "SwiftifyReceiver": ("org.swiftify.receiver", "Material Audio Receiver", set()),
+    "MaterialAudio": ("org.swiftify.materialaudio", "Material Audio", {"en.lproj/Localizable.strings"}),
+}
 # actool may emit compatibility PNGs alongside the compiled asset catalog.
 # Never allow arbitrary PNGs or directories into this unsigned payload.
 ICON_PNG = re.compile(r"(?:AppIcon|PulseDark)(?:\d+(?:\.5)?x\d+(?:\.5)?)?(?:@[123]x)?(?:~i(?:pad|phone))?\.png")
@@ -68,8 +69,15 @@ def check_executable(binary):
 
 
 def package(app, output):
-    if app.name != f"{EXECUTABLE}.app" or app.is_symlink() or not app.is_dir():
-        raise ValueError("expected the receiver product directory")
+    executable = app.name.removesuffix(".app")
+    if executable not in APPS or app.suffix != ".app" or app.is_symlink() or not app.is_dir():
+        raise ValueError("expected the product directory of one of this repository's apps")
+    identifier, display, extra = APPS[executable]
+    prefix = f"Payload/{executable}.app/"
+    required = {executable, "Info.plist", "Assets.car", "ja.lproj/Localizable.strings",
+                "ja.lproj/InfoPlist.strings"} | extra
+    allowed = required | {"PkgInfo"}
+    languages = {name.split("/")[0] for name in required if "/" in name}
     if output.suffix != ".ipa":
         raise ValueError("choose a new .ipa path")
     files = {}
@@ -77,20 +85,20 @@ def package(app, output):
         name = path.relative_to(app).as_posix()
         if path.is_symlink():
             raise ValueError("unexpected symlink in receiver")
-        if path.is_dir() and name == "ja.lproj":
+        if path.is_dir() and name in languages:
             continue
-        if not path.is_file() or (name not in ALLOWED and not ICON_PNG.fullmatch(name)):
+        if not path.is_file() or (name not in allowed and not ICON_PNG.fullmatch(name)):
             raise ValueError(f"unexpected receiver resource: {name}")
         files[name] = path.read_bytes()
         if name.endswith(".png") and not files[name].startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("invalid icon PNG")
-    if not REQUIRED.issubset(files) or not files["Assets.car"]:
+    if not required.issubset(files) or not files["Assets.car"]:
         raise ValueError("incomplete receiver product")
     plist = plistlib.loads(files["Info.plist"])
     expected = {
-        "CFBundleIdentifier": "org.swiftify.receiver",
-        "CFBundleDisplayName": "Material Audio Receiver",
-        "CFBundleExecutable": EXECUTABLE,
+        "CFBundleIdentifier": identifier,
+        "CFBundleDisplayName": display,
+        "CFBundleExecutable": executable,
         "CFBundlePackageType": "APPL",
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
         "UIDeviceFamily": [2],
@@ -104,21 +112,21 @@ def package(app, output):
         if not isinstance(plist.get(key), str) or not plist[key].strip():
             raise ValueError(f"missing {key} in device Info.plist")
     check_icons(plist)
-    check_executable(files[EXECUTABLE])
+    check_executable(files[executable])
     # Preserve executable permissions inside the IPA, independent of the outer artifact ZIP.
     with ZipFile(output, "x") as ipa:
         for name, data in sorted(files.items()):
-            member = ZipInfo(PREFIX + name)
+            member = ZipInfo(prefix + name)
             member.create_system = 3
-            member.external_attr = (0o100755 if name == EXECUTABLE else 0o100644) << 16
+            member.external_attr = (0o100755 if name == executable else 0o100644) << 16
             ipa.writestr(member, data, compress_type=ZIP_DEFLATED)
     with ZipFile(output) as ipa:
-        if sorted(ipa.namelist()) != sorted(PREFIX + name for name in files):
+        if sorted(ipa.namelist()) != sorted(prefix + name for name in files):
             raise ValueError("unexpected archive layout")
         for name, data in files.items():
-            if ipa.read(PREFIX + name) != data:
+            if ipa.read(prefix + name) != data:
                 raise ValueError("packaged data does not match device build")
-        if ipa.getinfo(PREFIX + EXECUTABLE).external_attr >> 16 != 0o100755:
+        if ipa.getinfo(prefix + executable).external_attr >> 16 != 0o100755:
             raise ValueError("missing executable permissions")
     print(f"Verified {output.name}: unsigned iPad arm64, primary + alternate icons, camera, local network, background audio")
 

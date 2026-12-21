@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "PC版Material Audioに表示されたペアリング用のQRコードを読み取ります。";
+"NSLocalNetworkUsageDescription" = "ペアリング済みのPCと通信します。PCの音声を受信し、歌詞のタイミング補正を依頼します。";
