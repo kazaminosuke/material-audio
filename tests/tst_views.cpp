@@ -793,6 +793,10 @@ private slots:
         const auto play = rig.core.take(QStringLiteral("playFile"));
         QVERIFY(play);
         play->succeed();
+        // A Spotify build keeps the window hidden until the saved login has
+        // been looked for.
+        rig.session.restoreSavedSessions();
+        QTRY_VERIFY(!rig.session.isEvaluatingStoredLogin());
         Rig::settle();
 
         QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
