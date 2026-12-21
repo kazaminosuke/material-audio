@@ -707,6 +707,8 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 | `tools/shape_atlas` | rounded-polygon-qmljs の図形から距離場の画像を作る（Swiftify 自身のコード） | GPL-3.0-or-later | このリポジトリ |
 | `tools/audio-decoder-compare` | デコーダーの比較（Swiftify 自身のコード） | GPL-3.0-or-later | このリポジトリ |
 | Qt Test | テスト | Qt の表記に従う | [qt.io](https://www.qt.io) |
+| swift-crypto 4.5.2（と swift-asn1） | Linux で iPad アプリの中核をテストするときの CryptoKit 代替。IPA は Apple の CryptoKit を使い、含まない | Apache-2.0 | [apple/swift-crypto](https://github.com/apple/swift-crypto) |
+| Xcode・Swift ツールチェーン | iPad アプリのビルド（CI） | Xcode の使用許諾、Apache-2.0 | [swift.org](https://www.swift.org) |
 | libseccomp2 | `tests/check_tifa_offline.py` が `ctypes` で呼び出すテスト専用サンドボックス（本体にはリンクしない） | LGPL-2.1-only | [seccomp/libseccomp](https://github.com/seccomp/libseccomp) |
 
 ### 研究用ツール
@@ -785,6 +787,9 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 | UI の文字に Google Sans Flex を選んだこと | — | end-4/dots-hyprland（「end4's face」） | `CMakeLists.txt` のコメント |
 | デスクトップの配色の読み込み | `77e33b5` ほか | end-4 の生成する配色、DankMaterialShell の `dms-colors.json`、matugen（他のアプリが書くファイルを読む相互運用で、コードは使っていない） | コミットメッセージ |
 | 曲一覧検索での記号省略（アポストロフィ・スラッシュ・中黒） | `fd65dcb`（2026-12-18） | 上流 Swiftify #173（`88dd689`）の振る舞い（コードの移植なし） | [`docs/history/repository/upstream-2026-12-18.md`](docs/history/repository/upstream-2026-12-18.md) |
+| iPad アプリの配色（OKLab で色相を保ってトーンを作る） | 2026-12-22 | Björn Ottosson「A perceptual color space for image processing」の変換式と定数（パブリックドメイン／MIT） | `ipad/Sources/MaterialAudioCore/Design.swift` |
+| iPad アプリの6種類のばねの値と、再生中に角が変わる再生ボタン | 2026-12-22 | Material 3 Expressive のモーションの仕様（Google） | 同上 |
+| iPad アプリの配置（左のレール、浮いたミニプレーヤー、曲と歌詞の2列） | 2026-12-22 | iPad の音楽プレーヤーに一般的な構成（画面構成の発想のみ） | [`docs/ipad-app.md`](docs/ipad-app.md) |
 
 ### 比較・評価しただけのもの
 

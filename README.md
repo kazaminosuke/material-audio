@@ -19,6 +19,10 @@ library; Spotify is optional and off in the CachyOS release. See the
 for what is verified, and [AGENTS.md](AGENTS.md) for the requirements. It is a
 fork of [Swiftify](https://github.com/swiftify-org/swiftify).
 
+There is also an iPad app (a SideStore build) that plays on the iPad, can act
+as a speaker for the PC and can have the PC time lyrics: see
+[the iPad app (日本語)](docs/ipad-app.md).
+
 For the app rename, alternate icons and upgrade compatibility, see the
 [branding and migration notes (日本語)](docs/branding-migration-ja.md).
 
