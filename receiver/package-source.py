@@ -17,7 +17,8 @@ def main():
     clock = (HERE / "Clock.swift").read_bytes()
     pairing = (HERE / "Pairing.swift").read_bytes()
     app = (HERE / "SwiftifyReceiver.swift").read_bytes()
-    combined = clock + b"\n" + pairing + b"\n" + app
+    entry = (HERE / "ReceiverApp.swift").read_bytes()
+    combined = clock + b"\n" + pairing + b"\n" + app + b"\n" + entry
     if combined.count(b"@main") != 1:
         raise ValueError("expected one app entry point")
     files = {
@@ -31,7 +32,7 @@ def main():
     for name in (
         "SwiftifyReceiver.xcodeproj/project.pbxproj", "Info.plist",
         "SwiftifyReceiver.xcodeproj/xcshareddata/xcschemes/SwiftifyReceiver.xcscheme",
-        "Clock.swift", "Pairing.swift", "SwiftifyReceiver.swift", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings",
+        "Clock.swift", "Pairing.swift", "SwiftifyReceiver.swift", "ReceiverApp.swift", "ja.lproj/Localizable.strings", "ja.lproj/InfoPlist.strings",
     ):
         files[f"Xcode/{name}"] = (HERE / name).read_bytes()
     # Only ship the catalog's known files. The Playground has one icon;

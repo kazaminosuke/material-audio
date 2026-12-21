@@ -7,7 +7,7 @@ import VisionKit
 /// One device-local generic password. Keep the endpoint and key together in
 /// the protected value, not in searchable attributes or preferences. Keychain
 /// calls are blocking; run them off the network/audio control queue.
-private actor PairingKeychain {
+actor PairingKeychain {
     private enum Failure: Error { case unavailable }
 
     private var query: [String: Any] {
