@@ -3,6 +3,7 @@
 #include <libsecret/secret.h>
 #endif
 #include "audio/TabletSpeaker.h"
+#include "ai/RemoteAlignServer.h"
 #include "app/Settings.h"
 #include "core/RustCore.h"
 #include <QFutureWatcher>
@@ -17,6 +18,7 @@
 namespace swiftify {
 namespace {
 QPointer<RustCore> s_core;
+QPointer<LyricsTools> s_lyricsTools;
 const auto portKey = QStringLiteral("tabletSpeakerPort");
 
 int invitationPort(const QByteArray &invitation)
@@ -73,6 +75,54 @@ TabletSpeaker::TabletSpeaker(QObject *parent) : QObject(parent), m_port(RustCore
 }
 
 void TabletSpeaker::attach(RustCore *core) { s_core = core; }
+void TabletSpeaker::attachLyricTiming(LyricsTools *tools) { s_lyricsTools = tools; }
+
+bool TabletSpeaker::lyricTimingAvailable() const
+{
+    return canSavePairing() && !s_lyricsTools.isNull() && s_lyricsTools->isAvailable();
+}
+
+int TabletSpeaker::lyricTiming() const
+{
+    if (!m_timing || !m_timing->isListening()) return 0;
+    return m_timing->isWorking() ? 2 : 1;
+}
+
+QString TabletSpeaker::lyricTimingAddress() const { return m_timing ? m_timing->address() : QString(); }
+int TabletSpeaker::lyricTimingAnswered() const { return m_timing ? m_timing->answered() : 0; }
+
+void TabletSpeaker::setLyricTiming(bool on)
+{
+    if (!on) {
+        stopTiming();
+        emit changed();
+        return;
+    }
+    if (!lyricTimingAvailable() || lyricTiming() > 0 || m_pairingBusy) return;
+    m_timingResult = 0;
+    if (!m_invitation.isEmpty()) {
+        listenForTiming(m_invitation.toLatin1());
+        emit changed();
+    } else {
+        runPairing(PairingAction::Share);
+    }
+}
+
+void TabletSpeaker::listenForTiming(const QByteArray &invitation)
+{
+    if (!m_timing) {
+        m_timing = new RemoteAlignServer(s_lyricsTools, this);
+        connect(m_timing, &RemoteAlignServer::changed, this, &TabletSpeaker::changed);
+    }
+    bool busy = false;
+    m_timingResult = m_timing->start(invitation, busy) ? 0 : (busy ? -4 : -3);
+}
+
+void TabletSpeaker::stopTiming()
+{
+    m_timingResult = 0;
+    if (m_timing) m_timing->stop();
+}
 bool TabletSpeaker::available() const { return !s_core.isNull(); }
 
 bool TabletSpeaker::canSavePairing() const
@@ -100,6 +150,7 @@ void TabletSpeaker::forgetPairing()
     if (m_pairingBusy || !canSavePairing()) return;
     // Stop immediately. A denied keyring request must not keep streaming.
     stop(m_mode == 1);
+    stopTiming();
     runPairing(PairingAction::Forget);
 }
 
@@ -126,6 +177,16 @@ void TabletSpeaker::runPairing(PairingAction action)
         watch->deleteLater();
         m_pairingBusy = false;
         m_pairingResult = result.status;
+        if (action == PairingAction::Share) {
+            m_pairingResult = 0;
+            if (result.status == 2) {
+                const auto address = QString::fromLatin1(result.offer).section(':', 0, 0);
+                if (privateAddresses().contains(address)) listenForTiming(result.offer);
+                else m_timingResult = -3;
+            } else {
+                m_timingResult = result.status == -2 ? -2 : -1;
+            }
+        }
         if (action == PairingAction::Resume) {
             // A stop, core reset or new route while the keyring was waiting
             // for unlock must never cause an unexpected network listener.
@@ -167,6 +228,7 @@ void TabletSpeaker::runPairing(PairingAction action)
                 result.status = 1;
             payload.fill('\0');
             break;
+        case PairingAction::Share:
         case PairingAction::Resume:
             if (char *stored = secret_password_lookup_sync(&schema, cancel.get(), &error, "scope", scope, nullptr)) {
                 // Maximum 15 bytes IPv4, colon, 5 bytes port, slash, 32 hex.
@@ -256,6 +318,8 @@ void TabletSpeaker::activate(bool resuming)
     m_authenticated = resuming;
     m_status = 1;
     m_poll.start(500);
+    // A new code replaces the old one everywhere.
+    if (lyricTiming() > 0) listenForTiming(m_invitation.toLatin1());
     adjust(m_pc, m_tablet, m_offset);
 }
 

@@ -157,6 +157,20 @@ public:
     /// the language lyrics are in, as far as their letters tell: "ja", "en"
     /// and so on, or empty
     static QString languageOf(const QStringList &lines);
+    struct RemoteTiming {
+        /// empty when `lyrics` holds an accepted timing: "busy", "model",
+        /// "weak", "disagree", "unchanged", "cancelled" and so on
+        QString failure;
+        Lyrics lyrics;
+        QString model;
+    };
+    /// Times another device's lyrics to its audio (16 kHz mono s16le, or
+    /// read here when empty and `song` is from YouTube Music), through the
+    /// same acceptance gates as automatic preparation. Nothing is shown or
+    /// kept on this computer. A request made here takes precedence.
+    QCoro::Task<RemoteTiming> alignRemote(Song song, Lyrics lyrics, QByteArray heard, CancelToken token,
+                                          std::function<void(double)> progress = {});
+
     struct Timed {
         Lyrics lyrics;
         /// how far they were moved together
@@ -213,6 +227,8 @@ private:
         QString state = QStringLiteral("unsafe");
         bool transient = false;
     };
+    QCoro::Task<PreparationOutcome> inferGuarded(Song song, Lyrics lyrics, TimingTarget target, QByteArray heard,
+                                                 int effectiveDuration, CancelToken token);
     QCoro::Task<PreparationOutcome> prepareWithTarget(Song song, Lyrics lyrics, TimingTarget target, QByteArray heard,
                                                       QList<int> rows, QJsonArray words, QJsonArray known,
                                                       int effectiveDuration, CancelToken token);
@@ -272,6 +288,8 @@ private:
 
     // Automatic timing is transient. Only the explicit Keep action ever writes a sidecar.
     TaskSlot m_preparing;
+    TaskSlot m_remote;
+    std::function<void(double)> m_remoteProgress;
     QTimer m_prepareLater;
     QTimer m_prepareWatchdog;
     QTimer m_speechLease;

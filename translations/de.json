@@ -1298,5 +1298,13 @@
   "No compatible launcher was found. The icon changed only inside the app.": "Keine installierte Startverknüpfung gefunden. Das Symbol wurde nur in der App geändert.",
   "Your custom launcher was left unchanged. The icon changed only inside the app.": "Die eigene Startverknüpfung blieb unverändert. Das Symbol wurde nur in der App geändert.",
   "The launcher could not be updated. The icon changed only inside the app.": "Die Startverknüpfung konnte nicht aktualisiert werden. Das Symbol wurde nur in der App geändert.",
-  "This package manages its own launcher. The icon changed only inside the app.": "Dieses Paket verwaltet seine Startverknüpfung selbst. Das Symbol wurde nur in der App geändert."
+  "This package manages its own launcher. The icon changed only inside the app.": "Dieses Paket verwaltet seine Startverknüpfung selbst. Das Symbol wurde nur in der App geändert.",
+  "Lyric timing for the iPad": "Liedtext-Timing fürs iPad",
+  "Timing lyrics for the iPad…": "Liedtext wird fürs iPad getimt…",
+  "Waiting for requests on %1. The iPad plays by itself. Only its song and lyrics come here.": "Wartet auf Anfragen an %1. Das iPad spielt selbst ab; nur Titel und Liedtext kommen hierher.",
+  "Pair the iPad and save the pairing first.": "Zuerst das iPad koppeln und die Kopplung speichern.",
+  "The saved address is not this computer’s now. Pair again.": "Die gespeicherte Adresse gehört nicht mehr diesem Computer. Bitte neu koppeln.",
+  "The port after the pairing port is in use.": "Der Port nach dem Kopplungsport ist belegt.",
+  "The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing.": "Das iPad kann die Modelle dieses Computers fragen, wann die Zeilen gesungen werden. Nutzt die gespeicherte Kopplung.",
+  "Stop": "Stoppen"
 }

@@ -25,6 +25,7 @@
 #include "ai/AiHelper.h"
 #include "ai/AiModels.h"
 #include "ai/LyricsTools.h"
+#include "ai/RemoteAlignServer.h"
 #include "playback/LyricsEditor.h"
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
@@ -1774,6 +1775,95 @@ private slots:
         QTRY_VERIFY(rig.tools.isPreviewing());
         QCOMPARE(rig.core.heard.count(local.localPath()), 1);
         QCOMPARE(rig.core.heard.count(stream.uri), 2);
+    }
+
+    void remoteRequestsAreBoundedAndNeverNameAFileToRead()
+    {
+        const auto parse = [](QJsonObject request) { return RemoteAlignServer::parse(request); };
+        const QJsonObject good{{u"lines"_s, QJsonArray{u"a"_s, u"b"_s}}, {u"samples"_s, 16'000},
+                               {u"durationMs"_s, 8'000}, {u"title"_s, u"T"_s}, {u"uri"_s, u"file:///etc/passwd"_s}};
+        auto parsed = parse(good);
+        QVERIFY(parsed);
+        QVERIFY(parsed->song.uri.startsWith(u"ipad:"_s));
+        QVERIFY(!parsed->lyrics.synchronized);
+        QCOMPARE(parsed->lyrics.lines.size(), 2);
+        auto timed = good;
+        timed.insert(u"known"_s, QJsonArray{500, 1500});
+        parsed = parse(timed);
+        QVERIFY(parsed && parsed->lyrics.synchronized);
+        QCOMPARE(parsed->lyrics.lines.at(0).endTimeMs, 1500u);
+        QCOMPARE(parsed->lyrics.lines.at(1).endTimeMs, 8000u);
+        const auto refused = [&](const QString &key, const QJsonValue &value) {
+            auto request = timed;
+            request.insert(key, value);
+            return !parse(request);
+        };
+        QVERIFY(refused(u"lines"_s, QJsonArray{}));
+        QVERIFY(refused(u"lines"_s, QJsonArray{u"x"_s.repeated(1025), u"b"_s}));
+        QVERIFY(refused(u"known"_s, QJsonArray{500}));
+        QVERIFY(refused(u"known"_s, QJsonArray{1500, 500}));
+        QVERIFY(refused(u"known"_s, QJsonArray{500, 8000}));
+        QVERIFY(refused(u"durationMs"_s, 900'001));
+        QVERIFY(refused(u"samples"_s, -1));
+        QVERIFY(refused(u"samples"_s, 901 * 16'000));
+        // without audio, only a YouTube Music song can be read here
+        QVERIFY(refused(u"samples"_s, 0));
+        auto stream = good;
+        stream.insert(u"samples"_s, 0);
+        stream.insert(u"uri"_s, u"youtube:track:abc"_s);
+        parsed = parse(stream);
+        QVERIFY(parsed);
+        QCOMPARE(parsed->song.uri, u"youtube:track:abc"_s);
+    }
+
+    void remoteTimingPassesTheSameGatesAndKeepsNothingHere()
+    {
+        Rig rig;
+        const auto request = [](const QString &first) {
+            return *RemoteAlignServer::parse({{u"lines"_s, QJsonArray{first, u"b"_s}}, {u"samples"_s, 128'000},
+                                              {u"durationMs"_s, 8'000}, {u"title"_s, first}});
+        };
+        const QByteArray sound(256'000, '\1');
+        auto good = request(u"a"_s);
+        double heardProgress = 0;
+        const auto timing = QCoro::waitFor(rig.tools.alignRemote(good.song, good.lyrics, sound, {},
+                                                                 [&](double value) { heardProgress = value; }));
+        QCOMPARE(timing.failure, QString());
+        QCOMPARE(heardProgress, 0.5);
+        QCOMPARE(timing.model, u"w2v-bert-lyrics"_s);
+        QVERIFY(rig.core.heard.isEmpty());
+        const auto reply = RemoteAlignServer::answer(timing);
+        QCOMPARE(reply.value(u"type"_s).toString(), u"result"_s);
+        const auto lines = reply.value(u"lines"_s).toArray();
+        QVERIFY(lines.size() >= 2);
+        QVERIFY(!rig.tools.isPreviewing());
+
+        auto weak = request(u"weak"_s);
+        const auto rejected = QCoro::waitFor(rig.tools.alignRemote(weak.song, weak.lyrics, sound, {}));
+        QCOMPARE(rejected.failure, u"weak"_s);
+        QCOMPARE(RemoteAlignServer::answer(rejected).value(u"reason"_s).toString(), u"weak"_s);
+        QVERIFY(rejected.lyrics.lines.isEmpty());
+
+        rig.tools.ready = false;
+        QCOMPARE(QCoro::waitFor(rig.tools.alignRemote(good.song, good.lyrics, sound, {})).failure, u"busy"_s);
+        rig.tools.ready = true;
+        // word timings someone already has are never replaced
+        good.lyrics.lines[0].timings = {{0, 100, 0, 1}, {100, 200, 0, 1}};
+        QCOMPARE(QCoro::waitFor(rig.tools.alignRemote(good.song, good.lyrics, sound, {})).failure, u"unsupported"_s);
+    }
+
+    void aWithdrawnRemoteRequestStopsAndAnotherIsRefusedMeanwhile()
+    {
+        Rig rig;
+        const auto request = *RemoteAlignServer::parse(
+            {{u"lines"_s, QJsonArray{u"hold-queue"_s}}, {u"samples"_s, 128'000}, {u"durationMs"_s, 8'000}});
+        const QByteArray sound(256'000, '\1');
+        const auto token = std::make_shared<Cancellation>();
+        auto first = rig.tools.alignRemote(request.song, request.lyrics, sound, token);
+        QCOMPARE(QCoro::waitFor(rig.tools.alignRemote(request.song, request.lyrics, sound, {})).failure, u"busy"_s);
+        QTRY_VERIFY(!rig.timingTargets().isEmpty());
+        token->cancel();
+        QCOMPARE(QCoro::waitFor(first).failure, u"cancelled"_s);
     }
 
     void preparationDefersUnderLoadAndRejectsWeakTiming()

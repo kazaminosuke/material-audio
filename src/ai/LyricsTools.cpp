@@ -121,7 +121,7 @@ LyricsTools::LyricsTools(PlaybackController *player, PlaybackCore *core, Setting
 LyricsTools::~LyricsTools()
 {
     stopPreparation();
-    for (auto *slot : {&m_hearing, &m_readingTask, &m_translating, &m_spelling}) slot->cancel();
+    for (auto *slot : {&m_hearing, &m_readingTask, &m_translating, &m_spelling, &m_remote}) slot->cancel();
     if (s_instance == this) s_instance = nullptr;
 }
 
@@ -654,6 +654,8 @@ void LyricsTools::hear(bool anew)
         if (!model || !model->isReady()) return;
     }
     m_skipCurrent = true;
+    // A request from the iPad yields to one made here.
+    m_remote.cancel();
     const auto &source = m_player->sourceLyrics();
     m_currentTarget = timingTarget(model, source ? &*source : nullptr);
     begin(Timing);

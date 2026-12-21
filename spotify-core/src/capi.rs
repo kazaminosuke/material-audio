@@ -1690,3 +1690,111 @@ mod tests {
         unsafe { swiftify_core_free(ptr::null_mut()) };
     }
 }
+
+// --- AI offload for the paired iPad (ai_offload.rs) -----------------------
+
+/// Listen for lyric timing requests on the port after `offer`'s, with its
+/// secret. Null on failure; `busy` says the port was taken.
+///
+/// # Safety
+/// `offer` is null or a nul-terminated string; `busy` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_offload_start(
+    offer: *const c_char, busy: *mut bool,
+) -> *mut crate::ai_offload::Offload {
+    // SAFETY: by the caller contract.
+    let offer = (!offer.is_null()).then(|| unsafe { CStr::from_ptr(offer) });
+    let result = offer
+        .and_then(|offer| offer.to_str().ok())
+        .map(crate::ai_offload::Offload::start);
+    // SAFETY: null or writable by contract.
+    if let Some(busy) = unsafe { busy.as_mut() } {
+        *busy = matches!(&result, Some(Err(e)) if e.kind() == std::io::ErrorKind::AddrInUse);
+    }
+    result
+        .and_then(Result::ok)
+        .map(|offload| Box::into_raw(Box::new(offload)))
+        .unwrap_or(ptr::null_mut())
+}
+
+/// The address listened on. Free with swiftify_string_free.
+///
+/// # Safety
+/// `offload` is null or from swiftify_offload_start and not yet stopped.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_offload_address(
+    offload: *const crate::ai_offload::Offload,
+) -> *mut c_char {
+    // SAFETY: by the caller contract.
+    unsafe { offload.as_ref() }
+        .map_or(ptr::null_mut(), |o| into_raw(o.address().to_owned()))
+}
+
+/// The next event as JSON, or null. Free with swiftify_string_free.
+///
+/// # Safety
+/// As swiftify_offload_address.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_offload_poll(
+    offload: *const crate::ai_offload::Offload,
+) -> *mut c_char {
+    // SAFETY: by the caller contract.
+    unsafe { offload.as_ref() }
+        .and_then(crate::ai_offload::Offload::poll)
+        .map_or(ptr::null_mut(), into_raw)
+}
+
+/// Copy request `id`'s audio into `out`, once. Returns the bytes copied, or
+/// 0 when there is none or it does not fit (it is kept then).
+///
+/// # Safety
+/// As swiftify_offload_address; `out` is writable for `capacity` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_offload_take_audio(
+    offload: *const crate::ai_offload::Offload, id: u64, out: *mut u8, capacity: usize,
+) -> usize {
+    // SAFETY: by the caller contract.
+    let Some(offload) = (unsafe { offload.as_ref() }) else {
+        return 0;
+    };
+    let Some(audio) = offload.take_audio(id) else {
+        return 0;
+    };
+    if out.is_null() || audio.len() > capacity {
+        return 0;
+    }
+    // SAFETY: `out` has room for `capacity` and the source is a distinct Vec.
+    unsafe { ptr::copy_nonoverlapping(audio.as_ptr(), out, audio.len()) };
+    audio.len()
+}
+
+/// # Safety
+/// As swiftify_offload_address; `message` is a nul-terminated JSON object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_offload_reply(
+    offload: *const crate::ai_offload::Offload, id: u64, message: *const c_char,
+) -> bool {
+    // SAFETY: by the caller contract.
+    let Some(offload) = (unsafe { offload.as_ref() }) else {
+        return false;
+    };
+    if message.is_null() {
+        return false;
+    }
+    // SAFETY: nul-terminated by contract.
+    unsafe { CStr::from_ptr(message) }
+        .to_str()
+        .is_ok_and(|message| offload.reply(id, message))
+}
+
+/// Close the listener and any connection. The pointer is dead afterwards.
+///
+/// # Safety
+/// `offload` is null or from swiftify_offload_start, not yet stopped.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_offload_stop(offload: *mut crate::ai_offload::Offload) {
+    if !offload.is_null() {
+        // SAFETY: from Box::into_raw, and given back exactly once.
+        drop(unsafe { Box::from_raw(offload) });
+    }
+}

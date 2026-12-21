@@ -463,6 +463,7 @@ int main(int argc, char *argv[])
     LyricsTools lyricsTools(&player, &core, &settings, &aiModels, &aiHelper,
                             paths::cacheDirectory() + QStringLiteral("/translations"));
     LyricsEditor lyricsEditor(&player, &lyricsTools);
+    if (!spotifyEnabled) TabletSpeaker::attachLyricTiming(&lyricsTools);
     lyricsTools.setAppLanguage(translations.effectiveLanguage());
     QObject::connect(&translations, &Translations::languageChanged, &lyricsTools,
                      [&] { lyricsTools.setAppLanguage(translations.effectiveLanguage()); });

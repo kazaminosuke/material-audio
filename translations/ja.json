@@ -1323,5 +1323,13 @@
   "No compatible launcher was found. The icon changed only inside the app.": "起動項目が見つからないため、アプリ内のアイコンのみ変更しました。",
   "Your custom launcher was left unchanged. The icon changed only inside the app.": "カスタマイズした起動項目はそのままです。アプリ内のアイコンのみ変更しました。",
   "The launcher could not be updated. The icon changed only inside the app.": "起動項目を更新できませんでした。アプリ内のアイコンのみ変更しました。",
-  "This package manages its own launcher. The icon changed only inside the app.": "この配布形式は独自に起動項目を管理しています。アプリ内のアイコンのみ変更しました。"
+  "This package manages its own launcher. The icon changed only inside the app.": "この配布形式は独自に起動項目を管理しています。アプリ内のアイコンのみ変更しました。",
+  "Lyric timing for the iPad": "iPad向け歌詞タイミング",
+  "Timing lyrics for the iPad…": "iPadの歌詞タイミングを解析中…",
+  "Waiting for requests on %1. The iPad plays by itself. Only its song and lyrics come here.": "%1で依頼を待っています。再生はiPadが行い、このPCには曲と歌詞だけが送られます。",
+  "Pair the iPad and save the pairing first.": "先にiPadとペアリングして保存してください。",
+  "The saved address is not this computer’s now. Pair again.": "保存されたアドレスは、現在このPCのものではありません。ペアリングし直してください。",
+  "The port after the pairing port is in use.": "ペアリング用ポートの次のポートが使用中です。",
+  "The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing.": "iPadからこのPCのモデルに、歌詞の歌われる時刻を問い合わせできます。保存済みのペアリングを使います。",
+  "Stop": "停止"
 }

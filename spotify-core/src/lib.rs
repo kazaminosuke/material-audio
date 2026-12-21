@@ -60,6 +60,8 @@ pub mod live_input;
 pub mod local;
 mod output;
 #[cfg(feature = "capi")]
+mod ai_offload;
+#[cfg(feature = "capi")]
 mod lan_speaker;
 #[cfg(feature = "spotify")]
 mod playlist;

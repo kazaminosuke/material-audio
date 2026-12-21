@@ -1315,5 +1315,13 @@
   "No compatible launcher was found. The icon changed only inside the app.": "Установленный ярлык не найден. Значок изменён только в приложении.",
   "Your custom launcher was left unchanged. The icon changed only inside the app.": "Пользовательский ярлык не изменён. Значок изменён только в приложении.",
   "The launcher could not be updated. The icon changed only inside the app.": "Не удалось обновить ярлык. Значок изменён только в приложении.",
-  "This package manages its own launcher. The icon changed only inside the app.": "Этот пакет сам управляет ярлыком. Значок изменён только в приложении."
+  "This package manages its own launcher. The icon changed only inside the app.": "Этот пакет сам управляет ярлыком. Значок изменён только в приложении.",
+  "Lyric timing for the iPad": "Тайминг текста для iPad",
+  "Timing lyrics for the iPad…": "Выполняется тайминг текста для iPad…",
+  "Waiting for requests on %1. The iPad plays by itself. Only its song and lyrics come here.": "Ожидание запросов на %1. iPad воспроизводит сам; сюда передаются только песня и текст.",
+  "Pair the iPad and save the pairing first.": "Сначала выполните сопряжение с iPad и сохраните его.",
+  "The saved address is not this computer’s now. Pair again.": "Сохранённый адрес больше не принадлежит этому компьютеру. Выполните сопряжение заново.",
+  "The port after the pairing port is in use.": "Порт, следующий за портом сопряжения, занят.",
+  "The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing.": "iPad может запрашивать у моделей этого компьютера время строк. Используется сохранённое сопряжение.",
+  "Stop": "Остановить"
 }

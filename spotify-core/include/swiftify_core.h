@@ -262,6 +262,16 @@ void swiftify_core_stop_live(const SwiftifyCore *core);
 void swiftify_core_analyse_live(const SwiftifyCore *core, const float *samples, size_t count,
                                 float output_gain);
 
+/* Lyric timing requests from the paired iPad (ai_offload.rs). The handle is
+ * independent of any core. */
+typedef struct SwiftifyOffload SwiftifyOffload;
+SwiftifyOffload *swiftify_offload_start(const char *offer, bool *busy);
+char *swiftify_offload_address(const SwiftifyOffload *offload);
+char *swiftify_offload_poll(const SwiftifyOffload *offload);
+size_t swiftify_offload_take_audio(const SwiftifyOffload *offload, uint64_t id, uint8_t *out, size_t capacity);
+bool swiftify_offload_reply(const SwiftifyOffload *offload, uint64_t id, const char *message);
+void swiftify_offload_stop(SwiftifyOffload *offload);
+
 #ifdef __cplusplus
 }
 #endif

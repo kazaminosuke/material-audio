@@ -7,6 +7,8 @@
 
 namespace swiftify {
 class RustCore;
+class LyricsTools;
+class RemoteAlignServer;
 
 /// Session-only by default. Saving and reopening a private endpoint both
 /// require consent; never contact the keyring or start listening on launch.
@@ -29,9 +31,24 @@ class TabletSpeaker : public QObject {
     Q_PROPERTY(int pcVolume READ pcVolume NOTIFY changed FINAL)
     Q_PROPERTY(int tabletVolume READ tabletVolume NOTIFY changed FINAL)
     Q_PROPERTY(int offset READ offset NOTIFY changed FINAL)
+    /// lyric timing for the iPad's own playback: 0 off, 1 waiting, 2 working
+    Q_PROPERTY(bool lyricTimingAvailable READ lyricTimingAvailable CONSTANT FINAL)
+    Q_PROPERTY(int lyricTiming READ lyricTiming NOTIFY changed FINAL)
+    /// why it did not start: 0 fine, -1 keyring, -2 no pairing, -3 address, -4 port
+    Q_PROPERTY(int lyricTimingResult READ lyricTimingResult NOTIFY changed FINAL)
+    Q_PROPERTY(QString lyricTimingAddress READ lyricTimingAddress NOTIFY changed FINAL)
+    Q_PROPERTY(int lyricTimingAnswered READ lyricTimingAnswered NOTIFY changed FINAL)
 public:
     explicit TabletSpeaker(QObject *parent = nullptr);
     static void attach(RustCore *core);
+    static void attachLyricTiming(LyricsTools *tools);
+    bool lyricTimingAvailable() const;
+    int lyricTiming() const;
+    int lyricTimingResult() const { return m_timingResult; }
+    QString lyricTimingAddress() const;
+    int lyricTimingAnswered() const;
+    /// Listens with the current pairing, else the saved one. Never on launch.
+    Q_INVOKABLE void setLyricTiming(bool on);
     bool available() const;
     int port() const { return m_port; }
     int activePort() const;
@@ -64,11 +81,15 @@ signals:
 protected:
     void updateAddresses(const QStringList &addresses);
 private:
-    enum class PairingAction { Save, Resume, Forget };
+    enum class PairingAction { Save, Resume, Forget, Share };
+    void listenForTiming(const QByteArray &invitation);
+    void stopTiming();
     void runPairing(PairingAction action);
     void activate(bool resuming);
     void stop(bool keepMuted);
 
+    RemoteAlignServer *m_timing = nullptr;
+    int m_timingResult = 0;
     bool m_authenticated = false;
     bool m_pairingBusy = false;
     bool m_pendingResume = false;

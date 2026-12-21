@@ -559,7 +559,7 @@ void LyricsTools::prepareNext()
     if (m_player->lyricsPreparationSuspended() || m_settings->automaticLyricsTiming() == Settings::NoTiming
         || !isAvailable() || !m_player->isPlaying()
         || m_player->isLoading() || m_job != None || m_preparing.isRunning()
-        || m_readingTask.isRunning() || m_spelling.isRunning()) return;
+        || m_readingTask.isRunning() || m_spelling.isRunning() || m_remote.isRunning()) return;
     m_underLoad = false;
     if (previewPrepared()) return;
     const auto trySong = [this](const Song &song, const Lyrics &lyrics, bool current) {
@@ -616,8 +616,10 @@ QCoro::Task<LyricsTools::PreparationOutcome> LyricsTools::prepareWithTarget(
         m_prepareWatchdog.start(120'000);
         emit preparationChanged();
         throwIfCancelled(token);
-        const auto progress = [this, token](const QJsonObject &) {
-            if (!isCancelled(token)) m_prepareWatchdog.start(120'000);
+        const auto progress = [this, token](const QJsonObject &said) {
+            if (isCancelled(token)) return;
+            m_prepareWatchdog.start(120'000);
+            if (m_remoteProgress && said.contains("progress"_L1)) m_remoteProgress(said.value("progress"_L1).toDouble());
         };
         // Keep one implicitly shared PCM buffer. Use the provider times as
         // a first-pass hint, and never fetch the song again for confirmation.
@@ -716,6 +718,117 @@ QCoro::Task<LyricsTools::PreparationOutcome> LyricsTools::prepareWithTarget(
     co_return outcome;
 }
 
+QCoro::Task<LyricsTools::PreparationOutcome> LyricsTools::inferGuarded(
+    Song song, Lyrics lyrics, TimingTarget target, QByteArray heard, int effectiveDuration, CancelToken token)
+{
+    QList<int> rows;
+    QJsonArray words, known;
+    for (qsizetype row = 0; row < lyrics.lines.size(); ++row) {
+        const auto &line = lyrics.lines.at(row);
+        if (!sungLine(line)) continue;
+        rows.append(int(row));
+        words.append(line.words);
+        known.append(qint64(line.startTimeMs));
+    }
+    auto outcome = co_await prepareWithTarget(song, lyrics, target, heard, rows, words, known, effectiveDuration, token);
+    // If w2v-BERT (+ TIFA) cannot align a Japanese track (common on high-pitched
+    // or heavily processed Vocaloid singing), retry Stage 1 with installed CPU
+    // HuBERT v4 (+ TIFA if ready) on the already-decoded PCM under identical safety gates.
+    const bool primaryWasMusic = target.modelId == "w2v-bert-lyrics"_L1 || target.modelId == "tifa-ja-st"_L1;
+    if (outcome.prepared.lines.isEmpty()
+        && (outcome.state == "weak"_L1 || outcome.state == "disagree"_L1)
+        && primaryWasMusic && m_models->device() != "gpu"_L1
+        && m_models->supportsSingingRefiner(lyrics)) {
+        if (readyModel("hubert-ja"_L1)) {
+            const bool cpuReady = co_await QtConcurrent::run(preparationGuard(false));
+            throwIfCancelled(token);
+            // Re-check readiness and GPU pinning after the async headroom check.
+            if (cpuReady && m_models->device() != "gpu"_L1) {
+                if (auto *hubert = readyModel("hubert-ja"_L1)) {
+                    const auto fallbackTarget = timingTarget(hubert, &lyrics);
+                    auto fallback = co_await prepareWithTarget(
+                        song, lyrics, fallbackTarget, heard, rows, words, known, effectiveDuration, token);
+                    if (!fallback.prepared.lines.isEmpty() || fallback.state == "unchanged"_L1)
+                        outcome = std::move(fallback);
+                }
+            }
+        }
+    }
+    co_return outcome;
+}
+
+QCoro::Task<LyricsTools::RemoteTiming> LyricsTools::alignRemote(
+    Song song, Lyrics lyrics, QByteArray heard, CancelToken token, std::function<void(double)> progress)
+{
+    RemoteTiming result;
+    // The person at this computer comes first, and one request at a time.
+    if (m_job != None || m_remote.isRunning()) {
+        result.failure = u"busy"_s;
+        co_return result;
+    }
+    if (!isAvailable()) {
+        result.failure = u"unavailable"_s;
+        co_return result;
+    }
+    // The same eligibility as lyrics of this computer's own: no overlong
+    // song, and never over word timings someone already has.
+    const bool sung = std::any_of(lyrics.lines.cbegin(), lyrics.lines.cend(), sungLine);
+    const bool worded = std::any_of(lyrics.lines.cbegin(), lyrics.lines.cend(),
+                                    [](const LyricLine &line) { return line.timings.size() > 1; });
+    if (!sung || worded || lyrics.lines.size() > 512 || song.durationMs <= 0 || song.durationMs > 900'000) {
+        result.failure = u"unsupported"_s;
+        co_return result;
+    }
+    auto *model = timingModelFor(lyrics, song.durationMs);
+    if (!model || !model->isReady()) {
+        result.failure = u"model"_s;
+        co_return result;
+    }
+    const auto target = timingTarget(model, &lyrics);
+    stopPreparation();
+    const auto own = m_remote.renew();
+    const auto forward = std::make_shared<std::function<void()>>([own] { own->cancel(); });
+    if (token) token->watch(forward);
+    if (isCancelled(token)) own->cancel();
+    m_remoteProgress = std::move(progress);
+    PreparationOutcome outcome;
+    try {
+        if (heard.isEmpty()) {
+            heard = co_await m_core->hear(song.uri, own);
+            throwIfCancelled(own);
+        }
+        if (heard.isEmpty() || heard.size() % 2 || heard.size() / 32 > 900'000) throw AiError(u"too-short"_s);
+        const bool ready = co_await QtConcurrent::run(preparationGuard(target.device != "cpu"_L1));
+        throwIfCancelled(own);
+        if (!ready) {
+            outcome.state = u"busy"_s;
+        } else {
+            const int heardMs = int(heard.size() / 32);
+            const int duration = closeDuration(song.durationMs, heardMs)
+                ? std::max(song.durationMs, heardMs) : song.durationMs;
+            outcome = co_await inferGuarded(song, lyrics, target, heard, duration, own);
+        }
+    } catch (const Cancelled &) {
+        outcome.state = u"cancelled"_s;
+    } catch (const AiError &error) {
+        outcome.state = error.reason() == "too-short"_L1 ? u"audioFailed"_s : u"aiFailed"_s;
+    } catch (const SpotifyError &) {
+        outcome.state = u"audioFailed"_s;
+    }
+    if (!isCancelled(own)) m_prepareWatchdog.stop();
+    m_remoteProgress = {};
+    if (isCancelled(own)) outcome = {{}, u"cancelled"_s, false};
+    m_remote.finish(own);
+    if (!outcome.prepared.lines.isEmpty()) {
+        result.lyrics = std::move(outcome.prepared);
+        result.model = target.modelId;
+    } else {
+        result.failure = outcome.state;
+    }
+    schedulePreparation();
+    co_return result;
+}
+
 QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget target, QByteArray key, CancelToken token)
 {
     PreparationOutcome outcome;
@@ -738,45 +851,13 @@ QCoro::Task<> LyricsTools::prepareTiming(Song song, Lyrics lyrics, TimingTarget 
         throwIfCancelled(token);
         QByteArray heard = co_await m_core->hear(song.isLocalFile() ? song.localPath() : song.uri, token);
         throwIfCancelled(token);
-        QList<int> rows;
-        QJsonArray words, known;
-        for (qsizetype row = 0; row < lyrics.lines.size(); ++row) {
-            const auto &line = lyrics.lines.at(row);
-            if (!sungLine(line)) continue;
-            rows.append(int(row));
-            words.append(line.words);
-            known.append(qint64(line.startTimeMs));
-        }
         if (heard.isEmpty() || heard.size() % 2) throw AiError(u"too-short"_s);
         const int heardMs = int(std::min<qsizetype>(heard.size() / 32, 1'000'000));
         const bool liveCurrent = song.uri == m_song.uri && m_player->durationMs() > 0;
         const int effectiveDuration = (!liveCurrent && closeDuration(song.durationMs, heardMs))
             ? std::max(song.durationMs, heardMs) : song.durationMs;
         preparedDuration = effectiveDuration;
-        outcome = co_await prepareWithTarget(song, lyrics, target, heard, rows, words, known, effectiveDuration, token);
-        // If w2v-BERT (+ TIFA) cannot align a Japanese track (common on high-pitched
-        // or heavily processed Vocaloid singing), retry Stage 1 with installed CPU
-        // HuBERT v4 (+ TIFA if ready) on the already-decoded PCM under identical safety gates.
-        const bool primaryWasMusic = target.modelId == "w2v-bert-lyrics"_L1 || target.modelId == "tifa-ja-st"_L1;
-        if (outcome.prepared.lines.isEmpty()
-            && (outcome.state == "weak"_L1 || outcome.state == "disagree"_L1)
-            && primaryWasMusic && m_models->device() != "gpu"_L1
-            && m_models->supportsSingingRefiner(lyrics)) {
-            if (readyModel("hubert-ja"_L1)) {
-                const bool cpuReady = co_await QtConcurrent::run(preparationGuard(false));
-                throwIfCancelled(token);
-                // Re-check readiness and GPU pinning after the async headroom check.
-                if (cpuReady && m_models->device() != "gpu"_L1) {
-                    if (auto *hubert = readyModel("hubert-ja"_L1)) {
-                        const auto fallbackTarget = timingTarget(hubert, &lyrics);
-                        auto fallback = co_await prepareWithTarget(
-                            song, lyrics, fallbackTarget, heard, rows, words, known, effectiveDuration, token);
-                        if (!fallback.prepared.lines.isEmpty() || fallback.state == "unchanged"_L1)
-                            outcome = std::move(fallback);
-                    }
-                }
-            }
-        }
+        outcome = co_await inferGuarded(song, lyrics, target, heard, effectiveDuration, token);
     } catch (const Cancelled &) {
         if (isCancelled(token)) co_return;
         outcome.state = u"audioFailed"_s;

@@ -179,6 +179,29 @@ ContentSection {
             }
         }
     }
+    SettingRow {
+        objectName: "tabletLyricTiming"
+        available: TabletSpeaker.lyricTimingAvailable
+        text: qsTr("Lyric timing for the iPad")
+        note: {
+            if (TabletSpeaker.lyricTiming === 2) return qsTr("Timing lyrics for the iPad…")
+            if (TabletSpeaker.lyricTiming === 1) return qsTr("Waiting for requests on %1. The iPad plays by itself. Only its song and lyrics come here.").arg(TabletSpeaker.lyricTimingAddress)
+            switch (TabletSpeaker.lyricTimingResult) {
+            case -1: return qsTr("Could not access the system keyring. Unlock it and try again.")
+            case -2: return qsTr("Pair the iPad and save the pairing first.")
+            case -3: return qsTr("The saved address is not this computer’s now. Pair again.")
+            case -4: return qsTr("The port after the pairing port is in use.")
+            default: return qsTr("The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing.")
+            }
+        }
+        TextButton {
+            objectName: "tabletLyricTimingToggle"
+            variant: TextButton.Tonal
+            enabled: !TabletSpeaker.pairingBusy
+            text: TabletSpeaker.lyricTiming > 0 ? qsTr("Stop") : qsTr("Start")
+            onClicked: TabletSpeaker.setLyricTiming(TabletSpeaker.lyricTiming === 0)
+        }
+    }
     ConfigSelection {
         objectName: "tabletSpeakerMode"
         available: TabletSpeaker.mode > 0
