@@ -31,6 +31,7 @@ Material Audio（リポジトリ名 swiftify）に含まれる第三者のもの
 | 上流の Swiftify | GPL-3.0-or-later | Copyright (C) 2026 shred0s と [上流の貢献者](https://github.com/swiftify-org/swiftify/graphs/contributors) | [swiftify-org/swiftify](https://github.com/swiftify-org/swiftify)。このリポジトリはそのフォーク |
 | GPL-3.0-only の部分 | GPL-3.0-only | 移植元の表示（[4 節](#4-移植翻案したコード)） | `src/playback/WeightedShuffle.cpp`、`spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations`、研究用の `tools/pyshiro/` |
 | iPad 用レシーバー（`receiver/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。Apple の Network・CryptoKit・AVAudioEngine を直接使い、第三者のコードは含まない（`4c7b2a0` のコミットメッセージ） |
+| iPad 版アプリ（`ipad/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。IPA は `receiver/` のコードと Apple のフレームワークだけを使い、第三者のコードは含まない |
 | YouTube Music 接続用の Firefox アドオン（`packaging/youtube-music-connect/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ |
 
 GPL-3.0-only の部分を含むため、それを含む配布物全体は実質的に GPL-3.0 として扱う（「or later」による GPL の新しい版の選択は、GPL-3.0-only の部分には及ばない）。
