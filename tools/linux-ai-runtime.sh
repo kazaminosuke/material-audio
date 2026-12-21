@@ -27,6 +27,42 @@ prepare() {
     PKG_CONFIG_PATH="$work/ort/lib/pkgconfig" pkg-config --exact-version="$version" libonnxruntime
 }
 
+# Copy a distro's license directory, following links. Some packages ship
+# links into parts that aren't installed (cuda's README): record those and
+# carry on, since a dangling link holds no notice to redistribute.
+copy_licenses() {
+    local from=${1%/} to=$2 file name
+    to="$to/$(basename "$from")"
+    mkdir -p "$to"
+    while IFS= read -r -d '' file; do
+        name=${file#"$from"/}
+        if [[ ! -e $file ]]; then
+            echo "Linux AI runtime: skipping broken license link $file" >&2
+            continue
+        fi
+        if [[ -d $file ]]; then
+            cp -rL "$file" "$to/$name" 2>/dev/null || copy_licenses "$file" "$(dirname "$to/$name")"
+        else
+            mkdir -p "$(dirname "$to/$name")"
+            cp -L "$file" "$to/$name"
+        fi
+    done < <(find "$from" -mindepth 1 -maxdepth 1 -print0)
+}
+
+# Which package database owns $1. A stray dpkg-query on an Arch system (some
+# tools install one) has an empty database, so ask who knows the file rather
+# than which command exists.
+package_database() {
+    if command -v pacman >/dev/null && pacman -Qoq "$1" >/dev/null 2>&1; then
+        echo pacman
+    elif command -v dpkg-query >/dev/null &&
+        { dpkg-query -S "$1" >/dev/null 2>&1 || dpkg-query -S "${1#/usr}" >/dev/null 2>&1; }; then
+        echo dpkg
+    else
+        return 1
+    fi
+}
+
 # Distro notices frequently refer to files on the build host. Ship the
 # referenced runtime licenses even on systems with no package-specific copy.
 runtime_notices() {
@@ -44,7 +80,7 @@ runtime_notices() {
         if [[ -s /usr/share/doc/$pkg/copyright ]]; then
             install -m644 "/usr/share/doc/$pkg/copyright" "$licenses/$pkg.copyright"
         elif [[ -d /usr/share/licenses/$pkg ]]; then
-            cp -rL "/usr/share/licenses/$pkg" "$licenses/"
+            copy_licenses "/usr/share/licenses/$pkg" "$licenses"
         fi
     done
     {
@@ -79,7 +115,7 @@ PY
 
 bundle() {
     local root=$1 sdk="$2/ort" bin="$1/lib/swiftify" licenses="$1/share/licenses/swiftify"
-    local runtime="$bin/tifa-runtime" name source owner copyright deps srcid
+    local runtime="$bin/tifa-runtime" name source owner copyright deps srcid database
     mkdir -p "$runtime" "$licenses/tifa-runtime"
     chmod 755 "$bin" "$bin/swiftify-ai" "$bin/swiftify-tifa"
     for name in LICENSE ThirdPartyNotices.txt Privacy.md; do
@@ -106,7 +142,8 @@ bundle() {
         patchelf --set-rpath '$ORIGIN:$ORIGIN/../..' "$runtime/$name"
         # Distribution copyright files include upstream source and license
         # terms. Keep versions beside the dependency inventory for rebuilds.
-        if command -v dpkg-query >/dev/null; then
+        database=$(package_database "$source") || fail "no package ownership data for $source"
+        if [[ $database == dpkg ]]; then
             owner=$(dpkg-query -S "$source" 2>/dev/null || dpkg-query -S "${source#/usr}")
             owner=${owner%%:*}
             copyright="/usr/share/doc/$owner/copyright"
@@ -118,15 +155,13 @@ bundle() {
                 echo "Source: https://snapshot.debian.org/package/$srcid/" >> "$licenses/ai-runtime.txt"
             fi
             install -m644 "$copyright" "$licenses/tifa-runtime/$owner.copyright"
-        elif command -v pacman >/dev/null; then
+        else
             owner=$(pacman -Qoq "$source")
             pacman -Q "$owner" >> "$licenses/ai-runtime.txt"
             pacman -Qi "$owner" | grep '^Licenses ' >> "$licenses/ai-runtime.txt"
             if [[ -d /usr/share/licenses/$owner ]]; then
-                cp -rL "/usr/share/licenses/$owner" "$licenses/tifa-runtime/"
+                copy_licenses "/usr/share/licenses/$owner" "$licenses/tifa-runtime"
             fi
-        else
-            fail "no package ownership data for $source"
         fi
     done <<< "$deps"
     runtime_notices "$licenses" "$runtime" "$sdk"
@@ -174,6 +209,9 @@ verify() {
         echo "Software Vulkan graph OK ($icd); not a hardware benchmark"
     fi
 }
+
+# Sourced by tests/check_linux_ai_runtime.sh for the functions above.
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
 case "${1:-}" in
     prepare) prepare "$2" ;;
