@@ -117,7 +117,7 @@
 "Open PC speaker" = "PCスピーカーを開く";
 "Opens the player" = "プレーヤーを開きます";
 "PC speaker" = "PCスピーカー";
-"Pair with the PC first, under PC speaker." = "先に「PCスピーカー」でPCとペアリングしてください。";
+"Save the PC's pairing first, under PC speaker." = "先に「PCスピーカー」でPCの接続情報を保存してください。";
 "Paired PC" = "ペアリング中のPC";
 "Panel" = "表示内容";
 "Pause" = "一時停止";
@@ -182,3 +182,4 @@
 "Use the original timing" = "元のタイミングを使う";
 "Version" = "バージョン";
 "Word by word" = "単語ごと";
+"Remove from queue" = "キューから削除";

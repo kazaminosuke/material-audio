@@ -191,6 +191,17 @@ struct DeviceAudioExtractor: AudioExtractor {
     }
 }
 
+/// The continuation of a connection attempt; touched only on its queue.
+private final class Waiting: @unchecked Sendable {
+    private var continuation: CheckedContinuation<Void, Error>?
+    init(_ continuation: CheckedContinuation<Void, Error>) { self.continuation = continuation }
+    var isWaiting: Bool { continuation != nil }
+    func finish(_ result: Result<Void, Error>) {
+        continuation?.resume(with: result)
+        continuation = nil
+    }
+}
+
 /// A TCP connection to the paired PC on the local network.
 final class NetworkStream: ByteStream, @unchecked Sendable {
     private let connection: NWConnection
@@ -214,24 +225,18 @@ final class NetworkStream: ByteStream, @unchecked Sendable {
     private func start() async throws {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-                var waiting: CheckedContinuation<Void, Error>? = done
-                connection.stateUpdateHandler = { [weak self] state in
+                let waiting = Waiting(done)
+                connection.stateUpdateHandler = { state in
                     switch state {
-                    case .ready:
-                        waiting?.resume()
-                        waiting = nil
-                    case .failed, .cancelled:
-                        waiting?.resume(throwing: AlignError.unreachable)
-                        waiting = nil
-                    default:
-                        break
+                    case .ready: waiting.finish(.success(()))
+                    case .failed, .cancelled: waiting.finish(.failure(AlignError.unreachable))
+                    default: break
                     }
-                    _ = self
                 }
                 connection.start(queue: queue)
                 // Waiting for a route or permission is not for ever.
-                queue.asyncAfter(deadline: .now() + 20) { [weak self] in
-                    if waiting != nil { self?.connection.cancel() }
+                queue.asyncAfter(deadline: .now() + 20) { [connection] in
+                    if waiting.isWaiting { connection.cancel() }
                 }
             }
         } onCancel: {

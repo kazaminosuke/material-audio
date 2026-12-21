@@ -32,6 +32,11 @@ struct MaterialAudioApp: App {
                     model.player.willStartAudio = { [receiver] in
                         if receiver.active { receiver.stop() }
                     }
+                    // A saved PC reconnects on launch, as the pairing option
+                    // says, unless something is already playing here.
+                    receiver.pairing.restore(onLaunch: true) { [receiver] invitation in
+                        if !model.player.isPlaying { receiver.connect(invitation) }
+                    }
                 }
                 .onReceive(receiver.$active) { active in
                     if active {

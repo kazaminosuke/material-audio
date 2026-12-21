@@ -12,6 +12,7 @@ struct NowPlayingView: View {
     @Environment(\.calm) private var calm
     @State private var panel: Panel?
     @State private var dragged: Double?
+    @State private var scrubbing = false
 
     var body: some View {
         GeometryReader { space in
@@ -118,14 +119,20 @@ struct NowPlayingView: View {
                 Text("This song could not be played.").foregroundStyle(Color(palette.error))
             }
             VStack(spacing: 2) {
-                Slider(value: Binding(get: { min(shown, duration) }, set: { dragged = $0 }), in: 0 ... duration) {
+                // A drag seeks when it ends; a step from VoiceOver or a
+                // keyboard, which has no end, seeks at once.
+                Slider(value: Binding(get: { min(shown, duration) },
+                                      set: { if scrubbing { dragged = $0 } else { player.seek(ms: Int($0)) } }),
+                       in: 0 ... duration) {
                     Text("Position")
                 } onEditingChanged: { editing in
+                    scrubbing = editing
                     if !editing, let target = dragged {
                         player.seek(ms: Int(target))
                         dragged = nil
                     }
                 }
+                .onChange(of: track.id) { dragged = nil }
                 HStack {
                     Text(verbatim: timeString(ms: Int(shown)))
                     Spacer()
@@ -199,8 +206,8 @@ struct QueuePanel: View {
             }
         }
         .listStyle(.plain)
+        // No edit mode: rows stay tappable, and holding one drags it.
         .scrollContentBackground(.hidden)
-        .environment(\.editMode, .constant(.active))
     }
 
     @ViewBuilder private func row(_ item: QueueItem) -> some View {
@@ -224,6 +231,11 @@ struct QueuePanel: View {
             }
             .buttonStyle(.plain)
             .listRowBackground(Color.clear)
+            .contextMenu {
+                Button(role: .destructive) { model.player.remove(item.id) } label: {
+                    Label("Remove from queue", systemImage: "minus.circle")
+                }
+            }
         }
     }
 }

@@ -155,7 +155,7 @@ struct LyricsPanel: View {
 
     private func explanation(_ error: AlignError) -> LocalizedStringKey {
         switch error {
-        case .notPaired: return "Pair with the PC first, under PC speaker."
+        case .notPaired: return "Save the PC's pairing first, under PC speaker."
         case .unreachable: return "Cannot reach the PC. Start lyric timing on it."
         case .authentication: return "The PC did not accept the pairing. Pair again."
         case .disconnected, .invalidReply: return "The connection to the PC broke."
