@@ -11,7 +11,7 @@ let package = Package(
     products: [.library(name: "MaterialAudioCore", targets: ["MaterialAudioCore"])],
     dependencies: [
         // CryptoKit's API on Linux, for the tests only: the app uses CryptoKit.
-        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.4.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "4.5.2"),
     ],
     targets: [
         .target(name: "MaterialAudioCore", dependencies: [
