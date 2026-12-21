@@ -31,15 +31,39 @@ extension Motion {
     }
 }
 
+/// Decoded once; lists ask again for every row that comes back on screen.
+private let pictures: NSCache<NSURL, UIImage> = {
+    let cache = NSCache<NSURL, UIImage>()
+    cache.totalCostLimit = 48 * 1024 * 1024
+    return cache
+}()
+
+private func picture(at url: URL) -> UIImage? {
+    if let found = pictures.object(forKey: url as NSURL) { return found }
+    guard let full = UIImage(contentsOfFile: url.path) else { return nil }
+    let largest = max(full.size.width, full.size.height)
+    let scale = min(1, 900 / max(1, largest))
+    let size = CGSize(width: full.size.width * scale, height: full.size.height * scale)
+    let image = scale < 1 ? full.preparingThumbnail(of: size) ?? full : full
+    pictures.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height) * 4)
+    return image
+}
+
 /// A song's picture, or a drawing decided by its album.
 struct Artwork: View {
     var seed: UInt64
-    var picture: URL?
-    var corner: CGFloat = 12
+    var url: URL?
+    var corner: CGFloat
+
+    init(seed: UInt64, picture: URL? = nil, corner: CGFloat = 12) {
+        self.seed = seed
+        url = picture
+        self.corner = corner
+    }
 
     var body: some View {
         GeometryReader { space in
-            if let image = picture.flatMap({ UIImage(contentsOfFile: $0.path) }) {
+            if let image = url.flatMap(picture(at:)) {
                 Image(uiImage: image).resizable().scaledToFill()
                     .frame(width: space.size.width, height: space.size.height)
             } else {

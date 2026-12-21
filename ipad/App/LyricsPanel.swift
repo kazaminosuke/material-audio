@@ -44,6 +44,7 @@ struct LyricsPanel: View {
                             model.seek(toLine: index)
                             following = true
                         }
+                        .equatable()
                         .id(index)
                     }
                 }
@@ -174,7 +175,12 @@ struct LyricsPanel: View {
     }
 }
 
-private struct LyricRow: View {
+private struct LyricRow: View, Equatable {
+    /// The position ticks many times a second; only rows that changed redraw.
+    static func == (a: LyricRow, b: LyricRow) -> Bool {
+        a.line == b.line && a.active == b.active && a.past == b.past && a.timed == b.timed && a.sung == b.sung
+    }
+
     let line: LyricLine
     let active: Bool
     let past: Bool

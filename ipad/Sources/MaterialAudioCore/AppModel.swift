@@ -60,6 +60,8 @@ public final class AppModel {
     public private(set) var lyrics: ResolvedLyrics?
     public private(set) var lyricsLoading = false
     public private(set) var lyricsOffsetMs = 0
+    /// Stored, not read from disk on demand: the lyrics view asks every frame.
+    public private(set) var hasPCTiming = false
     public private(set) var alignState = AlignState.idle
     /// the song `alignState` is about
     public private(set) var alignTrackID: String?
@@ -169,11 +171,13 @@ public final class AppModel {
         lyricsTask?.cancel()
         guard let track = player.current else {
             lyrics = nil
+            hasPCTiming = false
             lyricsOffsetMs = 0
             lyricsLoading = false
             return
         }
         lyrics = nil
+        hasPCTiming = false
         lyricsLoading = true
         lyricsOffsetMs = lyricsStore.record(for: track.id).offsetMs
         lyricsTask = Task { [weak self, catalog] in
@@ -188,6 +192,7 @@ public final class AppModel {
     private func show(_ track: Track, catalogText: String?) {
         let record = lyricsStore.record(for: track.id)
         lyricsOffsetMs = record.offsetMs
+        hasPCTiming = record.timed != nil
         lyrics = LyricsStore.resolve(record: record, catalogText: catalogText, durationMs: track.durationMs)
     }
 
@@ -232,11 +237,6 @@ public final class AppModel {
     public func seek(toLine index: Int) {
         guard let lines = lyrics?.lyrics, lines.timing != .none, lines.lines.indices.contains(index) else { return }
         player.seek(ms: lines.lines[index].startMs + lyricsOffsetMs)
-    }
-
-    public var hasPCTiming: Bool {
-        guard let id = player.current?.id else { return false }
-        return lyricsStore.record(for: id).timed != nil
     }
 
     /// Set the PC's timing aside, or take it up again.
