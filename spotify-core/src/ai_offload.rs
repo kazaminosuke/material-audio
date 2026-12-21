@@ -605,4 +605,66 @@ mod tests {
             .unwrap();
         println!("proof {}\nrecord {}", hex(proof.as_ref()), hex(&record));
     }
+
+    /// The other end of the iPad client's integration test
+    /// (tools/ipad-loopback.sh): a stand-in application on loopback that
+    /// answers until a request says "stop".
+    #[test]
+    #[ignore = "run by tools/ipad-loopback.sh"]
+    fn serve_for_the_ipad_client() {
+        let file = std::env::var("SA01_ADDRESS_FILE").expect("SA01_ADDRESS_FILE");
+        let (offload, _) = server();
+        std::fs::write(&file, offload.address()).unwrap();
+        let until = Instant::now() + Duration::from_secs(600);
+        let mut cancelled = 0;
+        while Instant::now() < until {
+            let Some(text) = offload.poll() else {
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            let event: Value = serde_json::from_str(&text).unwrap();
+            if event["type"] == "cancel" {
+                cancelled += 1;
+                continue;
+            }
+            let id = event["id"].as_u64().unwrap();
+            let request = &event["request"];
+            let samples = request["samples"].as_u64().unwrap() as usize;
+            let audio = offload.take_audio(id).unwrap();
+            assert_eq!(audio.len(), samples * 2);
+            let lines: Vec<&str> = request["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| l.as_str().unwrap())
+                .collect();
+            match lines[0] {
+                "hang" => {}
+                "refuse" => {
+                    offload.reply(id, r#"{"type":"error","reason":"weak"}"#);
+                }
+                "stop" => {
+                    let reply = json!({"type": "error", "reason": format!("cancelled={cancelled}")});
+                    offload.reply(id, &reply.to_string());
+                    thread::sleep(Duration::from_millis(200));
+                    return;
+                }
+                _ => {
+                    offload.reply(id, r#"{"type":"progress","value":0.25}"#);
+                    let timed: Vec<Value> = lines
+                        .iter()
+                        .enumerate()
+                        .map(|(i, text)| {
+                            let start = 100 * (i + 1) + usize::from(audio.last() == Some(&7));
+                            json!({"text": text, "start": start, "end": start + 50, "rest": false,
+                                   "words": [{"start": start, "end": start + 50, "at": 0, "length": 1}]})
+                        })
+                        .collect();
+                    let reply = json!({"type": "result", "model": "loopback", "lines": timed});
+                    offload.reply(id, &reply.to_string());
+                }
+            }
+        }
+        panic!("no stop request");
+    }
 }

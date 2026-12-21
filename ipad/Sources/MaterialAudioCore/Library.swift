@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
+import Observation
+
+/// Writes a value as JSON, replacing the file in one step.
+func save<T: Encodable>(_ value: T, to url: URL) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONEncoder().encode(value).write(to: url, options: .atomic)
+}
+
+func load<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return try? JSONDecoder().decode(type, from: data)
+}
+
+/// Liked songs, the person's playlists and the files they brought in.
+@MainActor
+@Observable
+public final class LibraryStore {
+    private struct Saved: Codable {
+        var liked: [String] = []
+        var playlists: [Playlist] = []
+        var imports: [Track] = []
+        var recent: [String] = []
+    }
+
+    private var saved: Saved
+    public private(set) var failedToSave = false
+    public let directory: URL
+    public var musicDirectory: URL { directory.appendingPathComponent("Music", isDirectory: true) }
+    private var file: URL { directory.appendingPathComponent("library.json") }
+
+    public init(directory: URL) {
+        self.directory = directory
+        let file = directory.appendingPathComponent("library.json")
+        if let saved = load(Saved.self, from: file) {
+            self.saved = saved
+        } else {
+            saved = Saved()
+            // A damaged file is kept aside, never silently overwritten.
+            if FileManager.default.fileExists(atPath: file.path) {
+                let aside = directory.appendingPathComponent("library.damaged.json")
+                try? FileManager.default.removeItem(at: aside)
+                try? FileManager.default.moveItem(at: file, to: aside)
+            }
+        }
+    }
+
+    public var likedIDs: [String] { saved.liked }
+    public var playlists: [Playlist] { saved.playlists }
+    public var imports: [Track] { saved.imports }
+    public var recentIDs: [String] { saved.recent }
+
+    private func commit() {
+        do {
+            try save(saved, to: file)
+            failedToSave = false
+        } catch {
+            failedToSave = true
+        }
+    }
+
+    public func isLiked(_ id: String) -> Bool { saved.liked.contains(id) }
+
+    public func toggleLike(_ id: String) {
+        if let index = saved.liked.firstIndex(of: id) {
+            saved.liked.remove(at: index)
+        } else {
+            saved.liked.insert(id, at: 0)
+        }
+        commit()
+    }
+
+    public func played(_ id: String) {
+        saved.recent.removeAll { $0 == id }
+        saved.recent.insert(id, at: 0)
+        saved.recent = Array(saved.recent.prefix(30))
+        commit()
+    }
+
+    @discardableResult
+    public func createPlaylist(_ title: String, tracks: [String] = []) -> Playlist? {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let list = Playlist(id: "user-" + UUID().uuidString, title: String(name.prefix(100)), trackIDs: tracks,
+                            isEditable: true)
+        saved.playlists.append(list)
+        commit()
+        return list
+    }
+
+    private func edit(_ id: String, _ change: (inout Playlist) -> Void) {
+        guard let index = saved.playlists.firstIndex(where: { $0.id == id }) else { return }
+        change(&saved.playlists[index])
+        commit()
+    }
+
+    public func rename(_ id: String, to title: String) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { edit(id) { $0.title = String(name.prefix(100)) } }
+    }
+
+    public func deletePlaylist(_ id: String) {
+        saved.playlists.removeAll { $0.id == id }
+        commit()
+    }
+
+    /// A song is in a playlist once.
+    public func add(_ track: String, to id: String) {
+        edit(id) { if !$0.trackIDs.contains(track) { $0.trackIDs.append(track) } }
+    }
+
+    public func remove(_ track: String, from id: String) {
+        edit(id) { $0.trackIDs.removeAll { $0 == track } }
+    }
+
+    public func move(in id: String, from source: IndexSet, to destination: Int) {
+        edit(id) { list in
+            let valid = source.filter { list.trackIDs.indices.contains($0) }
+            guard !valid.isEmpty, (0...list.trackIDs.count).contains(destination) else { return }
+            let moved = valid.map { list.trackIDs[$0] }
+            let before = valid.filter { $0 < destination }.count
+            for index in valid.reversed() { list.trackIDs.remove(at: index) }
+            list.trackIDs.insert(contentsOf: moved, at: destination - before)
+        }
+    }
+
+    /// Copy a chosen file into the app. The original is left alone.
+    public func importFile(at source: URL, title: String?, artist: String?, album: String?,
+                           durationMs: Int) throws -> Track {
+        guard durationMs > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let uuid = UUID().uuidString
+        let kind = source.pathExtension.lowercased()
+        let name = kind.isEmpty ? uuid : "\(uuid).\(kind)"
+        try FileManager.default.createDirectory(at: musicDirectory, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: source, to: musicDirectory.appendingPathComponent(name))
+        func text(_ value: String?, or fallback: String) -> String {
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? fallback : trimmed
+        }
+        let albumName = text(album, or: "")
+        let track = Track(id: "file-" + uuid,
+                          title: text(title, or: source.deletingPathExtension().lastPathComponent),
+                          artist: text(artist, or: ""), album: albumName,
+                          albumID: albumName.isEmpty ? "" : "local-" + String(stableHash(albumName)),
+                          durationMs: durationMs, source: .file(name: name))
+        saved.imports.append(track)
+        commit()
+        return track
+    }
+
+    public func url(of track: Track) -> URL? {
+        guard case let .file(name) = track.source, !name.contains("/"), name != ".." else { return nil }
+        return musicDirectory.appendingPathComponent(name)
+    }
+
+    public func deleteImport(_ id: String) {
+        guard let track = saved.imports.first(where: { $0.id == id }) else { return }
+        if let url = url(of: track) { try? FileManager.default.removeItem(at: url) }
+        saved.imports.removeAll { $0.id == id }
+        saved.liked.removeAll { $0 == id }
+        saved.recent.removeAll { $0 == id }
+        for index in saved.playlists.indices { saved.playlists[index].trackIDs.removeAll { $0 == id } }
+        commit()
+    }
+}

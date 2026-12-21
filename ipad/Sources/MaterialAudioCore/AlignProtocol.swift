@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The iPad's side of SA01 (spotify-core/src/ai_offload.rs): lyric timing on
+//! the paired PC. Playback stays here; only the song's audio and words go.
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+
+/// Where the PC listens, and the pairing secret. Never log it.
+public struct AlignEndpoint: Equatable, Sendable {
+    public var host: String
+    public var port: UInt16
+    public var secret: Data
+    public init(host: String, port: UInt16, secret: Data) {
+        self.host = host
+        self.port = port
+        self.secret = secret
+    }
+}
+
+public struct AlignRequest: Sendable {
+    public var title: String
+    public var artist: String
+    public var durationMs: Int
+    public var lines: [String]
+    /// each line's start, when the lyrics have line times
+    public var known: [Int]?
+    /// 16 kHz mono, little-endian 16-bit; empty when the PC can read the
+    /// song itself from `uri`
+    public var pcm: Data
+    public var uri: String
+
+    public init(title: String, artist: String, durationMs: Int, lines: [String], known: [Int]?,
+                pcm: Data, uri: String = "") {
+        self.title = title
+        self.artist = artist
+        self.durationMs = durationMs
+        self.lines = lines
+        self.known = known
+        self.pcm = pcm
+        self.uri = uri
+    }
+
+    public static let maxDurationMs = 15 * 60 * 1000
+    public static let sampleRate = 16_000
+
+    /// The request for a song's sung lines, or nil when the PC would refuse.
+    public static func make(track: Track, lyrics: Lyrics, pcm: Data) -> AlignRequest? {
+        let sung = lyrics.lines.filter(\.isSung)
+        guard !sung.isEmpty, sung.count <= Lyrics.maxLines, lyrics.timing != .word,
+              track.durationMs > 0, track.durationMs <= maxDurationMs,
+              pcm.count % 2 == 0, pcm.count <= maxDurationMs / 1000 * sampleRate * 2,
+              sung.allSatisfy({ $0.text.utf16.count <= 1024 }) else { return nil }
+        var known: [Int]?
+        if lyrics.timing == .line {
+            let starts = sung.map(\.startMs)
+            if zip(starts, starts.dropFirst()).allSatisfy({ $0 <= $1 }), starts.last! < track.durationMs {
+                known = starts
+            }
+        }
+        return AlignRequest(title: String(track.title.prefix(200)), artist: String(track.artist.prefix(200)),
+                            durationMs: track.durationMs, lines: sung.map(\.text), known: known, pcm: pcm)
+    }
+}
+
+public struct AlignResult: Equatable, Sendable {
+    public var lyrics: Lyrics
+    public var model: String
+}
+
+public enum AlignError: Error, Equatable, Sendable {
+    case notPaired
+    case unreachable
+    case authentication
+    case disconnected
+    case invalidReply
+    case timedOut
+    /// the PC's word for why: "busy", "weak", "model", …
+    case refused(String)
+}
+
+/// A connected, ordered byte stream. `close` unblocks pending reads.
+public protocol ByteStream: Sendable {
+    func read(exactly count: Int) async throws -> Data
+    func write(_ data: Data) async throws
+    func close()
+}
+
+/// One record direction: AES-256-GCM with a counting nonce.
+struct RecordCipher {
+    private let key: SymmetricKey
+    private var sequence: UInt64 = 0
+
+    init(secret: Data, label: String, hello: Data, nonce: Data) {
+        let code = HMAC<SHA256>.authenticationCode(for: Data(label.utf8) + hello + nonce,
+                                                   using: SymmetricKey(data: secret))
+        key = SymmetricKey(data: Data(code))
+    }
+
+    private mutating func nextNonce() throws -> AES.GCM.Nonce {
+        var bytes = Data(count: 4)
+        withUnsafeBytes(of: sequence.bigEndian) { bytes.append(contentsOf: $0) }
+        sequence += 1
+        return try AES.GCM.Nonce(data: bytes)
+    }
+
+    mutating func seal(_ plain: Data) throws -> Data {
+        let box = try AES.GCM.seal(plain, using: key, nonce: nextNonce())
+        var out = Data()
+        withUnsafeBytes(of: UInt32(box.ciphertext.count + box.tag.count).bigEndian) { out.append(contentsOf: $0) }
+        out += box.ciphertext
+        out += box.tag
+        return out
+    }
+
+    mutating func open(_ record: Data) throws -> Data {
+        guard record.count >= 16 else { throw AlignError.invalidReply }
+        let box = try AES.GCM.SealedBox(nonce: nextNonce(), ciphertext: record.dropLast(16), tag: record.suffix(16))
+        return try AES.GCM.open(box, using: key)
+    }
+}
+
+private struct Reply: Decodable {
+    struct Line: Decodable {
+        struct Word: Decodable { let start, end, at, length: Int }
+        let text: String
+        let start, end: Int
+        let rest: Bool
+        let words: [Word]
+    }
+    let type: String
+    let value: Double?
+    let reason: String?
+    let model: String?
+    let lines: [Line]?
+}
+
+private struct Header: Encodable {
+    let type = "align"
+    let title, artist, uri: String
+    let durationMs, samples: Int
+    let lines: [String]
+    let known: [Int]?
+}
+
+public enum AlignSession {
+    static let maxRecord = 4 * 1024 * 1024
+    static let chunk = 32 * 1024
+
+    /// Check the reply against what was asked: a mix-up or a broken PC must
+    /// not put other words or impossible times on screen.
+    static func validated(_ lines: [LyricLine], for request: AlignRequest) throws -> Lyrics {
+        let limit = request.durationMs + 2000
+        var last = 0
+        for line in lines {
+            guard line.startMs >= last, line.endMs >= line.startMs, line.endMs <= limit,
+                  line.words.allSatisfy({ $0.startMs >= 0 && $0.endMs >= $0.startMs && $0.endMs <= limit
+                      && $0.at >= 0 && $0.length > 0 && $0.at + $0.length <= line.text.utf16.count })
+            else { throw AlignError.invalidReply }
+            last = line.startMs
+        }
+        guard lines.filter({ !$0.rest }).map(\.text).sorted() == request.lines.sorted() else {
+            throw AlignError.invalidReply
+        }
+        return Lyrics(lines: lines, timing: lines.contains { $0.words.count > 1 } ? .word : .line)
+    }
+
+    /// Authenticate both ways, send the request, and wait for the timing.
+    /// Cancelling the task closes the stream, which the PC takes as a cancel.
+    public static func run(_ request: AlignRequest, secret: Data, stream: ByteStream,
+                           progress: @Sendable (Double) -> Void) async throws -> AlignResult {
+        try await withTaskCancellationHandler {
+            do {
+                return try await exchange(request, secret: secret, stream: stream, progress: progress)
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                throw error
+            }
+        } onCancel: {
+            stream.close()
+        }
+    }
+
+    private static func exchange(_ request: AlignRequest, secret: Data, stream: ByteStream,
+                                 progress: @Sendable (Double) -> Void) async throws -> AlignResult {
+        let hello = try await stream.read(exactly: 20)
+        guard hello.prefix(4) == Data("SA01".utf8) else { throw AlignError.invalidReply }
+        let nonce = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        let master = SymmetricKey(data: secret)
+        let proof = HMAC<SHA256>.authenticationCode(for: Data("ai-client".utf8) + hello + nonce, using: master)
+        try await stream.write(nonce + Data(proof))
+        let answer: Data
+        do {
+            answer = try await stream.read(exactly: 32)
+        } catch {
+            throw AlignError.authentication
+        }
+        guard HMAC<SHA256>.isValidAuthenticationCode(answer, authenticating: Data("ai-server".utf8) + hello + nonce,
+                                                     using: master) else { throw AlignError.authentication }
+        var outgoing = RecordCipher(secret: secret, label: "ai-c2s", hello: hello, nonce: nonce)
+        var incoming = RecordCipher(secret: secret, label: "ai-s2c", hello: hello, nonce: nonce)
+
+        let header = Header(title: request.title, artist: request.artist, uri: request.uri,
+                            durationMs: request.durationMs, samples: request.pcm.count / 2,
+                            lines: request.lines, known: request.known)
+        try await stream.write(outgoing.seal(Data("J".utf8) + JSONEncoder().encode(header)))
+        var offset = request.pcm.startIndex
+        while offset < request.pcm.endIndex {
+            try Task.checkCancellation()
+            let end = min(offset + chunk, request.pcm.endIndex)
+            try await stream.write(outgoing.seal(Data("P".utf8) + request.pcm[offset ..< end]))
+            offset = end
+        }
+
+        while true {
+            let size = try await stream.read(exactly: 4)
+                .reduce(0) { $0 << 8 | Int($1) }
+            guard size >= 16, size <= maxRecord else { throw AlignError.invalidReply }
+            let record = try await stream.read(exactly: size)
+            guard let plain = try? incoming.open(record), plain.first == UInt8(ascii: "J"),
+                  let reply = try? JSONDecoder().decode(Reply.self, from: plain.dropFirst())
+            else { throw AlignError.invalidReply }
+            switch reply.type {
+            case "progress":
+                progress(max(0, min(1, reply.value ?? 0)))
+            case "error":
+                throw AlignError.refused(reply.reason ?? "aiFailed")
+            case "result":
+                let lines = (reply.lines ?? []).map { line in
+                    LyricLine(startMs: line.start, endMs: line.end, text: line.text,
+                              words: line.words.map { LyricWord(startMs: $0.start, endMs: $0.end, at: $0.at, length: $0.length) },
+                              rest: line.rest)
+                }
+                return AlignResult(lyrics: try validated(lines, for: request), model: reply.model ?? "")
+            default:
+                throw AlignError.invalidReply
+            }
+        }
+    }
+}
+
+/// Lyric timing somewhere else: the paired PC, or a stand-in in tests.
+public protocol RemoteLyricsAligner: Sendable {
+    func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+               progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult
+}
+
+public struct PCLyricsAligner: RemoteLyricsAligner {
+    public typealias Connect = @Sendable (String, UInt16) async throws -> ByteStream
+    private let connect: Connect
+    private let timeout: Duration
+
+    public init(timeout: Duration = .seconds(600), connect: @escaping Connect) {
+        self.connect = connect
+        self.timeout = timeout
+    }
+
+    public func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+                      progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
+        try await withThrowingTaskGroup(of: AlignResult?.self) { group in
+            group.addTask {
+                let stream = try await connect(endpoint.host, endpoint.port)
+                defer { stream.close() }
+                return try await AlignSession.run(request, secret: endpoint.secret, stream: stream, progress: progress)
+            }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                return nil
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() ?? nil else { throw AlignError.timedOut }
+            return result
+        }
+    }
+}
