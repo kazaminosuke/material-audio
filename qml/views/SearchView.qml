@@ -126,8 +126,19 @@ Flickable {
                         width: chipLabel.width + 34 + 38
                         radius: 18
                         color: chipArea.containsMouse ? Appearance.colors.surfaceContainerHigh : Appearance.colors.surfaceContainer
-                        border.width: 1
-                        border.color: Appearance.colors.outlineVariant
+                        border.width: activeFocus ? 2 : 1
+                        border.color: activeFocus ? Appearance.colors.secondary : Appearance.colors.outlineVariant
+
+                        objectName: "recentChip"
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData
+                        Accessible.onPressAction: Library.useRecentSearch(modelData)
+                        Keys.onReturnPressed: Library.useRecentSearch(modelData)
+                        Keys.onEnterPressed: Library.useRecentSearch(modelData)
+                        Keys.onSpacePressed: Library.useRecentSearch(modelData)
+                        Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Space
+                        Keys.onDeletePressed: Library.removeRecentSearch(modelData)
 
                         MouseArea {
                             id: chipArea

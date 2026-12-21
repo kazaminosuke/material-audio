@@ -531,8 +531,18 @@ Flickable {
                         height: 36 + Math.round(8 * share)
                         radius: height / 2
                         color: Qt.alpha(Appearance.colors.primary, 0.08 + 0.32 * share)
-                        border.width: index < 3 ? 1 : 0
-                        border.color: Qt.alpha(Appearance.colors.primary, 0.5)
+                        border.width: activeFocus ? 2 : index < 3 ? 1 : 0
+                        border.color: activeFocus ? Appearance.colors.secondary : Qt.alpha(Appearance.colors.primary, 0.5)
+
+                        objectName: "genreChip"
+                        activeFocusOnTab: visible
+                        Accessible.role: Accessible.Button
+                        Accessible.name: name
+                        Accessible.onPressAction: root.openGenre(name)
+                        Keys.onReturnPressed: root.openGenre(name)
+                        Keys.onEnterPressed: root.openGenre(name)
+                        Keys.onSpacePressed: root.openGenre(name)
+                        Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Space
 
                         StyledText {
                             id: chipText

@@ -5251,6 +5251,13 @@ private slots:
         const qreal closeLeft = chipClose->mapToItem(searchView.get(), QPointF(0, 0)).x();
         QVERIFY2(closeLeft >= labelRight + 2.0,
                  qPrintable(QStringLiteral("closeLeft=%1 labelRight=%2").arg(closeLeft).arg(labelRight)));
+        // and the chip is reached and used from the keyboard
+        auto *chip = findVisual(searchView.get(), QStringLiteral("recentChip"));
+        QVERIFY(chip && chip->activeFocusOnTab());
+        chip->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(chip->window() && chip->hasActiveFocus());
+        QTest::keyClick(chip->window(), Qt::Key_Return);
+        QCOMPARE(rig.library.searchQuery(), QStringLiteral("Vocaloid Hits"));
     }
 
     void timingFollowsTheWindowAndEveryVisibleLyricSurface()

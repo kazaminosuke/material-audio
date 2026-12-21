@@ -52,6 +52,8 @@ ItemDelegate {
 
     background: Rectangle {
         radius: 12
+        border.width: root.visualFocus ? 2 : 0
+        border.color: Appearance.colors.secondary
         color: root.current ? Qt.alpha(Appearance.colors.primary, 0.08)
              : root.hovered ? Qt.alpha(Appearance.colors.onSurface, 0.05)
              : Qt.alpha(Appearance.colors.onSurface, 0)
