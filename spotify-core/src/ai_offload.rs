@@ -159,8 +159,8 @@ struct Cipher {
 impl Cipher {
     fn new(master: &hmac::Key, label: &[u8], hello: &[u8], nonce: &[u8]) -> io::Result<Self> {
         let secret = hmac::sign(master, &[label, hello, nonce].concat());
-        let key = aead::UnboundKey::new(&aead::AES_256_GCM, secret.as_ref())
-            .map_err(|_| invalid())?;
+        let key =
+            aead::UnboundKey::new(&aead::AES_256_GCM, secret.as_ref()).map_err(|_| invalid())?;
         Ok(Self {
             key: aead::LessSafeKey::new(key),
             sequence: 0,
@@ -301,8 +301,8 @@ fn session(mut tcp: TcpStream, master: &hmac::Key, shared: &Shared) -> io::Resul
         }
         let mut at = 0;
         while buffer.len() - at >= 4 {
-            let size = u32::from_be_bytes(buffer[at..at + 4].try_into().map_err(|_| invalid())?)
-                as usize;
+            let size =
+                u32::from_be_bytes(buffer[at..at + 4].try_into().map_err(|_| invalid())?) as usize;
             if size == 0 || size > MAX_RECORD {
                 return Err(invalid());
             }
@@ -346,8 +346,7 @@ fn session(mut tcp: TcpStream, master: &hmac::Key, shared: &Shared) -> io::Resul
                                 return Err(invalid());
                             }
                             let id = {
-                                let mut inner =
-                                    shared.inner.lock().map_err(|_| invalid())?;
+                                let mut inner = shared.inner.lock().map_err(|_| invalid())?;
                                 inner.next_id += 1;
                                 inner.next_id
                             };
@@ -378,9 +377,7 @@ fn session(mut tcp: TcpStream, master: &hmac::Key, shared: &Shared) -> io::Resul
                 _ => return Err(invalid()),
             }
             at += 4 + size;
-            if upload
-                .as_ref()
-                .is_some_and(|p| p.audio.len() == p.bytes)
+            if upload.as_ref().is_some_and(|p| p.audio.len() == p.bytes)
                 && let Some(ready) = upload.take()
             {
                 let (sender, replies) = channel();
@@ -644,7 +641,8 @@ mod tests {
                     offload.reply(id, r#"{"type":"error","reason":"weak"}"#);
                 }
                 "stop" => {
-                    let reply = json!({"type": "error", "reason": format!("cancelled={cancelled}")});
+                    let reply =
+                        json!({"type": "error", "reason": format!("cancelled={cancelled}")});
                     offload.reply(id, &reply.to_string());
                     thread::sleep(Duration::from_millis(200));
                     return;
