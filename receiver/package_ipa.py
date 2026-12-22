@@ -12,7 +12,9 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 # executable -> (bundle identifier, display name, extra resources)
 APPS = {
     "SwiftifyReceiver": ("org.swiftify.receiver", "Material Audio Receiver", set()),
-    "MaterialAudio": ("org.swiftify.materialaudio", "Material Audio", {"en.lproj/Localizable.strings"}),
+    # Licenses.txt: the texts for the Rust libraries linked into the app.
+    "MaterialAudio": ("org.swiftify.materialaudio", "Material Audio",
+                      {"en.lproj/Localizable.strings", "Licenses.txt"}),
 }
 # actool may emit compatibility PNGs alongside the compiled asset catalog.
 # Never allow arbitrary PNGs or directories into this unsigned payload.

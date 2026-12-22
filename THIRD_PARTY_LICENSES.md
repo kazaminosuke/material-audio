@@ -31,7 +31,7 @@ Material Audio（リポジトリ名 swiftify）に含まれる第三者のもの
 | 上流の Swiftify | GPL-3.0-or-later | Copyright (C) 2026 shred0s と [上流の貢献者](https://github.com/swiftify-org/swiftify/graphs/contributors) | [swiftify-org/swiftify](https://github.com/swiftify-org/swiftify)。このリポジトリはそのフォーク |
 | GPL-3.0-only の部分 | GPL-3.0-only | 移植元の表示（[4 節](#4-移植翻案したコード)） | `src/playback/WeightedShuffle.cpp`、`spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations`、研究用の `tools/pyshiro/` |
 | iPad 用レシーバー（`receiver/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。Apple の Network・CryptoKit・AVAudioEngine を直接使い、第三者のコードは含まない（`4c7b2a0` のコミットメッセージ） |
-| iPad 版アプリ（`ipad/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。IPA は `receiver/` のコードと Apple のフレームワークだけを使い、第三者のコードは含まない |
+| iPad 版アプリ（`ipad/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。IPA は `receiver/` のコード、Apple のフレームワーク、`spotify-core`（`capi` 構成、静的リンク）とその Rust クレート・AWS-LC・QuickJS・YouTube 用リゾルバー資産を含む。ライセンス文はアプリ内の `Licenses.txt` にまとめる |
 | YouTube Music 接続用の Firefox アドオン（`packaging/youtube-music-connect/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ |
 
 GPL-3.0-only の部分を含むため、それを含む配布物全体は実質的に GPL-3.0 として扱う（「or later」による GPL の新しい版の選択は、GPL-3.0-only の部分には及ばない）。
@@ -708,6 +708,7 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 | `tools/shape_atlas` | rounded-polygon-qmljs の図形から距離場の画像を作る（Swiftify 自身のコード） | GPL-3.0-or-later | このリポジトリ |
 | `tools/audio-decoder-compare` | デコーダーの比較（Swiftify 自身のコード） | GPL-3.0-or-later | このリポジトリ |
 | Qt Test | テスト | Qt の表記に従う | [qt.io](https://www.qt.io) |
+| bindgen 0.72.1（と clang-sys ほか） | iPad 向けに rquickjs の C バインディングを生成する（iOS だけ。アプリには含まない） | BSD-3-Clause | [rust-lang/rust-bindgen](https://github.com/rust-lang/rust-bindgen) |
 | swift-crypto 4.5.2（と swift-asn1） | Linux で iPad アプリの中核をテストするときの CryptoKit 代替。IPA は Apple の CryptoKit を使い、含まない | Apache-2.0 | [apple/swift-crypto](https://github.com/apple/swift-crypto) |
 | Xcode・Swift ツールチェーン | iPad アプリのビルド（CI） | Xcode の使用許諾、Apache-2.0 | [swift.org](https://www.swift.org) |
 | libseccomp2 | `tests/check_tifa_offline.py` が `ctypes` で呼び出すテスト専用サンドボックス（本体にはリンクしない） | LGPL-2.1-only | [seccomp/libseccomp](https://github.com/seccomp/libseccomp) |

@@ -162,6 +162,8 @@ class PackageTests(unittest.TestCase):
         self.reject()  # its English override is part of the product
         (app / "en.lproj").mkdir()
         (app / "en.lproj/Localizable.strings").write_bytes(b"test")
+        self.reject()  # and so are the linked libraries' licences
+        (app / "Licenses.txt").write_bytes(b"test")
         package(app, self.ipa)
         with ZipFile(self.ipa) as ipa:
             self.assertIn("Payload/MaterialAudio.app/en.lproj/Localizable.strings", ipa.namelist())

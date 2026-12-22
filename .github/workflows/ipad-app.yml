@@ -80,6 +80,13 @@ jobs:
             OTHER_LDFLAGS='$(inherited) -Wl,-no_adhoc_codesign' build
           app="$RUNNER_TEMP/Device/Build/Products/Release-iphoneos/MaterialAudio.app"
           xcrun vtool -show-build "$app/MaterialAudio"
+          # The licences of what is linked in travel inside the app.
+          assets=spotify-core/src/youtube/resolver_assets
+          for file in LICENSE packaging/licenses/rust-crates.LICENSE packaging/licenses/ytmapi-rs.LICENSE \
+              "$assets"/{CAYA-LICENSE,EJS-LICENSE,EJS-DEPENDENCIES,QUICKJS-LICENSE,RQUICKJS-LICENSE}.txt; do
+            printf '\n===== %s =====\n\n' "${file##*/}"
+            cat "$file"
+          done > "$app/Licenses.txt"
           mkdir "$RUNNER_TEMP/IPA"
           python3 -B receiver/package_ipa.py "$app" "$RUNNER_TEMP/IPA/MaterialAudio.ipa"
           cd "$RUNNER_TEMP/IPA"
