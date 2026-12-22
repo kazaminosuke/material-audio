@@ -129,6 +129,23 @@ final class AlignTests: XCTestCase {
         XCTAssertEqual(session.cookies["SAPISID"], "loopback")
         XCTAssertEqual(session.userAgent, "Loopback/1.0 (test)")
 
+        // the PC gives it once for each time it is asked to
+        await assertFails(.refused("notArmed")) { _ = try await aligner.session(endpoint: endpoint) }
+        let stranger = AlignEndpoint(host: endpoint.host, port: endpoint.port, secret: Data(count: 16))
+        await assertFails(.authentication) { _ = try await aligner.session(endpoint: stranger) }
+        // too long for one record: refused here, before anything is sent
+        await assertFails(.refused("unsupported")) {
+            _ = try await aligner.align(request(String(repeating: "あ", count: 40_000)), endpoint: endpoint) { _ in }
+        }
+        // the PC hangs up in the middle, and is there again for the next
+        await assertFails(.disconnected) {
+            _ = try await aligner.align(request("drop"), endpoint: endpoint) { _ in }
+        }
+        let impatient = PCLyricsAligner(timeout: .milliseconds(300)) { try SocketStream(host: $0, port: $1) }
+        await assertFails(.timedOut) {
+            _ = try await impatient.align(request("hang"), endpoint: endpoint) { _ in }
+        }
+
         let progress = Counter()
         let result = try await aligner.align(request("一行目"), endpoint: endpoint) { _ in progress.add() }
         XCTAssertEqual(result.model, "loopback")
@@ -154,8 +171,9 @@ final class AlignTests: XCTestCase {
             XCTFail("cancelled request finished")
         } catch is CancellationError {}
         try await Task.sleep(for: .milliseconds(300))
-        // the PC saw exactly that one withdrawal
-        await assertFails(.refused("cancelled=1")) {
+        // the PC saw exactly that withdrawal, the lost connection and the one
+        // that took too long
+        await assertFails(.refused("cancelled=3")) {
             _ = try await aligner.align(request("stop"), endpoint: endpoint) { _ in }
         }
     }

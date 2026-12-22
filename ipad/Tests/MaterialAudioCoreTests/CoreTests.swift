@@ -155,6 +155,45 @@ final class AccountTests: XCTestCase {
         XCTAssertEqual(rig.model.account.state, .unreachable)
         XCTAssertNotNil(try rig.secrets.read())
     }
+
+    func testANewSignInThatCouldNotBeCheckedIsTriedAgain() async throws {
+        let rig = Rig()
+        rig.session.failure = .unreachable
+        await rig.model.account.signIn(session)
+        XCTAssertEqual(rig.model.account.state, .unreachable)
+        XCTAssertNil(try rig.secrets.read())
+        rig.session.failure = nil
+        await rig.model.account.retry()
+        XCTAssertTrue(rig.model.account.isSignedIn)
+        XCTAssertNotNil(try rig.secrets.read())
+    }
+
+    func testAFailedSignInLeavesTheCoreSignedOut() async {
+        let rig = Rig()
+        // the core took the session, the account page said no
+        rig.catalog.failure = .refused
+        await rig.model.account.signIn(session)
+        XCTAssertEqual(rig.model.account.state, .failed)
+        XCTAssertEqual(rig.session.sessions.last, "")
+        // the Keychain will not keep it
+        rig.catalog.failure = nil
+        rig.secrets.failing = true
+        await rig.model.account.signIn(session)
+        XCTAssertEqual(rig.model.account.state, .failed)
+        XCTAssertEqual(rig.session.sessions.last, "")
+    }
+
+    func testALockedKeychainIsNotASignOut() async throws {
+        let rig = Rig()
+        await rig.model.account.signIn(session)
+        let again = AccountModel(host: rig.session, catalog: rig.catalog, store: rig.secrets)
+        rig.secrets.failing = true
+        await again.restore()
+        XCTAssertEqual(again.state, .unreachable)
+        rig.secrets.failing = false
+        await again.retry()
+        XCTAssertTrue(again.isSignedIn)
+    }
 }
 
 /// The real core, linked: what the app calls, without the network.
@@ -175,6 +214,61 @@ final class CoreBridgeTests: XCTestCase {
         try await bridge.setSession("")
     }
 
+    /// Skipping and leaving pages cancel at any moment, before the core knows
+    /// the request too: every wait ends, once.
+    func testCancelledRequestsAlwaysReturn() async throws {
+        let bridge = try XCTUnwrap(CoreBridge())
+        let url = temporaryDirectory().appendingPathComponent("tone.wav")
+        try wave(seconds: 1, rate: 44_100).write(to: url)
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0 ..< 200 {
+                group.addTask {
+                    let task = Task { try await bridge.hear(url.path) }
+                    if index % 3 > 0 { try? await Task.sleep(for: .microseconds(index * 20)) }
+                    task.cancel()
+                    _ = await task.result
+                }
+            }
+        }
+        let pcm = try await bridge.hear(url.path)
+        XCTAssertFalse(pcm.isEmpty)
+    }
+
+    /// Without an output device this cannot run, as in CI.
+    @MainActor
+    func testTheRealEngineResumesInPlaceAndForgetsWhatWasStopped() async throws {
+        guard ProcessInfo.processInfo.environment["SWIFTIFY_TEST_OUTPUT"] == "1" else {
+            throw XCTSkip("set SWIFTIFY_TEST_OUTPUT=1 where there is an audio output")
+        }
+        let bridge = try XCTUnwrap(CoreBridge())
+        let directory = temporaryDirectory()
+        try wave(seconds: 20, rate: 44_100).write(to: directory.appendingPathComponent("tone.wav"))
+        let engine = CorePlaybackEngine(bridge: bridge, musicDirectory: directory)
+        let track = Track(id: "f", title: "", artist: "", album: "", albumID: "", durationMs: 20_000,
+                          source: .file(name: "tone.wav"))
+        try await engine.load(track, startMs: 7000)
+        XCTAssertNil(engine.status().problem)
+        XCTAssertEqual(engine.status().positionMs, 7000, accuracy: 400)
+        engine.seek(ms: 12_000)
+        engine.pause()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(engine.status().positionMs, 12_000, accuracy: 400)
+        try engine.resume()
+        // the output taken away, and songs skipped while a new one is made
+        engine.outputLost()
+        let first = Task { try await engine.load(track, startMs: 0) }
+        await Task.yield()
+        first.cancel()
+        try await engine.load(track, startMs: 3000)
+        _ = await first.result
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(engine.status().problem)
+        XCTAssertGreaterThan(engine.status().positionMs, 2900)
+        // what a change of account does to a song from the service
+        _ = try await bridge.call { swiftify_core_restart_audio_output($0, $1) }
+        XCTAssertEqual(engine.status().problem, .superseded)
+    }
+
     func testAFileIsHeardAsSpeechModelsTakeIt() async throws {
         let bridge = try XCTUnwrap(CoreBridge())
         let url = temporaryDirectory().appendingPathComponent("tone.wav")
@@ -193,8 +287,11 @@ final class CoreBridgeTests: XCTestCase {
         let text = directory.appendingPathComponent("no.mp3")
         try Data("not audio".utf8).write(to: text)
         let library = LibraryStore(directory: directory.appendingPathComponent("app"))
-        XCTAssertThrowsError(try library.bringIn(text))
-        let track = try library.bringIn(song)
+        do {
+            _ = try await library.bringIn(text)
+            XCTFail("text was taken for audio")
+        } catch {}
+        let track = try await library.bringIn(song)
         XCTAssertEqual(track.title, "tone")
         XCTAssertEqual(track.durationMs, 2000, accuracy: 50)
         XCTAssertNil(LocalFiles.lyrics(of: try XCTUnwrap(library.url(of: track))))

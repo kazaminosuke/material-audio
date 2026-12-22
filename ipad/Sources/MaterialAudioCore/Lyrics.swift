@@ -61,7 +61,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
                 if let ms = milliseconds(tag) {
                     starts.append(ms)
                 } else if tag.lowercased().hasPrefix("offset:") {
-                    offset = Int(tag.dropFirst(7).trimmingCharacters(in: .whitespaces)) ?? 0
+                    let ms = Int(tag.dropFirst(7).trimmingCharacters(in: .whitespaces)) ?? 0
+                    offset = max(-3_600_000, min(3_600_000, ms))
                     tagged = true
                 } else if let colon = tag.firstIndex(of: ":"), tag[..<colon].allSatisfy({ $0.isLetter }) {
                     tagged = true

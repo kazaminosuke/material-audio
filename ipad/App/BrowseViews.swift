@@ -156,7 +156,7 @@ private struct CardGrid: View {
     }
 }
 
-/// Asks for the next part when it scrolls into view.
+/// Asks for the next part when pressed.
 private struct MoreButton: View {
     var load: () async -> Void
     @State private var busy = false
@@ -377,10 +377,8 @@ struct LibraryView: View {
             Task {
                 for url in urls {
                     let scoped = url.startAccessingSecurityScopedResource()
-                    do { try model.library.bringIn(url) } catch { failedImports += 1 }
+                    do { try await model.library.bringIn(url) } catch { failedImports += 1 }
                     if scoped { url.stopAccessingSecurityScopedResource() }
-                    // let the screen keep up between files
-                    await Task.yield()
                 }
                 busy = false
             }
@@ -455,6 +453,14 @@ private struct AccountLibrary: View {
     @State private var cards: [Card] = []
     @State private var continuation: String?
     @State private var state = Loadable<Bool>.loading
+    /// what `cards` answers
+    @State private var shown: Request?
+
+    /// Asked again when the account's playlists changed.
+    private struct Request: Equatable {
+        var kind: LibraryKind
+        var playlists: [Card]
+    }
 
     var body: some View {
         if !model.account.isSignedIn {
@@ -468,6 +474,9 @@ private struct AccountLibrary: View {
                 Text("Artists").tag(LibraryKind.artists)
             }
             .pickerStyle(.segmented)
+            // On what is always there: further down it may be off the screen,
+            // where nothing runs.
+            .task(id: Request(kind: kind, playlists: model.accountPlaylists)) { await load() }
             HStack {
                 Chip(title: "Liked songs", symbol: "heart.fill") { navigator.open(.catalog(.liked)) }
                 if kind == .playlists { Chip(title: "New playlist", symbol: "plus", action: create) }
@@ -483,21 +492,22 @@ private struct AccountLibrary: View {
                 CardGrid(cards: cards.filter { matches(filter, [$0.title]) })
                 if continuation != nil { MoreButton { await more() } }
             }
-            Color.clear.frame(height: 1)
-                .task(id: "\(kind)/\(model.accountPlaylists.count)") { await load() }
         }
     }
 
     private func load() async {
-        let asked = kind
-        state = .loading
+        let asked = Request(kind: kind, playlists: model.accountPlaylists)
+        // only scrolled back into view
+        guard asked != shown else { return }
+        if shown?.kind != asked.kind || state.isFailed { state = .loading }
         do {
-            let page = try await model.catalog.library(asked, continuation: nil)
-            guard asked == kind else { return }
+            let page = try await model.catalog.library(asked.kind, continuation: nil)
+            guard asked.kind == kind else { return }
             (cards, continuation) = (page.cards, page.continuation)
+            shown = asked
             state = .loaded(true)
         } catch {
-            if asked == kind && !Task.isCancelled { state = .failed }
+            if asked.kind == kind && !Task.isCancelled { state = .failed }
         }
     }
 
@@ -547,6 +557,7 @@ struct CollectionView: View {
     }
 
     var body: some View {
+        let listID = playlist?.id
         List {
             if let page = live {
                 let shown = page.tracks.filter { matches(filter, [$0.title, $0.artist]) }
@@ -557,16 +568,12 @@ struct CollectionView: View {
                     Notice(symbol: "music.note", title: "No songs here").listRowBackground(Color.clear)
                 }
                 ForEach(shown) { track in
-                    TrackRow(track: track, list: shown, playlistID: playlist?.id,
+                    TrackRow(track: track, list: shown, playlistID: listID,
                              removeFromAccount: removal(track, page))
                         .listRowBackground(Color.clear)
                 }
-                .onMove(perform: playlist != nil && filter.isEmpty ? { from, to in
-                    model.library.move(in: playlist!.id, from: from, to: to)
-                } : nil)
-                .onDelete(perform: playlist != nil ? { offsets in
-                    for index in offsets { model.library.remove(shown[index].id, from: playlist!.id) }
-                } : nil)
+                .onMove(perform: mover(listID))
+                .onDelete(perform: deleter(listID, shown))
                 if case let .catalog(source) = route, page.continuation != nil {
                     MoreButton {
                         if let longer = await model.more(source, after: page) { loaded = .loaded(longer) }
@@ -618,7 +625,22 @@ struct CollectionView: View {
             Button("Rename") { rename() }
             Button("Cancel", role: .cancel) {}
         }
-        .task(id: route) { await load() }
+        // Coming back to it keeps what is there, as far as it was opened.
+        .task(id: route) { if loaded.value == nil { await load() } }
+    }
+
+    /// nil where songs cannot be moved. The ID is taken now: the playlist may
+    /// be gone when the gesture ends.
+    private func mover(_ id: String?) -> ((IndexSet, Int) -> Void)? {
+        guard let id, filter.isEmpty else { return nil }
+        return { from, to in model.library.move(in: id, from: from, to: to) }
+    }
+
+    private func deleter(_ id: String?, _ shown: [Track]) -> ((IndexSet) -> Void)? {
+        guard let id else { return nil }
+        return { offsets in
+            for index in offsets { model.library.remove(shown[index].id, from: id) }
+        }
     }
 
     private func rename() {
@@ -725,7 +747,7 @@ struct CollectionView: View {
         do {
             loaded = .loaded(try await model.catalog.page(source, continuation: nil))
         } catch {
-            if !Task.isCancelled { loaded = .failed }
+            if !Task.isCancelled && loaded.value == nil { loaded = .failed }
         }
     }
 }

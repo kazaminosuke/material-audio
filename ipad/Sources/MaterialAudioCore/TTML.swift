@@ -15,8 +15,8 @@ private final class TTMLReader: NSObject, XMLParserDelegate {
 
     static func milliseconds(_ text: String?) -> Int? {
         guard var text = text?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
-        if text.hasSuffix("ms") { return Double(text.dropLast(2)).map { Int($0) } }
-        if text.hasSuffix("s") { text.removeLast() }
+        let scale = text.hasSuffix("ms") ? 1.0 : 1000
+        if scale == 1 { text.removeLast(2) } else if text.hasSuffix("s") { text.removeLast() }
         let parts = text.split(separator: ":", omittingEmptySubsequences: false)
         guard (1...3).contains(parts.count) else { return nil }
         var seconds = 0.0
@@ -24,7 +24,8 @@ private final class TTMLReader: NSObject, XMLParserDelegate {
             guard let value = Double(part), value >= 0, value.isFinite else { return nil }
             seconds = seconds * 60 + value
         }
-        return seconds < 100 * 3600 ? Int((seconds * 1000).rounded()) : nil
+        // beyond that it is no song, and might not fit an Int
+        return seconds * scale < 100 * 3_600_000 ? Int((seconds * scale).rounded()) : nil
     }
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,

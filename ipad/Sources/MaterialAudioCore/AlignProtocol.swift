@@ -148,6 +148,8 @@ private struct Header: Encodable {
 public enum AlignSession {
     static let maxRecord = 4 * 1024 * 1024
     static let chunk = 32 * 1024
+    /// What the PC takes in one record, less its tag and kind.
+    static let maxRequest = 96 * 1024 - 17
 
     /// Check the reply against what was asked: a mix-up or a broken PC must
     /// not put other words or impossible times on screen.
@@ -157,7 +159,8 @@ public enum AlignSession {
         for line in lines {
             guard line.startMs >= last, line.endMs >= line.startMs, line.endMs <= limit,
                   line.words.allSatisfy({ $0.startMs >= 0 && $0.endMs >= $0.startMs && $0.endMs <= limit
-                      && $0.at >= 0 && $0.length > 0 && $0.at + $0.length <= line.text.utf16.count })
+                      && $0.length > 0 && (0 ... line.text.utf16.count).contains($0.at)
+                      && $0.length <= line.text.utf16.count - $0.at })
             else { throw AlignError.invalidReply }
             last = line.startMs
         }
@@ -225,7 +228,8 @@ public enum AlignSession {
         }
         var (outgoing, incoming) = try await open(secret: secret, stream: stream)
         try await stream.write(outgoing.seal(Data(#"J{"type":"session"}"#.utf8)))
-        guard let answer = try? JSONDecoder().decode(Answer.self, from: await message(stream, &incoming)) else {
+        let received = try await message(stream, &incoming)
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: received) else {
             throw AlignError.invalidReply
         }
         if answer.type == "error" { throw AlignError.refused(answer.reason ?? "") }
@@ -240,7 +244,9 @@ public enum AlignSession {
         let header = Header(title: request.title, artist: request.artist, uri: request.uri,
                             durationMs: request.durationMs, samples: request.pcm.count / 2,
                             lines: request.lines, known: request.known)
-        try await stream.write(outgoing.seal(Data("J".utf8) + JSONEncoder().encode(header)))
+        let body = try JSONEncoder().encode(header)
+        guard body.count <= maxRequest else { throw AlignError.refused("unsupported") }
+        try await stream.write(outgoing.seal(Data("J".utf8) + body))
         var offset = request.pcm.startIndex
         while offset < request.pcm.endIndex {
             try Task.checkCancellation()
@@ -250,8 +256,10 @@ public enum AlignSession {
         }
 
         while true {
-            guard let reply = try? JSONDecoder().decode(Reply.self, from: await message(stream, &incoming))
-            else { throw AlignError.invalidReply }
+            let received = try await message(stream, &incoming)
+            guard let reply = try? JSONDecoder().decode(Reply.self, from: received) else {
+                throw AlignError.invalidReply
+            }
             switch reply.type {
             case "progress":
                 progress(max(0, min(1, reply.value ?? 0)))

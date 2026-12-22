@@ -62,6 +62,15 @@ final class QueueTests: XCTestCase {
         XCTAssertNil(q.current)
     }
 
+    func testEveryItemKeepsItsOwnIDRoundAndRound() {
+        var q = queue(3)
+        q.repeatMode = .all
+        for _ in 0 ..< 7 { _ = q.advance(natural: true) }
+        for _ in 0 ..< 5 { _ = q.back() }
+        let all = q.history + q.upcoming + [q.current].compactMap { $0 }
+        XCTAssertEqual(Set(all.map(\.id)).count, all.count)
+    }
+
     func testShuffleKeepsEveryUpcomingSongAndRestoresOrder() {
         var q = queue(30, at: 4)
         q.addToQueue("hand")
@@ -274,6 +283,113 @@ final class PlayerTests: XCTestCase {
         rig.model.player.toggle()
         await rig.model.player.waitForLoad()
         XCTAssertTrue(rig.engine.playing)
+    }
+
+    /// Another account or output took the song out of the core.
+    func testASongTheCoreLetGoOfIsLoadedAgainInPlace() async {
+        let rig = Rig()
+        let player = rig.model.player
+        player.play([rig.all[0]])
+        await settle(rig)
+        rig.engine.positionMs = 9000
+        player.tick()
+        rig.engine.positionMs = 0
+        rig.engine.broken = .superseded
+        player.tick()
+        XCTAssertEqual(player.positionMs, 9000)
+        await player.waitForLoad()
+        XCTAssertEqual(player.state, .playing)
+        XCTAssertEqual(rig.engine.starts, [0, 9000])
+
+        // while paused it waits for play
+        player.pause()
+        rig.engine.positionMs = 0
+        rig.engine.broken = .superseded
+        player.tick()
+        XCTAssertEqual(player.state, .paused)
+        XCTAssertEqual(player.positionMs, 9000)
+        player.resume()
+        await player.waitForLoad()
+        XCTAssertEqual(rig.engine.starts, [0, 9000, 9000])
+
+        // but not for ever
+        rig.engine.failuresAhead = Array(repeating: .superseded, count: 20)
+        player.play([rig.all[1]])
+        await player.waitForLoad()
+        XCTAssertEqual(player.state, .failed)
+        XCTAssertEqual(player.problem, .failed)
+    }
+
+    func testPausingAsTheSongEndsStaysPaused() async {
+        let rig = Rig()
+        let player = rig.model.player
+        player.play(Array(rig.all.prefix(3)))
+        await settle(rig)
+        rig.engine.ended = true
+        player.pause()
+        XCTAssertEqual(player.state, .paused)
+        XCTAssertEqual(player.current?.id, rig.all[1].id)
+        await settle(rig)
+        XCTAssertFalse(rig.engine.playing)
+
+        // the end is told once: seen while paused, it counts at the next play
+        player.resume()
+        await player.waitForLoad()
+        player.pause()
+        rig.engine.ended = true
+        player.tick()
+        rig.engine.ended = false
+        XCTAssertEqual(player.current?.id, rig.all[1].id)
+        player.resume()
+        await player.waitForLoad()
+        XCTAssertEqual(player.current?.id, rig.all[2].id)
+        XCTAssertEqual(player.state, .playing)
+    }
+
+    func testTheEndWaitsForSimilarSongsStillOnTheirWay() async {
+        let rig = Rig()
+        let player = rig.model.player
+        rig.catalog.radioDelayMs = 40
+        player.play([rig.all[0]])
+        await player.waitForLoad()
+        rig.engine.ended = true
+        player.tick()
+        XCTAssertEqual(player.state, .loading)
+        await player.waitForLoad()
+        XCTAssertEqual(player.state, .playing)
+        XCTAssertNotEqual(player.current?.id, rig.all[0].id)
+
+        // they could not be had: asked for again at the end, then given up
+        rig.catalog.failure = .unreachable
+        player.play([rig.all[0]])
+        await settle(rig)
+        await finish(rig)
+        XCTAssertEqual(player.state, .paused)
+        XCTAssertEqual(player.current?.id, rig.all[0].id)
+    }
+
+    func testSimilarSongsOfAnEarlierChoiceAreNotAdded() async {
+        let rig = Rig()
+        let player = rig.model.player
+        rig.catalog.radioDelayMs = 30
+        player.play([rig.all[0]])
+        player.play([rig.all[5]])
+        await settle(rig)
+        await player.waitForRefill()
+        let expected = try? await rig.catalog.radio(after: rig.all[5], excluding: [rig.all[0].id, rig.all[5].id])
+        XCTAssertEqual(player.queue.upcoming.map(\.trackID), expected?.map(\.id))
+    }
+
+    func testPlayTriesAFailedSongAgain() async {
+        let rig = Rig()
+        let player = rig.model.player
+        rig.engine.failuresAhead = [.failed]
+        player.play([rig.all[0]])
+        await settle(rig)
+        XCTAssertEqual(player.state, .failed)
+        player.resume()
+        await player.waitForLoad()
+        XCTAssertEqual(player.state, .playing)
     }
 
     func testRepeatCycleAndShuffle() {

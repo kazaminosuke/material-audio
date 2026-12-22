@@ -115,16 +115,16 @@ private struct AccountSection: View {
                 }
             case let .signedIn(info):
                 LabeledContent("Signed in") { Text(verbatim: info.name) }
-                Button("Sign out", role: .destructive) { Task { await model.account.signOut() } }
+                signOutButton
             case .unreachable:
                 Text("Could not check the sign-in. It is kept.")
-                Button("Try again") { Task { await model.account.restore() } }
-                Button("Sign out", role: .destructive) { Task { await model.account.signOut() } }
+                Button("Try again") { Task { await model.account.retry() } }
+                signOutButton
             case .expired:
                 Text("Your sign-in has expired. Sign in again.")
                 Button("Sign in") { navigator.showsSignIn = true }
                 pcButton
-                Button("Sign out", role: .destructive) { Task { await model.account.signOut() } }
+                signOutButton
             case .failed:
                 Text("Could not sign in.").foregroundStyle(Color(palette.error))
                 Button("Sign in") { navigator.showsSignIn = true }
@@ -136,6 +136,10 @@ private struct AccountSection: View {
         } footer: {
             Text("The sign-in is kept only in this iPad's Keychain. Without one, search and lyrics work, and YouTube Music may play only the start of a song.")
         }
+    }
+
+    private var signOutButton: some View {
+        Button("Sign out", role: .destructive) { Task { await model.signOut() } }
     }
 
     /// For when the sign-in page will not work here: the PC hands over its own.

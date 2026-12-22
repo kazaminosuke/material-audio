@@ -38,7 +38,16 @@ extension LibraryStore {
 
     /// Copy one chosen file in. Throws for what cannot be played.
     @discardableResult
-    public func bringIn(_ source: URL) throws -> Track {
+    public func bringIn(_ source: URL) async throws -> Track {
+        let track = try await Task.detached { [musicDirectory] in
+            try Self.copyIn(source, to: musicDirectory)
+        }.value
+        add(track)
+        return track
+    }
+
+    /// With what its tags say, and its picture.
+    private nonisolated static func copyIn(_ source: URL, to musicDirectory: URL) throws -> Track {
         let pictures = FileManager.default.temporaryDirectory
             .appendingPathComponent("covers-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
@@ -46,9 +55,10 @@ extension LibraryStore {
         guard let found = LocalFiles.tags(of: source, artworkInto: pictures), found.durationMs > 0 else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let track = try importFile(at: source, title: found.title, artist: found.artist, album: found.album,
-                                   durationMs: found.durationMs)
-        if let cover = found.artworkPath, let target = pictureURL(of: track),
+        let track = try copyIn(source, to: musicDirectory, title: found.title, artist: found.artist,
+                               album: found.album, durationMs: found.durationMs)
+        if let cover = found.artworkPath,
+           let target = url(of: track, in: musicDirectory)?.appendingPathExtension("picture"),
            let size = try? URL(fileURLWithPath: cover).resourceValues(forKeys: [.fileSizeKey]).fileSize,
            size <= 8 * 1024 * 1024 {
             try? FileManager.default.copyItem(at: URL(fileURLWithPath: cover), to: target)

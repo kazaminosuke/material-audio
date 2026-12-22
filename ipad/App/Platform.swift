@@ -16,6 +16,19 @@ final class AudioController: NSObject {
     private var background = UIBackgroundTaskIdentifier.invalid
     private var published: (key: String, positionMs: Int, at: Date)?
     private var interruptedWhilePlaying = false
+    /// iOS wanted the time for this load back
+    private var expired = false
+    /// This iPad is the PC's speaker, whose sound and audio session are not
+    /// this player's.
+    var isSpeaker = false {
+        didSet {
+            guard isSpeaker, !oldValue else { return }
+            interruptedWhilePlaying = false
+            // the receiver sets the audio session up its own way, and ends it
+            unload()
+            clearNowPlaying()
+        }
+    }
 
     init(engine: CorePlaybackEngine) {
         self.engine = engine
@@ -42,7 +55,8 @@ final class AudioController: NSObject {
         func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor (PlayerModel) -> Void) {
             command.addTarget { [weak self] _ in
                 Task { @MainActor in
-                    if let player = self?.model?.player { action(player) }
+                    guard let self, !self.isSpeaker, let player = self.model?.player else { return }
+                    action(player)
                 }
                 return .success
             }
@@ -55,7 +69,9 @@ final class AudioController: NSObject {
         commands.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let ms = Int(event.positionTime * 1000)
-            Task { @MainActor in self?.model?.player.seek(ms: ms) }
+            Task { @MainActor in
+                if let self, !self.isSpeaker { self.model?.player.seek(ms: ms) }
+            }
             return .success
         }
         ticker = Task { [weak self] in
@@ -72,15 +88,23 @@ final class AudioController: NSObject {
         player.tick()
         // A song being fetched with the screen locked makes no sound yet: ask
         // iOS not to suspend the app in between.
-        if player.state == .loading && background == .invalid {
-            background = UIApplication.shared.beginBackgroundTask { [weak self] in
-                Task { @MainActor in self?.endBackground() }
-            }
-        } else if player.state != .loading {
+        if player.state != .loading {
             endBackground()
+            expired = false
+        } else if background == .invalid && !expired {
+            background = UIApplication.shared.beginBackgroundTask { [weak self] in
+                // iOS calls this on the main thread, and ends an app that has
+                // not given the time back when it returns.
+                MainActor.assumeIsolated {
+                    self?.expired = true
+                    self?.endBackground()
+                }
+            }
         }
         publish(player)
-        return player.state == .playing ? 33 : 200
+        guard player.state == .playing else { return 200 }
+        // nobody sees the position move in the background
+        return UIApplication.shared.applicationState == .background ? 100 : 33
     }
 
     private func endBackground() {
@@ -98,7 +122,10 @@ final class AudioController: NSObject {
     /// Lock screen and Control Center, when the song, its state or its place
     /// changed by more than time passing would.
     private func publish(_ player: PlayerModel) {
-        guard let track = player.current else { return }
+        guard let track = player.current else {
+            if published != nil { clearNowPlaying() }
+            return
+        }
         // The PC speaker owns the lock screen's silence while it plays.
         if published == nil && !player.isPlaying { return }
         let playing = player.state == .playing
@@ -119,11 +146,17 @@ final class AudioController: NSObject {
             MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
         ]
         if let image {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            info[MPMediaItemPropertyArtwork] = Self.artwork(image)
         } else if let picture {
             Task { _ = await Pictures.shared.load(picture) }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    /// Media Player asks for the picture on a thread of its own, so what
+    /// answers must not belong to the main one.
+    private nonisolated static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 
     /// The system stopped the output: keep the place, and load again from it
@@ -158,14 +191,20 @@ final class AudioController: NSObject {
         let reason = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
             .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
         if reason == .oldDeviceUnavailable {
-            Task { @MainActor [weak self] in self?.model?.player.engineStopped() }
+            Task { @MainActor [weak self] in
+                self?.interruptedWhilePlaying = false
+                self?.model?.player.engineStopped()
+            }
         }
     }
 
     @objc nonisolated private func servicesReset(_ notification: Notification) {
         Task { @MainActor [weak self] in
-            self?.activate()
-            self?.unload()
+            guard let self, let player = self.model?.player else { return }
+            let playing = player.isPlaying
+            self.unload()
+            // which sets the audio session up again
+            if playing { player.resume() }
         }
     }
 }
@@ -209,12 +248,19 @@ struct KeychainSecrets: SecretStore {
     }
 }
 
-/// The continuation of a connection attempt; touched only on its queue.
-private final class Waiting: @unchecked Sendable {
+/// How a connection attempt ended, whichever of the end and the wait for it
+/// comes first. Only the first end counts. Touched only on the stream's queue.
+private final class Outcome: @unchecked Sendable {
+    private var result: Result<Void, Error>?
     private var continuation: CheckedContinuation<Void, Error>?
-    init(_ continuation: CheckedContinuation<Void, Error>) { self.continuation = continuation }
-    var isWaiting: Bool { continuation != nil }
+
+    func wait(_ continuation: CheckedContinuation<Void, Error>) {
+        if let result { continuation.resume(with: result) } else { self.continuation = continuation }
+    }
+
     func finish(_ result: Result<Void, Error>) {
+        guard self.result == nil else { return }
+        self.result = result
         continuation?.resume(with: result)
         continuation = nil
     }
@@ -241,24 +287,32 @@ final class NetworkStream: ByteStream, @unchecked Sendable {
     }
 
     private func start() async throws {
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-                let waiting = Waiting(done)
-                connection.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready: waiting.finish(.success(()))
-                    case .failed, .cancelled: waiting.finish(.failure(AlignError.unreachable))
-                    default: break
+        let outcome = Outcome()
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready: outcome.finish(.success(()))
+            case .failed, .cancelled: outcome.finish(.failure(AlignError.unreachable))
+            // The PC is there and does not listen: waiting will not change it.
+            case .waiting(.posix(.ECONNREFUSED)): outcome.finish(.failure(AlignError.unreachable))
+            default: break
+            }
+        }
+        // Waiting for a route or permission is not for ever.
+        queue.asyncAfter(deadline: .now() + 20) { outcome.finish(.failure(AlignError.unreachable)) }
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                    queue.async { [self] in
+                        outcome.wait(done)
+                        connection.start(queue: queue)
                     }
                 }
-                connection.start(queue: queue)
-                // Waiting for a route or permission is not for ever.
-                queue.asyncAfter(deadline: .now() + 20) { [connection] in
-                    if waiting.isWaiting { connection.cancel() }
-                }
+            } onCancel: {
+                queue.async { outcome.finish(.failure(CancellationError())) }
             }
-        } onCancel: {
+        } catch {
             connection.cancel()
+            throw error
         }
     }
 

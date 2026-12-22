@@ -72,7 +72,11 @@ public struct PlayQueue: Sendable {
     public mutating func advance(natural: Bool) -> QueueItem? {
         if natural && repeatMode == .one { return current }
         if manual.isEmpty && upcoming.isEmpty && repeatMode == .all && !context.isEmpty {
-            upcoming = shuffled ? shuffle(context) : context
+            // new items: the same songs are still in the history, and going
+            // back brings those into this list
+            for played in shuffled ? shuffle(context) : context {
+                upcoming.append(item(played.trackID, played.origin))
+            }
         }
         let next: QueueItem
         if !manual.isEmpty {

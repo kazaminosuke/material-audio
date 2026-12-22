@@ -5,6 +5,7 @@ import Observation
 /// Why a song is not sounding.
 public enum PlaybackProblem: Error, Equatable, Sendable {
     /// a newer request took over; nothing to report
+    /// (from an engine still asked for the song: the core let go of it itself)
     case superseded
     /// this song cannot be had
     case unavailable
@@ -73,6 +74,8 @@ public final class PlayerModel {
     @ObservationIgnored private var known: [String: Track] = [:]
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var loaded = false
+    /// it played to its end while paused: the next one is due
+    @ObservationIgnored private var finished = false
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var retries = 0
     @ObservationIgnored private var soundingSince: Date?
@@ -133,6 +136,7 @@ public final class PlayerModel {
         loading?.cancel()
         loading = nil
         loaded = false
+        finished = false
         soundingSince = nil
         engine.stop()
     }
@@ -170,8 +174,13 @@ public final class PlayerModel {
 
     private func stopped(by found: PlaybackProblem) {
         switch found {
-        case .superseded:
+        case .superseded where retries < Self.retryDelays.count, .signInRequired where retries == 0:
+            // Another account or output replaced the one the song came through.
+            retries += 1
+            start()
             return
+        case .superseded:
+            problem = .failed
         case .offline where retries < Self.retryDelays.count:
             retries += 1
             engine.stop()
@@ -208,15 +217,33 @@ public final class PlayerModel {
         } else {
             abandon()
             positionMs = 0
-            state = .paused
+            waitForMore()
+        }
+    }
+
+    /// Everything has played: go on with similar songs once they are known.
+    /// They may be on their way, or could not be had when they were asked for.
+    private func waitForMore() {
+        state = .paused
+        refill()
+        guard filling != nil else { return }
+        state = .loading
+        let ticket = generation
+        loading = Task { [weak self] in
+            while let self, self.generation == ticket, let filling = self.filling { await filling.value }
+            guard let self, self.generation == ticket else { return }
+            if self.queue.advance(natural: true) != nil {
+                self.loadCurrent(autoplaying: true)
+            } else {
+                self.state = .paused
+            }
         }
     }
 
     public func toggle() {
         switch state {
         case .playing, .loading: pause()
-        case .paused: resume()
-        case .failed: retry()
+        case .paused, .failed: resume()
         case .idle: break
         }
     }
@@ -229,10 +256,10 @@ public final class PlayerModel {
     }
 
     public func pause() {
+        // This may find that the song just ended, or broke, and load again.
+        if state == .playing { tick() }
         switch state {
         case .playing:
-            tick()
-            guard state == .playing else { return }
             engine.pause()
             state = .paused
         case .loading:
@@ -243,8 +270,11 @@ public final class PlayerModel {
         }
     }
 
+    /// Play, or try again after a failure.
     public func resume() {
+        if state == .failed { return retry() }
         guard state == .paused else { return }
+        if finished { return ended() }
         guard loaded else { return start() }
         willStartAudio()
         do {
@@ -259,6 +289,7 @@ public final class PlayerModel {
     public func seek(ms: Int) {
         guard current != nil, state != .failed else { return }
         positionMs = max(0, durationMs > 0 ? min(ms, durationMs) : ms)
+        finished = false
         if loaded { engine.seek(ms: positionMs) }
     }
 
@@ -332,13 +363,21 @@ public final class PlayerModel {
     public func tick() {
         guard loaded, state == .playing || state == .paused else { return }
         let status = engine.status()
+        if status.problem == .superseded {
+            // nothing is loaded there any more, so its position says nothing
+            loaded = false
+            if state == .playing { stopped(by: .superseded) }
+            return
+        }
         if status.durationMs > 0 && durationMs == 0 { durationMs = status.durationMs }
-        positionMs = max(0, durationMs > 0 ? min(status.positionMs, durationMs) : status.positionMs)
+        let position = max(0, durationMs > 0 ? min(status.positionMs, durationMs) : status.positionMs)
+        // what shows it is not told when nothing moved
+        if position != positionMs { positionMs = position }
         if let problem = status.problem {
             loaded = false
             if state == .playing { stopped(by: problem) }
-        } else if status.ended && state == .playing {
-            ended()
+        } else if status.ended {
+            if state == .playing { ended() } else { finished = true }
         } else if let since = soundingSince, Date().timeIntervalSince(since) > 15 {
             retries = 0
             soundingSince = nil
@@ -368,11 +407,14 @@ public final class PlayerModel {
             let more = (try? await catalog.radio(after: current, excluding: heard)) ?? []
             guard let self else { return }
             self.filling = nil
-            if self.autoplay && self.queue.upcoming.count < 2 {
-                self.remember(more)
-                self.queue.extend(more.map(\.id))
-                if self.loaded { self.preloadNext() }
-            }
+            // Something else was chosen meanwhile: these would not go with it.
+            guard self.current?.id == current.id else { return self.refill() }
+            guard self.autoplay, self.queue.repeatMode == .off, self.queue.upcoming.count < 2 else { return }
+            let queued = Set((self.queue.upcoming + self.queue.manual).map(\.trackID))
+            let fresh = more.filter { !queued.contains($0.id) }
+            self.remember(fresh)
+            self.queue.extend(fresh.map(\.id))
+            if self.loaded { self.preloadNext() }
         }
     }
 

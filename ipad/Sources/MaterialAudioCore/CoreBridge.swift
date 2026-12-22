@@ -11,9 +11,10 @@ public struct CoreError: Error, Equatable, Sendable {
     /// The core answers in fixed sentences; this is what each means here.
     public var catalogError: CatalogError {
         switch message {
-        case "Could not communicate with YouTube Music.": return .unreachable
+        case "Could not communicate with YouTube Music.",
+             "Could not seek within the YouTube Music stream.": return .unreachable
         case "This song cannot be played.", "This item is unavailable on YouTube Music.": return .unavailable
-        case "YouTube Music refused this request.": return .refused
+        case "YouTube Music refused this request.", "YouTube Music stopped sending this song.": return .refused
         case "YouTube Music did not confirm the supplied signed-in session.": return .sessionExpired
         default: return .failed
         }
@@ -80,6 +81,8 @@ public final class CoreBridge: @unchecked Sendable {
             try await withCheckedThrowingContinuation { continuation in
                 lock.withLock { waiting[id] = continuation }
                 start(handle, id)
+                // cancelled before the core knew the request: say it again
+                if Task.isCancelled { swiftify_core_youtube_cancel_request(handle, id) }
             }
         } onCancel: {
             swiftify_core_youtube_cancel_request(handle, id)

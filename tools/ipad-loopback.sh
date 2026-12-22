@@ -22,6 +22,11 @@ for _ in $(seq 300); do
     kill -0 "$server" 2>/dev/null || { echo "the server did not start" >&2; exit 1; }
     sleep 0.2
 done
+if [[ $(uname) == Linux ]]; then
+    # the engine's own test plays into a device that makes no sound
+    printf 'pcm.!default { type null }\nctl.!default { type null }\n' > "$work/alsa.conf"
+    export ALSA_CONFIG_PATH="$work/alsa.conf" SWIFTIFY_TEST_OUTPUT=1
+fi
 SA01_ADDRESS=$(cat "$work/address") swift test --package-path "$root/ipad" "$@"
 wait "$server"
 server=

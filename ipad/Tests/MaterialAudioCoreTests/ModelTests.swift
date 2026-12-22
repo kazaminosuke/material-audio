@@ -152,6 +152,31 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(rig.model.home.value)
     }
 
+    func testTheFirstPageIsAskedForOnceAndAfterTheAccount() async throws {
+        let rig = Rig()
+        await rig.model.start()
+        await rig.model.start()
+        XCTAssertEqual(rig.catalog.homeAsked, 1)
+        XCTAssertNotNil(rig.model.home.value)
+
+        try rig.secrets.write(Data(YouTubeSession(cookies: ["SAPISID": "x"], userAgent: "Test/1234567").json.utf8))
+        let again = Rig(directory: rig.directory, secrets: rig.secrets)
+        await again.model.start()
+        XCTAssertTrue(again.model.account.isSignedIn)
+        for _ in 0 ..< 100 where again.model.home.value == nil { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(again.catalog.homeAsked, 1)
+        XCTAssertEqual(again.session.sessions.count, 1)
+    }
+
+    func testSigningOutPausesWhatPlaysThroughTheAccount() async {
+        let rig = Rig()
+        await rig.model.account.signIn(YouTubeSession(cookies: ["SAPISID": "x"], userAgent: "Test/1234567"))
+        await start(rig, 0)
+        await rig.model.signOut()
+        XCTAssertEqual(rig.model.player.state, .paused)
+        XCTAssertFalse(rig.engine.playing)
+    }
+
     func testLikesGoToTheAccountOnlyWhenSignedInAndComeBackWhenRefused() async {
         let rig = Rig()
         let song = rig.all[0]
@@ -289,6 +314,15 @@ final class AppModelTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(rig.model.alignState, .idle)
         XCTAssertNotEqual(rig.model.lyrics?.origin, .pc)
+    }
+
+    func testAnAnswerGivenUpByTheTransportEndsTheWait() async {
+        let rig = Rig(aligner: FakeAligner { _ in throw CancellationError() })
+        await start(rig, 1)
+        rig.model.requestPCTiming()
+        await rig.model.waitForAlignment()
+        XCTAssertEqual(rig.model.alignState, .idle)
+        XCTAssertNil(rig.model.alignTrackID)
     }
 
     func testAutomaticRequestsAreOptInAndOncePerSong() async {

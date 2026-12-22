@@ -25,6 +25,8 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     private var _actions: [CatalogAction] = []
     private var _better: [String: String] = [:]
     private var _betterAsked: [String] = []
+    private var _radioDelayMs = 0
+    private var _homeAsked = 0
 
     /// Every request fails with this.
     var failure: CatalogError? {
@@ -32,6 +34,11 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         set { lock.withLock { _failure = newValue } }
     }
     var actions: [CatalogAction] { lock.withLock { _actions } }
+    var radioDelayMs: Int {
+        get { lock.withLock { _radioDelayMs } }
+        set { lock.withLock { _radioDelayMs = newValue } }
+    }
+    var homeAsked: Int { lock.withLock { _homeAsked } }
     /// what another source has, by track ID
     var better: [String: String] {
         get { lock.withLock { _better } }
@@ -66,6 +73,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     }
 
     func home(continuation: String?) async throws -> HomePage {
+        lock.withLock { _homeAsked += 1 }
         try check()
         if continuation != nil {
             return HomePage(shelves: [Shelf(id: "more", title: "More", items: [.track(all[1])])])
@@ -96,6 +104,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     }
 
     func radio(after track: Track, excluding: Set<String>) async throws -> [Track] {
+        if radioDelayMs > 0 { try await Task.sleep(for: .milliseconds(radioDelayMs)) }
         try check()
         let others = all.filter { $0.id != track.id }
         let fresh = others.filter { !excluding.contains($0.id) }

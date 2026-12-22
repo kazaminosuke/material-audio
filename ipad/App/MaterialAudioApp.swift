@@ -8,6 +8,9 @@ struct MaterialAudioApp: App {
     @StateObject private var receiver = Receiver()
 
     init() {
+        // A connection iOS closed while the app was suspended is an error to
+        // the one writing to it, not the end of the app.
+        signal(SIGPIPE, SIG_IGN)
         let directory = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory).appendingPathComponent("MaterialAudio", isDirectory: true)
         // Only running out of threads or memory can stop the core starting.
@@ -41,14 +44,10 @@ struct MaterialAudioApp: App {
                     receiver.pairing.restore(onLaunch: true) { [receiver] invitation in
                         if !model.player.isPlaying { receiver.connect(invitation) }
                     }
+                    // not the window's task: it goes on when the window closes
+                    Task { await model.start() }
                 }
-                .task { await model.account.restore() }
-                .onReceive(receiver.$active) { active in
-                    if active {
-                        model.player.pause()
-                        audio.clearNowPlaying()
-                    }
-                }
+                .onReceive(receiver.$active) { audio.isSpeaker = $0 }
         }
     }
 }

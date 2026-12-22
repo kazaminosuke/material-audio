@@ -63,8 +63,15 @@ final class FakeSession: SessionHost, @unchecked Sendable {
 final class MemorySecrets: SecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private var data: Data?
-    func read() throws -> Data? { lock.withLock { data } }
-    func write(_ data: Data) throws { lock.withLock { self.data = data } }
+    private var _failing = false
+    /// The Keychain refuses, as before the first unlock.
+    var failing: Bool {
+        get { lock.withLock { _failing } }
+        set { lock.withLock { _failing = newValue } }
+    }
+    private func check() throws { if failing { throw CocoaError(.fileReadNoPermission) } }
+    func read() throws -> Data? { try check(); return lock.withLock { data } }
+    func write(_ data: Data) throws { try check(); lock.withLock { self.data = data } }
     func delete() throws { lock.withLock { data = nil } }
 }
 
@@ -122,11 +129,12 @@ struct Rig {
     let catalog = FakeCatalog()
     let engine = FakeEngine()
     let session = FakeSession()
-    let secrets = MemorySecrets()
+    let secrets: MemorySecrets
     let model: AppModel
 
     init(aligner: FakeAligner = FakeAligner(handler: { timedReply($0) }), paired: Bool = true,
-         directory: URL? = nil) {
+         directory: URL? = nil, secrets: MemorySecrets = MemorySecrets()) {
+        self.secrets = secrets
         let endpoint: AlignEndpoint? = paired
             ? AlignEndpoint(host: "192.168.0.2", port: 24864, secret: Data(count: 16)) : nil
         model = AppModel(directory: directory ?? self.directory, catalog: catalog, engine: engine,

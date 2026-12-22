@@ -110,9 +110,6 @@ struct RootView: View {
         .environment(navigator)
         .preferredColorScheme(model.settings.appearance == .system ? nil : (dark ? .dark : .light))
         .task(id: model.player.current?.id) { await recolor() }
-        .task {
-            await model.loadHome()
-        }
         .sheet(isPresented: $navigator.showsSignIn) {
             SignInView { session in Task { await model.account.signIn(session) } }
         }

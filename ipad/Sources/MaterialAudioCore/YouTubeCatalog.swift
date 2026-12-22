@@ -38,7 +38,11 @@ enum CoreReply {
                      artworkURL: optional(row["artworkURL"]), source: .youtube(id))
     }
 
-    static func tracks(_ value: Any?) -> [Track] { rows(value).compactMap(track) }
+    /// Each song once: a list that names one twice cannot be shown or played from.
+    static func tracks(_ value: Any?) -> [Track] {
+        var seen = Set<String>()
+        return rows(value).compactMap(track).filter { seen.insert($0.id).inserted }
+    }
 
     static func card(_ row: Object, kind: Card.Kind? = nil) -> Card? {
         guard let kind = Card.Kind(rawValue: text(row["kind"])) ?? kind else { return nil }
@@ -52,7 +56,10 @@ enum CoreReply {
                     owned: row["owned"] as? Bool ?? false)
     }
 
-    static func cards(_ value: Any?, kind: Card.Kind) -> [Card] { rows(value).compactMap { card($0, kind: kind) } }
+    static func cards(_ value: Any?, kind: Card.Kind) -> [Card] {
+        var seen = Set<String>()
+        return rows(value).compactMap { card($0, kind: kind) }.filter { seen.insert($0.id).inserted }
+    }
 
     static func home(_ reply: Object, offset: String) -> HomePage {
         let shelves = rows(reply["shelves"]).enumerated().compactMap { index, shelf -> Shelf? in

@@ -147,6 +147,20 @@ public final class LibraryStore {
     /// Copy a chosen file into the app. The original is left alone.
     public func importFile(at source: URL, title: String?, artist: String?, album: String?,
                            durationMs: Int) throws -> Track {
+        let track = try Self.copyIn(source, to: musicDirectory, title: title, artist: artist, album: album,
+                                    durationMs: durationMs)
+        add(track)
+        return track
+    }
+
+    func add(_ track: Track) {
+        saved.imports.append(track)
+        commit()
+    }
+
+    /// The part of an import that takes time, for any thread.
+    nonisolated static func copyIn(_ source: URL, to musicDirectory: URL, title: String?, artist: String?,
+                                   album: String?, durationMs: Int) throws -> Track {
         guard durationMs > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let uuid = UUID().uuidString
         let kind = source.pathExtension.lowercased()
@@ -158,17 +172,16 @@ public final class LibraryStore {
             return trimmed.isEmpty ? fallback : trimmed
         }
         let albumName = text(album, or: "")
-        let track = Track(id: "file-" + uuid,
-                          title: text(title, or: source.deletingPathExtension().lastPathComponent),
-                          artist: text(artist, or: ""), album: albumName,
-                          albumID: albumName.isEmpty ? "" : "local-" + String(stableHash(albumName)),
-                          durationMs: durationMs, source: .file(name: name))
-        saved.imports.append(track)
-        commit()
-        return track
+        return Track(id: "file-" + uuid,
+                     title: text(title, or: source.deletingPathExtension().lastPathComponent),
+                     artist: text(artist, or: ""), album: albumName,
+                     albumID: albumName.isEmpty ? "" : "local-" + String(stableHash(albumName)),
+                     durationMs: durationMs, source: .file(name: name))
     }
 
-    public func url(of track: Track) -> URL? {
+    public func url(of track: Track) -> URL? { Self.url(of: track, in: musicDirectory) }
+
+    nonisolated static func url(of track: Track, in musicDirectory: URL) -> URL? {
         guard case let .file(name) = track.source, !name.contains("/"), name != ".." else { return nil }
         return musicDirectory.appendingPathComponent(name)
     }

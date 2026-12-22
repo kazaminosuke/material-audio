@@ -10,23 +10,43 @@ public final class CorePlaybackEngine: PlaybackEngine {
     private let file: (String) -> URL
     private var seeking: (target: Int, ticket: Int)?
     private var seekTicket = 0
+    private var loadTicket = 0
     private var outputIsStale = false
+    /// a new output being made
+    private var restarting: Task<Void, Never>?
     private var quality: UInt32 = 0
 
     public init(bridge: CoreBridge, musicDirectory: URL) {
         self.bridge = bridge
         file = { musicDirectory.appendingPathComponent($0) }
+        // The iPad has its own volume: the core gives all it has.
+        setVolume(1)
+    }
+
+    private func setVolume(_ volume: Float) {
+        _ = CoreBridge.take(swiftify_core_set_volume(bridge.handle, volume))
     }
 
     public func load(_ track: Track, startMs: Int) async throws {
         seeking = nil
+        loadTicket += 1
+        let ticket = loadTicket
         let quality = quality
         if outputIsStale || swiftify_core_audio_output_stalled(bridge.handle) {
             outputIsStale = false
-            _ = try? await bridge.call { swiftify_core_restart_audio_output($0, $1) }
-            // paused or skipped meanwhile
-            try Task.checkCancellation()
+            restarting = Task { [bridge, restarting] in
+                await restarting?.value
+                _ = try? await bridge.call { swiftify_core_restart_audio_output($0, $1) }
+            }
         }
+        // One begun for a song skipped since is waited for too: it stops
+        // whatever plays when it runs.
+        await restarting?.value
+        // paused or skipped meanwhile
+        try Task.checkCancellation()
+        // The core starts a song at its beginning: that is not heard when the
+        // song goes on from further in.
+        setVolume(startMs > 0 ? 0 : 1)
         do {
             switch track.source {
             case let .youtube(id):
@@ -35,11 +55,17 @@ public final class CorePlaybackEngine: PlaybackEngine {
                 let path = file(name).path
                 _ = try await bridge.call { swiftify_core_play_file($0, $1, path) }
             }
+            if startMs > 0 {
+                let target = Self.position(startMs)
+                _ = try await bridge.call { swiftify_core_seek_async($0, $1, target) }
+                if ticket == loadTicket { setVolume(1) }
+            }
         } catch let error as CoreError {
             throw Self.problem(error)
         }
-        if startMs > 0 { seek(ms: startMs) }
     }
+
+    private static func position(_ ms: Int) -> UInt32 { UInt32(max(0, min(ms, Int(Int32.max)))) }
 
     static func problem(_ error: CoreError) -> PlaybackProblem {
         if error.isSuperseded { return .superseded }
@@ -52,17 +78,22 @@ public final class CorePlaybackEngine: PlaybackEngine {
         }
     }
 
-    public func pause() { _ = CoreBridge.take(swiftify_core_pause(bridge.handle)) }
+    public func pause() {
+        let sought = seeking?.target
+        _ = CoreBridge.take(swiftify_core_pause(bridge.handle))
+        // That withdrew a seek under way, but not the wish for it.
+        if let sought { seek(ms: sought) }
+    }
 
     public func resume() throws { try CoreBridge.check(swiftify_core_play(bridge.handle)) }
 
     public func seek(ms: Int) {
         seekTicket += 1
         let ticket = seekTicket
-        let target = max(0, min(ms, Int(Int32.max)))
-        seeking = (target, ticket)
+        let target = Self.position(ms)
+        seeking = (Int(target), ticket)
         Task { [weak self, bridge] in
-            _ = try? await bridge.call { swiftify_core_seek_async($0, $1, UInt32(target)) }
+            _ = try? await bridge.call { swiftify_core_seek_async($0, $1, target) }
             if self?.seeking?.ticket == ticket { self?.seeking = nil }
         }
     }
@@ -81,7 +112,10 @@ public final class CorePlaybackEngine: PlaybackEngine {
             status.positionMs = seeking.target
             return status
         }
-        if clock.flags & UInt32(SWIFTIFY_CLOCK_REFUSED) != 0 {
+        if clock.flags & UInt32(SWIFTIFY_CLOCK_LOCAL) == 0 {
+            // a change of account or output took the song away
+            status.problem = .superseded
+        } else if clock.flags & UInt32(SWIFTIFY_CLOCK_REFUSED) != 0 {
             status.problem = .refused
         } else if clock.flags & UInt32(SWIFTIFY_CLOCK_INPUT_ERROR) != 0
                     || swiftify_core_audio_output_stalled(bridge.handle) {

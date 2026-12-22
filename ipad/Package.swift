@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The UI-independent half of the iPad app: every state transition it shows is
 // here and tested with `swift test`, on Linux too. It links the Rust core, so
-// run it through tools/ipad-test.sh, which builds that first. The app itself is
+// run it through tools/ipad-loopback.sh, which builds that first. The app itself is
 // built by MaterialAudio.xcodeproj, which compiles these sources with App/.
 import PackageDescription
 

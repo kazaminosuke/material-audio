@@ -87,6 +87,8 @@ public final class AccountModel {
     @ObservationIgnored private let catalog: CatalogService
     @ObservationIgnored private let store: SecretStore
     @ObservationIgnored private var generation = 0
+    /// a new sign-in that could not be checked yet, and so is not saved
+    @ObservationIgnored private var unsaved: YouTubeSession?
     /// the account came or went: what it showed is stale
     @ObservationIgnored public var didChange: () -> Void = {}
 
@@ -96,11 +98,27 @@ public final class AccountModel {
         self.store = store
     }
 
-    /// At launch, and to try again.
+    /// The saved sign-in, at launch.
     public func restore() async {
-        guard let data = try? store.read(),
-              let session = try? JSONDecoder().decode(YouTubeSession.self, from: data) else { return }
-        await use(session, saving: false)
+        let ticket = generation
+        // The Keychain may take its time, which the first screen should not wait for.
+        let read = await Task.detached { [store] in Result { try store.read() } }.value
+        guard generation == ticket else { return }
+        switch read {
+        case .failure:
+            state = .unreachable
+        case let .success(data):
+            guard let data, let session = try? JSONDecoder().decode(YouTubeSession.self, from: data) else {
+                state = .signedOut
+                return
+            }
+            await use(session, saving: false)
+        }
+    }
+
+    /// Check again what could not be checked.
+    public func retry() async {
+        if let unsaved { await use(unsaved, saving: true) } else { await restore() }
     }
 
     public func signIn(_ session: YouTubeSession) async { await use(session, saving: true) }
@@ -109,22 +127,38 @@ public final class AccountModel {
         generation += 1
         let ticket = generation
         state = .checking
+        unsaved = saving ? session : nil
+        var taken = false
         do {
             try await host.setSession(session.json)
+            taken = true
             let info = try await catalog.account()
             guard generation == ticket else { return }
             if saving { try store.write(Data(session.json.utf8)) }
+            unsaved = nil
             state = .signedIn(info)
             didChange()
         } catch {
             guard generation == ticket else { return }
             let found = (error as? CoreError)?.catalogError ?? error as? CatalogError
-            state = found == .unreachable ? .unreachable : found == .sessionExpired ? .expired : .failed
+            if found == .unreachable {
+                state = .unreachable
+                return
+            }
+            unsaved = nil
+            if taken {
+                // The core must not go on as an account that is not shown.
+                try? await host.setSession("")
+                guard generation == ticket else { return }
+            }
+            // A saved one is still there, to be tried again or removed.
+            state = found == .sessionExpired ? .expired : saving ? .failed : .unreachable
         }
     }
 
     public func signOut() async {
         generation += 1
+        unsaved = nil
         state = .signedOut
         try? store.delete()
         try? await host.setSession("")

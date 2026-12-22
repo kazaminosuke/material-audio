@@ -94,8 +94,9 @@ public final class AppModel {
     }
 
     @ObservationIgnored private let engine: PlaybackEngine
-    @ObservationIgnored private let embeddedLyrics: (URL) -> String?
+    @ObservationIgnored private let embeddedLyrics: @Sendable (URL) -> String?
     @ObservationIgnored private let searchDelayMs: Int
+    @ObservationIgnored private var started = false
     @ObservationIgnored private var homeTicket = 0
     /// the catalog's words for songs heard since launch
     @ObservationIgnored private var found: [String: String] = [:]
@@ -114,7 +115,7 @@ public final class AppModel {
     public init(directory: URL, catalog: CatalogService, engine: PlaybackEngine, session: SessionHost,
                 secrets: SecretStore, aligner: RemoteLyricsAligner, extractor: AudioExtractor,
                 endpoint: @escaping @MainActor () async -> AlignEndpoint?, queue: PlayQueue = PlayQueue(),
-                embeddedLyrics: @escaping (URL) -> String? = { _ in nil }, searchDelayMs: Int = 350,
+                embeddedLyrics: @escaping @Sendable (URL) -> String? = { _ in nil }, searchDelayMs: Int = 350,
                 retrySleep: @escaping @Sendable (Int) async throws -> Void = {
                     try await Task.sleep(for: .seconds($0))
                 }) {
@@ -137,11 +138,20 @@ public final class AppModel {
         player.didChangeTrack = { [weak self] in self?.trackChanged() }
         player.isSignedIn = { [weak self] in self?.account.isSignedIn ?? false }
         account.didChange = { [weak self] in
-            Task { @MainActor [weak self] in
-                await self?.loadAccountPlaylists()
-                await self?.loadHome()
-            }
+            Task { @MainActor [weak self] in await self?.loadHome() }
+            Task { @MainActor [weak self] in await self?.loadAccountPlaylists() }
         }
+    }
+
+    /// Once per launch, however often the system makes a new window: taking
+    /// up the sign-in again would stop what plays.
+    public func start() async {
+        guard !started else { return }
+        started = true
+        // The first page is another one with an account, and a request under
+        // way when the account changes comes to nothing.
+        await account.restore()
+        if !account.isSignedIn { await loadHome() }
     }
 
     public func track(_ id: String) -> Track? { player.track(id) ?? library.track(id) }
@@ -268,6 +278,12 @@ public final class AppModel {
         await account.signIn(try await aligner.session(endpoint: endpoint))
     }
 
+    public func signOut() async {
+        // it plays through the account
+        if player.current?.videoID != nil { player.pause() }
+        await account.signOut()
+    }
+
     /// Kept on this iPad at once, and on the account when signed in.
     public func toggleLike(_ track: Track) async {
         let on = !library.isLiked(track.id)
@@ -304,7 +320,8 @@ public final class AppModel {
         if lyricsStore.record(for: track.id).userText == nil {
             var base: CatalogLyrics?
             if let file = library.url(of: track) {
-                base = embeddedLyrics(file).map { CatalogLyrics(text: $0) }
+                base = await Task.detached { [embeddedLyrics] in embeddedLyrics(file) }.value
+                    .map { CatalogLyrics(text: $0) }
             } else {
                 base = await catalog.lyrics(for: track)
             }
@@ -422,6 +439,10 @@ public final class AppModel {
             let outcome: Result<AlignResult, AlignError>?
             do {
                 guard let target = await endpoint() else { throw AlignError.notPaired }
+                // known before the whole song is decoded for it
+                guard AlignRequest.make(track: track, lyrics: source, pcm: Data()) != nil else {
+                    throw AlignError.refused("unsupported")
+                }
                 let pcm = try await extractor.pcm16kMono(for: track, file: file)
                 try Task.checkCancellation()
                 guard let request = AlignRequest.make(track: track, lyrics: source, pcm: pcm) else {
@@ -437,7 +458,8 @@ public final class AppModel {
             } catch {
                 outcome = .failure(.refused("audioFailed"))
             }
-            guard let self, self.alignGeneration == ticket, let outcome else { return }
+            guard let self, self.alignGeneration == ticket else { return }
+            guard let outcome else { return self.cancelAlignment() }
             self.alignTask = nil
             switch outcome {
             case let .success(result):
