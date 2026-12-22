@@ -6,23 +6,66 @@ import XCTest
 @MainActor
 final class FakeEngine: PlaybackEngine {
     var loaded: [String] = []
+    var starts: [Int] = []
+    var preloaded: String?
+    var quality = AppSettings.Quality.automatic
     var playing = false
     var positionMs = 0
-    var unreadable = Set<String>()
-    var endHandlers: [() -> Void] = []
+    var ended = false
+    var broken: PlaybackProblem?
+    /// by track ID: what loading it says
+    var refusing: [String: PlaybackProblem] = [:]
+    /// taken one per load before anything else
+    var failuresAhead: [PlaybackProblem] = []
+    var loadDelayMs = 0
+    private var generation = 0
 
-    func load(_ track: Track, onEnd: @escaping () -> Void) throws {
-        if unreadable.contains(track.id) { throw CocoaError(.fileReadCorruptFile) }
+    func load(_ track: Track, startMs: Int) async throws {
+        generation += 1
+        let ticket = generation
+        if loadDelayMs > 0 { try await Task.sleep(for: .milliseconds(loadDelayMs)) }
+        guard ticket == generation else { throw PlaybackProblem.superseded }
+        if !failuresAhead.isEmpty { throw failuresAhead.removeFirst() }
+        if let problem = refusing[track.id] { throw problem }
         loaded.append(track.id)
-        playing = false
-        positionMs = 0
-        endHandlers.append(onEnd)
+        starts.append(startMs)
+        positionMs = startMs
+        ended = false
+        broken = nil
+        playing = true
     }
-    func play() throws { playing = true }
-    func pause() { playing = false }
+    func pause() { generation += 1; playing = false }
+    func resume() throws { playing = true }
     func seek(ms: Int) { positionMs = ms }
-    func stop() { playing = false }
-    func finish() { endHandlers.last?() }
+    func stop() { pause() }
+    func status() -> EngineStatus {
+        EngineStatus(positionMs: positionMs, ended: ended, problem: broken)
+    }
+    func preload(_ track: Track?) { preloaded = track?.id }
+    func qualityChanged(_ quality: AppSettings.Quality) { self.quality = quality }
+}
+
+final class FakeSession: SessionHost, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _sessions: [String] = []
+    private var _failure: CatalogError?
+    var sessions: [String] { lock.withLock { _sessions } }
+    var failure: CatalogError? {
+        get { lock.withLock { _failure } }
+        set { lock.withLock { _failure = newValue } }
+    }
+    func setSession(_ json: String) async throws {
+        if let failure, !json.isEmpty { throw failure }
+        lock.withLock { _sessions.append(json) }
+    }
+}
+
+final class MemorySecrets: SecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+    func read() throws -> Data? { lock.withLock { data } }
+    func write(_ data: Data) throws { lock.withLock { self.data = data } }
+    func delete() throws { lock.withLock { data = nil } }
 }
 
 struct FakeAligner: RemoteLyricsAligner {
@@ -31,6 +74,9 @@ struct FakeAligner: RemoteLyricsAligner {
                progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
         progress(0.5)
         return try await handler(request)
+    }
+    func session(endpoint: AlignEndpoint) async throws -> YouTubeSession {
+        YouTubeSession(cookies: ["SAPISID": "from-pc"], userAgent: "Test/1234567")
     }
 }
 
@@ -54,11 +100,29 @@ func temporaryDirectory() -> URL {
     return url
 }
 
+/// Let the player run its load and everything it set off.
+@MainActor
+func settle(_ rig: Rig) async {
+    await rig.model.player.waitForLoad()
+    await rig.model.waitForLyrics()
+    await rig.model.player.waitForRefill()
+}
+
+/// Make the song playing end, as the engine would report it.
+@MainActor
+func finish(_ rig: Rig) async {
+    rig.engine.ended = true
+    rig.model.player.tick()
+    await rig.model.player.waitForLoad()
+}
+
 @MainActor
 struct Rig {
     let directory = temporaryDirectory()
-    let catalog = DemoCatalog()
+    let catalog = FakeCatalog()
     let engine = FakeEngine()
+    let session = FakeSession()
+    let secrets = MemorySecrets()
     let model: AppModel
 
     init(aligner: FakeAligner = FakeAligner(handler: { timedReply($0) }), paired: Bool = true,
@@ -66,8 +130,9 @@ struct Rig {
         let endpoint: AlignEndpoint? = paired
             ? AlignEndpoint(host: "192.168.0.2", port: 24864, secret: Data(count: 16)) : nil
         model = AppModel(directory: directory ?? self.directory, catalog: catalog, engine: engine,
-                         aligner: aligner, extractor: ShortExtractor(), endpoint: { endpoint },
-                         queue: PlayQueue(randomSeed: 7))
+                         session: session, secrets: secrets, aligner: aligner, extractor: ShortExtractor(),
+                         endpoint: { endpoint }, queue: PlayQueue(randomSeed: 7), searchDelayMs: 0,
+                         retrySleep: { _ in await Task.yield() })
     }
 
     var all: [Track] { catalog.albums.flatMap(\.tracks) }

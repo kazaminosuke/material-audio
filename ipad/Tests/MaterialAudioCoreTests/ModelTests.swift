@@ -77,33 +77,39 @@ final class LibraryTests: XCTestCase {
         let source = directory.appendingPathComponent("曲 one.m4a")
         try Data([1, 2, 3]).write(to: source)
         let store = LibraryStore(directory: directory)
-        store.toggleLike("a")
-        store.toggleLike("b")
-        store.toggleLike("a")
+        let a = FakeCatalog().albums[0].tracks[0], b = FakeCatalog().albums[0].tracks[1]
+        store.setLiked(a, true)
+        store.setLiked(b, true)
+        store.setLiked(a, false)
         XCTAssertNil(store.createPlaylist("   "))
         let list = store.createPlaylist(" Mine ")!
-        store.add("a", to: list.id)
-        store.add("a", to: list.id)
-        store.add("b", to: list.id)
+        store.add(a, to: list.id)
+        store.add(a, to: list.id)
+        store.add(b, to: list.id)
         store.move(in: list.id, from: [1], to: 0)
         store.rename(list.id, to: "")
         let track = try store.importFile(at: source, title: " ", artist: "X", album: nil, durationMs: 1000)
         XCTAssertEqual(track.title, "曲 one")
         XCTAssertThrowsError(try store.importFile(at: source, title: nil, artist: nil, album: nil, durationMs: 0))
-        store.add(track.id, to: list.id)
+        store.add(track, to: list.id)
 
         let again = LibraryStore(directory: directory)
-        XCTAssertEqual(again.likedIDs, ["b"])
+        XCTAssertEqual(again.likedIDs, [b.id])
+        // a song is remembered while something names it
+        XCTAssertEqual(again.track(a.id), a)
         XCTAssertEqual(again.playlists[0].title, "Mine")
-        XCTAssertEqual(again.playlists[0].trackIDs, ["b", "a", track.id])
+        XCTAssertEqual(again.playlists[0].trackIDs, [b.id, a.id, track.id])
         XCTAssertTrue(FileManager.default.fileExists(atPath: again.url(of: track)!.path))
         again.deleteImport(track.id)
         XCTAssertFalse(FileManager.default.fileExists(atPath: again.url(of: track)!.path))
-        XCTAssertEqual(again.playlists[0].trackIDs, ["b", "a"])
+        XCTAssertEqual(again.playlists[0].trackIDs, [b.id, a.id])
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
-        again.remove("a", from: list.id)
+        again.remove(a.id, from: list.id)
         again.deletePlaylist(list.id)
-        XCTAssertTrue(LibraryStore(directory: directory).playlists.isEmpty)
+        let last = LibraryStore(directory: directory)
+        XCTAssertTrue(last.playlists.isEmpty)
+        XCTAssertNil(last.track(a.id))
+        XCTAssertEqual(last.track(b.id), b)
     }
 
     func testDamagedLibraryIsKeptAside() throws {
@@ -118,25 +124,63 @@ final class LibraryTests: XCTestCase {
 
 @MainActor
 final class AppModelTests: XCTestCase {
-    func testHomeSearchAndErrorStates() async {
+    func testHomeSearchMoreAndErrorStates() async {
         let rig = Rig()
         await rig.model.loadHome()
-        XCTAssertEqual(rig.model.home.value?.count, 3)
+        XCTAssertEqual(rig.model.home.value?.shelves.count, 2)
+        await rig.model.loadMoreHome()
+        XCTAssertEqual(rig.model.home.value?.shelves.map(\.id), ["picks", "albums", "more"])
+        XCTAssertNil(rig.model.home.value?.continuation)
         rig.model.search("harbor")
         rig.model.search("温室")
         await rig.model.waitForSearch()
         XCTAssertEqual(rig.model.searchState.value?.tracks.map(\.title), ["温室の電源"])
+        await rig.model.loadMoreSongs()
+        XCTAssertEqual(rig.model.searchState.value?.tracks.count, 3)
+        XCTAssertNil(rig.model.searchState.value?.continuation)
         rig.model.search("   ")
         XCTAssertEqual(rig.model.searchState.value?.isEmpty, true)
-        rig.catalog.simulatesFailure = true
+        rig.catalog.failure = .unreachable
         rig.model.search("a")
         await rig.model.waitForSearch()
         XCTAssertTrue(rig.model.searchState.isFailed)
+        // what was shown stays while a refresh fails only if nothing was shown
         await rig.model.loadHome()
         XCTAssertTrue(rig.model.home.isFailed)
-        rig.catalog.simulatesFailure = false
+        rig.catalog.failure = nil
         await rig.model.loadHome()
         XCTAssertNotNil(rig.model.home.value)
+    }
+
+    func testLikesGoToTheAccountOnlyWhenSignedInAndComeBackWhenRefused() async {
+        let rig = Rig()
+        let song = rig.all[0]
+        await rig.model.toggleLike(song)
+        XCTAssertTrue(rig.model.library.isLiked(song.id))
+        XCTAssertTrue(rig.catalog.actions.isEmpty)
+        await rig.model.account.signIn(YouTubeSession(cookies: ["SAPISID": "x"], userAgent: "Test/1234567"))
+        await rig.model.toggleLike(song)
+        XCTAssertEqual(rig.catalog.actions, [.like(videoID: song.id, false)])
+        rig.catalog.failure = .refused
+        await rig.model.toggleLike(song)
+        XCTAssertFalse(rig.model.library.isLiked(song.id))
+        XCTAssertTrue(rig.model.actionFailed)
+    }
+
+    func testLyricsFromElsewhereReplaceCoarseOnesWhenAllowed() async {
+        let rig = Rig()
+        rig.catalog.better = [rig.all[1].id: "[00:01.00]<00:01.00>a <00:02.00>b",
+                              rig.all[2].id: "[00:01.00]found"]
+        await start(rig, 1)
+        XCTAssertEqual(rig.model.lyrics?.lyrics.timing, .word)
+        await start(rig, 2)
+        XCTAssertEqual(rig.model.lyrics?.lyrics.lines.map(\.text), ["found"])
+        // word-timed already: nothing is asked
+        await start(rig, 0)
+        XCTAssertFalse(rig.catalog.betterAsked.contains(rig.all[0].id))
+        rig.model.settings.externalLyrics = false
+        await start(rig, 1)
+        XCTAssertEqual(rig.model.lyrics?.lyrics.timing, .line)
     }
 
     func testSettingsPersist() {
@@ -151,7 +195,7 @@ final class AppModelTests: XCTestCase {
 
     private func start(_ rig: Rig, _ index: Int) async {
         rig.model.player.play(rig.all, at: index)
-        await rig.model.waitForLyrics()
+        await settle(rig)
     }
 
     func testOffsetIsPerSongAndMovesTheTapSeek() async {
@@ -185,9 +229,9 @@ final class AppModelTests: XCTestCase {
         let again = Rig(directory: rig.directory)
         await start(again, 1)
         XCTAssertEqual(again.model.lyrics?.origin, .pc)
-        await again.model.setUsesPCTiming(false)
+        again.model.setUsesPCTiming(false)
         XCTAssertEqual(again.model.lyrics?.origin, .catalog)
-        await again.model.setUsesPCTiming(true)
+        again.model.setUsesPCTiming(true)
         XCTAssertEqual(again.model.lyrics?.origin, .pc)
 
         let track = again.model.player.current!
@@ -269,6 +313,7 @@ final class AppModelTests: XCTestCase {
         let track = try rig.model.library.importFile(at: source, title: "S", artist: nil, album: nil,
                                                      durationMs: 4000)
         rig.model.player.play([track, rig.all[0]])
+        await settle(rig)
         rig.model.deleteImport(track.id)
         XCTAssertEqual(rig.model.player.current?.id, rig.all[0].id)
         XCTAssertEqual(rig.model.player.state, .paused)

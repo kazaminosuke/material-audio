@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
+
+/// The replies of the core's catalogue operations, as values.
+enum CoreReply {
+    typealias Object = [String: Any]
+
+    static func object(_ text: String) throws -> Object {
+        guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? Object else {
+            throw CatalogError.failed
+        }
+        return value
+    }
+
+    static func rows(_ value: Any?) -> [Object] { value as? [Object] ?? [] }
+
+    static func text(_ value: Any?) -> String {
+        if let text = value as? String { return text }
+        if let number = value as? NSNumber { return number.stringValue }
+        // the service's lists of artist names
+        if let names = value as? [Object] { return names.map { text($0["name"]) }.joined(separator: ", ") }
+        return ""
+    }
+
+    static func optional(_ value: Any?) -> String? {
+        let found = text(value)
+        return found.isEmpty ? nil : found
+    }
+
+    static func track(_ row: Object) -> Track? {
+        let id = text(row["id"])
+        guard !id.isEmpty, row["isPlayable"] as? Bool != false else { return nil }
+        let artists = rows(row["artistItems"])
+        return Track(id: id, title: text(row["name"]), artist: text(row["artists"]),
+                     album: text(row["albumName"]), albumID: text(row["albumID"]),
+                     artistID: text(artists.first?["id"]),
+                     durationMs: (row["durationMs"] as? NSNumber)?.intValue ?? 0,
+                     artworkURL: optional(row["artworkURL"]), source: .youtube(id))
+    }
+
+    static func tracks(_ value: Any?) -> [Track] { rows(value).compactMap(track) }
+
+    static func card(_ row: Object, kind: Card.Kind? = nil) -> Card? {
+        guard let kind = Card.Kind(rawValue: text(row["kind"])) ?? kind else { return nil }
+        let id = text(row["id"])
+        guard !id.isEmpty else { return nil }
+        let title = text(row["name"]).isEmpty ? text(row["title"]) : text(row["name"])
+        var detail = text(row["artists"])
+        if detail.isEmpty { detail = text(row["ownerName"]) }
+        if detail.isEmpty { detail = text(row["releaseDate"]) }
+        return Card(kind: kind, id: id, title: title, detail: detail, artworkURL: optional(row["artworkURL"]),
+                    owned: row["owned"] as? Bool ?? false)
+    }
+
+    static func cards(_ value: Any?, kind: Card.Kind) -> [Card] { rows(value).compactMap { card($0, kind: kind) } }
+
+    static func home(_ reply: Object, offset: String) -> HomePage {
+        let shelves = rows(reply["shelves"]).enumerated().compactMap { index, shelf -> Shelf? in
+            var seen = Set<String>()
+            let items = rows(shelf["items"]).compactMap { item -> CatalogItem? in
+                if text(item["kind"]) == "song" {
+                    return (item["song"] as? Object).flatMap(track).map(CatalogItem.track)
+                }
+                return card(item).map(CatalogItem.card)
+            }.filter { seen.insert($0.id).inserted }
+            guard !items.isEmpty else { return nil }
+            return Shelf(id: "\(offset)#\(index)", title: text(shelf["title"]),
+                         subtitle: text(shelf["subtitle"]), items: items)
+        }
+        return HomePage(shelves: shelves, continuation: optional(reply["continuation"]))
+    }
+
+    static func page(_ reply: Object, route: CatalogRoute) -> CollectionPage {
+        var page = CollectionPage(title: text(reply["title"]), artworkURL: optional(reply["artworkURL"]),
+                                  tracks: tracks(reply["items"]), continuation: optional(reply["continuation"]))
+        page.owned = reply["owned"] as? Bool ?? false
+        page.saved = reply["saved"] as? Bool
+        page.subscribed = reply["subscribed"] as? Bool
+        for row in rows(reply["items"]) {
+            if let item = optional(row["playlistItemId"]) { page.itemIDs[text(row["id"])] = item }
+        }
+        switch route {
+        case .album:
+            page.detail = [text(reply["artists"]), text(reply["year"])].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .artist:
+            page.detail = text(reply["subscribers"])
+            page.releases = cards(reply["albums"], kind: .album)
+            let seen = Set(page.tracks.map(\.id))
+            page.tracks += tracks(reply["videos"]).filter { !seen.contains($0.id) }
+        case .playlist, .liked:
+            page.detail = text(reply["description"])
+        }
+        return page
+    }
+
+    /// The service's own lyrics as LRC, or plain text when they are not timed.
+    static func lyrics(_ reply: String) -> CatalogLyrics? {
+        guard let object = try? object(reply) else { return nil }
+        let timed = object["timed"] as? Bool ?? false
+        let lines = rows(object["lines"])
+        guard lines.contains(where: { !text($0["text"]).trimmingCharacters(in: .whitespaces).isEmpty }) else {
+            return nil
+        }
+        let body = lines.map { line -> String in
+            guard timed, let ms = (line["startMs"] as? NSNumber)?.intValue else { return text(line["text"]) }
+            return "[\(stamp(ms))]" + text(line["text"])
+        }.joined(separator: "\n")
+        return CatalogLyrics(text: body, source: text(object["source"]), reference: reply)
+    }
+
+    static func stamp(_ ms: Int) -> String {
+        func pad(_ value: Int, _ width: Int) -> String {
+            let text = String(value)
+            return String(repeating: "0", count: max(0, width - text.count)) + text
+        }
+        return "\(pad(ms / 60_000, 2)):\(pad(ms / 1000 % 60, 2)).\(pad(ms % 1000, 3))"
+    }
+
+    /// What another source answered. Times made for a different recording
+    /// (`originalVersion`) or running past this song are not followed.
+    static func externalLyrics(_ reply: String, durationMs: Int) -> CatalogLyrics? {
+        guard let object = try? object(reply) else { return nil }
+        let synced = text(object["syncedLyrics"])
+        let plain = text(object["plainLyrics"])
+        let source = text(object["provider"])
+        if !synced.isEmpty, object["originalVersion"] as? Bool != true,
+           let parsed = Lyrics.parse(synced, durationMs: durationMs), parsed.timing != .none,
+           durationMs <= 0 || (parsed.lines.last?.startMs ?? 0) <= durationMs + 15_000 {
+            return CatalogLyrics(text: synced, source: source)
+        }
+        guard !plain.isEmpty else { return nil }
+        return CatalogLyrics(text: plain, source: source)
+    }
+}
+
+/// YouTube Music through the Rust core: the same requests the PC app makes.
+public struct YouTubeCatalog: CatalogService {
+    /// The PC's default external sources, best measured first.
+    static let lyricsProviders = ["lyricsplus", "amll", "petitlyrics", "kugou", "netease", "lrclib", "qqmusic",
+                                  "vocadb"]
+    private let bridge: CoreBridge
+    public init(bridge: CoreBridge) { self.bridge = bridge }
+
+    private func send(_ body: [String: Any]) async throws -> CoreReply.Object {
+        do {
+            return try CoreReply.object(await bridge.request(body))
+        } catch let error as CoreError {
+            throw error.catalogError
+        }
+    }
+
+    private func body(_ operation: String, _ fields: [String: Any] = [:], continuation: String? = nil)
+        -> [String: Any] {
+        var body = fields
+        body["operation"] = operation
+        if let continuation { body["continuation"] = continuation }
+        return body
+    }
+
+    public func home(continuation: String?) async throws -> HomePage {
+        let reply = try await send(body("home", continuation: continuation))
+        return CoreReply.home(reply, offset: continuation.map { String(stableHash($0), radix: 16) } ?? "")
+    }
+
+    public func search(_ query: String) async throws -> SearchResults {
+        let reply = try await send(body("search", ["query": query, "all": true]))
+        return SearchResults(tracks: CoreReply.tracks(reply["items"]),
+                             albums: CoreReply.cards(reply["albums"], kind: .album),
+                             artists: CoreReply.cards(reply["artists"], kind: .artist),
+                             playlists: CoreReply.cards(reply["playlists"], kind: .playlist),
+                             continuation: CoreReply.optional(reply["continuation"]))
+    }
+
+    public func moreSongs(_ query: String, continuation: String) async throws
+        -> (tracks: [Track], continuation: String?) {
+        let reply = try await send(body("search", ["query": query, "filter": "songs"], continuation: continuation))
+        return (CoreReply.tracks(reply["items"]), CoreReply.optional(reply["continuation"]))
+    }
+
+    public func page(_ route: CatalogRoute, continuation: String?) async throws -> CollectionPage {
+        let request: [String: Any]
+        switch route {
+        case let .album(id): request = body("album", ["id": id])
+        case let .artist(id): request = body("artist", ["id": id])
+        case let .playlist(id): request = body("playlist", ["id": id], continuation: continuation)
+        case .liked: request = body("liked", continuation: continuation)
+        }
+        return CoreReply.page(try await send(request), route: route)
+    }
+
+    public func radio(after track: Track, excluding: Set<String>) async throws -> [Track] {
+        guard let id = track.videoID else { return [] }
+        let reply = try await send(body("radio", ["id": id]))
+        return CoreReply.tracks(reply["items"]).filter { $0.id != track.id && !excluding.contains($0.id) }
+    }
+
+    public func lyrics(for track: Track) async -> CatalogLyrics? {
+        guard let id = track.videoID,
+              let reply = try? await bridge.request(body("lyrics", ["id": id])) else { return nil }
+        return CoreReply.lyrics(reply)
+    }
+
+    public func betterLyrics(for track: Track, than known: CatalogLyrics?) async -> CatalogLyrics? {
+        guard !track.title.isEmpty, !track.artist.isEmpty, track.durationMs > 0 else { return nil }
+        var fields: [String: Any] = ["title": track.title, "artist": track.artist, "album": track.album,
+                                     "durationMs": track.durationMs, "providers": Self.lyricsProviders]
+        if let id = track.videoID { fields["videoId"] = id }
+        if let reference = known?.reference, let object = try? CoreReply.object(reference) {
+            fields["known"] = object
+        }
+        guard let reply = try? await bridge.request(body("fallback_lyrics", fields)),
+              let found = CoreReply.externalLyrics(reply, durationMs: track.durationMs) else { return nil }
+        // Untimed words never replace what is already there.
+        if known != nil, Lyrics.parse(found.text, durationMs: track.durationMs)?.timing == Lyrics.Timing.none {
+            return nil
+        }
+        return found
+    }
+
+    public func account() async throws -> AccountInfo {
+        let reply = try await send(body("account"))
+        return AccountInfo(name: CoreReply.text(reply["name"]), handle: CoreReply.text(reply["handle"]),
+                           artworkURL: CoreReply.optional(reply["artworkURL"]))
+    }
+
+    public func library(_ kind: LibraryKind, continuation: String?) async throws
+        -> (cards: [Card], continuation: String?) {
+        let operation: String
+        let cardKind: Card.Kind
+        switch kind {
+        case .playlists: (operation, cardKind) = ("playlists", .playlist)
+        case .albums: (operation, cardKind) = ("libraryAlbums", .album)
+        case .artists: (operation, cardKind) = ("libraryArtists", .artist)
+        }
+        let reply = try await send(body(operation, continuation: continuation))
+        return (CoreReply.cards(reply["items"], kind: cardKind), CoreReply.optional(reply["continuation"]))
+    }
+
+    static func request(for action: CatalogAction) -> [String: Any] {
+        switch action {
+        case let .like(id, on): return ["operation": on ? "like" : "unlike", "id": id]
+        case let .saveAlbum(id, on): return ["operation": on ? "albumSave" : "albumUnsave", "id": id]
+        case let .savePlaylist(id, on): return ["operation": on ? "playlistSave" : "playlistUnsave", "id": id]
+        case let .subscribe(id, on): return ["operation": on ? "artistSubscribe" : "artistUnsubscribe", "id": id]
+        case let .createPlaylist(title):
+            return ["operation": "playlistCreate", "title": title, "description": ""]
+        case let .renamePlaylist(id, title):
+            return ["operation": "playlistUpdate", "id": id, "title": title, "description": ""]
+        case let .deletePlaylist(id): return ["operation": "playlistDelete", "id": id]
+        case let .addToPlaylist(id, video): return ["operation": "playlistAdd", "id": id, "videoId": video]
+        case let .removeFromPlaylist(id, video, item):
+            return ["operation": "playlistRemove", "id": id, "videoId": video, "occurrence": item]
+        }
+    }
+
+    @discardableResult
+    public func perform(_ action: CatalogAction) async throws -> String? {
+        let reply = try await send(Self.request(for: action))
+        return CoreReply.optional(reply["playlistId"])
+    }
+}

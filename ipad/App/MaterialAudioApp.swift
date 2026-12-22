@@ -4,33 +4,37 @@ import SwiftUI
 @main
 struct MaterialAudioApp: App {
     @State private var model: AppModel
-    @State private var engine: DeviceAudioEngine
+    @State private var audio: AudioController
     @StateObject private var receiver = Receiver()
-    private let catalog: DemoCatalog
 
     init() {
         let directory = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory).appendingPathComponent("MaterialAudio", isDirectory: true)
-        let catalog = DemoCatalog()
-        let engine = DeviceAudioEngine(musicDirectory: directory.appendingPathComponent("Music", isDirectory: true))
+        // Only running out of threads or memory can stop the core starting.
+        guard let bridge = CoreBridge() else { fatalError("the audio core did not start") }
+        bridge.setLocale(Locale.preferredLanguages.first?.split(separator: "-").first.map(String.init) ?? "en")
+        let engine = CorePlaybackEngine(
+            bridge: bridge, musicDirectory: directory.appendingPathComponent("Music", isDirectory: true))
         let model = AppModel(
-            directory: directory, catalog: catalog, engine: engine,
-            aligner: PCLyricsAligner { try await NetworkStream.open(host: $0, port: $1) },
-            extractor: DeviceAudioExtractor(), endpoint: { await pairedEndpoint() })
-        engine.attach(model)
-        self.catalog = catalog
+            directory: directory, catalog: YouTubeCatalog(bridge: bridge), engine: engine, session: bridge,
+            secrets: KeychainSecrets(), aligner: PCLyricsAligner { try await NetworkStream.open(host: $0, port: $1) },
+            extractor: CoreAudioExtractor(bridge: bridge), endpoint: { await pairedEndpoint() },
+            embeddedLyrics: { LocalFiles.lyrics(of: $0) })
+        let audio = AudioController(engine: engine)
+        audio.attach(model)
         _model = State(initialValue: model)
-        _engine = State(initialValue: engine)
+        _audio = State(initialValue: audio)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(receiver: receiver, catalog: catalog)
+            RootView(receiver: receiver)
                 .environment(model)
                 .onAppear {
                     // One thing plays at a time: the PC's audio, or this iPad's.
-                    model.player.willStartAudio = { [receiver] in
+                    model.player.willStartAudio = { [receiver, audio] in
                         if receiver.active { receiver.stop() }
+                        audio.activate()
                     }
                     // A saved PC reconnects on launch, as the pairing option
                     // says, unless something is already playing here.
@@ -38,10 +42,11 @@ struct MaterialAudioApp: App {
                         if !model.player.isPlaying { receiver.connect(invitation) }
                     }
                 }
+                .task { await model.account.restore() }
                 .onReceive(receiver.$active) { active in
                     if active {
                         model.player.pause()
-                        engine.clearNowPlaying()
+                        audio.clearNowPlaying()
                     }
                 }
         }
@@ -53,4 +58,11 @@ struct MaterialAudioApp: App {
 func pairedEndpoint() async -> AlignEndpoint? {
     guard let invite = try? await PairingKeychain().read(), invite.port < UInt16.max else { return nil }
     return AlignEndpoint(host: invite.host, port: invite.port + 1, secret: invite.secret)
+}
+
+extension AppModel {
+    /// The cover: beside an imported file, or on the service.
+    func picture(of track: Track) -> URL? {
+        track.isLocalFile ? library.pictureURL(of: track) : artworkAddress(track.artworkURL)
+    }
 }

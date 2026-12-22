@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runs the iPad client's tests against the PC's real SA01 transport on
-# loopback: spotify-core serves, `swift test` connects. Needs cargo and swift.
+# loopback: spotify-core serves, `swift test` connects. It runs every test of the
+# package, which links the core. Needs cargo and swift.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# A static library cannot carry a system AWS-LC; build the bundled one, as CMake does.
+export AWS_LC_SYS_USE_SYSTEM=0
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 work=$(mktemp -d)
 server=
-trap '[[ -z $server ]] || kill "$server" 2>/dev/null || true; rm -rf "$work"' EXIT
+trap '[[ -z $server ]] || { pkill -P "$server"; kill "$server"; } 2>/dev/null || true; rm -rf "$work"' EXIT
 core=(cargo test --manifest-path "$root/spotify-core/Cargo.toml" --locked --no-default-features --features capi --lib)
 "${core[@]}" --no-run
+# the Swift package links the release library
+cargo build --manifest-path "$root/spotify-core/Cargo.toml" --locked --release --no-default-features --features capi
 SA01_ADDRESS_FILE="$work/address" "${core[@]}" -- --ignored --exact ai_offload::tests::serve_for_the_ipad_client &
 server=$!
 for _ in $(seq 300); do

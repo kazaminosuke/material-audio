@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import CoreImage
 import SwiftUI
 import UIKit
 
@@ -31,29 +30,12 @@ extension Motion {
     }
 }
 
-/// Decoded once; lists ask again for every row that comes back on screen.
-private let pictures: NSCache<NSURL, UIImage> = {
-    let cache = NSCache<NSURL, UIImage>()
-    cache.totalCostLimit = 48 * 1024 * 1024
-    return cache
-}()
-
-private func picture(at url: URL) -> UIImage? {
-    if let found = pictures.object(forKey: url as NSURL) { return found }
-    guard let full = UIImage(contentsOfFile: url.path) else { return nil }
-    let largest = max(full.size.width, full.size.height)
-    let scale = min(1, 900 / max(1, largest))
-    let size = CGSize(width: full.size.width * scale, height: full.size.height * scale)
-    let image = scale < 1 ? full.preparingThumbnail(of: size) ?? full : full
-    pictures.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height) * 4)
-    return image
-}
-
 /// A song's picture, or a drawing decided by its album.
 struct Artwork: View {
     var seed: UInt64
     var url: URL?
     var corner: CGFloat
+    @State private var loaded: (url: URL, image: UIImage)?
 
     init(seed: UInt64, picture: URL? = nil, corner: CGFloat = 12) {
         self.seed = seed
@@ -63,7 +45,7 @@ struct Artwork: View {
 
     var body: some View {
         GeometryReader { space in
-            if let image = url.flatMap(picture(at:)) {
+            if let image = url.flatMap({ Pictures.shared.cached($0) ?? (loaded?.url == $0 ? loaded?.image : nil) }) {
                 Image(uiImage: image).resizable().scaledToFill()
                     .frame(width: space.size.width, height: space.size.height)
             } else {
@@ -94,20 +76,11 @@ struct Artwork: View {
         .aspectRatio(1, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .accessibilityHidden(true)
+        .task(id: url) {
+            guard let url, Pictures.shared.cached(url) == nil else { return }
+            if let image = await Pictures.shared.load(url), !Task.isCancelled { loaded = (url, image) }
+        }
     }
-}
-
-/// The dominant tint of a picture, for the colours around it.
-func averageColor(of url: URL) -> RGB? {
-    guard let image = CIImage(contentsOf: url),
-          let filter = CIFilter(name: "CIAreaAverage", parameters: [
-              kCIInputImageKey: image, kCIInputExtentKey: CIVector(cgRect: image.extent)]),
-          let output = filter.outputImage else { return nil }
-    var pixel = [UInt8](repeating: 0, count: 4)
-    CIContext(options: [.workingColorSpace: NSNull()]).render(
-        output, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-        format: .RGBA8, colorSpace: nil)
-    return RGB(Double(pixel[0]) / 255, Double(pixel[1]) / 255, Double(pixel[2]) / 255)
 }
 
 /// Round when paused, a rounded square while playing: M3E's morphing control.

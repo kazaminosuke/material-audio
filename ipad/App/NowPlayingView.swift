@@ -87,7 +87,7 @@ struct NowPlayingView: View {
         let shown = dragged ?? Double(player.positionMs)
         return VStack(spacing: compact ? 8 : 16) {
             if !compact {
-                Artwork(seed: track.artworkSeed, picture: model.library.pictureURL(of: track), corner: 32)
+                Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 32)
                     .matchedGeometryEffect(id: "artwork", in: artwork)
                     .frame(maxWidth: 440, maxHeight: 440)
                     .scaleEffect(player.isPlaying || calm ? 1 : 0.9)
@@ -98,7 +98,7 @@ struct NowPlayingView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: track.title).font(.title2.bold()).lineLimit(1)
                     Button {
-                        if !track.isLocalFile { navigator.open(.artist(track.artist)) }
+                        if !track.artistID.isEmpty { navigator.open(.catalog(.artist(track.artistID))) }
                     } label: {
                         Text(verbatim: track.artist).lineLimit(1)
                             .foregroundStyle(Color(palette.onSurfaceVariant))
@@ -107,7 +107,7 @@ struct NowPlayingView: View {
                 }
                 Spacer()
                 IconButton(symbol: model.library.isLiked(track.id) ? "heart.fill" : "heart", label: "Like",
-                           selected: model.library.isLiked(track.id)) { model.library.toggleLike(track.id) }
+                           selected: model.library.isLiked(track.id)) { Task { await model.toggleLike(track) } }
                 Menu {
                     TrackMenu(track: track)
                 } label: {
@@ -116,7 +116,21 @@ struct NowPlayingView: View {
                 .accessibilityLabel(Text("Song options"))
             }
             if player.state == .failed {
-                Text("This song could not be played.").foregroundStyle(Color(palette.error))
+                VStack(spacing: 8) {
+                    Text(explanation(player.problem)).foregroundStyle(Color(palette.error))
+                        .multilineTextAlignment(.center)
+                    HStack {
+                        Chip(title: "Try again", symbol: "arrow.clockwise") { player.retry() }
+                        if player.problem == .signInRequired {
+                            Chip(title: "Sign in", symbol: "person.badge.key") { navigator.showsSignIn = true }
+                        }
+                    }
+                }
+            } else if player.state == .loading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Loading…").font(.footnote)
+                }
             }
             VStack(spacing: 2) {
                 // A drag seeks when it ends; a step from VoiceOver or a
@@ -138,6 +152,7 @@ struct NowPlayingView: View {
                     Spacer()
                     Text(verbatim: timeString(ms: player.durationMs))
                 }
+                .accessibilityElement(children: .combine)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(Color(palette.onSurfaceVariant))
             }
@@ -154,6 +169,16 @@ struct NowPlayingView: View {
                            selected: player.queue.repeatMode != .off) { player.cycleRepeat() }
             }
         }
+    }
+}
+
+private func explanation(_ problem: PlaybackProblem?) -> LocalizedStringKey {
+    switch problem {
+    case .unavailable: return "This song is not available."
+    case .refused: return "YouTube Music refused to play this song."
+    case .signInRequired: return "Sign in to YouTube Music to play the whole song."
+    case .offline: return "No connection. Check the network."
+    default: return "This song could not be played."
     }
 }
 
@@ -214,7 +239,7 @@ struct QueuePanel: View {
         if let track = model.track(item.trackID) {
             Button { model.player.jump(to: item.id) } label: {
                 HStack {
-                    Artwork(seed: track.artworkSeed, picture: model.library.pictureURL(of: track), corner: 6)
+                    Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 6)
                         .frame(width: 40, height: 40)
                     VStack(alignment: .leading) {
                         Text(verbatim: track.title).lineLimit(1)

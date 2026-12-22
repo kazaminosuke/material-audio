@@ -81,7 +81,7 @@ final class AlignTests: XCTestCase {
     }
 
     func testRequestsMatchWhatThePCAccepts() {
-        let track = DemoCatalog().albums[0].tracks[1]
+        let track = FakeCatalog().albums[0].tracks[1]
         let lines = Lyrics.parse("[00:01.00]a\n[00:02.00]\n[00:03.00]b", durationMs: track.durationMs)!
         let request = AlignRequest.make(track: track, lyrics: lines, pcm: Data(count: 4))!
         XCTAssertEqual(request.lines, ["a", "b"])
@@ -124,6 +124,10 @@ final class AlignTests: XCTestCase {
         func request(_ first: String, pcm: Data = Data(repeating: 7, count: 100_000)) -> AlignRequest {
             AlignRequest(title: "t", artist: "a", durationMs: 60_000, lines: [first, "二行目"], known: nil, pcm: pcm)
         }
+
+        let session = try await aligner.session(endpoint: endpoint)
+        XCTAssertEqual(session.cookies["SAPISID"], "loopback")
+        XCTAssertEqual(session.userAgent, "Loopback/1.0 (test)")
 
         let progress = Counter()
         let result = try await aligner.align(request("一行目"), endpoint: endpoint) { _ in progress.add() }

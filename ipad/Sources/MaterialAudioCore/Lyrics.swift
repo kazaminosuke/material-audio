@@ -44,8 +44,11 @@ public struct Lyrics: Codable, Hashable, Sendable {
 
     public static let maxLines = 512
 
-    /// LRC, Enhanced LRC or plain text. nil when nothing could be sung.
+    /// LRC, Enhanced LRC, TTML or plain text. nil when nothing could be sung.
     public static func parse(_ text: String, durationMs: Int = 0) -> Lyrics? {
+        let head = text.drop { $0.isWhitespace || $0 == "\u{feff}" }.prefix(5)
+        if head.hasPrefix("<?xml") || head.hasPrefix("<tt")
+            || text.hasPrefix("<!DOCTYPE") { return parseTTML(text) }
         var offset = 0
         var timed: [(order: Int, line: LyricLine)] = []
         var plain: [LyricLine] = []

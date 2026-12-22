@@ -183,8 +183,9 @@ public enum AlignSession {
         }
     }
 
-    private static func exchange(_ request: AlignRequest, secret: Data, stream: ByteStream,
-                                 progress: @Sendable (Double) -> Void) async throws -> AlignResult {
+    /// Both directions of an authenticated connection.
+    private static func open(secret: Data, stream: ByteStream) async throws
+        -> (outgoing: RecordCipher, incoming: RecordCipher) {
         let hello = try await stream.read(exactly: 20)
         guard hello.prefix(4) == Data("SA01".utf8) else { throw AlignError.invalidReply }
         let nonce = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
@@ -199,8 +200,42 @@ public enum AlignSession {
         }
         guard HMAC<SHA256>.isValidAuthenticationCode(answer, authenticating: Data("ai-server".utf8) + hello + nonce,
                                                      using: master) else { throw AlignError.authentication }
-        var outgoing = RecordCipher(secret: secret, label: "ai-c2s", hello: hello, nonce: nonce)
-        var incoming = RecordCipher(secret: secret, label: "ai-s2c", hello: hello, nonce: nonce)
+        return (RecordCipher(secret: secret, label: "ai-c2s", hello: hello, nonce: nonce),
+                RecordCipher(secret: secret, label: "ai-s2c", hello: hello, nonce: nonce))
+    }
+
+    /// The next message from the PC.
+    private static func message(_ stream: ByteStream, _ incoming: inout RecordCipher) async throws -> Data {
+        let size = try await stream.read(exactly: 4).reduce(0) { $0 << 8 | Int($1) }
+        guard size >= 16, size <= maxRecord else { throw AlignError.invalidReply }
+        let record = try await stream.read(exactly: size)
+        guard let plain = try? incoming.open(record), plain.first == UInt8(ascii: "J") else {
+            throw AlignError.invalidReply
+        }
+        return Data(plain.dropFirst())
+    }
+
+    /// Ask for the PC's YouTube Music sign-in, which it hands over only just
+    /// after the person asked it to.
+    public static func fetchSession(secret: Data, stream: ByteStream) async throws -> YouTubeSession {
+        struct Answer: Decodable {
+            let type: String
+            let reason: String?
+            let session: YouTubeSession?
+        }
+        var (outgoing, incoming) = try await open(secret: secret, stream: stream)
+        try await stream.write(outgoing.seal(Data(#"J{"type":"session"}"#.utf8)))
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: await message(stream, &incoming)) else {
+            throw AlignError.invalidReply
+        }
+        if answer.type == "error" { throw AlignError.refused(answer.reason ?? "") }
+        guard answer.type == "result", let session = answer.session else { throw AlignError.invalidReply }
+        return session
+    }
+
+    private static func exchange(_ request: AlignRequest, secret: Data, stream: ByteStream,
+                                 progress: @Sendable (Double) -> Void) async throws -> AlignResult {
+        var (outgoing, incoming) = try await open(secret: secret, stream: stream)
 
         let header = Header(title: request.title, artist: request.artist, uri: request.uri,
                             durationMs: request.durationMs, samples: request.pcm.count / 2,
@@ -215,12 +250,7 @@ public enum AlignSession {
         }
 
         while true {
-            let size = try await stream.read(exactly: 4)
-                .reduce(0) { $0 << 8 | Int($1) }
-            guard size >= 16, size <= maxRecord else { throw AlignError.invalidReply }
-            let record = try await stream.read(exactly: size)
-            guard let plain = try? incoming.open(record), plain.first == UInt8(ascii: "J"),
-                  let reply = try? JSONDecoder().decode(Reply.self, from: plain.dropFirst())
+            guard let reply = try? JSONDecoder().decode(Reply.self, from: await message(stream, &incoming))
             else { throw AlignError.invalidReply }
             switch reply.type {
             case "progress":
@@ -245,6 +275,8 @@ public enum AlignSession {
 public protocol RemoteLyricsAligner: Sendable {
     func align(_ request: AlignRequest, endpoint: AlignEndpoint,
                progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult
+    /// The PC's sign-in, when it was just asked to hand it over.
+    func session(endpoint: AlignEndpoint) async throws -> YouTubeSession
 }
 
 public struct PCLyricsAligner: RemoteLyricsAligner {
@@ -257,21 +289,41 @@ public struct PCLyricsAligner: RemoteLyricsAligner {
         self.timeout = timeout
     }
 
-    public func align(_ request: AlignRequest, endpoint: AlignEndpoint,
-                      progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
-        try await withThrowingTaskGroup(of: AlignResult?.self) { group in
+    /// Connect, do one thing, close; given up on after `limit`.
+    private func exchange<Value: Sendable>(
+        _ endpoint: AlignEndpoint, within limit: Duration,
+        _ work: @escaping @Sendable (ByteStream) async throws -> Value) async throws -> Value {
+        try await withThrowingTaskGroup(of: Value?.self) { group in
             group.addTask {
                 let stream = try await connect(endpoint.host, endpoint.port)
                 defer { stream.close() }
-                return try await AlignSession.run(request, secret: endpoint.secret, stream: stream, progress: progress)
+                // a read under way does not notice cancellation by itself
+                return try await withTaskCancellationHandler {
+                    try await work(stream)
+                } onCancel: {
+                    stream.close()
+                }
             }
             group.addTask {
-                try await Task.sleep(for: timeout)
+                try await Task.sleep(for: limit)
                 return nil
             }
             defer { group.cancelAll() }
             guard let result = try await group.next() ?? nil else { throw AlignError.timedOut }
             return result
+        }
+    }
+
+    public func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+                      progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
+        try await exchange(endpoint, within: timeout) { stream in
+            try await AlignSession.run(request, secret: endpoint.secret, stream: stream, progress: progress)
+        }
+    }
+
+    public func session(endpoint: AlignEndpoint) async throws -> YouTubeSession {
+        try await exchange(endpoint, within: .seconds(20)) { stream in
+            try await AlignSession.fetchSession(secret: endpoint.secret, stream: stream)
         }
     }
 }

@@ -71,6 +71,16 @@ base = "SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5
 target_settings = base + (" ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = PulseDark;"
                           " CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = App/Info.plist; PRODUCT_NAME = MaterialAudio;"
                           " PRODUCT_BUNDLE_IDENTIFIER = org.swiftify.materialaudio; TARGETED_DEVICE_FAMILY = 2;")
+# The Rust core is a static library built beforehand with cargo, for the device
+# and for an Apple silicon simulator; its C header comes in as a module.
+core = "$(SRCROOT)/../spotify-core/target"
+target_settings += (
+    ' SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CSwiftifyCore";'
+    f' "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "{core}/aarch64-apple-ios/release";'
+    f' "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "{core}/aarch64-apple-ios-sim/release";'
+    ' "ARCHS[sdk=iphonesimulator*]" = arm64;'
+    ' OTHER_LDFLAGS = "-lspotify_core -framework AudioToolbox -framework CoreAudio'
+    ' -framework CoreFoundation -framework Security -framework SystemConfiguration";')
 target = ident("target")
 project_list = configurations("project", base)
 target_list = configurations("target", target_settings)

@@ -2,8 +2,8 @@
 import Foundation
 
 public enum TrackSource: Codable, Hashable, Sendable {
-    /// Synthesized by the app itself (DemoSynth): original, and no network.
-    case demo(seed: UInt64)
+    /// A song on YouTube Music, by its video ID.
+    case youtube(String)
     /// A file the person brought in, by its name in the app's music folder.
     case file(name: String)
 }
@@ -14,46 +14,63 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     public var artist: String
     public var album: String
     public var albumID: String
+    public var artistID: String
+    /// 0 when the service did not say; the player reads it from the stream.
     public var durationMs: Int
+    public var artworkURL: String?
     public var source: TrackSource
 
-    public init(id: String, title: String, artist: String, album: String, albumID: String,
-                durationMs: Int, source: TrackSource) {
+    public init(id: String, title: String, artist: String, album: String = "", albumID: String = "",
+                artistID: String = "", durationMs: Int, artworkURL: String? = nil, source: TrackSource) {
         self.id = id
         self.title = title
         self.artist = artist
         self.album = album
         self.albumID = albumID
+        self.artistID = artistID
         self.durationMs = durationMs
+        self.artworkURL = artworkURL
         self.source = source
     }
 
     public var isLocalFile: Bool { if case .file = source { return true }; return false }
+    public var videoID: String? { if case let .youtube(id) = source { return id }; return nil }
     /// What the artwork is drawn from when there is no picture.
     public var artworkSeed: UInt64 { stableHash(albumID.isEmpty ? id : albumID) }
 }
 
-public struct Album: Identifiable, Hashable, Sendable {
+/// An album, artist or playlist shown as a tile or a row.
+public struct Card: Identifiable, Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable { case album, artist, playlist }
+    public var kind: Kind
     public var id: String
     public var title: String
-    public var artist: String
-    public var year: Int
-    public var tracks: [Track]
-    public var artworkSeed: UInt64 { stableHash(id) }
+    public var detail: String
+    public var artworkURL: String?
+    /// The signed-in account may change this playlist.
+    public var owned: Bool
+
+    public init(kind: Kind, id: String, title: String, detail: String = "", artworkURL: String? = nil,
+                owned: Bool = false) {
+        self.kind = kind
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.artworkURL = artworkURL
+        self.owned = owned
+    }
 }
 
+/// A playlist kept on this iPad.
 public struct Playlist: Identifiable, Codable, Hashable, Sendable {
     public var id: String
     public var title: String
     public var trackIDs: [String]
-    /// The catalog's own playlists can be played but not changed.
-    public var isEditable: Bool
 
-    public init(id: String, title: String, trackIDs: [String], isEditable: Bool) {
+    public init(id: String, title: String, trackIDs: [String]) {
         self.id = id
         self.title = title
         self.trackIDs = trackIDs
-        self.isEditable = isEditable
     }
 }
 

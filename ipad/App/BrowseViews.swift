@@ -7,8 +7,8 @@ struct TrackRow: View {
     /// the list it is in, so that playing it plays on from there
     let list: [Track]
     var playlistID: String?
+    var removeFromAccount: (() -> Void)?
     @Environment(AppModel.self) private var model
-    @Environment(Navigator.self) private var navigator
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -22,7 +22,7 @@ struct TrackRow: View {
                 }
             } label: {
                 HStack(spacing: 12) {
-                    Artwork(seed: track.artworkSeed, picture: model.library.pictureURL(of: track), corner: 8)
+                    Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 8)
                         .frame(width: 48, height: 48)
                         .overlay {
                             if current {
@@ -39,14 +39,15 @@ struct TrackRow: View {
                             .foregroundStyle(Color(palette.onSurfaceVariant))
                     }
                     Spacer(minLength: 0)
-                    Text(verbatim: timeString(ms: track.durationMs)).font(.caption.monospacedDigit())
+                    Text(verbatim: track.durationMs > 0 ? timeString(ms: track.durationMs) : "")
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(Color(palette.onSurfaceVariant))
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Menu {
-                TrackMenu(track: track, playlistID: playlistID)
+                TrackMenu(track: track, playlistID: playlistID, removeFromAccount: removeFromAccount)
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
                     .foregroundStyle(Color(palette.onSurfaceVariant))
@@ -54,44 +55,63 @@ struct TrackRow: View {
             .accessibilityLabel(Text("Song options"))
         }
         .frame(minHeight: 56)
-        .contextMenu { TrackMenu(track: track, playlistID: playlistID) }
+        .contextMenu {
+            TrackMenu(track: track, playlistID: playlistID, removeFromAccount: removeFromAccount)
+        }
     }
 }
 
 struct TrackMenu: View {
     let track: Track
     var playlistID: String?
+    /// set on a song in one of the account's own playlists
+    var removeFromAccount: (() -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var navigator
 
     var body: some View {
         Button { model.player.playNext(track) } label: { Label("Play next", systemImage: "text.insert") }
         Button { model.player.addToQueue(track) } label: { Label("Add to queue", systemImage: "text.append") }
-        Button { model.library.toggleLike(track.id) } label: {
+        Button { Task { await model.toggleLike(track) } } label: {
             if model.library.isLiked(track.id) {
                 Label("Remove from Liked", systemImage: "heart.slash")
             } else {
                 Label("Like", systemImage: "heart")
             }
         }
-        let editable = model.library.playlists.filter(\.isEditable)
-        if !editable.isEmpty {
+        if !model.library.playlists.isEmpty {
             Menu {
-                ForEach(editable) { list in
-                    Button(list.title) { model.library.add(track.id, to: list.id) }
+                ForEach(model.library.playlists) { list in
+                    Button(list.title) { model.library.add(track, to: list.id) }
                 }
             } label: { Label("Add to playlist", systemImage: "text.badge.plus") }
+        }
+        if let video = track.videoID, !model.accountPlaylists.isEmpty {
+            Menu {
+                ForEach(model.accountPlaylists) { list in
+                    Button(list.title) { Task { await model.perform(.addToPlaylist(id: list.id, videoID: video)) } }
+                }
+            } label: { Label("Add to a YouTube Music playlist", systemImage: "text.badge.plus") }
         }
         if let playlistID, model.library.playlists.contains(where: { $0.id == playlistID }) {
             Button(role: .destructive) { model.library.remove(track.id, from: playlistID) } label: {
                 Label("Remove from this playlist", systemImage: "minus.circle")
             }
         }
-        if !track.albumID.isEmpty && !track.isLocalFile {
-            Button { navigator.open(.album(track.albumID)) } label: { Label("Go to album", systemImage: "square.stack") }
+        if let removeFromAccount {
+            Button(role: .destructive, action: removeFromAccount) {
+                Label("Remove from this playlist", systemImage: "minus.circle")
+            }
         }
-        if !track.artist.isEmpty && !track.isLocalFile {
-            Button { navigator.open(.artist(track.artist)) } label: { Label("Go to artist", systemImage: "music.mic") }
+        if !track.albumID.isEmpty && !track.isLocalFile {
+            Button { navigator.open(.catalog(.album(track.albumID))) } label: {
+                Label("Go to album", systemImage: "square.stack")
+            }
+        }
+        if !track.artistID.isEmpty {
+            Button { navigator.open(.catalog(.artist(track.artistID))) } label: {
+                Label("Go to artist", systemImage: "music.mic")
+            }
         }
         if track.isLocalFile {
             Button(role: .destructive) { model.deleteImport(track.id) } label: {
@@ -101,24 +121,64 @@ struct TrackMenu: View {
     }
 }
 
-private struct Card: View {
-    let title: String
-    let detail: String
-    let seed: UInt64
-    var action: () -> Void
+private struct CardTile: View {
+    let card: Card
+    @Environment(Navigator.self) private var navigator
     @Environment(\.palette) private var palette
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            switch card.kind {
+            case .album: navigator.open(.catalog(.album(card.id)))
+            case .artist: navigator.open(.catalog(.artist(card.id)))
+            case .playlist: navigator.open(.catalog(.playlist(card.id)))
+            }
+        } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Artwork(seed: seed, corner: 20)
-                Text(verbatim: title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(verbatim: detail).font(.caption).lineLimit(1)
+                Artwork(seed: stableHash(card.id), picture: artworkAddress(card.artworkURL),
+                        corner: card.kind == .artist ? 999 : 20)
+                Text(verbatim: card.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(verbatim: card.detail).font(.caption).lineLimit(1)
                     .foregroundStyle(Color(palette.onSurfaceVariant))
             }
         }
         .buttonStyle(Pressable())
         .hoverEffect()
+    }
+}
+
+private struct CardGrid: View {
+    let cards: [Card]
+    var body: some View {
+        LazyVGrid(columns: cardColumns, spacing: 16) {
+            ForEach(cards) { CardTile(card: $0) }
+        }
+    }
+}
+
+/// Asks for the next part when it scrolls into view.
+private struct MoreButton: View {
+    var load: () async -> Void
+    @State private var busy = false
+
+    var body: some View {
+        Group {
+            if busy {
+                ProgressView()
+            } else {
+                Chip(title: "Show more", symbol: "chevron.down") { run() }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+    }
+
+    private func run() {
+        busy = true
+        Task {
+            await load()
+            busy = false
+        }
     }
 }
 
@@ -135,7 +195,7 @@ private struct SectionTitle: View {
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
-    @Environment(Navigator.self) private var navigator
+    @Environment(\.palette) private var palette
 
     var body: some View {
         ScrollView {
@@ -146,45 +206,41 @@ struct HomeView: View {
                 case .failed:
                     Notice(symbol: "wifi.exclamationmark", title: "Could not load music",
                            detail: "Check the connection and try again.") { Task { await model.loadHome() } }
-                case let .loaded(sections):
-                    ForEach(sections) { section in
-                        switch section.id {
-                        case .quickPicks:
-                            SectionTitle(title: "Quick picks")
-                            LazyVGrid(columns: rowColumns, spacing: 4) {
-                                ForEach(section.tracks) { TrackRow(track: $0, list: section.tracks) }
-                            }
-                        case .albums:
-                            SectionTitle(title: "Albums")
-                            LazyVGrid(columns: cardColumns, spacing: 16) {
-                                ForEach(section.albums) { album in
-                                    Card(title: album.title, detail: album.artist, seed: album.artworkSeed) {
-                                        navigator.open(.album(album.id))
-                                    }
-                                }
-                            }
-                        case .playlists:
-                            SectionTitle(title: "Playlists")
-                            LazyVGrid(columns: cardColumns, spacing: 16) {
-                                ForEach(section.playlists) { list in
-                                    Card(title: list.title, detail: "", seed: stableHash(list.id)) {
-                                        navigator.open(.playlist(list.id))
-                                    }
-                                }
-                            }
-                        }
+                case let .loaded(page):
+                    if page.shelves.isEmpty {
+                        Notice(symbol: "music.note.house", title: "Nothing to show yet",
+                               detail: "Search for music, or sign in to see your own.")
                     }
+                    ForEach(page.shelves) { shelf in shelfView(shelf) }
+                    if page.continuation != nil { MoreButton { await model.loadMoreHome() } }
                 }
             }
             .padding(20)
         }
         .refreshable { await model.loadHome() }
     }
+
+    @ViewBuilder private func shelfView(_ shelf: Shelf) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: shelf.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            if !shelf.subtitle.isEmpty {
+                Text(verbatim: shelf.subtitle).font(.subheadline)
+                    .foregroundStyle(Color(palette.onSurfaceVariant))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        let tracks = shelf.tracks
+        if !tracks.isEmpty {
+            LazyVGrid(columns: rowColumns, spacing: 4) {
+                ForEach(tracks) { TrackRow(track: $0, list: tracks) }
+            }
+        }
+        if !shelf.cards.isEmpty { CardGrid(cards: shelf.cards) }
+    }
 }
 
 struct SearchView: View {
     @Environment(AppModel.self) private var model
-    @Environment(Navigator.self) private var navigator
     @Environment(\.palette) private var palette
     @State private var text = ""
     @FocusState private var focused: Bool
@@ -234,26 +290,20 @@ struct SearchView: View {
             } else {
                 if !found.artists.isEmpty {
                     SectionTitle(title: "Artists")
-                    ForEach(found.artists, id: \.self) { artist in
-                        Button { navigator.open(.artist(artist)) } label: {
-                            Label(artist, systemImage: "music.mic")
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        }
-                    }
+                    CardGrid(cards: found.artists)
                 }
                 if !found.albums.isEmpty {
                     SectionTitle(title: "Albums")
-                    LazyVGrid(columns: cardColumns, spacing: 16) {
-                        ForEach(found.albums) { album in
-                            Card(title: album.title, detail: album.artist, seed: album.artworkSeed) {
-                                navigator.open(.album(album.id))
-                            }
-                        }
-                    }
+                    CardGrid(cards: found.albums)
+                }
+                if !found.playlists.isEmpty {
+                    SectionTitle(title: "Playlists")
+                    CardGrid(cards: found.playlists)
                 }
                 if !found.tracks.isEmpty {
                     SectionTitle(title: "Songs")
                     ForEach(found.tracks) { TrackRow(track: $0, list: found.tracks) }
+                    if found.continuation != nil { MoreButton { await model.loadMoreSongs() } }
                 }
             }
         }
@@ -262,10 +312,11 @@ struct SearchView: View {
 
 struct LibraryView: View {
     private enum Tab: CaseIterable {
-        case playlists, files, recent
+        case playlists, account, files, recent
         var title: LocalizedStringKey {
             switch self {
             case .playlists: return "Playlists"
+            case .account: return "YouTube Music"
             case .files: return "On this iPad"
             case .recent: return "Recent"
             }
@@ -277,6 +328,7 @@ struct LibraryView: View {
     @State private var tab = Tab.playlists
     @State private var filter = ""
     @State private var naming = false
+    @State private var namingOnAccount = false
     @State private var name = ""
     @State private var importing = false
     @State private var busy = false
@@ -294,6 +346,7 @@ struct LibraryView: View {
                     .autocorrectionDisabled()
                 switch tab {
                 case .playlists: playlists
+                case .account: AccountLibrary(filter: filter) { newPlaylist(onAccount: true) }
                 case .files: files
                 case .recent: recent
                 }
@@ -302,7 +355,18 @@ struct LibraryView: View {
         }
         .alert("New playlist", isPresented: $naming) {
             TextField("Name", text: $name)
-            Button("Create") { model.library.createPlaylist(name) }
+            Button("Create") {
+                if namingOnAccount {
+                    let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Task {
+                        if !title.isEmpty, await model.perform(.createPlaylist(title: title)) {
+                            await model.loadAccountPlaylists()
+                        }
+                    }
+                } else {
+                    model.library.createPlaylist(name)
+                }
+            }
             Button("Cancel", role: .cancel) {}
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio],
@@ -312,19 +376,26 @@ struct LibraryView: View {
             failedImports = 0
             Task {
                 for url in urls {
-                    do { try await model.library.bringIn(url) } catch { failedImports += 1 }
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    do { try model.library.bringIn(url) } catch { failedImports += 1 }
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                    // let the screen keep up between files
+                    await Task.yield()
                 }
                 busy = false
             }
         }
     }
 
+    private func newPlaylist(onAccount: Bool) {
+        name = ""
+        namingOnAccount = onAccount
+        naming = true
+    }
+
     @ViewBuilder private var playlists: some View {
-        Chip(title: "New playlist", symbol: "plus") {
-            name = ""
-            naming = true
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        Chip(title: "New playlist", symbol: "plus") { newPlaylist(onAccount: false) }
+            .frame(maxWidth: .infinity, alignment: .leading)
         row(title: Text("Liked songs"), count: model.library.likedIDs.count, symbol: "heart.fill", route: .liked)
         let mine = model.library.playlists.filter { matches(filter, [$0.title]) }
         ForEach(mine) { list in
@@ -374,13 +445,79 @@ struct LibraryView: View {
     }
 }
 
-/// An album, a playlist, an artist's songs or the liked songs.
+/// The signed-in account's playlists, albums and artists.
+private struct AccountLibrary: View {
+    let filter: String
+    var create: () -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var navigator
+    @State private var kind = LibraryKind.playlists
+    @State private var cards: [Card] = []
+    @State private var continuation: String?
+    @State private var state = Loadable<Bool>.loading
+
+    var body: some View {
+        if !model.account.isSignedIn {
+            Notice(symbol: "person.crop.circle", title: "Not signed in",
+                   detail: "Sign in to see your YouTube Music library.")
+            Chip(title: "Sign in", symbol: "person.badge.key") { navigator.showsSignIn = true }
+        } else {
+            Picker("Section", selection: $kind) {
+                Text("Playlists").tag(LibraryKind.playlists)
+                Text("Albums").tag(LibraryKind.albums)
+                Text("Artists").tag(LibraryKind.artists)
+            }
+            .pickerStyle(.segmented)
+            HStack {
+                Chip(title: "Liked songs", symbol: "heart.fill") { navigator.open(.catalog(.liked)) }
+                if kind == .playlists { Chip(title: "New playlist", symbol: "plus", action: create) }
+                Spacer()
+            }
+            switch state {
+            case .loading:
+                ProgressView().padding(40)
+            case .failed:
+                Notice(symbol: "wifi.exclamationmark", title: "Could not load music",
+                       detail: "Check the connection and try again.") { Task { await load() } }
+            case .loaded:
+                CardGrid(cards: cards.filter { matches(filter, [$0.title]) })
+                if continuation != nil { MoreButton { await more() } }
+            }
+            Color.clear.frame(height: 1)
+                .task(id: "\(kind)/\(model.accountPlaylists.count)") { await load() }
+        }
+    }
+
+    private func load() async {
+        let asked = kind
+        state = .loading
+        do {
+            let page = try await model.catalog.library(asked, continuation: nil)
+            guard asked == kind else { return }
+            (cards, continuation) = (page.cards, page.continuation)
+            state = .loaded(true)
+        } catch {
+            if asked == kind && !Task.isCancelled { state = .failed }
+        }
+    }
+
+    private func more() async {
+        let asked = kind
+        guard let cursor = continuation,
+              let page = try? await model.catalog.library(asked, continuation: cursor), asked == kind else { return }
+        let seen = Set(cards.map(\.id))
+        cards += page.cards.filter { !seen.contains($0.id) }
+        continuation = page.continuation == cursor ? nil : page.continuation
+    }
+}
+
+/// An album, a playlist, an artist or the liked songs.
 struct CollectionView: View {
     let route: Route
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var navigator
     @Environment(\.palette) private var palette
-    @State private var loaded: Loadable<(title: String, detail: String, tracks: [Track])> = .loading
+    @State private var loaded: Loadable<CollectionPage> = .loading
     @State private var filter = ""
     @State private var renaming = false
     @State private var name = ""
@@ -391,13 +528,22 @@ struct CollectionView: View {
         return model.library.playlists.first { $0.id == id }
     }
 
-    /// Liked songs and the person's playlists follow the library as it changes.
-    private var live: (title: String, detail: String, tracks: [Track])? {
+    /// This iPad's liked songs and playlists follow the library as it changes.
+    private var live: CollectionPage? {
         if route == .liked {
-            return (String(localized: "Liked songs"), "", model.tracks(model.library.likedIDs))
+            return CollectionPage(title: String(localized: "Liked songs"),
+                                  tracks: model.tracks(model.library.likedIDs))
         }
-        if let playlist { return (playlist.title, "", model.tracks(playlist.trackIDs)) }
+        if let playlist {
+            return CollectionPage(title: playlist.title, tracks: model.tracks(playlist.trackIDs))
+        }
         return loaded.value
+    }
+
+    /// The account playlist that may be changed, if this is one.
+    private var ownedPlaylist: String? {
+        if case let .catalog(.playlist(id)) = route, loaded.value?.owned == true { return id }
+        return nil
     }
 
     var body: some View {
@@ -407,11 +553,12 @@ struct CollectionView: View {
                 header(page)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                if shown.isEmpty {
+                if shown.isEmpty && page.releases.isEmpty {
                     Notice(symbol: "music.note", title: "No songs here").listRowBackground(Color.clear)
                 }
                 ForEach(shown) { track in
-                    TrackRow(track: track, list: shown, playlistID: playlist?.id)
+                    TrackRow(track: track, list: shown, playlistID: playlist?.id,
+                             removeFromAccount: removal(track, page))
                         .listRowBackground(Color.clear)
                 }
                 .onMove(perform: playlist != nil && filter.isEmpty ? { from, to in
@@ -420,6 +567,20 @@ struct CollectionView: View {
                 .onDelete(perform: playlist != nil ? { offsets in
                     for index in offsets { model.library.remove(shown[index].id, from: playlist!.id) }
                 } : nil)
+                if case let .catalog(source) = route, page.continuation != nil {
+                    MoreButton {
+                        if let longer = await model.more(source, after: page) { loaded = .loaded(longer) }
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                if !page.releases.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionTitle(title: "Albums")
+                        CardGrid(cards: page.releases)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
             } else if loaded.isFailed {
                 Notice(symbol: "wifi.exclamationmark", title: "Could not load music",
                        detail: "Check the connection and try again.") { Task { await load() } }
@@ -435,17 +596,18 @@ struct CollectionView: View {
         .searchable(text: $filter, prompt: Text("Filter"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let playlist {
+            if playlist != nil {
                 Button(editing ? "Done" : "Edit") { editing.toggle() }
+            }
+            if playlist != nil || ownedPlaylist != nil {
                 Menu {
                     Button {
-                        name = playlist.title
+                        name = live?.title ?? ""
                         renaming = true
                     } label: { Label("Rename", systemImage: "pencil") }
-                    Button(role: .destructive) {
-                        navigator.paths[navigator.destination]?.removeAll { $0 == route }
-                        model.library.deletePlaylist(playlist.id)
-                    } label: { Label("Delete playlist", systemImage: "trash") }
+                    Button(role: .destructive) { delete() } label: {
+                        Label("Delete playlist", systemImage: "trash")
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle").accessibilityLabel(Text("Playlist options"))
                 }
@@ -453,26 +615,100 @@ struct CollectionView: View {
         }
         .alert("Rename playlist", isPresented: $renaming) {
             TextField("Name", text: $name)
-            Button("Rename") { if let playlist { model.library.rename(playlist.id, to: name) } }
+            Button("Rename") { rename() }
             Button("Cancel", role: .cancel) {}
         }
         .task(id: route) { await load() }
     }
 
-    private func header(_ page: (title: String, detail: String, tracks: [Track])) -> some View {
+    private func rename() {
+        if let playlist {
+            model.library.rename(playlist.id, to: name)
+        } else if let id = ownedPlaylist {
+            let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            Task {
+                if !title.isEmpty, await model.perform(.renamePlaylist(id: id, title: title)) {
+                    await model.loadAccountPlaylists()
+                    await load()
+                }
+            }
+        }
+    }
+
+    private func delete() {
+        let owned = ownedPlaylist
+        navigator.paths[navigator.destination]?.removeAll { $0 == route }
+        if let playlist {
+            model.library.deletePlaylist(playlist.id)
+        } else if let owned {
+            Task {
+                if await model.perform(.deletePlaylist(id: owned)) { await model.loadAccountPlaylists() }
+            }
+        }
+    }
+
+    private func removal(_ track: Track, _ page: CollectionPage) -> (() -> Void)? {
+        guard let id = ownedPlaylist, let video = track.videoID, let item = page.itemIDs[track.id] else {
+            return nil
+        }
+        return {
+            Task {
+                if await model.perform(.removeFromPlaylist(id: id, videoID: video, itemID: item)),
+                   var page = loaded.value {
+                    page.tracks.removeAll { $0.id == track.id }
+                    loaded = .loaded(page)
+                }
+            }
+        }
+    }
+
+    private func header(_ page: CollectionPage) -> some View {
         HStack(alignment: .bottom, spacing: 16) {
-            Artwork(seed: page.tracks.first?.artworkSeed ?? 7, corner: 24).frame(width: 140)
+            Artwork(seed: page.tracks.first?.artworkSeed ?? 7,
+                    picture: artworkAddress(page.artworkURL) ?? page.tracks.first.flatMap { model.picture(of: $0) },
+                    corner: 24)
+                .frame(width: 140)
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: page.title).font(.title.bold()).lineLimit(2)
                 if !page.detail.isEmpty {
-                    Text(verbatim: page.detail).foregroundStyle(Color(palette.onSurfaceVariant))
+                    Text(verbatim: page.detail).lineLimit(3)
+                        .foregroundStyle(Color(palette.onSurfaceVariant))
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack { playButtons(page.tracks) }
                     VStack(alignment: .leading) { playButtons(page.tracks) }
                 }
                 .disabled(page.tracks.isEmpty)
+                if model.account.isSignedIn { accountButton(page) }
             }
+        }
+    }
+
+    /// Keep an album or playlist in the account's library, or follow an artist.
+    @ViewBuilder private func accountButton(_ page: CollectionPage) -> some View {
+        if case let .catalog(.album(id)) = route, let saved = page.saved {
+            Chip(title: saved ? "Remove from library" : "Save to library",
+                 symbol: saved ? "bookmark.slash" : "bookmark") {
+                change(.saveAlbum(id: id, !saved)) { $0.saved = !saved }
+            }
+        } else if case let .catalog(.playlist(id)) = route, let saved = page.saved, !page.owned {
+            Chip(title: saved ? "Remove from library" : "Save to library",
+                 symbol: saved ? "bookmark.slash" : "bookmark") {
+                change(.savePlaylist(id: id, !saved)) { $0.saved = !saved }
+            }
+        } else if case let .catalog(.artist(id)) = route, let subscribed = page.subscribed {
+            Chip(title: subscribed ? "Unsubscribe" : "Subscribe",
+                 symbol: subscribed ? "person.badge.minus" : "person.badge.plus") {
+                change(.subscribe(artistID: id, !subscribed)) { $0.subscribed = !subscribed }
+            }
+        }
+    }
+
+    private func change(_ action: CatalogAction, _ apply: @escaping (inout CollectionPage) -> Void) {
+        Task {
+            guard await model.perform(action), var page = loaded.value else { return }
+            apply(&page)
+            loaded = .loaded(page)
         }
     }
 
@@ -484,26 +720,12 @@ struct CollectionView: View {
     }
 
     private func load() async {
-        loaded = .loading
+        guard case let .catalog(source) = route else { return }
+        if loaded.value == nil { loaded = .loading }
         do {
-            switch route {
-            case let .album(id):
-                let album = try await model.catalog.album(id: id)
-                loaded = .loaded((album.title, "\(album.artist) · \(album.year)", album.tracks))
-            case let .artist(name):
-                loaded = .loaded((name, "", try await model.catalog.tracks(by: name)))
-            case let .playlist(id):
-                if playlist != nil { return }
-                let sections = try await model.catalog.home()
-                guard let list = sections.flatMap(\.playlists).first(where: { $0.id == id }) else {
-                    throw CatalogError.notFound
-                }
-                loaded = .loaded((list.title, "", model.tracks(list.trackIDs)))
-            case .liked:
-                return
-            }
+            loaded = .loaded(try await model.catalog.page(source, continuation: nil))
         } catch {
-            loaded = .failed
+            if !Task.isCancelled { loaded = .failed }
         }
     }
 }

@@ -22,6 +22,8 @@ public final class LibraryStore {
         var playlists: [Playlist] = []
         var imports: [Track] = []
         var recent: [String] = []
+        /// the YouTube Music songs the lists above name
+        var known: [String: Track]?
     }
 
     private var saved: Saved
@@ -51,7 +53,23 @@ public final class LibraryStore {
     public var imports: [Track] { saved.imports }
     public var recentIDs: [String] { saved.recent }
 
+    /// A song on this iPad or one named by a list here.
+    public func track(_ id: String) -> Track? {
+        saved.imports.first { $0.id == id } ?? saved.known?[id]
+    }
+
+    public func remember(_ tracks: [Track]) {
+        var known = saved.known ?? [:]
+        for track in tracks where !track.isLocalFile { known[track.id] = track }
+        saved.known = known
+    }
+
     private func commit() {
+        if let known = saved.known {
+            var named = Set(saved.liked + saved.recent)
+            for list in saved.playlists { named.formUnion(list.trackIDs) }
+            saved.known = known.filter { named.contains($0.key) }
+        }
         do {
             try save(saved, to: file)
             failedToSave = false
@@ -62,28 +80,28 @@ public final class LibraryStore {
 
     public func isLiked(_ id: String) -> Bool { saved.liked.contains(id) }
 
-    public func toggleLike(_ id: String) {
-        if let index = saved.liked.firstIndex(of: id) {
-            saved.liked.remove(at: index)
-        } else {
-            saved.liked.insert(id, at: 0)
-        }
+    public func setLiked(_ track: Track, _ on: Bool) {
+        remember([track])
+        saved.liked.removeAll { $0 == track.id }
+        if on { saved.liked.insert(track.id, at: 0) }
         commit()
     }
 
-    public func played(_ id: String) {
-        saved.recent.removeAll { $0 == id }
-        saved.recent.insert(id, at: 0)
+    public func played(_ track: Track) {
+        remember([track])
+        saved.recent.removeAll { $0 == track.id }
+        saved.recent.insert(track.id, at: 0)
         saved.recent = Array(saved.recent.prefix(30))
         commit()
     }
 
     @discardableResult
-    public func createPlaylist(_ title: String, tracks: [String] = []) -> Playlist? {
+    public func createPlaylist(_ title: String, tracks: [Track] = []) -> Playlist? {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
-        let list = Playlist(id: "user-" + UUID().uuidString, title: String(name.prefix(100)), trackIDs: tracks,
-                            isEditable: true)
+        remember(tracks)
+        let list = Playlist(id: "user-" + UUID().uuidString, title: String(name.prefix(100)),
+                            trackIDs: tracks.map(\.id))
         saved.playlists.append(list)
         commit()
         return list
@@ -106,8 +124,9 @@ public final class LibraryStore {
     }
 
     /// A song is in a playlist once.
-    public func add(_ track: String, to id: String) {
-        edit(id) { if !$0.trackIDs.contains(track) { $0.trackIDs.append(track) } }
+    public func add(_ track: Track, to id: String) {
+        remember([track])
+        edit(id) { if !$0.trackIDs.contains(track.id) { $0.trackIDs.append(track.id) } }
     }
 
     public func remove(_ track: String, from id: String) {

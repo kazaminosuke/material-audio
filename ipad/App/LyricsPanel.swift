@@ -102,11 +102,11 @@ struct LyricsPanel: View {
                     }
                     if model.hasPCTiming {
                         if model.lyrics?.origin == .pc {
-                            Button { Task { await model.setUsesPCTiming(false) } } label: {
+                            Button { model.setUsesPCTiming(false) } label: {
                                 Label("Use the original timing", systemImage: "arrow.uturn.backward")
                             }
                         } else {
-                            Button { Task { await model.setUsesPCTiming(true) } } label: {
+                            Button { model.setUsesPCTiming(true) } label: {
                                 Label("Use the PC's timing", systemImage: "desktopcomputer")
                             }
                         }
@@ -239,7 +239,7 @@ private struct LyricsEditor: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading) {
-                Text("Plain text, LRC or Enhanced LRC. An empty text restores the original.")
+                Text("Plain text, LRC, Enhanced LRC or TTML. An empty text restores the original.")
                     .font(.footnote).foregroundStyle(Color(palette.onSurfaceVariant))
                 TextEditor(text: $text).font(.body.monospaced()).autocorrectionDisabled()
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(palette.outlineVariant)))

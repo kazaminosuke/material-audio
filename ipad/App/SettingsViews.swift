@@ -25,16 +25,15 @@ struct SpeakerView: View {
 
 struct SettingsView: View {
     @ObservedObject var receiver: Receiver
-    let catalog: DemoCatalog
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var navigator
     @Environment(\.palette) private var palette
     @State private var paired: String?
-    @State private var simulatesFailure = false
 
     var body: some View {
         @Bindable var model = model
         Form {
+            AccountSection()
             Section("Appearance") {
                 Picker("Theme", selection: $model.settings.appearance) {
                     Text("System").tag(AppSettings.Appearance.system)
@@ -46,11 +45,25 @@ struct SettingsView: View {
             IconSection()
             Section("Playback") {
                 Toggle("Keep playing similar songs", isOn: $model.settings.autoplay)
+                Picker("Audio quality", selection: $model.settings.quality) {
+                    Text("Automatic").tag(AppSettings.Quality.automatic)
+                    Text("AAC").tag(AppSettings.Quality.aac)
+                    Text("Data saver").tag(AppSettings.Quality.low)
+                }
                 Picker("Lyrics display", selection: $model.settings.lyricsMode) {
                     Text("Word by word").tag(AppSettings.LyricsMode.words)
                     Text("Line by line").tag(AppSettings.LyricsMode.lines)
                     Text("Text only").tag(AppSettings.LyricsMode.plain)
                 }
+            }
+            Section {
+                Toggle("Search other sources for lyrics", isOn: $model.settings.externalLyrics)
+                Toggle("Search lyrics for my files too", isOn: $model.settings.searchLocalLyrics)
+                    .disabled(!model.settings.externalLyrics)
+            } header: {
+                Text("Lyrics")
+            } footer: {
+                Text("When YouTube Music has no timed lyrics, the song's title, artist, album and length are sent to public lyric services.")
             }
             Section {
                 LabeledContent("Paired PC") {
@@ -62,17 +75,6 @@ struct SettingsView: View {
                 Text("Lyric timing on the PC")
             } footer: {
                 Text("The song plays on this iPad. Its audio and lyrics are sent to your PC over your own network, only to work out when each line is sung.")
-            }
-            Section {
-                Toggle("Simulate a connection error", isOn: $simulatesFailure)
-                    .onChange(of: simulatesFailure) { _, value in
-                        catalog.simulatesFailure = value
-                        Task { await model.loadHome() }
-                    }
-            } header: {
-                Text("Demo")
-            } footer: {
-                Text("The songs here are made by the app to try the player. YouTube Music is not connected yet.")
             }
             Section("About") {
                 LabeledContent("Version") {
@@ -87,8 +89,82 @@ struct SettingsView: View {
         }
         .scrollContentBackground(.hidden)
         .task {
-            simulatesFailure = catalog.simulatesFailure
             paired = await pairedEndpoint().map(\.host)
+        }
+    }
+}
+
+/// The YouTube Music sign-in.
+private struct AccountSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var navigator
+    @Environment(\.palette) private var palette
+    @State private var fromPC: LocalizedStringKey?
+    @State private var asking = false
+
+    var body: some View {
+        Section {
+            switch model.account.state {
+            case .signedOut:
+                Button("Sign in") { navigator.showsSignIn = true }
+                pcButton
+            case .checking:
+                HStack {
+                    ProgressView()
+                    Text("Checking the sign-in…")
+                }
+            case let .signedIn(info):
+                LabeledContent("Signed in") { Text(verbatim: info.name) }
+                Button("Sign out", role: .destructive) { Task { await model.account.signOut() } }
+            case .unreachable:
+                Text("Could not check the sign-in. It is kept.")
+                Button("Try again") { Task { await model.account.restore() } }
+                Button("Sign out", role: .destructive) { Task { await model.account.signOut() } }
+            case .expired:
+                Text("Your sign-in has expired. Sign in again.")
+                Button("Sign in") { navigator.showsSignIn = true }
+                pcButton
+                Button("Sign out", role: .destructive) { Task { await model.account.signOut() } }
+            case .failed:
+                Text("Could not sign in.").foregroundStyle(Color(palette.error))
+                Button("Sign in") { navigator.showsSignIn = true }
+                pcButton
+            }
+            if let fromPC { Text(fromPC).font(.footnote) }
+        } header: {
+            Text("YouTube Music")
+        } footer: {
+            Text("The sign-in is kept only in this iPad's Keychain. Without one, search and lyrics work, and YouTube Music may play only the start of a song.")
+        }
+    }
+
+    /// For when the sign-in page will not work here: the PC hands over its own.
+    private var pcButton: some View {
+        Button("Use the PC's sign-in") {
+            asking = true
+            fromPC = "Asking the PC…"
+            Task {
+                do {
+                    try await model.signInFromPC()
+                    fromPC = nil
+                } catch let error as AlignError {
+                    fromPC = handoffExplanation(error)
+                } catch {
+                    fromPC = "Could not sign in."
+                }
+                asking = false
+            }
+        }
+        .disabled(asking)
+    }
+
+    private func handoffExplanation(_ error: AlignError) -> LocalizedStringKey {
+        switch error {
+        case .notPaired: return "Save the PC's pairing first, under PC speaker."
+        case .unreachable: return "Cannot reach the PC. Start lyric timing on it."
+        case .authentication: return "The PC did not accept the pairing. Pair again."
+        case .refused: return "On the PC, press “Share sign-in with the iPad” first, then try again."
+        default: return "The connection to the PC broke."
         }
     }
 }

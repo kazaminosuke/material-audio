@@ -25,9 +25,10 @@ enum Destination: String, CaseIterable, Identifiable {
 }
 
 enum Route: Hashable {
-    case album(String)
+    /// on YouTube Music
+    case catalog(CatalogRoute)
+    /// kept on this iPad
     case playlist(String)
-    case artist(String)
     case liked
 }
 
@@ -37,6 +38,7 @@ final class Navigator {
     var destination = Destination.home
     var paths: [Destination: [Route]] = [:]
     var showsNowPlaying = false
+    var showsSignIn = false
 
     func open(_ route: Route) {
         showsNowPlaying = false
@@ -53,7 +55,6 @@ final class Navigator {
 
 struct RootView: View {
     @ObservedObject var receiver: Receiver
-    let catalog: DemoCatalog
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var systemCalm
@@ -70,6 +71,7 @@ struct RootView: View {
     }
 
     var body: some View {
+        @Bindable var navigator = navigator
         let palette = Palette(seed: seed, dark: dark)
         let calm = systemCalm || model.settings.reduceMotion
         GeometryReader { space in
@@ -111,12 +113,21 @@ struct RootView: View {
         .task {
             await model.loadHome()
         }
+        .sheet(isPresented: $navigator.showsSignIn) {
+            SignInView { session in Task { await model.account.signIn(session) } }
+        }
+        .alert("Could not change your YouTube Music library.",
+               isPresented: Binding(get: { model.actionFailed }, set: { model.actionFailed = $0 })) {
+            Button("OK", role: .cancel) {}
+        }
     }
 
     private func recolor() async {
         guard let track = model.player.current else { return }
-        let picture = model.library.pictureURL(of: track)
-        let found = await Task.detached { picture.flatMap(averageColor) }.value
+        var found: RGB?
+        if let url = model.picture(of: track), let image = await Pictures.shared.load(url) {
+            found = await Task.detached { averageColor(of: image) }.value
+        }
         if !Task.isCancelled { seed = found ?? Palette.seed(for: track.artworkSeed) }
     }
 
@@ -132,7 +143,7 @@ struct RootView: View {
                 case .search: SearchView()
                 case .library: LibraryView()
                 case .speaker: SpeakerView(receiver: receiver)
-                case .settings: SettingsView(receiver: receiver, catalog: catalog)
+                case .settings: SettingsView(receiver: receiver)
                 }
             }
             .navigationTitle(Text(destination.title))
@@ -220,7 +231,7 @@ private struct MiniPlayer: View {
                         navigator.showsNowPlaying = true
                     } label: {
                         HStack(spacing: 12) {
-                            Artwork(seed: track.artworkSeed, picture: model.library.pictureURL(of: track), corner: 14)
+                            Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 14)
                                 .matchedGeometryEffect(id: "artwork", in: artwork)
                                 .frame(width: 52, height: 52)
                             VStack(alignment: .leading, spacing: 2) {

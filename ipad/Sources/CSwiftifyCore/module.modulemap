@@ -1,0 +1,4 @@
+module CSwiftifyCore {
+    header "shim.h"
+    export *
+}

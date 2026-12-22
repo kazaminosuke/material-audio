@@ -80,14 +80,17 @@ final class QueueTests: XCTestCase {
 
 @MainActor
 final class PlayerTests: XCTestCase {
-    func testPlayPauseSeekAndPrevious() {
+    func testLoadPlayPauseSeekAndPrevious() async {
         let rig = Rig()
         let player = rig.model.player
         player.play(Array(rig.all.prefix(3)))
+        XCTAssertEqual(player.state, .loading)
+        XCTAssertTrue(player.isPlaying)
+        await settle(rig)
         XCTAssertEqual(player.state, .playing)
         XCTAssertTrue(rig.engine.playing)
+        XCTAssertEqual(rig.engine.preloaded, rig.all[1].id)
         player.seek(ms: 10_000)
-        rig.engine.positionMs = 10_000
         player.toggle()
         XCTAssertEqual(player.state, .paused)
         XCTAssertFalse(rig.engine.playing)
@@ -97,73 +100,179 @@ final class PlayerTests: XCTestCase {
         player.seek(ms: -5)
         XCTAssertEqual(player.positionMs, 0)
         player.next()
+        await settle(rig)
         XCTAssertEqual(player.current?.id, rig.all[1].id)
         rig.engine.positionMs = 5000
         player.previous()
         XCTAssertEqual(player.current?.id, rig.all[1].id)
         XCTAssertEqual(player.positionMs, 0)
         player.previous()
+        await settle(rig)
         XCTAssertEqual(player.current?.id, rig.all[0].id)
     }
 
-    func testSongEndAdvancesOnceAndStaleEndsAreIgnored() async {
+    func testPauseAndSeekWhileLoading() async {
+        let rig = Rig()
+        let player = rig.model.player
+        rig.engine.loadDelayMs = 30
+        player.play([rig.all[0]])
+        player.pause()
+        XCTAssertEqual(player.state, .paused)
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(player.state, .paused)
+        XCTAssertFalse(rig.engine.playing)
+        XCTAssertTrue(rig.engine.loaded.isEmpty)
+        player.seek(ms: 7000)
+        player.resume()
+        await player.waitForLoad()
+        XCTAssertEqual(rig.engine.starts, [7000])
+
+        player.play([rig.all[1]])
+        try? await Task.sleep(for: .milliseconds(10))
+        player.seek(ms: 9000)
+        await player.waitForLoad()
+        XCTAssertEqual(rig.engine.positionMs, 9000)
+    }
+
+    func testOnlyTheLastOfQuickSkipsSounds() async {
+        let rig = Rig()
+        let player = rig.model.player
+        rig.engine.loadDelayMs = 20
+        player.play(rig.all)
+        player.next()
+        player.next()
+        await player.waitForLoad()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(rig.engine.loaded, [rig.all[2].id])
+    }
+
+    func testSongEndAdvancesOnce() async {
         let rig = Rig()
         let player = rig.model.player
         player.autoplay = false
         player.play(Array(rig.all.prefix(2)))
-        let first = rig.engine.endHandlers[0]
-        first()
+        await settle(rig)
+        await finish(rig)
         XCTAssertEqual(player.current?.id, rig.all[1].id)
-        first()
-        XCTAssertEqual(player.current?.id, rig.all[1].id)
-        rig.engine.finish()
+        await finish(rig)
         XCTAssertEqual(player.state, .paused)
         XCTAssertEqual(player.positionMs, 0)
+        player.tick()
+        XCTAssertEqual(player.current?.id, rig.all[1].id)
+        player.resume()
+        await player.waitForLoad()
+        XCTAssertEqual(rig.engine.starts.last, 0)
     }
 
     func testAutoplayExtendsTheQueueWithoutEnd() async {
         let rig = Rig()
         let player = rig.model.player
         player.play([rig.all[0]])
+        await settle(rig)
         var played = Set<String>()
         for _ in 0 ..< 30 {
             await player.waitForRefill()
             XCTAssertFalse(player.queue.upcoming.isEmpty)
             played.insert(player.current!.id)
-            rig.engine.finish()
+            await finish(rig)
             XCTAssertEqual(player.state, .playing)
         }
         XCTAssertGreaterThan(played.count, 8)
         player.autoplay = false
         player.play([rig.all[0]])
-        rig.engine.finish()
+        await settle(rig)
+        await finish(rig)
         XCTAssertEqual(player.state, .paused)
     }
 
-    func testUnreadableSongsAreSkippedButNeverForever() {
+    func testUnavailableSongsAreSkippedButNeverForever() async {
         let rig = Rig()
         let player = rig.model.player
         player.autoplay = false
-        rig.engine.unreadable = [rig.all[0].id]
+        rig.engine.refusing = [rig.all[0].id: .unavailable]
         player.play(Array(rig.all.prefix(3)))
+        await settle(rig)
         XCTAssertEqual(player.current?.id, rig.all[1].id)
         XCTAssertEqual(player.state, .playing)
-        rig.engine.unreadable = Set(rig.all.map(\.id))
-        player.queue.repeatMode == .off ? player.cycleRepeat() : ()
-        player.play(Array(rig.all.prefix(3)))
+        rig.engine.refusing = Dictionary(uniqueKeysWithValues: rig.all.map { ($0.id, .unavailable) })
+        player.play(Array(rig.all.prefix(5)))
+        await settle(rig)
         XCTAssertEqual(player.state, .failed)
-        rig.engine.unreadable = []
+        XCTAssertEqual(player.problem, .unavailable)
+        rig.engine.refusing = [:]
         player.toggle()
+        await player.waitForLoad()
         XCTAssertEqual(player.state, .playing)
     }
 
-    func testQueueingWithNothingPlayingLoadsPaused() {
+    func testARefusalIsShownNotRetriedAndAsksForSignIn() async {
+        let rig = Rig()
+        let player = rig.model.player
+        rig.engine.failuresAhead = [.refused]
+        player.play(rig.all)
+        await settle(rig)
+        XCTAssertEqual(player.state, .failed)
+        XCTAssertEqual(player.problem, .signInRequired)
+        XCTAssertEqual(player.current?.id, rig.all[0].id)
+        XCTAssertTrue(rig.engine.loaded.isEmpty)
+
+        player.isSignedIn = { true }
+        player.retry()
+        await player.waitForLoad()
+        rig.engine.positionMs = 20_000
+        rig.engine.broken = .refused
+        player.tick()
+        XCTAssertEqual(player.state, .failed)
+        XCTAssertEqual(player.problem, .refused)
+        XCTAssertEqual(rig.engine.loaded.count, 1)
+    }
+
+    func testALostConnectionIsReloadedWhereItStoppedAndGivenUpOnAtLast() async {
+        let rig = Rig()
+        let player = rig.model.player
+        player.play([rig.all[0]])
+        await settle(rig)
+        rig.engine.positionMs = 12_000
+        player.tick()
+        rig.engine.broken = .offline
+        player.tick()
+        await player.waitForLoad()
+        XCTAssertEqual(player.state, .playing)
+        XCTAssertEqual(rig.engine.starts.last, 12_000)
+
+        rig.engine.failuresAhead = Array(repeating: .offline, count: 10)
+        rig.engine.broken = .offline
+        player.tick()
+        await player.waitForLoad()
+        XCTAssertEqual(player.state, .failed)
+        XCTAssertEqual(player.problem, .offline)
+        // the four tries that a cut-off song is given, counting the one above
+        XCTAssertEqual(rig.engine.failuresAhead.count, 7)
+    }
+
+    func testAChangedOutputReloadsInPlace() async {
+        let rig = Rig()
+        let player = rig.model.player
+        player.play([rig.all[0]])
+        await settle(rig)
+        rig.engine.positionMs = 8000
+        player.outputChanged()
+        await player.waitForLoad()
+        XCTAssertEqual(rig.engine.starts.last, 8000)
+        player.pause()
+        player.outputChanged()
+        XCTAssertEqual(player.state, .paused)
+        XCTAssertEqual(rig.engine.loaded.count, 2)
+    }
+
+    func testQueueingWithNothingPlayingWaitsPaused() async {
         let rig = Rig()
         rig.model.player.addToQueue(rig.all[2])
         XCTAssertEqual(rig.model.player.current?.id, rig.all[2].id)
         XCTAssertEqual(rig.model.player.state, .paused)
         XCTAssertFalse(rig.engine.playing)
         rig.model.player.toggle()
+        await rig.model.player.waitForLoad()
         XCTAssertTrue(rig.engine.playing)
     }
 
@@ -181,14 +290,5 @@ final class PlayerTests: XCTestCase {
         XCTAssertTrue(player.queue.shuffled)
         player.setShuffle(false)
         XCTAssertEqual(player.queue.upcoming.first?.trackID, rig.all[1].id)
-    }
-
-    func testDemoAudioIsSoundOfTheRightLength() {
-        let samples = DemoSynth.samples(seed: 42, durationMs: 2000, rate: 8000)
-        XCTAssertEqual(samples.count, 16_000)
-        XCTAssertGreaterThan(samples.map { abs(Int($0)) }.max()!, 1000)
-        let wave = DemoSynth.wave(samples, rate: 8000)
-        XCTAssertEqual(wave.count, 44 + 32_000)
-        XCTAssertEqual(String(decoding: wave.prefix(4), as: UTF8.self), "RIFF")
     }
 }
