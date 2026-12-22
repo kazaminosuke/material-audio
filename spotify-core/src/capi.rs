@@ -91,7 +91,7 @@ struct CompletionQueue {
     /// as long as anything can still queue a completion.
     #[cfg(unix)]
     receiver: UnixStream,
-    /// called too, where there is no descriptor to poll (windows)
+    /// called instead, by a front end that asked for that (windows, ios)
     waker: Mutex<Option<Waker>>,
 }
 
@@ -127,17 +127,20 @@ impl CompletionQueue {
         if let Ok(mut pending) = self.pending.lock() {
             pending.push_back(completion);
         }
-        // a full socket already has unread bytes waiting, which wakes the
-        // reader just the same, so a would-block write needs no retry.
-        #[cfg(unix)]
-        let _ = (&self.notifier).write(&[1]);
         // held while calling, so taking the callback back waits for a call
         // under way
         if let Ok(waker) = self.waker.lock()
             && let Some(waker) = waker.as_ref()
         {
+            // nobody reads the socket then, and iOS may take it from a
+            // suspended app, after which writing to it could end the process
             (waker.callback)(waker.context);
+            return;
         }
+        // a full socket already has unread bytes waiting, which wakes the
+        // reader just the same, so a would-block write needs no retry.
+        #[cfg(unix)]
+        let _ = (&self.notifier).write(&[1]);
     }
 
     fn pop(&self) -> Option<Completion> {
@@ -167,23 +170,51 @@ impl Drop for PendingYoutubeRequest {
     }
 }
 
+/// Every request ends in one completion, or its caller waits forever: one
+/// whose task panics is answered as the task is dropped.
+struct Answer {
+    completions: Arc<CompletionQueue>,
+    request_id: u64,
+    owed: bool,
+}
+
+impl Answer {
+    fn give(mut self, result: Result<String, String>) {
+        self.owed = false;
+        self.completions.push(self.request_id, result);
+    }
+
+    /// the core is closing: nobody waits any more
+    fn withdraw(mut self) {
+        self.owed = false;
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if self.owed {
+            self.completions.push(self.request_id, Err("the request stopped unexpectedly".to_owned()));
+        }
+    }
+}
+
 impl SwiftifyCore {
     fn spawn<F, T>(&self, request_id: u64, operation: impl FnOnce(Arc<SpotifyCore>) -> F)
     where
         F: Future<Output = Result<T, String>> + Send + 'static,
         T: Into<String>,
     {
-        let completions = Arc::clone(&self.completions);
+        let answer = Answer { completions: Arc::clone(&self.completions), request_id, owed: true };
         let future = operation(Arc::clone(&self.core));
         let mut closing = self.closing.subscribe();
         runtime().spawn(async move {
             if *closing.borrow_and_update() {
-                return;
+                return answer.withdraw();
             }
             tokio::select! {
                 biased;
-                _ = closing.changed() => {}
-                result = future => completions.push(request_id, result.map(Into::into)),
+                _ = closing.changed() => answer.withdraw(),
+                result = future => answer.give(result.map(Into::into)),
             }
         });
     }
@@ -566,21 +597,21 @@ pub unsafe extern "C" fn swiftify_core_youtube_set_locale(
 fn cancellable_youtube_read(operation: Option<&str>) -> bool {
     matches!(
         operation,
-        Some("lyrics" | "fallback_lyrics" | "playlist" | "liked" | "album")
+        Some("lyrics" | "fallback_lyrics" | "playlist" | "liked" | "album" | "artist" | "search" | "home" | "radio")
     )
 }
 
 #[cfg(test)]
 #[test]
 fn cancelling_youtube_pages_never_opts_in_account_mutations() {
-    for operation in ["lyrics", "fallback_lyrics", "playlist", "liked", "album"] {
+    for operation in ["lyrics", "fallback_lyrics", "playlist", "liked", "album", "artist", "search", "home", "radio"] {
         assert!(cancellable_youtube_read(Some(operation)), "{operation}");
     }
     for operation in [
         "like", "dislike", "unlike", "save", "unsave", "recordHistory", "historyRemove",
         "playlistCreate", "playlistUpdate", "playlistDelete", "playlistAdd", "playlistRemove",
         "playlistMove", "playlistSave", "playlistUnsave", "albumSave", "albumUnsave",
-        "artistSubscribe", "artistUnsubscribe", "account", "home", "unknown", "",
+        "artistSubscribe", "artistUnsubscribe", "account", "unknown", "",
     ] {
         assert!(!cancellable_youtube_read(Some(operation)), "{operation}");
     }
@@ -709,7 +740,8 @@ pub unsafe extern "C" fn swiftify_core_hear(core: *const SwiftifyCore, request_i
 }
 
 /// Validates and sets a consented YouTube Music session in this process. The
-/// empty string signs out. The caller owns any OS keychain storage.
+/// empty string signs out. A later call replaces one still being validated,
+/// which then ends as superseded. The caller owns any OS keychain storage.
 ///
 /// # Safety
 /// `core` is null or live; `json` is null or a valid nul-terminated string.
@@ -722,10 +754,15 @@ pub unsafe extern "C" fn swiftify_core_youtube_set_session(
         Ok(input) if input.len() <= 32_768 => input,
         _ => return handle.completions.push(request_id, Err(youtube::YoutubeError::InvalidRequest.to_string())),
     };
-    let music = handle.music.clone();
+    // taken here, in the order of the calls: two workers may start them the
+    // other way round, and a sign-out must not lose to the sign-in before it
+    let music = handle.music.clone().map(|music| (music.begin_session_change(), music));
     handle.spawn(request_id, move |core| async move {
-        let music = music.ok_or_else(|| youtube::YoutubeError::Network.to_string())?;
-        music.set_session(&input).await.map_err(|error| error.to_string())?;
+        let (turn, music) = music.ok_or_else(|| youtube::YoutubeError::Network.to_string())?;
+        match music.set_session(&input, turn).await {
+            Some(result) => result.map_err(|error| error.to_string())?,
+            None => return Err(crate::SUPERSEDED.to_owned()),
+        }
         core.stop_youtube();
         Ok(Unit)
     });
@@ -1520,6 +1557,73 @@ mod tests {
         let (request_id, ok, payload) = wait_for_completion(core);
         assert_eq!((request_id, ok), (3, false));
         assert!(payload.contains("already in use"), "{payload}");
+        unsafe { swiftify_core_free(core) };
+    }
+
+    #[test]
+    fn a_request_whose_task_panics_still_completes() {
+        let core = swiftify_core_new();
+        let handle = unsafe { &*core };
+        handle.spawn(5, |_| async {
+            if true {
+                panic!("a bug while reading a reply");
+            }
+            Ok(Unit)
+        });
+        let (request_id, ok, payload) = wait_for_completion(core);
+        assert_eq!((request_id, ok), (5, false));
+        assert!(!payload.is_empty());
+        unsafe { swiftify_core_free(core) };
+    }
+
+    /// The iPad withdraws work as fast as songs are skipped: before it is
+    /// known, while it runs and after it ended.
+    #[test]
+    fn racing_cancellations_answer_every_request_exactly_once() {
+        const REQUESTS: u64 = 300;
+        let core = swiftify_core_new();
+        let address = core as usize;
+        let song = CString::new("/nonexistent/song.flac").unwrap();
+        let cancelling: Vec<_> = (0..3).map(|_| std::thread::spawn(move || {
+            for id in 0..REQUESTS {
+                unsafe { swiftify_core_youtube_cancel_request(address as *const SwiftifyCore, id) };
+                std::thread::yield_now();
+            }
+        })).collect();
+        for id in 0..REQUESTS {
+            unsafe { swiftify_core_hear(core, id, song.as_ptr()) };
+        }
+        for thread in cancelling {
+            thread.join().unwrap();
+        }
+        let mut answered: Vec<u64> = (0..REQUESTS).map(|_| wait_for_completion(core).0).collect();
+        answered.sort_unstable();
+        assert_eq!(answered, (0..REQUESTS).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_millis(50));
+        let handle = unsafe { &*core };
+        assert!(handle.completions.pop().is_none());
+        assert!(handle.youtube_requests.lock().unwrap().is_empty());
+        unsafe { swiftify_core_free(core) };
+    }
+
+    #[test]
+    fn a_callback_replaces_the_socket_and_is_not_called_once_taken_back() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        extern "C" fn count(context: *mut c_void) {
+            unsafe { &*context.cast::<AtomicUsize>() }.fetch_add(1, Ordering::SeqCst);
+        }
+        let calls = AtomicUsize::new(0);
+        let core = swiftify_core_new();
+        let handle = unsafe { &*core };
+        let context = ptr::from_ref(&calls).cast_mut().cast();
+        unsafe { swiftify_core_set_completion_callback(core, Some(count), context) };
+        handle.completions.push(1, Ok(String::new()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        #[cfg(unix)]
+        assert!((&handle.completions.receiver).read(&mut [0; 1]).is_err());
+        unsafe { swiftify_core_set_completion_callback(core, None, ptr::null_mut()) };
+        handle.completions.push(2, Ok(String::new()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
         unsafe { swiftify_core_free(core) };
     }
 

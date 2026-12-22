@@ -186,6 +186,8 @@ pub(super) struct YoutubeMusic {
     sessions: watch::Sender<Arc<Session>>,
     resolver: Resolver,
     session_changes: tokio::sync::Mutex<()>,
+    /// counts the calls that change the session; only the last one counts
+    session_turn: watch::Sender<u64>,
     prefetch_generation: watch::Sender<u64>,
     warm: Mutex<Option<WarmMedia>>,
 }
@@ -199,6 +201,7 @@ impl YoutubeMusic {
             sessions: watch::Sender::new(anonymous),
             resolver: Resolver::new(cache),
             session_changes: tokio::sync::Mutex::new(()),
+            session_turn: watch::Sender::new(0),
             prefetch_generation: watch::Sender::new(0),
             warm: Mutex::new(None),
         })
@@ -208,7 +211,27 @@ impl YoutubeMusic {
         self.transport.set_locale(language);
     }
 
-    pub(super) async fn set_session(&self, raw: &str) -> Result<(), YoutubeError> {
+    pub(super) fn begin_session_change(&self) -> u64 {
+        let mut turn = 0;
+        self.session_turn.send_modify(|latest| {
+            *latest += 1;
+            turn = *latest;
+        });
+        turn
+    }
+
+    /// None when a later change began meanwhile: it decides, at once rather
+    /// than after this one's network requests ran out of time.
+    pub(super) async fn set_session(&self, raw: &str, turn: u64) -> Option<Result<(), YoutubeError>> {
+        let mut turns = self.session_turn.subscribe();
+        tokio::select! {
+            biased;
+            _ = turns.wait_for(|latest| *latest != turn) => None,
+            result = self.replace_session(raw) => Some(result),
+        }
+    }
+
+    async fn replace_session(&self, raw: &str) -> Result<(), YoutubeError> {
         let _guard = self.session_changes.lock().await;
         let auth = if raw.is_empty() {
             None
@@ -577,6 +600,29 @@ use transport::Session;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_the_last_session_change_counts_and_it_does_not_wait() {
+        let music = Arc::new(YoutubeMusic::new(None).unwrap());
+        let sign_in = music.begin_session_change();
+        let sign_out = music.begin_session_change();
+        // run in the wrong order, as two workers may
+        assert_eq!(music.set_session("", sign_out).await, Some(Ok(())));
+        assert_eq!(music.set_session("not a session", sign_in).await, None);
+
+        // one stuck behind another gives way as soon as a later one is made
+        let held = music.session_changes.lock().await;
+        let turn = music.begin_session_change();
+        let waiting = tokio::spawn({
+            let music = Arc::clone(&music);
+            async move { music.set_session("", turn).await }
+        });
+        tokio::task::yield_now().await;
+        let last = music.begin_session_change();
+        assert_eq!(waiting.await.unwrap(), None);
+        drop(held);
+        assert_eq!(music.set_session("", last).await, Some(Ok(())));
+    }
 
     // Optional end-to-end public playback check. It opens the same decoder as
     // playback, without a user session, history submission or an audio device.

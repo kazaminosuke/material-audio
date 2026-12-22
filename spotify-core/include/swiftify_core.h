@@ -46,8 +46,9 @@ void swiftify_core_free(SwiftifyCore *core);
 void swiftify_string_free(char *value);
 
 int swiftify_core_completion_fd(const SwiftifyCore *core);
-/* where there is no descriptor (windows: it is -1), callback(context) is
- * called from the finishing thread instead each time a completion is queued;
+/* where there is no descriptor (windows: it is -1), or none is polled (ios),
+ * callback(context) is called from the finishing thread instead each time a
+ * completion is queued;
  * null takes it back. context lives until then. */
 void swiftify_core_set_completion_callback(const SwiftifyCore *core, void (*callback)(void *),
                                            void *context);
@@ -80,7 +81,8 @@ char *swiftify_core_preload_track(const SwiftifyCore *core, const char *spotify_
 /* starts the preloaded track and overlaps it with the current one for duration_ms. */
 void swiftify_core_crossfade_track(const SwiftifyCore *core, uint64_t request_id,
                                    const char *spotify_uri, uint32_t duration_ms);
-/* YouTube Music credentials are used in memory. An empty session signs out. */
+/* YouTube Music credentials are used in memory. An empty session signs out. A
+ * later call replaces one still being checked, which ends as superseded. */
 void swiftify_core_youtube_set_session(const SwiftifyCore *core, uint64_t request_id, const char *json);
 void swiftify_core_youtube_request(const SwiftifyCore *core, uint64_t request_id, const char *json);
 /* Withdraws a supported read-only request. Its completion is still delivered. */

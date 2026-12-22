@@ -1476,6 +1476,11 @@ impl SpotifyCore {
         drop(previous);
 
         sink.play();
+        // a pause does not wait for the switch: one made since the last look
+        // has already stopped the output, which must not sound after all
+        if !self.is_latest_request(ticket) {
+            sink.pause();
+        }
         Ok(())
     }
 
