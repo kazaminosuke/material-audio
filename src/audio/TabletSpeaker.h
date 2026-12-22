@@ -38,11 +38,17 @@ class TabletSpeaker : public QObject {
     Q_PROPERTY(int lyricTimingResult READ lyricTimingResult NOTIFY changed FINAL)
     Q_PROPERTY(QString lyricTimingAddress READ lyricTimingAddress NOTIFY changed FINAL)
     Q_PROPERTY(int lyricTimingAnswered READ lyricTimingAnswered NOTIFY changed FINAL)
+    /// 0 nothing, 1 waiting for the iPad to ask, 2 handed over, -1 no sign-in
+    Q_PROPERTY(int signInShare READ signInShare NOTIFY changed FINAL)
 public:
     explicit TabletSpeaker(QObject *parent = nullptr);
     static void attach(RustCore *core);
     static void attachLyricTiming(LyricsTools *tools);
     bool lyricTimingAvailable() const;
+    int signInShare() const;
+    /// Let the paired iPad take this computer's YouTube Music sign-in, once,
+    /// within two minutes. Starts listening for it if need be.
+    Q_INVOKABLE void shareSignIn();
     int lyricTiming() const;
     int lyricTimingResult() const { return m_timingResult; }
     QString lyricTimingAddress() const;
@@ -88,6 +94,10 @@ private:
     void activate(bool resuming);
     void stop(bool keepMuted);
 
+    void armPendingSignIn();
+    QByteArray m_signIn;
+    bool m_noSignIn = false;
+    bool m_sharing = false;
     RemoteAlignServer *m_timing = nullptr;
     int m_timingResult = 0;
     bool m_authenticated = false;

@@ -1323,5 +1323,11 @@
   "The saved address is not this computer’s now. Pair again.": "Сохранённый адрес больше не принадлежит этому компьютеру. Выполните сопряжение заново.",
   "The port after the pairing port is in use.": "Порт, следующий за портом сопряжения, занят.",
   "The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing.": "iPad может запрашивать у моделей этого компьютера время строк. Используется сохранённое сопряжение.",
-  "Stop": "Остановить"
+  "Stop": "Остановить",
+  "YouTube Music sign-in for the iPad": "Вход в YouTube Music для iPad",
+  "On the iPad, choose “Use the PC's sign-in” within two minutes.": "В течение двух минут выберите на iPad «Использовать вход с ПК».",
+  "Handed to the iPad.": "Передано на iPad.",
+  "Sign in to YouTube Music on this computer first.": "Сначала войдите в YouTube Music на этом компьютере.",
+  "Hands this computer’s sign-in to the paired iPad, once, over your network. Only do this with your own iPad.": "Один раз передаёт вход этого компьютера на сопряжённый iPad по вашей сети. Используйте только со своим iPad.",
+  "Share sign-in with the iPad": "Передать вход на iPad"
 }

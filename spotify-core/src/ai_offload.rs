@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! SA01: lets the paired iPad ask this PC for lyric timing. Only the request
 //! and its audio come in and only the timing goes out; the iPad plays on its
-//! own. It shares the speaker pairing secret but never its keys: every MAC
+//! own. The one other answer is the PC's YouTube Music sign-in, which the
+//! application gives only when the person has just asked it to. It shares the speaker pairing secret but never its keys: every MAC
 //! and key is derived under an "ai-" label, so nothing recorded on one
 //! channel is accepted by the other.
 //!
@@ -335,12 +336,18 @@ fn session(mut tcp: TcpStream, master: &hmac::Key, shared: &Shared) -> io::Resul
                                 )?;
                             }
                         }
-                        Some("align") => {
+                        // "session" asks for this PC's sign-in; it has no
+                        // audio, and the application answers only when armed.
+                        Some(kind @ ("align" | "session")) => {
                             // One request at a time on a connection.
                             if session.active.is_some() || upload.is_some() {
                                 return Err(invalid());
                             }
-                            let samples = request["samples"].as_u64().ok_or_else(invalid)?;
+                            let samples = if kind == "session" {
+                                0
+                            } else {
+                                request["samples"].as_u64().ok_or_else(invalid)?
+                            };
                             let samples = usize::try_from(samples).map_err(|_| invalid())?;
                             if samples > MAX_SAMPLES {
                                 return Err(invalid());
@@ -626,6 +633,12 @@ mod tests {
             }
             let id = event["id"].as_u64().unwrap();
             let request = &event["request"];
+            if request["type"] == "session" {
+                let session = json!({"cookies": {"SAPISID": "loopback", "LOGIN_INFO": "l"},
+                                     "userAgent": "Loopback/1.0 (test)"});
+                offload.reply(id, &json!({"type": "result", "session": session}).to_string());
+                continue;
+            }
             let samples = request["samples"].as_u64().unwrap() as usize;
             let audio = offload.take_audio(id).unwrap();
             assert_eq!(audio.len(), samples * 2);

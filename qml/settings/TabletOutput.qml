@@ -202,6 +202,26 @@ ContentSection {
             onClicked: TabletSpeaker.setLyricTiming(TabletSpeaker.lyricTiming === 0)
         }
     }
+    SettingRow {
+        objectName: "tabletShareSignIn"
+        available: TabletSpeaker.canSavePairing
+        text: qsTr("YouTube Music sign-in for the iPad")
+        note: {
+            switch (TabletSpeaker.signInShare) {
+            case 1: return qsTr("On the iPad, choose “Use the PC's sign-in” within two minutes.")
+            case 2: return qsTr("Handed to the iPad.")
+            case -1: return qsTr("Sign in to YouTube Music on this computer first.")
+            default: return qsTr("Hands this computer’s sign-in to the paired iPad, once, over your network. Only do this with your own iPad.")
+            }
+        }
+        TextButton {
+            objectName: "tabletShareSignInButton"
+            variant: TextButton.Tonal
+            enabled: !TabletSpeaker.pairingBusy && TabletSpeaker.signInShare !== 1
+            text: qsTr("Share sign-in with the iPad")
+            onClicked: TabletSpeaker.shareSignIn()
+        }
+    }
     ConfigSelection {
         objectName: "tabletSpeakerMode"
         available: TabletSpeaker.mode > 0

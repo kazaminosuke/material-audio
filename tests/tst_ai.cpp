@@ -1852,6 +1852,24 @@ private slots:
         QCOMPARE(QCoro::waitFor(rig.tools.alignRemote(good.song, good.lyrics, sound, {})).failure, u"unsupported"_s);
     }
 
+    void iPadTakesTheSignInOnceAndOnlyWhenArmed()
+    {
+        QByteArray session = R"({"cookies":{"SAPISID":"x"},"userAgent":"Test"})";
+        const auto reply = RemoteAlignServer::handOver(session);
+        QCOMPARE(reply.value(u"type"_s).toString(), u"result"_s);
+        QCOMPARE(reply.value(u"session"_s).toObject().value(u"userAgent"_s).toString(), u"Test"_s);
+        QVERIFY(session.isEmpty());
+        QCOMPARE(RemoteAlignServer::handOver(session).value(u"reason"_s).toString(), u"notArmed"_s);
+
+        RemoteAlignServer server(nullptr);
+        server.armSession("{}", 20);
+        QVERIFY(server.sessionArmed());
+        QTRY_VERIFY(!server.sessionArmed());
+        server.armSession("{}");
+        server.stop();
+        QVERIFY(!server.sessionArmed());
+    }
+
     void aWithdrawnRemoteRequestStopsAndAnotherIsRefusedMeanwhile()
     {
         Rig rig;

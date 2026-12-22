@@ -1331,5 +1331,11 @@
   "The saved address is not this computer’s now. Pair again.": "保存されたアドレスは、現在このPCのものではありません。ペアリングし直してください。",
   "The port after the pairing port is in use.": "ペアリング用ポートの次のポートが使用中です。",
   "The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing.": "iPadからこのPCのモデルに、歌詞の歌われる時刻を問い合わせできます。保存済みのペアリングを使います。",
-  "Stop": "停止"
+  "Stop": "停止",
+  "YouTube Music sign-in for the iPad": "iPad向けのYouTube Musicログイン",
+  "On the iPad, choose “Use the PC's sign-in” within two minutes.": "2分以内にiPadで「PCのログインを使う」を選んでください。",
+  "Handed to the iPad.": "iPadに渡しました。",
+  "Sign in to YouTube Music on this computer first.": "先にこのPCでYouTube Musicにログインしてください。",
+  "Hands this computer’s sign-in to the paired iPad, once, over your network. Only do this with your own iPad.": "このPCのログインを、ペアリング済みのiPadへネットワーク経由で1回だけ渡します。自分のiPadにだけ使ってください。",
+  "Share sign-in with the iPad": "iPadにログインを渡す"
 }

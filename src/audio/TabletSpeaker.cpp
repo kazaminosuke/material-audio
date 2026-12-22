@@ -6,6 +6,8 @@
 #include "ai/RemoteAlignServer.h"
 #include "app/Settings.h"
 #include "core/RustCore.h"
+#include "youtube/YouTubeMusicSession.h"
+#include <QCoro/QCoroTask>
 #include <QFutureWatcher>
 #include <QHostAddress>
 #include <QNetworkInterface>
@@ -108,6 +110,48 @@ void TabletSpeaker::setLyricTiming(bool on)
     }
 }
 
+int TabletSpeaker::signInShare() const
+{
+    if (m_noSignIn) return -1;
+    if (!m_timing || !m_timing->isListening()) return 0;
+    if (m_timing->sessionArmed()) return 1;
+    return m_timing->handedOver() > 0 ? 2 : 0;
+}
+
+void TabletSpeaker::shareSignIn()
+{
+    if (!canSavePairing() || m_pairingBusy || m_sharing) return;
+    m_sharing = true;
+    m_noSignIn = false;
+    [](QPointer<TabletSpeaker> self) -> QCoro::Task<> {
+        QByteArray session;
+        if (auto *account = YouTubeMusicSession::instance()) session = co_await account->exportSession();
+        if (!self) {
+            session.fill('\0');
+            co_return;
+        }
+        self->m_sharing = false;
+        self->m_noSignIn = session.isEmpty();
+        if (!session.isEmpty()) {
+            self->m_signIn = std::move(session);
+            if (self->lyricTiming() > 0) {
+                self->armPendingSignIn();
+            } else if (!self->m_invitation.isEmpty()) {
+                self->listenForTiming(self->m_invitation.toLatin1());
+            } else {
+                self->runPairing(PairingAction::Share);
+            }
+        }
+        emit self->changed();
+    }(this);
+}
+
+void TabletSpeaker::armPendingSignIn()
+{
+    if (m_signIn.isEmpty() || !m_timing || !m_timing->isListening()) return;
+    m_timing->armSession(std::exchange(m_signIn, {}));
+}
+
 void TabletSpeaker::listenForTiming(const QByteArray &invitation)
 {
     if (!m_timing) {
@@ -116,10 +160,14 @@ void TabletSpeaker::listenForTiming(const QByteArray &invitation)
     }
     bool busy = false;
     m_timingResult = m_timing->start(invitation, busy) ? 0 : (busy ? -4 : -3);
+    armPendingSignIn();
 }
 
 void TabletSpeaker::stopTiming()
 {
+    m_signIn.fill('\0');
+    m_signIn.clear();
+    m_noSignIn = false;
     m_timingResult = 0;
     if (m_timing) m_timing->stop();
 }
@@ -186,6 +234,9 @@ void TabletSpeaker::runPairing(PairingAction action)
             } else {
                 m_timingResult = result.status == -2 ? -2 : -1;
             }
+            // Not listening: the sign-in is not kept around for later.
+            m_signIn.fill('\0');
+            m_signIn.clear();
         }
         if (action == PairingAction::Resume) {
             // A stop, core reset or new route while the keyring was waiting

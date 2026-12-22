@@ -1306,5 +1306,11 @@
   "The saved address is not this computer’s now. Pair again.": "Die gespeicherte Adresse gehört nicht mehr diesem Computer. Bitte neu koppeln.",
   "The port after the pairing port is in use.": "Der Port nach dem Kopplungsport ist belegt.",
   "The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing.": "Das iPad kann die Modelle dieses Computers fragen, wann die Zeilen gesungen werden. Nutzt die gespeicherte Kopplung.",
-  "Stop": "Stoppen"
+  "Stop": "Stoppen",
+  "YouTube Music sign-in for the iPad": "YouTube-Music-Anmeldung für das iPad",
+  "On the iPad, choose “Use the PC's sign-in” within two minutes.": "Wählen Sie innerhalb von zwei Minuten auf dem iPad „Anmeldung des PCs verwenden“.",
+  "Handed to the iPad.": "An das iPad übergeben.",
+  "Sign in to YouTube Music on this computer first.": "Melden Sie sich zuerst auf diesem Computer bei YouTube Music an.",
+  "Hands this computer’s sign-in to the paired iPad, once, over your network. Only do this with your own iPad.": "Übergibt die Anmeldung dieses Computers einmal über Ihr Netzwerk an das gekoppelte iPad. Nur für Ihr eigenes iPad verwenden.",
+  "Share sign-in with the iPad": "Anmeldung an das iPad übergeben"
 }

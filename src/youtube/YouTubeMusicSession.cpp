@@ -530,6 +530,16 @@ void YouTubeMusicSession::restore()
     detach(restoreSession());
 }
 
+QCoro::Task<QByteArray> YouTubeMusicSession::exportSession()
+{
+    auto result = co_await vault(VaultOperation::Read);
+    if (!result.ok || !isSession(result.data)) {
+        result.data.fill('\0');
+        co_return QByteArray{};
+    }
+    co_return std::move(result.data);
+}
+
 QCoro::Task<> YouTubeMusicSession::restoreSession()
 {
     const QPointer<YouTubeMusicSession> self(this);

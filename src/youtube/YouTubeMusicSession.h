@@ -47,6 +47,10 @@ public:
     QString pairingCode() const;
     QString extensionManifestPath() const;
 
+    static YouTubeMusicSession *instance() { return s_instance; }
+    /// The saved session, for the person to hand to their own paired iPad;
+    /// empty when there is none. The caller wipes it.
+    QCoro::Task<QByteArray> exportSession();
     void restore();
     Q_INVOKABLE void connectAccount();
     Q_INVOKABLE void cancelConnection();

@@ -35,6 +35,35 @@ RemoteAlignServer::RemoteAlignServer(LyricsTools *tools, QObject *parent)
     : QObject(parent), m_tools(tools)
 {
     connect(&m_poll, &QTimer::timeout, this, &RemoteAlignServer::poll);
+    m_armed.setSingleShot(true);
+    connect(&m_armed, &QTimer::timeout, this, [this] {
+        disarm();
+        emit changed();
+    });
+}
+
+void RemoteAlignServer::armSession(QByteArray session, int forMs)
+{
+    disarm();
+    m_session = std::move(session);
+    m_armed.start(forMs);
+    emit changed();
+}
+
+void RemoteAlignServer::disarm()
+{
+    m_armed.stop();
+    m_session.fill('\0');
+    m_session.clear();
+}
+
+QJsonObject RemoteAlignServer::handOver(QByteArray &session)
+{
+    const auto object = QJsonDocument::fromJson(session).object();
+    session.fill('\0');
+    session.clear();
+    if (object.isEmpty()) return {{u"type"_s, u"error"_s}, {u"reason"_s, u"notArmed"_s}};
+    return {{u"type"_s, u"result"_s}, {u"session"_s, object}};
 }
 
 RemoteAlignServer::~RemoteAlignServer()
@@ -50,6 +79,7 @@ bool RemoteAlignServer::start(const QByteArray &invitation, bool &busy)
     if (!m_offload) return false;
     m_address = take(swiftify_offload_address(m_offload));
     m_answered = 0;
+    m_handedOver = 0;
     m_poll.start(100);
     emit changed();
     return true;
@@ -57,6 +87,7 @@ bool RemoteAlignServer::start(const QByteArray &invitation, bool &busy)
 
 void RemoteAlignServer::stop()
 {
+    disarm();
     if (!m_offload) return;
     m_poll.stop();
     for (const auto &token : std::exchange(m_tokens, {})) token->cancel();
@@ -74,6 +105,14 @@ void RemoteAlignServer::poll()
         const auto id = quint64(event.value("id"_L1).toInteger());
         if (event.value("type"_L1).toString() == "cancel"_L1) {
             if (const auto token = m_tokens.take(id)) token->cancel();
+            emit changed();
+            continue;
+        }
+        if (event.value("request"_L1).toObject().value("type"_L1).toString() == "session"_L1) {
+            const auto answer = handOver(m_session);
+            m_armed.stop();
+            if (answer.contains("session"_L1)) ++m_handedOver;
+            send(id, answer);
             emit changed();
             continue;
         }
