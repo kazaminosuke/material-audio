@@ -32,7 +32,7 @@ final class AudioController: NSObject {
     /// Before anything sounds: this is music, and goes on when the screen locks.
     func activate() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+        try? session.setCategory(.playback, mode: .default)
         try? session.setActive(true)
     }
 
