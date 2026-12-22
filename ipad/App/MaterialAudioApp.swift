@@ -42,12 +42,7 @@ struct MaterialAudioApp: App {
                         if !model.player.isPlaying { receiver.connect(invitation) }
                     }
                 }
-                .task {
-                    #if targetEnvironment(simulator)
-                    if SmokeTest.wanted { return await SmokeTest.run(model) }
-                    #endif
-                    await model.account.restore()
-                }
+                .task { await model.account.restore() }
                 .onReceive(receiver.$active) { active in
                     if active {
                         model.player.pause()

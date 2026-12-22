@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   app:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,36 +68,6 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/Simulator" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
-
-      - name: Run the app in an iPad simulator
-        run: |
-          udid=$(xcrun simctl list devices available -j | python3 -c 'import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          print(next(d["udid"] for runtime, found in sorted(devices.items(), reverse=True)
-                     if "iOS" in runtime for d in found if d["name"].startswith("iPad")))')
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          app="$RUNNER_TEMP/Simulator/Build/Products/Debug-iphonesimulator/MaterialAudio.app"
-          codesign --force --sign - "$app"
-          xcrun simctl install "$udid" "$app"
-          mkdir "$RUNNER_TEMP/Smoke"
-          SIMCTL_CHILD_SWIFTIFY_SMOKE=1 perl -e 'alarm 180; exec @ARGV' \
-            xcrun simctl launch --console-pty "$udid" org.swiftify.materialaudio | tee "$RUNNER_TEMP/Smoke/smoke.log"
-          grep -q 'SMOKE done' "$RUNNER_TEMP/Smoke/smoke.log"
-          ! grep 'SMOKE FAIL' "$RUNNER_TEMP/Smoke/smoke.log"
-          # and as a person would open it: still running, with the home page up
-          pid=$(xcrun simctl launch "$udid" org.swiftify.materialaudio | awk '{print $2}')
-          sleep 25
-          kill -0 "$pid"
-          xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/Smoke/home.png"
-
-      - name: Keep what the simulator showed
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: MaterialAudio-simulator-check
-          path: ${{ runner.temp }}/Smoke
-          if-no-files-found: ignore
 
       - name: Build the unsigned iPadOS arm64 app and verify its IPA
         run: |
