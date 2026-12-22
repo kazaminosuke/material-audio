@@ -40,6 +40,10 @@ swift-bridge = { version = "=0.1.59", features = ["async"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 ytmapi-rs = { git = "https://github.com/nick42d/youtui", rev = "d381ea4ce9ec4eb667c7bf8b484bc2db94931c76", default-features = false, features = ["rustls", "serde_json"], optional = true }
 
+# rquickjs ships no prebuilt bindings for the iOS targets.
+[target.'cfg(target_os = "ios")'.dependencies]
+rquickjs = { version = "=0.15.0", features = ["bindgen"], optional = true }
+
 [dev-dependencies]
 hound = "3.5.1"
 

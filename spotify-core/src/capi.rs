@@ -258,7 +258,9 @@ fn youtube_cache() -> Option<std::path::PathBuf> {
     let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from)
-            .filter(|path| path.is_absolute()).map(|home| home.join(".cache")))?;
+            // An iOS app may not write at the top of its container.
+            .filter(|path| path.is_absolute())
+            .map(|home| home.join(if cfg!(target_os = "ios") { "Library/Caches" } else { ".cache" })))?;
     Some(cache.join("swiftify").join("youtube-player"))
 }
 
