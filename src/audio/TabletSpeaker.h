@@ -95,7 +95,10 @@ private:
     void stop(bool keepMuted);
 
     void armPendingSignIn();
+    void dropSignIn();
     QByteArray m_signIn;
+    /// what stopTiming() counts up, so nothing asked for before it starts after it
+    int m_timingTurn = 0;
     bool m_noSignIn = false;
     bool m_sharing = false;
     RemoteAlignServer *m_timing = nullptr;

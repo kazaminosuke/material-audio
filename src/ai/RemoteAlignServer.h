@@ -59,7 +59,9 @@ signals:
 
 private:
     void poll();
-    void send(quint64 id, const QJsonObject &message);
+    /// false when whoever asked is gone
+    bool send(quint64 id, const QJsonObject &message);
+    void disarm();
     QCoro::Task<> serve(quint64 id, Request request, QByteArray heard, CancelToken token);
 
     QPointer<LyricsTools> m_tools;
@@ -68,7 +70,6 @@ private:
     QTimer m_poll;
     QHash<quint64, CancelToken> m_tokens;
     int m_answered = 0;
-    void disarm();
     QByteArray m_session;
     QTimer m_armed;
     int m_handedOver = 0;

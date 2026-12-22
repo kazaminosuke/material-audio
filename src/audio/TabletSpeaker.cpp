@@ -124,6 +124,7 @@ void TabletSpeaker::shareSignIn()
     m_sharing = true;
     m_noSignIn = false;
     [](QPointer<TabletSpeaker> self) -> QCoro::Task<> {
+        const int turn = self->m_timingTurn;
         QByteArray session;
         if (auto *account = YouTubeMusicSession::instance()) session = co_await account->exportSession();
         if (!self) {
@@ -131,6 +132,13 @@ void TabletSpeaker::shareSignIn()
             co_return;
         }
         self->m_sharing = false;
+        // turned off or unpaired while the keyring was asked, or it is asked
+        // for something else now: the sign-in is not kept for later
+        if (turn != self->m_timingTurn || self->m_pairingBusy) {
+            session.fill('\0');
+            emit self->changed();
+            co_return;
+        }
         self->m_noSignIn = session.isEmpty();
         if (!session.isEmpty()) {
             self->m_signIn = std::move(session);
@@ -152,6 +160,12 @@ void TabletSpeaker::armPendingSignIn()
     m_timing->armSession(std::exchange(m_signIn, {}));
 }
 
+void TabletSpeaker::dropSignIn()
+{
+    m_signIn.fill('\0');
+    m_signIn.clear();
+}
+
 void TabletSpeaker::listenForTiming(const QByteArray &invitation)
 {
     if (!m_timing) {
@@ -161,12 +175,14 @@ void TabletSpeaker::listenForTiming(const QByteArray &invitation)
     bool busy = false;
     m_timingResult = m_timing->start(invitation, busy) ? 0 : (busy ? -4 : -3);
     armPendingSignIn();
+    // Not listening: the sign-in is not kept around for later.
+    dropSignIn();
 }
 
 void TabletSpeaker::stopTiming()
 {
-    m_signIn.fill('\0');
-    m_signIn.clear();
+    ++m_timingTurn;
+    dropSignIn();
     m_noSignIn = false;
     m_timingResult = 0;
     if (m_timing) m_timing->stop();
@@ -212,6 +228,7 @@ void TabletSpeaker::runPairing(PairingAction action)
     m_pendingResume = action == PairingAction::Resume;
     const QPointer<RustCore> core = s_core;
     const auto generation = core ? core->generation() : 0;
+    const int turn = m_timingTurn;
     const auto cancel = std::shared_ptr<GCancellable>(g_cancellable_new(), g_object_unref);
     struct Result {
         int status;
@@ -220,23 +237,23 @@ void TabletSpeaker::runPairing(PairingAction action)
     auto *watch = new QFutureWatcher<Result>(this);
     QTimer::singleShot(12000, watch, [cancel] { g_cancellable_cancel(cancel.get()); });
     connect(watch, &QObject::destroyed, [cancel] { g_cancellable_cancel(cancel.get()); });
-    connect(watch, &QFutureWatcher<Result>::finished, this, [this, watch, core, generation, action] {
+    connect(watch, &QFutureWatcher<Result>::finished, this, [this, watch, core, generation, action, turn] {
         const Result result = watch->result();
         watch->deleteLater();
         m_pairingBusy = false;
         m_pairingResult = result.status;
         if (action == PairingAction::Share) {
             m_pairingResult = 0;
-            if (result.status == 2) {
+            if (turn != m_timingTurn) {
+                // turned off while the keyring was waiting to be unlocked
+            } else if (result.status == 2) {
                 const auto address = QString::fromLatin1(result.offer).section(':', 0, 0);
                 if (privateAddresses().contains(address)) listenForTiming(result.offer);
                 else m_timingResult = -3;
             } else {
                 m_timingResult = result.status == -2 ? -2 : -1;
             }
-            // Not listening: the sign-in is not kept around for later.
-            m_signIn.fill('\0');
-            m_signIn.clear();
+            dropSignIn();
         }
         if (action == PairingAction::Resume) {
             // A stop, core reset or new route while the keyring was waiting

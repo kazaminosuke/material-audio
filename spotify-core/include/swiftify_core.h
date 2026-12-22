@@ -268,6 +268,7 @@ typedef struct SwiftifyOffload SwiftifyOffload;
 SwiftifyOffload *swiftify_offload_start(const char *offer, bool *busy);
 char *swiftify_offload_address(const SwiftifyOffload *offload);
 char *swiftify_offload_poll(const SwiftifyOffload *offload);
+/* 0 when there is none, or when it is longer than capacity: it is kept then. */
 size_t swiftify_offload_take_audio(const SwiftifyOffload *offload, uint64_t id, uint8_t *out, size_t capacity);
 bool swiftify_offload_reply(const SwiftifyOffload *offload, uint64_t id, const char *message);
 void swiftify_offload_stop(SwiftifyOffload *offload);

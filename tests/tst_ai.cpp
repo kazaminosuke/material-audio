@@ -36,8 +36,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
+#include <QNetworkInterface>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -1868,6 +1870,38 @@ private slots:
         server.armSession("{}");
         server.stop();
         QVERIFY(!server.sessionArmed());
+    }
+
+    void aNewPairingListensOnTheSamePortAtOnce()
+    {
+        QString address;
+        for (const auto &ip : QNetworkInterface::allAddresses()) {
+            if (ip.protocol() == QAbstractSocket::IPv4Protocol && ip.isPrivateUse()) address = ip.toString();
+        }
+        if (address.isEmpty()) QSKIP("no private IPv4 address to listen on");
+        const auto invitation = [&](char digit) {
+            return (address + u":38471/"_s).toLatin1() + QByteArray(32, digit);
+        };
+        RemoteAlignServer server(nullptr);
+        bool busy = false;
+        if (!server.start(invitation('1'), busy)) QSKIP("the test's port is taken");
+        QTcpSocket ipad;
+        for (char digit : {'2', '3', '4'}) {
+            // someone is connected, and what was armed for the old code goes with it
+            ipad.connectToHost(address, 38472);
+            QVERIFY(ipad.waitForReadyRead(3000));
+            server.armSession("{}");
+            QVERIFY(server.start(invitation(digit), busy));
+            QVERIFY(!busy);
+            QVERIFY(!server.sessionArmed());
+            QVERIFY(ipad.state() == QAbstractSocket::UnconnectedState || ipad.waitForDisconnected(3000));
+            ipad.abort();
+        }
+        RemoteAlignServer other(nullptr);
+        QVERIFY(!other.start(invitation('5'), busy));
+        QVERIFY(busy);
+        QVERIFY(!other.isListening());
+        QVERIFY(server.isListening());
     }
 
     void aWithdrawnRemoteRequestStopsAndAnotherIsRefusedMeanwhile()

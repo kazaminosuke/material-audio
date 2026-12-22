@@ -2,9 +2,10 @@
 //! SA01: lets the paired iPad ask this PC for lyric timing. Only the request
 //! and its audio come in and only the timing goes out; the iPad plays on its
 //! own. The one other answer is the PC's YouTube Music sign-in, which the
-//! application gives only when the person has just asked it to. It shares the speaker pairing secret but never its keys: every MAC
-//! and key is derived under an "ai-" label, so nothing recorded on one
-//! channel is accepted by the other.
+//! application gives only when the person has just asked it to. It shares the
+//! speaker pairing secret but never its keys: every MAC and key is derived
+//! under an "ai-" label, so nothing recorded on one channel is accepted by the
+//! other.
 //!
 //! Wire: the PC sends `SA01` + 16 random bytes. The iPad answers with a 16
 //! byte nonce and HMAC(secret, "ai-client" || hello || nonce); the PC proves
@@ -33,8 +34,8 @@ use std::{
 
 /// Fifteen minutes of 16 kHz mono, the most the AI helper takes.
 pub(crate) const MAX_SAMPLES: usize = 15 * 60 * 16_000;
+/// Also the most a request's JSON may take: it is one record.
 const MAX_RECORD: usize = 96 * 1024;
-const MAX_REQUEST: usize = 256 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(3);
 /// A connection with nothing to do is dropped, so another may connect.
 const IDLE: Duration = Duration::from_secs(20);
@@ -54,16 +55,29 @@ struct Inner {
     /// the current request's replies go here
     reply: Option<(u64, Sender<String>)>,
     next_id: u64,
+    /// the connection being served, to be cut when this stops
+    socket: Option<TcpStream>,
 }
 
 pub struct Offload {
     shared: Arc<Shared>,
     address: String,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
+/// Waits for the worker, which looks up every few milliseconds, so the port is
+/// free when this returns: a new pairing code listens on it again at once.
 impl Drop for Offload {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
+        if let Ok(inner) = self.shared.inner.lock()
+            && let Some(socket) = &inner.socket
+        {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -95,11 +109,15 @@ impl Offload {
         let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
         secret.fill(0);
         let shared = Arc::new(Shared::default());
-        let worker = shared.clone();
-        thread::Builder::new()
+        let served = shared.clone();
+        let worker = thread::Builder::new()
             .name("swiftify-ipad-ai".to_owned())
-            .spawn(move || serve(listener, key, worker))?;
-        Ok(Self { shared, address })
+            .spawn(move || serve(listener, key, served))?;
+        Ok(Self {
+            shared,
+            address,
+            worker: Some(worker),
+        })
     }
 
     pub(crate) fn address(&self) -> &str {
@@ -111,11 +129,11 @@ impl Offload {
         self.shared.inner.lock().ok()?.events.pop_front()
     }
 
-    /// The audio that came with request `id`, once.
-    pub(crate) fn take_audio(&self, id: u64) -> Option<Vec<u8>> {
+    /// The audio that came with request `id`, once. Kept when longer than `most`.
+    pub(crate) fn take_audio(&self, id: u64, most: usize) -> Option<Vec<u8>> {
         let mut inner = self.shared.inner.lock().ok()?;
         match inner.audio.take() {
-            Some((of, audio)) if of == id => Some(audio),
+            Some((of, audio)) if of == id && audio.len() <= most => Some(audio),
             other => {
                 inner.audio = other;
                 None
@@ -145,7 +163,13 @@ fn serve(listener: TcpListener, key: hmac::Key, shared: Arc<Shared>) {
             && let std::net::IpAddr::V4(peer) = addr.ip()
             && (peer.is_private() || peer.is_loopback())
         {
+            if let Ok(mut inner) = shared.inner.lock() {
+                inner.socket = socket.try_clone().ok();
+            }
             let _ = session(socket, &key, &shared);
+            if let Ok(mut inner) = shared.inner.lock() {
+                inner.socket = None;
+            }
         }
         thread::sleep(Duration::from_millis(30));
     }
@@ -315,9 +339,6 @@ fn session(mut tcp: TcpStream, master: &hmac::Key, shared: &Shared) -> io::Resul
             let (&kind, body) = record[..length].split_first().ok_or_else(invalid)?;
             match kind {
                 b'J' => {
-                    if body.len() > MAX_REQUEST {
-                        return Err(invalid());
-                    }
                     let request: Value = serde_json::from_slice(body).map_err(|_| invalid())?;
                     match request["type"].as_str() {
                         Some("cancel") => {
@@ -508,11 +529,13 @@ mod tests {
             assert_eq!(request["type"], "request");
             assert_eq!(request["request"]["lines"][0], "a");
             let id = request["id"].as_u64().unwrap();
-            assert!(offload.take_audio(id + 1).is_none());
-            let audio = offload.take_audio(id).unwrap();
+            assert!(offload.take_audio(id + 1, usize::MAX).is_none());
+            // a buffer too small for it loses nothing
+            assert!(offload.take_audio(id, 79_999).is_none());
+            let audio = offload.take_audio(id, 80_000).unwrap();
             assert_eq!(audio.len(), 80_000);
             assert_eq!((audio[0], audio[79_999]), (round, round + 1));
-            assert!(offload.take_audio(id).is_none());
+            assert!(offload.take_audio(id, usize::MAX).is_none());
             assert!(offload.reply(id, r#"{"type":"progress","value":0.5}"#));
             assert_eq!(client.read().unwrap()["value"], 0.5);
             assert!(offload.reply(id, r#"{"type":"result","lines":[]}"#));
@@ -607,7 +630,82 @@ mod tests {
             .key
             .seal_in_place_append_tag(n, aead::Aad::empty(), &mut record)
             .unwrap();
-        println!("proof {}\nrecord {}", hex(proof.as_ref()), hex(&record));
+        assert_eq!(
+            hex(proof.as_ref()),
+            "c1f1614bc2ac378f22261cfc4dcb48a3da7d9eb31aaf13baa5abf5d740024b8e"
+        );
+        assert_eq!(
+            hex(&record),
+            "a64c27362318670313605b071b36bdac5849176368462c437d4e1db42ebcd5db"
+        );
+    }
+
+    #[test]
+    fn stopping_mid_request_frees_the_port_at_once() {
+        let (offload, key) = server();
+        let mut client = Client::connect(offload.address(), &key);
+        client.json(&json!({"type": "align", "samples": 0}));
+        event(&offload);
+        let port = offload.address().rsplit(':').next().unwrap().parse().unwrap();
+        for _ in 0..5 {
+            let began = Instant::now();
+            drop(Offload::listen(Ipv4Addr::LOCALHOST, 0, [0; 16]).unwrap());
+            assert!(began.elapsed() < Duration::from_secs(1));
+        }
+        let began = Instant::now();
+        drop(offload);
+        assert!(began.elapsed() < Duration::from_secs(1));
+        assert!(client.read().is_none());
+        let again = Offload::listen(Ipv4Addr::LOCALHOST, port, [0; 16]);
+        assert!(again.is_ok(), "{:?}", again.err());
+    }
+
+    /// Whatever a connection breaks off with, nothing half received reaches
+    /// the application and the next connection is served.
+    #[test]
+    fn broken_connections_leave_nothing_behind() {
+        let (offload, key) = server();
+        // hung up during the handshake
+        TcpStream::connect(offload.address()).unwrap().write_all(&[1; 20]).unwrap();
+        // hung up during the audio
+        let mut client = Client::connect(offload.address(), &key);
+        client.json(&json!({"type": "align", "samples": 1000}));
+        client.audio(&[0; 500]);
+        drop(client);
+        // hung up inside a record
+        let mut client = Client::connect(offload.address(), &key);
+        client.tcp.write_all(&[0, 0, 1, 0, 9, 9, 9]).unwrap();
+        drop(client);
+        // records of no size and of too much
+        for size in [0, MAX_RECORD as u32 + 1, u32::MAX] {
+            let mut client = Client::connect(offload.address(), &key);
+            client.tcp.write_all(&size.to_be_bytes()).unwrap();
+            assert!(client.read().is_none());
+        }
+        // authenticated, but not a message
+        for record in [b"J{".to_vec(), b"Jnull".to_vec(), b"X".to_vec(), Vec::new()] {
+            let mut client = Client::connect(offload.address(), &key);
+            client.out.send(&mut client.tcp, record).unwrap();
+            assert!(client.read().is_none());
+        }
+        // a second request on top of one under way ends both
+        let mut client = Client::connect(offload.address(), &key);
+        client.json(&json!({"type": "session"}));
+        let id = event(&offload)["id"].as_u64().unwrap();
+        client.json(&json!({"type": "session"}));
+        assert!(client.read().is_none());
+        assert_eq!(event(&offload), json!({"type": "cancel", "id": id}));
+        assert!(!offload.reply(id, r#"{"type":"result"}"#));
+
+        let mut client = Client::connect(offload.address(), &key);
+        // withdrawn during the audio: what is still on its way is ignored
+        client.json(&json!({"type": "align", "samples": 1000}));
+        client.audio(&[0; 500]);
+        client.json(&json!({"type": "cancel"}));
+        client.audio(&[0; 1500]);
+        client.json(&json!({"type": "ping"}));
+        assert_eq!(client.read().unwrap()["type"], "pong");
+        assert!(offload.poll().is_none());
     }
 
     /// The other end of the iPad client's integration test
@@ -619,6 +717,7 @@ mod tests {
         let file = std::env::var("SA01_ADDRESS_FILE").expect("SA01_ADDRESS_FILE");
         let (offload, _) = server();
         std::fs::write(&file, offload.address()).unwrap();
+        let mut armed = true;
         let until = Instant::now() + Duration::from_secs(600);
         let mut cancelled = 0;
         while Instant::now() < until {
@@ -634,13 +733,17 @@ mod tests {
             let id = event["id"].as_u64().unwrap();
             let request = &event["request"];
             if request["type"] == "session" {
+                if !std::mem::take(&mut armed) {
+                    offload.reply(id, r#"{"type":"error","reason":"notArmed"}"#);
+                    continue;
+                }
                 let session = json!({"cookies": {"SAPISID": "loopback", "LOGIN_INFO": "l"},
                                      "userAgent": "Loopback/1.0 (test)"});
                 offload.reply(id, &json!({"type": "result", "session": session}).to_string());
                 continue;
             }
             let samples = request["samples"].as_u64().unwrap() as usize;
-            let audio = offload.take_audio(id).unwrap();
+            let audio = offload.take_audio(id, usize::MAX).unwrap();
             assert_eq!(audio.len(), samples * 2);
             let lines: Vec<&str> = request["lines"]
                 .as_array()
@@ -650,6 +753,10 @@ mod tests {
                 .collect();
             match lines[0] {
                 "hang" => {}
+                "drop" => {
+                    let inner = offload.shared.inner.lock().unwrap();
+                    let _ = inner.socket.as_ref().unwrap().shutdown(std::net::Shutdown::Both);
+                }
                 "refuse" => {
                     offload.reply(id, r#"{"type":"error","reason":"weak"}"#);
                 }

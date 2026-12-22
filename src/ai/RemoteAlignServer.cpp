@@ -111,8 +111,8 @@ void RemoteAlignServer::poll()
         if (event.value("request"_L1).toObject().value("type"_L1).toString() == "session"_L1) {
             const auto answer = handOver(m_session);
             m_armed.stop();
-            if (answer.contains("session"_L1)) ++m_handedOver;
-            send(id, answer);
+            // given up once even if the iPad has just gone: it is asked for again
+            if (send(id, answer) && answer.contains("session"_L1)) ++m_handedOver;
             emit changed();
             continue;
         }
@@ -135,11 +135,11 @@ void RemoteAlignServer::poll()
     }
 }
 
-void RemoteAlignServer::send(quint64 id, const QJsonObject &message)
+bool RemoteAlignServer::send(quint64 id, const QJsonObject &message)
 {
-    if (!m_offload) return;
+    if (!m_offload) return false;
     const QByteArray json = QJsonDocument(message).toJson(QJsonDocument::Compact);
-    swiftify_offload_reply(m_offload, id, json.constData());
+    return swiftify_offload_reply(m_offload, id, json.constData());
 }
 
 QCoro::Task<> RemoteAlignServer::serve(quint64 id, Request request, QByteArray heard, CancelToken token)

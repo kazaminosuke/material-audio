@@ -1759,12 +1759,12 @@ pub unsafe extern "C" fn swiftify_offload_take_audio(
     let Some(offload) = (unsafe { offload.as_ref() }) else {
         return 0;
     };
-    let Some(audio) = offload.take_audio(id) else {
-        return 0;
-    };
-    if out.is_null() || audio.len() > capacity {
+    if out.is_null() {
         return 0;
     }
+    let Some(audio) = offload.take_audio(id, capacity) else {
+        return 0;
+    };
     // SAFETY: `out` has room for `capacity` and the source is a distinct Vec.
     unsafe { ptr::copy_nonoverlapping(audio.as_ptr(), out, audio.len()) };
     audio.len()
