@@ -213,6 +213,19 @@ private struct DestinationButton: View {
     }
 }
 
+/// By itself, so that only this follows the position, which moves many times a
+/// second.
+private struct PlaybackProgress: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let duration = Double(max(1, model.player.durationMs))
+        ProgressView(value: min(Double(model.player.positionMs), duration), total: duration)
+            .progressViewStyle(.linear)
+            .accessibilityHidden(true)
+    }
+}
+
 private struct MiniPlayer: View {
     var navigator: Navigator
     var artwork: Namespace.ID
@@ -228,7 +241,7 @@ private struct MiniPlayer: View {
                         navigator.showsNowPlaying = true
                     } label: {
                         HStack(spacing: 12) {
-                            Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 14)
+                            Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 14, small: true)
                                 .matchedGeometryEffect(id: "artwork", in: artwork)
                                 .frame(width: 52, height: 52)
                             VStack(alignment: .leading, spacing: 2) {
@@ -247,11 +260,9 @@ private struct MiniPlayer: View {
                     IconButton(symbol: "forward.fill", label: "Next") { model.player.next() }
                 }
                 .padding(8)
-                ProgressView(value: Double(model.player.positionMs), total: Double(max(1, model.player.durationMs)))
-                    .progressViewStyle(.linear)
+                PlaybackProgress()
                     .padding(.horizontal, 20)
                     .padding(.bottom, 4)
-                    .accessibilityHidden(true)
             }
             .background(Color(palette.surfaceContainerHigh), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .shadow(color: .black.opacity(0.18), radius: 12, y: 4)

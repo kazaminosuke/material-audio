@@ -7,6 +7,8 @@ struct LyricsPanel: View {
     @Environment(\.calm) private var calm
     @State private var following = true
     @State private var editing = false
+    /// the line being sung, kept by `LineFollower`
+    @State private var sungLine: Int?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -30,27 +32,26 @@ struct LyricsPanel: View {
     private func lines(_ lyrics: Lyrics) -> some View {
         let mode = model.settings.lyricsMode
         let timed = lyrics.timing != .none && mode != .plain
-        let position = model.lyricsPositionMs
-        let current = timed ? lyrics.lineIndex(at: position) : nil
+        let current = timed ? sungLine : nil
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                         let active = index == current
                         LyricRow(line: line, active: active, past: timed && index < (current ?? -1), timed: timed,
-                                 sung: active && mode == .words && lyrics.timing == .word
-                                     ? Int(lyrics.sungLength(line: index, at: position).rounded()) : nil) {
+                                 words: active && mode == .words && lyrics.timing == .word
+                                     ? (lyrics: lyrics, index: index) : nil) {
                             guard timed else { return }
                             model.seek(toLine: index)
                             following = true
                         }
-                        .equatable()
                         .id(index)
                     }
                 }
                 .padding(.vertical, 40)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background { if timed { LineFollower(lyrics: lyrics, line: $sungLine) } }
             .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in following = false })
             .onChange(of: current) { _, line in
                 if following, let line {
@@ -175,18 +176,50 @@ struct LyricsPanel: View {
     }
 }
 
-private struct LyricRow: View, Equatable {
-    /// The position ticks many times a second; only rows that changed redraw.
-    static func == (a: LyricRow, b: LyricRow) -> Bool {
-        a.line == b.line && a.active == b.active && a.past == b.past && a.timed == b.timed && a.sung == b.sung
+/// Turns the position, which moves many times a second, into the line being
+/// sung, which seldom does, so that the list is not made anew each time.
+private struct LineFollower: View {
+    let lyrics: Lyrics
+    @Binding var line: Int?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let now = lyrics.lineIndex(at: model.lyricsPositionMs)
+        Color.clear.onChange(of: now, initial: true) { line = now }
+    }
+}
+
+/// The words of the line being sung, coloured as far as the song has come.
+private struct SungText: View {
+    let lyrics: Lyrics
+    let index: Int
+    @Environment(AppModel.self) private var model
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Text(highlighted(Int(lyrics.sungLength(line: index, at: model.lyricsPositionMs).rounded())))
     }
 
+    private func highlighted(_ count: Int) -> AttributedString {
+        let text = lyrics.lines[index].text
+        var end = String.Index(utf16Offset: max(0, min(count, text.utf16.count)), in: text)
+        // never split a character in two
+        if end < text.endIndex { end = text.rangeOfComposedCharacterSequence(at: end).lowerBound }
+        var done = AttributedString(String(text[..<end]))
+        done.foregroundColor = Color(palette.primary)
+        var rest = AttributedString(String(text[end...]))
+        rest.foregroundColor = Color(palette.onSurfaceVariant).opacity(0.6)
+        return done + rest
+    }
+}
+
+private struct LyricRow: View {
     let line: LyricLine
     let active: Bool
     let past: Bool
     let timed: Bool
-    /// UTF-16 units already sung, for the active line when words are timed
-    let sung: Int?
+    /// where the line is, when it is the one being sung and its words are timed
+    let words: (lyrics: Lyrics, index: Int)?
     var tap: () -> Void
     @Environment(\.palette) private var palette
     @Environment(\.calm) private var calm
@@ -196,8 +229,8 @@ private struct LyricRow: View, Equatable {
             Group {
                 if line.rest {
                     Image(systemName: "music.note").accessibilityLabel(Text("Instrumental"))
-                } else if let sung {
-                    Text(highlighted(sung))
+                } else if let words {
+                    SungText(lyrics: words.lyrics, index: words.index)
                 } else {
                     Text(verbatim: line.text)
                 }
@@ -213,17 +246,6 @@ private struct LyricRow: View, Equatable {
         .buttonStyle(.plain)
         .animation(Motion.defaultEffects.animation(calm), value: active)
         .accessibilityAddTraits(active ? .isSelected : [])
-    }
-
-    private func highlighted(_ count: Int) -> AttributedString {
-        var index = String.Index(utf16Offset: max(0, min(count, line.text.utf16.count)), in: line.text)
-        // never split a character in two
-        if index < line.text.endIndex { index = line.text.rangeOfComposedCharacterSequence(at: index).lowerBound }
-        var done = AttributedString(String(line.text[..<index]))
-        done.foregroundColor = Color(palette.primary)
-        var rest = AttributedString(String(line.text[index...]))
-        rest.foregroundColor = Color(palette.onSurfaceVariant).opacity(0.6)
-        return done + rest
     }
 }
 

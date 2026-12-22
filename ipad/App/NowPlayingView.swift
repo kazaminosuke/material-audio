@@ -11,8 +11,6 @@ struct NowPlayingView: View {
     @Environment(\.palette) private var palette
     @Environment(\.calm) private var calm
     @State private var panel: Panel?
-    @State private var dragged: Double?
-    @State private var scrubbing = false
 
     var body: some View {
         GeometryReader { space in
@@ -83,8 +81,6 @@ struct NowPlayingView: View {
 
     private func player(_ track: Track, compact: Bool) -> some View {
         let player = model.player
-        let duration = Double(max(1, player.durationMs))
-        let shown = dragged ?? Double(player.positionMs)
         return VStack(spacing: compact ? 8 : 16) {
             if !compact {
                 Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 32)
@@ -132,30 +128,7 @@ struct NowPlayingView: View {
                     Text("Loading…").font(.footnote)
                 }
             }
-            VStack(spacing: 2) {
-                // A drag seeks when it ends; a step from VoiceOver or a
-                // keyboard, which has no end, seeks at once.
-                Slider(value: Binding(get: { min(shown, duration) },
-                                      set: { if scrubbing { dragged = $0 } else { player.seek(ms: Int($0)) } }),
-                       in: 0 ... duration) {
-                    Text("Position")
-                } onEditingChanged: { editing in
-                    scrubbing = editing
-                    if !editing, let target = dragged {
-                        player.seek(ms: Int(target))
-                        dragged = nil
-                    }
-                }
-                .onChange(of: track.id) { dragged = nil }
-                HStack {
-                    Text(verbatim: timeString(ms: Int(shown)))
-                    Spacer()
-                    Text(verbatim: timeString(ms: player.durationMs))
-                }
-                .accessibilityElement(children: .combine)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(Color(palette.onSurfaceVariant))
-            }
+            SeekBar(player: player)
             HStack(spacing: compact ? 12 : 20) {
                 IconButton(symbol: "shuffle", label: "Shuffle", selected: player.queue.shuffled) {
                     player.setShuffle(!player.queue.shuffled)
@@ -168,6 +141,43 @@ struct NowPlayingView: View {
                 IconButton(symbol: player.queue.repeatMode == .one ? "repeat.1" : "repeat", label: "Repeat",
                            selected: player.queue.repeatMode != .off) { player.cycleRepeat() }
             }
+        }
+    }
+}
+
+/// By itself, so that only this follows the position.
+private struct SeekBar: View {
+    let player: PlayerModel
+    @Environment(\.palette) private var palette
+    @State private var dragged: Double?
+    @State private var scrubbing = false
+
+    var body: some View {
+        let duration = Double(max(1, player.durationMs))
+        let shown = dragged ?? Double(player.positionMs)
+        VStack(spacing: 2) {
+            // A drag seeks when it ends; a step from VoiceOver or a
+            // keyboard, which has no end, seeks at once.
+            Slider(value: Binding(get: { min(shown, duration) },
+                                  set: { if scrubbing { dragged = $0 } else { player.seek(ms: Int($0)) } }),
+                   in: 0 ... duration) {
+                Text("Position")
+            } onEditingChanged: { editing in
+                scrubbing = editing
+                if !editing, let target = dragged {
+                    player.seek(ms: Int(target))
+                    dragged = nil
+                }
+            }
+            .onChange(of: player.current?.id) { dragged = nil }
+            HStack {
+                Text(verbatim: timeString(ms: Int(shown)))
+                Spacer()
+                Text(verbatim: timeString(ms: player.durationMs))
+            }
+            .accessibilityElement(children: .combine)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(Color(palette.onSurfaceVariant))
         }
     }
 }
@@ -239,7 +249,7 @@ struct QueuePanel: View {
         if let track = model.track(item.trackID) {
             Button { model.player.jump(to: item.id) } label: {
                 HStack {
-                    Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 6)
+                    Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 6, small: true)
                         .frame(width: 40, height: 40)
                     VStack(alignment: .leading) {
                         Text(verbatim: track.title).lineLimit(1)

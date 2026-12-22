@@ -22,7 +22,7 @@ struct TrackRow: View {
                 }
             } label: {
                 HStack(spacing: 12) {
-                    Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 8)
+                    Artwork(seed: track.artworkSeed, picture: model.picture(of: track), corner: 8, small: true)
                         .frame(width: 48, height: 48)
                         .overlay {
                             if current {

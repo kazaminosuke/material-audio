@@ -4,8 +4,11 @@ import UIKit
 
 /// Covers from files and from the service, decoded once and kept small.
 final class Pictures: @unchecked Sendable {
+    /// The longest side kept, in pixels.
+    enum Size: CGFloat { case row = 160, full = 900 }
+
     static let shared = Pictures()
-    private let memory = NSCache<NSURL, UIImage>()
+    private let memory = NSCache<NSString, UIImage>()
     private let session: URLSession
 
     private init() {
@@ -16,10 +19,12 @@ final class Pictures: @unchecked Sendable {
         session = URLSession(configuration: configuration)
     }
 
-    func cached(_ url: URL) -> UIImage? { memory.object(forKey: url as NSURL) }
+    private func key(_ url: URL, _ size: Size) -> NSString { "\(Int(size.rawValue)) \(url.absoluteString)" as NSString }
 
-    func load(_ url: URL) async -> UIImage? {
-        if let found = cached(url) { return found }
+    func cached(_ url: URL, _ size: Size = .full) -> UIImage? { memory.object(forKey: key(url, size)) }
+
+    func load(_ url: URL, _ wanted: Size = .full) async -> UIImage? {
+        if let found = cached(url, wanted) { return found }
         let data: Data?
         if url.isFileURL {
             data = try? Data(contentsOf: url)
@@ -31,13 +36,17 @@ final class Pictures: @unchecked Sendable {
         }
         guard let data, data.count <= 8 * 1024 * 1024, let full = UIImage(data: data) else { return nil }
         let largest = max(full.size.width, full.size.height)
-        let scale = min(1, 900 / max(1, largest))
+        let scale = min(1, wanted.rawValue / max(1, largest))
         let size = CGSize(width: full.size.width * scale, height: full.size.height * scale)
-        let image = scale < 1 ? await full.byPreparingThumbnail(ofSize: size) ?? full : full
-        memory.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height) * 4)
+        // decoded here, not on the main thread when it is first drawn
+        let image = (scale < 1 ? await full.byPreparingThumbnail(ofSize: size)
+            : await full.byPreparingForDisplay()) ?? full
+        memory.setObject(image, forKey: key(url, wanted), cost: Int(image.size.width * image.size.height) * 4)
         return image
     }
 }
+
+private let colorContext = CIContext(options: [.workingColorSpace: NSNull()])
 
 /// The dominant tint of a picture, for the colours around it.
 func averageColor(of picture: UIImage) -> RGB? {
@@ -46,7 +55,7 @@ func averageColor(of picture: UIImage) -> RGB? {
               kCIInputImageKey: image, kCIInputExtentKey: CIVector(cgRect: image.extent)]),
           let output = filter.outputImage else { return nil }
     var pixel = [UInt8](repeating: 0, count: 4)
-    CIContext(options: [.workingColorSpace: NSNull()]).render(
+    colorContext.render(
         output, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
         format: .RGBA8, colorSpace: nil)
     return RGB(Double(pixel[0]) / 255, Double(pixel[1]) / 255, Double(pixel[2]) / 255)

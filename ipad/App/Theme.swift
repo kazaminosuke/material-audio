@@ -35,17 +35,20 @@ struct Artwork: View {
     var seed: UInt64
     var url: URL?
     var corner: CGFloat
+    var size: Pictures.Size
     @State private var loaded: (url: URL, image: UIImage)?
 
-    init(seed: UInt64, picture: URL? = nil, corner: CGFloat = 12) {
+    /// `small` in rows, of which there are many.
+    init(seed: UInt64, picture: URL? = nil, corner: CGFloat = 12, small: Bool = false) {
         self.seed = seed
         url = picture
         self.corner = corner
+        size = small ? .row : .full
     }
 
     var body: some View {
         GeometryReader { space in
-            if let image = url.flatMap({ Pictures.shared.cached($0) ?? (loaded?.url == $0 ? loaded?.image : nil) }) {
+            if let image = url.flatMap({ Pictures.shared.cached($0, size) ?? (loaded?.url == $0 ? loaded?.image : nil) }) {
                 Image(uiImage: image).resizable().scaledToFill()
                     .frame(width: space.size.width, height: space.size.height)
             } else {
@@ -77,8 +80,8 @@ struct Artwork: View {
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .accessibilityHidden(true)
         .task(id: url) {
-            guard let url, Pictures.shared.cached(url) == nil else { return }
-            if let image = await Pictures.shared.load(url), !Task.isCancelled { loaded = (url, image) }
+            guard let url, Pictures.shared.cached(url, size) == nil else { return }
+            if let image = await Pictures.shared.load(url, size), !Task.isCancelled { loaded = (url, image) }
         }
     }
 }
