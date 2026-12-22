@@ -126,15 +126,13 @@ final class AudioController: NSObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    /// The output is rebuilt, and the song goes on from where it was.
-    private func rebuild(resume: Bool) {
+    /// The system stopped the output: keep the place, and load again from it
+    /// with a new output when play is next pressed.
+    private func unload() {
         guard let player = model?.player else { return }
         player.pause()
+        engine.outputLost()
         player.outputChanged()
-        Task {
-            await engine.restartOutput()
-            if resume { player.resume() }
-        }
     }
 
     @objc nonisolated private func interrupted(_ notification: Notification) {
@@ -146,13 +144,11 @@ final class AudioController: NSObject {
             guard let self, let player = self.model?.player else { return }
             if began {
                 self.interruptedWhilePlaying = player.isPlaying
-                player.engineStopped()
+                self.unload()
             } else {
                 let resume = self.interruptedWhilePlaying && shouldResume && player.state == .paused
                 self.interruptedWhilePlaying = false
-                // The system stops the output unit during an interruption.
-                if resume { self.activate() }
-                self.rebuild(resume: resume)
+                if resume { player.resume() }
             }
         }
     }
@@ -169,7 +165,7 @@ final class AudioController: NSObject {
     @objc nonisolated private func servicesReset(_ notification: Notification) {
         Task { @MainActor [weak self] in
             self?.activate()
-            self?.rebuild(resume: false)
+            self?.unload()
         }
     }
 }

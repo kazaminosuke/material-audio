@@ -10,6 +10,7 @@ public final class CorePlaybackEngine: PlaybackEngine {
     private let file: (String) -> URL
     private var seeking: (target: Int, ticket: Int)?
     private var seekTicket = 0
+    private var outputIsStale = false
     private var quality: UInt32 = 0
 
     public init(bridge: CoreBridge, musicDirectory: URL) {
@@ -20,6 +21,12 @@ public final class CorePlaybackEngine: PlaybackEngine {
     public func load(_ track: Track, startMs: Int) async throws {
         seeking = nil
         let quality = quality
+        if outputIsStale || swiftify_core_audio_output_stalled(bridge.handle) {
+            outputIsStale = false
+            _ = try? await bridge.call { swiftify_core_restart_audio_output($0, $1) }
+            // paused or skipped meanwhile
+            try Task.checkCancellation()
+        }
         do {
             switch track.source {
             case let .youtube(id):
@@ -78,6 +85,7 @@ public final class CorePlaybackEngine: PlaybackEngine {
             status.problem = .refused
         } else if clock.flags & UInt32(SWIFTIFY_CLOCK_INPUT_ERROR) != 0
                     || swiftify_core_audio_output_stalled(bridge.handle) {
+            // a reload rebuilds a stalled output
             status.problem = .offline
         } else {
             status.ended = swiftify_core_take_end_of_track(bridge.handle)
@@ -97,8 +105,6 @@ public final class CorePlaybackEngine: PlaybackEngine {
 
     public func qualityChanged(_ quality: AppSettings.Quality) { self.quality = quality.rawValue }
 
-    /// Rebuild the output after the system took it or changed its route.
-    public func restartOutput() async {
-        _ = try? await bridge.call { swiftify_core_restart_audio_output($0, $1) }
-    }
+    /// The system took the output: build a new one before the next song.
+    public func outputLost() { outputIsStale = true }
 }
