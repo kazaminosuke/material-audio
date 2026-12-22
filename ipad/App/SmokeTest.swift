@@ -21,7 +21,7 @@ enum SmokeTest {
             try secrets.write(Data("smoke".utf8))
             let same = try secrets.read() == Data("smoke".utf8)
             try secrets.delete()
-            say("keychain \(same ? "ok" : "differs")")
+            say("keychain matches=\(same)")
         } catch {
             // an ad-hoc signed simulator app may be given no Keychain
             say("keychain unavailable")
@@ -62,7 +62,9 @@ enum SmokeTest {
             let second = model.player.positionMs
             say("session category=\(AVAudioSession.sharedInstance().category.rawValue)")
             let good = model.player.state == .playing && first > 1000 && second > 10_500
-            say("\(good ? "file ok" : "FAIL file") state=\(model.player.state) position=\(first),\(second) "
+            var verdict = "FAIL file"
+            if good { verdict = "file ok" }
+            say("\(verdict) state=\(model.player.state) position=\(first),\(second) "
                 + "problem=\(String(describing: model.player.problem))")
         } catch {
             say("FAIL file \(error)")
