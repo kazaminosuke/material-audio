@@ -13,11 +13,13 @@ struct StyledDialog<Content: View, Buttons: View>: View {
     let iconShape: String
     let bodyText: String
     let width: CGFloat
+    let contentPadding: CGFloat
     let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
     @ViewBuilder let buttons: () -> Buttons
 
     @State private var shown = false
+    @State private var dismissing = false
 
     init(
         _ headline: String,
@@ -25,6 +27,7 @@ struct StyledDialog<Content: View, Buttons: View>: View {
         iconShape: String = "cookie9",
         body: String = "",
         width: CGFloat = 440,
+        contentPadding: CGFloat = 24,
         onDismiss: @escaping () -> Void,
         @ViewBuilder content: @escaping () -> Content,
         @ViewBuilder buttons: @escaping () -> Buttons
@@ -34,6 +37,7 @@ struct StyledDialog<Content: View, Buttons: View>: View {
         self.iconShape = iconShape
         self.bodyText = body
         self.width = width
+        self.contentPadding = contentPadding
         self.onDismiss = onDismiss
         self.content = content
         self.buttons = buttons
@@ -42,11 +46,12 @@ struct StyledDialog<Content: View, Buttons: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let maxDialogWidth = min(width, max(240, proxy.size.width - 48))
+            let maxDialogHeight = max(200, proxy.size.height - 48)
             ZStack {
                 colors.scrimOverlay
                     .ignoresSafeArea()
                     .opacity(shown ? 1 : 0)
-                    .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.150), still: still), value: shown)
+                    .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: shown ? 0.150 : 0.120), still: still), value: shown)
                     .onTapGesture { dismiss() }
 
                 VStack(alignment: .leading, spacing: 16) {
@@ -78,16 +83,19 @@ struct StyledDialog<Content: View, Buttons: View>: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.top, 8)
                 }
-                .padding(24)
+                .padding(contentPadding)
                 .frame(width: maxDialogWidth)
+                .frame(maxHeight: maxDialogHeight)
                 .background(
                     RoundedRectangle(cornerRadius: 28, style: .continuous)
                         .fill(colors.surfaceContainerHigh)
                 )
-                .opacity(shown ? 1 : 0)
-                .scaleEffect(shown ? 1 : 0.9)
-                .animation(Motion.animation(.linear(duration: shown ? 0.150 : 0.120), still: still), value: shown)
-                .animation(Motion.animation(Motion.expressiveFastSpatial(0.350), still: still), value: shown)
+                .animation(Motion.animation(.linear(duration: shown ? 0.150 : 0.120), still: still)) { view in
+                    view.opacity(shown ? 1 : 0)
+                }
+                .animation(Motion.animation(Motion.expressiveFastSpatial(0.350), still: still)) { view in
+                    view.scaleEffect(shown ? 1 : 0.9)
+                }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
@@ -95,7 +103,10 @@ struct StyledDialog<Content: View, Buttons: View>: View {
             if still.performance {
                 shown = true
             } else {
-                shown = true
+                Task { @MainActor in
+                    await Task.yield()
+                    if !dismissing { shown = true }
+                }
             }
         }
         .onKeyPress(.escape) {
@@ -105,7 +116,17 @@ struct StyledDialog<Content: View, Buttons: View>: View {
     }
 
     private func dismiss() {
-        onDismiss()
+        guard !dismissing else { return }
+        dismissing = true
+        if still.performance {
+            onDismiss()
+            return
+        }
+        shown = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            onDismiss()
+        }
     }
 }
 
@@ -116,6 +137,7 @@ extension StyledDialog where Content == EmptyView {
         iconShape: String = "cookie9",
         body: String = "",
         width: CGFloat = 440,
+        contentPadding: CGFloat = 24,
         onDismiss: @escaping () -> Void,
         @ViewBuilder buttons: @escaping () -> Buttons
     ) {
@@ -125,6 +147,7 @@ extension StyledDialog where Content == EmptyView {
             iconShape: iconShape,
             body: body,
             width: width,
+            contentPadding: contentPadding,
             onDismiss: onDismiss,
             content: { EmptyView() },
             buttons: buttons

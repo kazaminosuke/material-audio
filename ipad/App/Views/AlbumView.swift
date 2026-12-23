@@ -74,7 +74,7 @@ struct AlbumView: View {
                 }
 
                 if !album.id.isEmpty {
-                    AlbumProfileButton(albumID: album.id, albumName: model.title.isEmpty ? album.title : album.title)
+                    AlbumProfileButton(albumID: album.id, albumName: model.title.isEmpty ? album.title : model.title)
                 }
             }
         }

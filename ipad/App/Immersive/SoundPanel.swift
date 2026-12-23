@@ -15,8 +15,6 @@ struct SoundPanel: View {
     var immersive: Bool
 
     @State private var presetButtonFrame: CGRect = .zero
-    @State private var savingPreset = false
-    @State private var presetDraft = ""
     @State private var importingParametric = false
     @State private var parametricProblem = ""
 
@@ -54,8 +52,7 @@ struct SoundPanel: View {
             symbol: "save",
             enabled: !app.sound.flat,
             action: {
-                presetDraft = app.sound.activePresetName
-                savingPreset = true
+                ui.pushDialog(.saveEqPreset)
             }
         )))
         if !active.isEmpty && app.sound.isSavedPreset(active) {
@@ -114,11 +111,6 @@ struct SoundPanel: View {
         }
         .frame(maxWidth: 460)
         .frame(maxWidth: .infinity)
-        .fullScreenCover(isPresented: $savingPreset) {
-            savePresetDialog
-                .environment(\.scheme, colors)
-                .presentationBackground(.clear)
-        }
         .fileImporter(
             isPresented: $importingParametric,
             allowedContentTypes: [.plainText, .data],
@@ -258,7 +250,7 @@ struct SoundPanel: View {
                     SpectrumView(
                         kind: .equalizer,
                         sensitivity: 0.85,
-                        active: app.player.playing
+                        active: app.player.playing && (immersive == ui.immersiveOpen)
                     )
                     .opacity(app.sound.equalizerEnabled ? 0.58 : 0.22)
                     .animation(still.performance ? nil : .easeInOut(duration: 0.22), value: app.sound.equalizerEnabled)
@@ -673,37 +665,6 @@ struct SoundPanel: View {
         }
     }
 
-    private var savePresetDialog: some View {
-        StyledDialog(
-            tr("Save Preset"),
-            symbol: "tune",
-            iconShape: "flower",
-            onDismiss: { savingPreset = false }
-        ) {
-            OutlinedTextField(
-                text: $presetDraft,
-                placeholder: tr("Name"),
-                accepted: commitSavePreset
-            )
-        } buttons: {
-            TextButton(tr("Save")) {
-                commitSavePreset()
-            }
-            .disabled(presetDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-            TextButton(tr("Cancel"), variant: .text) {
-                savingPreset = false
-            }
-        }
-    }
-
-    private func commitSavePreset() {
-        let trimmed = presetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        app.sound.savePreset(trimmed)
-        savingPreset = false
-    }
-
     // MARK: - Helpers
 
     private func formatTempo(_ value: Double) -> String {
@@ -767,6 +728,48 @@ struct SoundPanel: View {
                 Capsule()
                     .fill(ink.opacity(modified ? 0.16 : 0.08))
             )
+        }
+    }
+}
+
+/// Modal dialog hosted in `MainView`'s root dialog layer for saving custom EQ presets.
+struct SaveEqPresetDialog: View {
+    @Environment(AppModel.self) private var app
+    @Environment(UiState.self) private var ui
+
+    @State private var presetDraft = ""
+
+    private func commitSavePreset() {
+        let trimmed = presetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        app.sound.savePreset(trimmed)
+        ui.dismissDialog()
+    }
+
+    var body: some View {
+        StyledDialog(
+            tr("Save Preset"),
+            symbol: "tune",
+            iconShape: "flower",
+            onDismiss: { ui.dismissDialog() }
+        ) {
+            OutlinedTextField(
+                text: $presetDraft,
+                placeholder: tr("Name"),
+                accepted: commitSavePreset
+            )
+        } buttons: {
+            TextButton(tr("Save")) {
+                commitSavePreset()
+            }
+            .disabled(presetDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            TextButton(tr("Cancel"), variant: .text) {
+                ui.dismissDialog()
+            }
+        }
+        .onAppear {
+            presetDraft = app.sound.activePresetName
         }
     }
 }

@@ -22,7 +22,7 @@ struct SegmentedControl: View {
 
     @Namespace private var indicatorNamespace
     @State private var hoveredIndex: Int?
-    @State private var pressedIndex: Int?
+    @GestureState private var pressedIndex: Int? = nil
     @State private var built = false
 
     private let inset: CGFloat = 4
@@ -108,10 +108,13 @@ struct SegmentedControl: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .scaleEffect(pressedIndex == index && segment.enabled ? 0.96 : 1)
+                .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: pressedIndex)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
-                        .onChanged { _ in if segment.enabled { pressedIndex = index } }
-                        .onEnded { _ in if pressedIndex == index { pressedIndex = nil } }
+                        .updating($pressedIndex) { _, state, _ in
+                            if segment.enabled { state = index }
+                        }
                 )
                 .disabled(!segment.enabled)
                 .opacity(segment.enabled ? 1 : 0.38)

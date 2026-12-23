@@ -42,6 +42,7 @@ struct SongRow: View {
     @Environment(\.scheme) private var colors: MaterialScheme
     @Environment(\.stillness) private var still
     @State private var hovered = false
+    @State private var pressed = false
     @State private var rowWidth: CGFloat = 600
     @State private var starBurstScale: CGFloat = 0.3
     @State private var starBurstAngle: Double = -40
@@ -103,145 +104,156 @@ struct SongRow: View {
     }
 
     var body: some View {
-        Button(action: playRow) {
-            HStack(spacing: 0) {
-                if showsNumber {
-                    numberSlot
-                        .frame(width: 22, height: 58)
-                }
+        let baseScale = expanded ? 1 + min(0.025, 10 / max(rowWidth, 1)) : 1
+        let scale = baseScale - (pressed ? 0.012 : 0)
 
-                // Artwork 44x44 with optional live CompactMeter overlay
-                ZStack {
-                    if artworkWanted {
-                        ArtworkImage(
-                            song.artworkURL,
-                            radius: 6,
-                            placeholder: "music_note",
-                            fallbackKey: song.id
-                        )
-                    } else {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(colors.surfaceContainerHigh)
+        HStack(spacing: 0) {
+            Button(action: playRow) {
+                HStack(spacing: 0) {
+                    if showsNumber {
+                        numberSlot
+                            .frame(width: 22, height: 58)
                     }
 
-                    if isCurrent && app.settings.visualizersEnabled && app.settings.trackListVisualizer {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.black.opacity(0.34))
-                        CompactMeter(active: app.player.playing)
-                            .frame(width: 26, height: 22)
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .opacity(song.isPlayable ? 1 : 0.38)
-                .padding(.leading, showsNumber ? 12 : 0)
+                    // Artwork 44x44 with optional live CompactMeter overlay
+                    ZStack {
+                        if artworkWanted {
+                            ArtworkImage(
+                                song.artworkURL,
+                                radius: 6,
+                                placeholder: "music_note",
+                                fallbackKey: song.id
+                            )
+                        } else {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(colors.surfaceContainerHigh)
+                        }
 
-                // Title & subtitle
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
+                        if isCurrent && app.settings.visualizersEnabled && app.settings.trackListVisualizer {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.black.opacity(0.34))
+                            CompactMeter(active: app.player.playing && !ui.immersiveOpen)
+                                .frame(width: 26, height: 22)
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .opacity(song.isPlayable ? 1 : 0.38)
+                    .padding(.leading, showsNumber ? 12 : 0)
+
+                    // Title & subtitle
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            StyledText(
+                                song.title,
+                                size: Appearance.fontSize.small,
+                                weight: isCurrent ? .semibold : .regular,
+                                color: isCurrent ? colors.primary : colors.onSurface,
+                                lines: 1
+                            )
+
+                            if song.isExplicit {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                        .fill(colors.surfaceContainerHighest)
+                                    StyledText(
+                                        "E",
+                                        size: 9,
+                                        weight: .bold,
+                                        color: colors.onSurfaceVariant,
+                                        lines: 1
+                                    )
+                                }
+                                .frame(width: 14, height: 14)
+                            }
+                        }
                         StyledText(
-                            song.title,
-                            size: Appearance.fontSize.small,
-                            weight: isCurrent ? .semibold : .regular,
-                            color: isCurrent ? colors.primary : colors.onSurface,
+                            Format.joined([song.artist, song.album], " — "),
+                            size: Appearance.fontSize.smaller,
+                            color: colors.onSurfaceVariant,
                             lines: 1
                         )
-
-                        if song.isExplicit {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                    .fill(colors.surfaceContainerHighest)
-                                StyledText(
-                                    "E",
-                                    size: 9,
-                                    weight: .bold,
-                                    color: colors.onSurfaceVariant,
-                                    lines: 1
-                                )
-                            }
-                            .frame(width: 14, height: 14)
-                        }
                     }
-                    StyledText(
-                        Format.joined([song.artist, song.album], " — "),
-                        size: Appearance.fontSize.smaller,
-                        color: colors.onSurfaceVariant,
-                        lines: 1
-                    )
+                    .opacity(song.isPlayable ? 1 : 0.38)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 8)
                 }
-                .opacity(song.isPlayable ? 1 : 0.38)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 12)
-                .padding(.trailing, 8)
-
-                // Star + More buttons
-                HStack(spacing: 2) {
-                    if !song.isLocalFile {
-                        let starTooltip = song.videoID != nil
-                            ? (saved ? tr("Remove from Library") : tr("Save to Library"))
-                            : (saved ? tr("Remove from Favourite Songs") : tr("Add to Favourite Songs"))
-                        ZStack {
-                            MaterialShape(still.noShapes ? "circle" : "sunny")
-                                .fill(colors.primaryContainer)
-                                .frame(width: 40, height: 40)
-                                .scaleEffect(starBurstScale)
-                                .rotationEffect(.degrees(starBurstAngle))
-                                .opacity(starBurstOpacity)
-                                .allowsHitTesting(false)
-
-                            IconButton(
-                                "star",
-                                label: starTooltip,
-                                size: 28,
-                                iconSize: 18,
-                                toggled: saved,
-                                color: saved ? colors.primary : colors.onSurfaceVariant,
-                                burst: saved ? nil : "hearts"
-                            ) {
-                                if !saved {
-                                    triggerStarPop()
-                                }
-                                app.library.toggleSaved(song)
-                            }
-                        }
-                        .frame(width: 28, height: 28)
-                    }
-
-                    MenuButton(
-                        "more_horiz",
-                        label: tr("More"),
-                        size: 28,
-                        iconSize: 18,
-                        entries: menuEntries
-                    )
-                }
-                .padding(.trailing, song.durationMs > 0 ? 12 : 0)
-
-                if song.durationMs > 0 {
-                    StyledText(
-                        Format.playbackTime(song.durationMs),
-                        size: Appearance.fontSize.smaller,
-                        color: colors.onSurfaceVariant,
-                        lines: 1,
-                        tabular: true
-                    )
-                    .frame(width: 42, alignment: .trailing)
-                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .frame(height: 58)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isCurrent ? colors.primary.opacity(0.07)
-                            : hovered ? colors.onSurface.opacity(0.05)
-                            : colors.onSurface.opacity(0)
-                    )
-                    .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
-                    .animation(still.performance ? nil : .easeOut(duration: 0.12), value: isCurrent)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .buttonStyle(SongRowPressStyle(pressed: $pressed))
+            .accessibilityLabel(Format.joined([song.title, song.artist], ", "))
+
+            // Star + More buttons as sibling controls (no nested Button inside Button)
+            HStack(spacing: 2) {
+                if !song.isLocalFile && (song.videoID == nil || app.library.signedIn) {
+                    let starTooltip = song.videoID != nil
+                        ? (saved ? tr("Remove from Library") : tr("Save to Library"))
+                        : (saved ? tr("Remove from Favourite Songs") : tr("Add to Favourite Songs"))
+                    ZStack {
+                        MaterialShape(still.noShapes ? "circle" : "sunny")
+                            .fill(colors.primaryContainer)
+                            .frame(width: 40, height: 40)
+                            .scaleEffect(starBurstScale)
+                            .rotationEffect(.degrees(starBurstAngle))
+                            .opacity(starBurstOpacity)
+                            .allowsHitTesting(false)
+
+                        IconButton(
+                            "star",
+                            label: starTooltip,
+                            size: 28,
+                            iconSize: 18,
+                            toggled: saved,
+                            color: saved ? colors.primary : colors.onSurfaceVariant,
+                            burst: saved ? nil : "hearts"
+                        ) {
+                            if !saved {
+                                triggerStarPop()
+                            }
+                            app.library.toggleSaved(song)
+                        }
+                    }
+                    .frame(width: 28, height: 28)
+                }
+
+                MenuButton(
+                    "more_horiz",
+                    label: tr("More"),
+                    size: 28,
+                    iconSize: 18,
+                    entries: menuEntries
+                )
+            }
+            .padding(.trailing, song.durationMs > 0 ? 12 : 0)
+
+            if song.durationMs > 0 {
+                StyledText(
+                    Format.playbackTime(song.durationMs),
+                    size: Appearance.fontSize.smaller,
+                    color: colors.onSurfaceVariant,
+                    lines: 1,
+                    tabular: true
+                )
+                .frame(width: 42, alignment: .trailing)
+                .contentShape(Rectangle())
+                .onTapGesture { playRow() }
+            }
         }
-        .buttonStyle(SongRowButtonStyle(expanded: expanded, rowWidth: rowWidth, still: still))
+        .padding(.horizontal, 14)
+        .frame(height: 58)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    isCurrent ? colors.primary.opacity(0.07)
+                        : hovered ? colors.onSurface.opacity(0.05)
+                        : colors.onSurface.opacity(0)
+                )
+                .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
+                .animation(still.performance ? nil : .easeOut(duration: 0.12), value: isCurrent)
+        )
+        .scaleEffect(scale)
+        .animation(still.performance ? nil : Motion.bounce, value: scale)
         .zIndex(expanded ? 2 : 1)
         .background(
             GeometryReader { geo in
@@ -253,8 +265,7 @@ struct SongRow: View {
         .onHover { hovered = $0 }
         .onMenuRequest(menuEntries)
         .onDisappear { starPopTask?.cancel() }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Format.joined([song.title, song.artist], ", "))
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
@@ -301,7 +312,7 @@ private struct PlayingCookie: View {
         if active && !still.reduceMotion {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
                 let t = context.date.timeIntervalSinceReferenceDate
-                let angle = (t * 30).truncatingRemainder(dividingBy: 360)
+                let angle = (t * 27).truncatingRemainder(dividingBy: 360)
                 let pulse = 1 + 0.12 * sin(t * 0.9 * 7)
                 MaterialShape(still.noShapes ? "circle" : "cookie6")
                     .fill(colors.primaryContainer)
@@ -317,16 +328,13 @@ private struct PlayingCookie: View {
     }
 }
 
-private struct SongRowButtonStyle: ButtonStyle {
-    let expanded: Bool
-    let rowWidth: CGFloat
-    let still: Stillness
+private struct SongRowPressStyle: ButtonStyle {
+    @Binding var pressed: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        let baseScale = expanded ? 1 + min(0.025, 10 / max(rowWidth, 1)) : 1
-        let scale = baseScale - (configuration.isPressed ? 0.012 : 0)
         configuration.label
-            .scaleEffect(scale)
-            .animation(still.performance ? nil : Motion.bounce, value: scale)
+            .onChange(of: configuration.isPressed) { _, down in
+                pressed = down
+            }
     }
 }

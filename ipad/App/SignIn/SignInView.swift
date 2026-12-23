@@ -22,7 +22,7 @@ struct SignInView: View {
         if let onDismiss {
             onDismiss()
         } else {
-            ui.dialog = nil
+            ui.dismissDialog()
         }
     }
 
@@ -126,7 +126,10 @@ struct SignInView: View {
                             WebSignInSheet(flow: flow) { session in
                                 Task {
                                     await app.account.signIn(session)
-                                    dismissDialog()
+                                    if app.account.isSignedIn {
+                                        ui.toast(tr("Connected"))
+                                        dismissDialog()
+                                    }
                                 }
                             }
                             .id(flow.attempt)
@@ -233,13 +236,41 @@ struct SignInView: View {
 
     private var checkingView: some View {
         VStack(spacing: 14) {
-            LoadingSpinner(size: 48)
-            StyledText(
-                tr("Checking the sign-in…"),
-                size: Appearance.fontSize.normal,
-                color: colors.onSurfaceVariant,
-                lines: nil
-            )
+            if app.account.state == .checking {
+                LoadingSpinner(size: 40)
+                StyledText(
+                    tr("Checking the sign-in…"),
+                    size: Appearance.fontSize.normal,
+                    color: colors.onSurfaceVariant,
+                    lines: nil
+                )
+            } else {
+                EmptyState(
+                    symbol: "error",
+                    shape: "ghostish",
+                    title: tr("Could not sign in."),
+                    description: app.account.problem.isEmpty
+                        ? tr("Sign in again, or receive your paired PC’s sign-in.")
+                        : app.account.problem,
+                    actionText: tr("Try again"),
+                    actionSymbol: "refresh"
+                ) {
+                    if app.account.state == .unreachable {
+                        Task {
+                            await app.account.retry()
+                            if app.account.isSignedIn {
+                                ui.toast(tr("Connected"))
+                                dismissDialog()
+                            }
+                        }
+                    } else {
+                        flow.begin()
+                    }
+                }
+                TextButton(tr("Use the PC's sign-in"), variant: .tonal, symbol: "devices") {
+                    flow.reconsider()
+                }
+            }
         }
         .padding(32)
     }

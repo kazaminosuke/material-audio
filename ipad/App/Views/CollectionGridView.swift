@@ -137,7 +137,7 @@ struct CollectionGridView: View {
                     LoadingSpinner()
                         .frame(maxWidth: .infinity, minHeight: 160)
                 } else {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
                         ForEach(items) { card in
                             MediaCard(
                                 artworkURL: card.artworkURL,
@@ -169,7 +169,7 @@ struct CollectionGridView: View {
                     .onChange(of: geo.size.width) { _, w in containerWidth = w }
             }
         )
-        .task(id: artists) {
+        .task(id: "\(artists)-\(app.library.signedIn)") {
             if app.library.signedIn && rawItems.isEmpty {
                 app.library.refreshCollections()
             }

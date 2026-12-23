@@ -93,6 +93,7 @@ struct PlaylistView: View {
                             minWidth: 120,
                             background: colors.primaryContainer,
                             hoverBackground: colors.primaryContainerHover,
+                            rippleColor: colors.primaryContainerActive,
                             labelColor: colors.onPrimaryContainer
                         ) {
                             app.player.shufflePlay(shownSongs, from: context)

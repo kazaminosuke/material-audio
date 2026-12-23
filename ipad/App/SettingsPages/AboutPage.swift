@@ -72,6 +72,18 @@ struct AboutPage: View {
                 ) { checked in
                     settings.debuggingEnabled = checked
                 }
+
+                SettingRow(
+                    text: tr("Play Loading Test"),
+                    note: tr("plays a song that never finishes loading, so the visualizers loading animation can be watched"),
+                    available: settings.debuggingEnabled,
+                    rowKey: "playLoadingTest",
+                    control: {
+                        TextButton(tr("Play"), variant: .tonal) {
+                            app.player.playLoadingTest()
+                        }
+                    }
+                )
             }
         }
         .task {

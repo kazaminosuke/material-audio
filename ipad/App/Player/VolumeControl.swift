@@ -44,6 +44,7 @@ struct VolumeControl: View {
                             in: 0 ... 1,
                             step: 0,
                             trackThickness: 8,
+                            handleLength: 20,
                             stopIndicator: false,
                             valueText: { "\(Int(($0 * 100).rounded()))%" },
                             label: tr("Volume"),

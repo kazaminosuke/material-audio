@@ -72,9 +72,9 @@ public final class Library {
     @ObservationIgnored private let errors: Errors
     @ObservationIgnored private let pinsURL: URL?
 
-    @ObservationIgnored private var homeContinuation: String?
+    private var homeContinuation: String?
     @ObservationIgnored private var homeLoaded = false
-    @ObservationIgnored private var pinnedIDs: [String] = []
+    private var pinnedIDs: [String] = []
     @ObservationIgnored private var collections: [PageKey: CollectionModel] = [:]
     @ObservationIgnored private var knownTracks: [String: Track] = [:]
 
@@ -139,6 +139,16 @@ public final class Library {
         } else {
             refreshHome()
             refreshCollections()
+            for (key, model) in collections {
+                switch key {
+                case .savedSongs, .likedSongs, .history:
+                    model.reload()
+                case .playlist, .album, .artist, .artistSongs, .artistVideos:
+                    model.reload()
+                default:
+                    break
+                }
+            }
         }
     }
 

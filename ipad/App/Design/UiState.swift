@@ -100,10 +100,10 @@ final class UiState {
         immersiveOpen = true
     }
 
-    /// "lyrics", "queue", "sound" or "sleep": beside the page where it can be,
+    /// "lyrics", "queue", "sleep" or "sound": beside the page where it can be,
     /// else in the immersive player.
     func openPanel(_ panel: String, settings: Settings) {
-        if (panel == "lyrics" || panel == "queue") && panelFits {
+        if (panel == "lyrics" || panel == "queue" || panel == "sleep" || panel == "sound") && panelFits {
             sidePanel = panel
         } else {
             openImmersive(panel, settings: settings)
@@ -112,6 +112,13 @@ final class UiState {
 
     func toggleSidePanel(_ panel: String, settings: Settings) {
         if sidePanel == panel { sidePanel = "" } else { openPanel(panel, settings: settings) }
+    }
+
+    /// Bumped by ⌘F / ⌘K to focus the active search or in-page filter field.
+    var searchFocusTrigger = 0
+
+    func requestSearchFocus() {
+        searchFocusTrigger += 1
     }
 
     // MARK: Dialogs
@@ -124,16 +131,41 @@ final class UiState {
         /// a new one's rules, from a template or empty, or an existing one's
         case smartPlaylist(id: String?, template: String?)
         case editTrack(Track)
+        case saveEqPreset
         case signIn, pairPC, speaker
         var id: Self { self }
     }
 
-    var dialog: Dialog?
+    var dialog: Dialog? {
+        didSet {
+            if dialog == nil { dialogReturnStack.removeAll() }
+        }
+    }
+    @ObservationIgnored private var dialogReturnStack: [Dialog] = []
     /// the page the settings open at, and were last left at
     var settingsPage = "playback"
 
+    /// Opens a child dialog on top of the current one so dismissing it returns
+    /// cleanly (for example, SignIn -> Pair PC -> SignIn, or Settings -> SignIn).
+    func pushDialog(_ next: Dialog) {
+        if let current = dialog, current != next {
+            dialogReturnStack.append(current)
+        }
+        dialog = next
+    }
+
+    /// Closes the current dialog, restoring the parent dialog if one pushed it.
+    func dismissDialog() {
+        if let previous = dialogReturnStack.popLast() {
+            dialog = previous
+        } else {
+            dialog = nil
+        }
+    }
+
     func openSettings(_ page: String? = nil) {
         if let page { settingsPage = page }
+        dialogReturnStack.removeAll()
         dialog = .settings
     }
 
@@ -152,9 +184,11 @@ final class UiState {
         var immersive: Bool
     }
     var menu: OpenMenu?
+    @ObservationIgnored var lastMenuCenter: CGPoint = .zero
 
     func popup(_ entries: [MenuEntry], at anchor: CGRect) {
         guard !entries.isEmpty else { return }
+        lastMenuCenter = CGPoint(x: anchor.midX, y: anchor.midY)
         menu = OpenMenu(entries: entries, anchor: anchor, immersive: immersiveOpen)
     }
 
@@ -198,5 +232,17 @@ final class UiState {
         var card: String
         var returning = false
     }
-    var hero: Hero?
+    var hero: Hero? {
+        didSet {
+            heroExpiryTask?.cancel()
+            heroExpiryTask = nil
+            guard let active = hero else { return }
+            heroExpiryTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled, let self, self.hero == active else { return }
+                self.hero = nil
+            }
+        }
+    }
+    @ObservationIgnored private var heroExpiryTask: Task<Void, Never>?
 }

@@ -28,7 +28,7 @@ struct PairPCDialog: View {
         if let onDismiss {
             onDismiss()
         } else {
-            ui.dialog = nil
+            ui.dismissDialog()
         }
     }
 
@@ -154,16 +154,17 @@ struct PairPCDialog: View {
         guard !saving else { return }
         saving = true
         errorMessage = ""
-        code = ""
         Task {
             defer { saving = false }
             do {
                 if connectSpeaker {
                     try await speaker.pairAndConnect(invite)
+                    code = ""
                     ui.toast(tr("PC pairing saved"))
                     ui.dialog = .speaker
                 } else {
                     try await speaker.savePairing(invite)
+                    code = ""
                     ui.toast(tr("PC pairing saved"))
                     dismissDialog()
                 }

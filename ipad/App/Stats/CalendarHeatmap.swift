@@ -17,6 +17,8 @@ struct CalendarHeatmap: View {
     @Environment(\.scheme) private var colors: MaterialScheme
     @State private var pointedWeek: Int?
     @State private var pointedDay: Int?
+    @State private var measuredWidth: CGFloat = 540
+    @GestureState private var touchInspecting = false
 
     private let dayLabelsWidth: CGFloat = 30
     private let gap: CGFloat = 3
@@ -169,6 +171,7 @@ struct CalendarHeatmap: View {
                 }
                 .gesture(
                     DragGesture(minimumDistance: 0)
+                        .updating($touchInspecting) { _, state, _ in state = true }
                         .onChanged { value in
                             let w = Int(floor(value.location.x / step))
                             let d = Int(floor(value.location.y / step))
@@ -182,6 +185,12 @@ struct CalendarHeatmap: View {
                             pointedDay = nil
                         }
                 )
+                .onChange(of: touchInspecting) { _, active in
+                    if !active {
+                        pointedWeek = nil
+                        pointedDay = nil
+                    }
+                }
                 .offset(x: dayLabelsWidth, y: 20)
 
                 // Key: Less, the 5 steps, More
@@ -197,7 +206,9 @@ struct CalendarHeatmap: View {
                 .frame(width: max(0, dayLabelsWidth + gridWidth), alignment: .trailing)
                 .offset(y: 20 + gridHeight + 10)
             }
+            .onAppear { measuredWidth = geo.size.width }
+            .onChange(of: geo.size.width) { _, w in measuredWidth = w }
         }
-        .frame(height: 20 + 7 * (12 + gap) + 28)
+        .frame(height: 20 + 7 * (cellSize(for: measuredWidth) + gap) + 28)
     }
 }

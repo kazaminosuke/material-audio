@@ -48,7 +48,7 @@ struct ShapeButton<Content: View>: View {
     var body: some View {
         let baseColor = color ?? colors.primary
         let resolvedColor = hovered ? (hoverColor ?? baseColor) : baseColor
-        let shouldSpin = spinRate != 0 && morphed && !still.reduceMotion && !still.noShapes && !still.performance
+        let shouldSpin = spinRate != 0 && !still.reduceMotion && !still.noShapes && !still.performance
         let room = (size * 0.16).rounded()
         let extent = size / max(1, size + 2 * room)
 

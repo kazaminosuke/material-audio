@@ -75,6 +75,7 @@ struct ImmersiveMiniPlayer: View {
                         size: 48,
                         playing: app.player.playing,
                         color: .white,
+                        hoverColor: Color(white: 0.925),
                         iconColor: .black
                     ) {
                         app.player.togglePlayback()

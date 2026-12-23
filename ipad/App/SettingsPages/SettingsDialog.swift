@@ -99,11 +99,12 @@ struct SettingsDialog: View {
                         .strokeBorder(colors.layer0Border, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .continuous))
-                .opacity(appeared && !closing ? 1 : 0)
-                .scaleEffect(closing ? 0.97 : (appeared ? 1 : 0.94))
-                .animation(still.performance ? nil : .easeOut(duration: 0.15), value: appeared)
-                .animation(still.performance ? nil : Motion.expressiveFastSpatial(0.38), value: appeared)
-                .animation(still.performance ? nil : .easeOut(duration: 0.12), value: closing)
+                .animation(still.performance ? nil : .easeOut(duration: closing ? 0.12 : 0.15)) { view in
+                    view.opacity(appeared && !closing ? 1 : 0)
+                }
+                .animation(still.performance ? nil : (closing ? .easeOut(duration: 0.12) : Motion.expressiveFastSpatial(0.38))) { view in
+                    view.scaleEffect(closing ? 0.97 : (appeared ? 1 : 0.94))
+                }
                 .padding(.top, window.safeAreaInsets.top)
                 .padding(.bottom, window.safeAreaInsets.bottom)
                 .padding(.leading, window.safeAreaInsets.leading)
@@ -122,7 +123,10 @@ struct SettingsDialog: View {
             if still.performance {
                 appeared = true
             } else {
-                appeared = true
+                Task { @MainActor in
+                    await Task.yield()
+                    if !closing { appeared = true }
+                }
             }
         }
         .background(keyboardShortcuts)
@@ -288,8 +292,14 @@ struct SettingsDialog: View {
 
     private var keyboardShortcuts: some View {
         Group {
-            Button("") { dismiss() }
-                .keyboardShortcut(.escape, modifiers: [])
+            Button("") {
+                if modalHost.confirmSignOut {
+                    modalHost.confirmSignOut = false
+                } else {
+                    dismiss()
+                }
+            }
+            .keyboardShortcut(.escape, modifiers: [])
             Button("") { dismiss() }
                 .keyboardShortcut("w", modifiers: .command)
             Button("") { searchEditing = true }

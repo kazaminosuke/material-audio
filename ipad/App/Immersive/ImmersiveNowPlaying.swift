@@ -21,6 +21,7 @@ struct ImmersiveNowPlaying: View {
     @State private var metadataOpacity: Double = 1
     @State private var metadataFadeTask: Task<Void, Never>?
     @State private var popScale: CGFloat = 1
+    @State private var popTask: Task<Void, Never>?
     @State private var artistHovered = false
     @State private var scrubPosition: Double? = nil
 
@@ -93,20 +94,27 @@ struct ImmersiveNowPlaying: View {
             }
         }
         .frame(width: playingWidth)
+        .offset(y: (1.0 - controlsOpacity) * controlsShift)
         .onAppear {
             shownSong = app.player.current
         }
-        .onChange(of: app.player.current?.id) { _, _ in
-            handleSongChanged()
+        .onChange(of: app.player.current) { oldSong, newSong in
+            if oldSong?.id == newSong?.id {
+                shownSong = newSong
+            } else {
+                handleSongChanged()
+            }
         }
         .onDisappear {
             metadataFadeTask?.cancel()
+            popTask?.cancel()
         }
     }
 
     private func handleSongChanged() {
         let nextSong = app.player.current
         metadataFadeTask?.cancel()
+        popTask?.cancel()
         if app.player.crossfadeMs > 0 && !still.reduceMotion {
             let half = Double(app.player.crossfadeMs) / 2000.0
             withAnimation(.easeIn(duration: half)) {
@@ -125,8 +133,12 @@ struct ImmersiveNowPlaying: View {
             shownSong = nextSong
             if !still.performance && app.player.crossfadeMs == 0 {
                 popScale = 0.9
-                withAnimation(Motion.outBack(0.64, overshoot: 2.0)) {
-                    popScale = 1
+                popTask = Task { @MainActor in
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    withAnimation(Motion.outBack(0.64, overshoot: 2.0)) {
+                        popScale = 1
+                    }
                 }
             }
         }
@@ -146,11 +158,22 @@ struct ImmersiveNowPlaying: View {
             .frame(width: innerSize, height: innerSize)
 
             if showsRing {
+                let showsSquiggle = roundCover && !still.noShapes && innerSize >= 40
+                let squiggleThickness = max(2, innerSize * 0.02)
+                let squiggleAmplitude = max(1.4, squiggleThickness * 0.7)
+                let squiggleMiddle = innerSize / 2 - squiggleAmplitude - squiggleThickness / 2 - 0.75
+                let squiggleWaves = showsSquiggle
+                    ? Int(max(8.0, (2 * .pi * Double(squiggleMiddle) / Double(8 * squiggleThickness)).rounded()))
+                    : 0
                 SpectrumView(
                     kind: .ring,
                     wave: app.settings.visualizerShape == .wave,
                     sensitivity: app.settings.visualizerSensitivity,
-                    active: app.player.playing && showsRing
+                    active: app.player.playing && showsRing,
+                    cutWaves: squiggleWaves,
+                    cutRadius: showsSquiggle ? squiggleMiddle : 0,
+                    cutAmplitude: showsSquiggle ? squiggleAmplitude : 0,
+                    cutFollowsPlayback: showsSquiggle
                 )
                 .frame(width: artworkSize, height: artworkSize)
             }
@@ -223,19 +246,28 @@ struct ImmersiveNowPlaying: View {
         let canGoArtist = app.player.hasSong
             && !(displaySong?.artist.isEmpty ?? true)
             && !(displaySong?.isLocalFile ?? true)
+        let showMore = app.player.current != nil
         let showLike = app.library.signedIn && app.player.hasSong && !(displaySong?.isLocalFile ?? true)
-        let trailingReserve: CGFloat = (28 + (showLike ? 30 : 0) + 6) * 2
+        let buttonsWidth: CGFloat = (showMore ? 28 : 0) + (showLike ? (showMore ? 30 : 28) : 0)
+        let sideMargin: CGFloat = buttonsWidth > 0 ? buttonsWidth + 4 : 0
+        let maxTextWidth = max(40, maxWidth - sideMargin * 2)
 
-        return ZStack {
+        return HStack(spacing: 0) {
+            if sideMargin > 0 {
+                Color.clear
+                    .frame(width: sideMargin, height: 1)
+            }
+
             ScrollingText(
                 text: displaySong?.artist ?? "",
                 color: artistHovered && canGoArtist ? Color.white.opacity(0.88) : Color.white.opacity(0.62),
                 size: Appearance.fontSize.larger,
                 weight: .medium,
                 alignment: .center,
-                animateChange: metadataOpacity == 1
+                animateChange: metadataOpacity == 1,
+                shrinkToFit: true
             )
-            .frame(maxWidth: max(40, maxWidth - trailingReserve))
+            .frame(maxWidth: maxTextWidth)
             .animation(still.performance ? nil : Motion.fast, value: artistHovered)
             .onHover { artistHovered = $0 }
             .onTapGesture {
@@ -244,44 +276,45 @@ struct ImmersiveNowPlaying: View {
                 }
             }
 
-            HStack(spacing: 2) {
-                Spacer(minLength: 0)
-
-                if let current = app.player.current {
-                    MenuButton(
-                        "more_horiz",
-                        label: tr("More"),
-                        size: 28,
-                        iconSize: 20,
-                        color: Color.white.opacity(0.62)
-                    ) {
-                        SongMenus.entries(
-                            for: current,
-                            allowsPlaylistRemoval: false,
-                            queueEntryID: nil,
-                            ui: ui,
-                            app: app
-                        )
+            if buttonsWidth > 0 {
+                HStack(spacing: 2) {
+                    if let current = app.player.current {
+                        MenuButton(
+                            "more_horiz",
+                            label: tr("More"),
+                            size: 28,
+                            iconSize: 20,
+                            color: Color.white.opacity(0.62)
+                        ) {
+                            SongMenus.entries(
+                                for: current,
+                                allowsPlaylistRemoval: false,
+                                queueEntryID: nil,
+                                ui: ui,
+                                app: app
+                            )
+                        }
+                        .opacity(controlsOpacity)
+                        .disabled(controlsOpacity <= 0)
                     }
-                    .opacity(controlsOpacity)
-                    .disabled(controlsOpacity <= 0)
-                }
 
-                if showLike, let song = displaySong {
-                    let liked = app.library.isLiked(song)
-                    IconButton(
-                        "thumb_up",
-                        label: liked ? tr("Remove Like") : tr("Like Song"),
-                        size: 28,
-                        iconSize: 18,
-                        alwaysFilled: liked,
-                        color: liked ? colors.primary : Color.white.opacity(0.62)
-                    ) {
-                        app.library.toggleLiked(song)
+                    if showLike, let song = displaySong {
+                        let liked = app.library.isLiked(song)
+                        IconButton(
+                            "thumb_up",
+                            label: liked ? tr("Remove Like") : tr("Like Song"),
+                            size: 28,
+                            iconSize: 18,
+                            alwaysFilled: liked,
+                            color: liked ? colors.primary : Color.white.opacity(0.62)
+                        ) {
+                            app.library.toggleLiked(song)
+                        }
+                        .opacity(controlsOpacity)
+                        .disabled(controlsOpacity <= 0)
                     }
-                    .opacity(controlsOpacity)
-                    .disabled(controlsOpacity <= 0)
                 }
+                .padding(.leading, 4)
             }
         }
         .frame(width: maxWidth, height: 28)
@@ -314,8 +347,6 @@ struct ImmersiveNowPlaying: View {
                         }
                     }
                     .frame(width: seekW, height: 32)
-                    .padding(.top, 4)
-                    .padding(.leading, 54)
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -324,6 +355,8 @@ struct ImmersiveNowPlaying: View {
                                 app.player.seek(ms: Int((fraction * durationMs).rounded()))
                             }
                     )
+                    .padding(.top, 4)
+                    .padding(.leading, 54)
                 }
                 .frame(height: 44)
                 .transition(.opacity)
@@ -406,7 +439,9 @@ struct ImmersiveNowPlaying: View {
                 size: playSize,
                 playing: app.player.playing,
                 color: .white,
-                iconColor: .black
+                hoverColor: Color(white: 0.925),
+                iconColor: .black,
+                iconSize: 32
             ) {
                 app.player.togglePlayback()
             }
@@ -472,6 +507,7 @@ struct ImmersiveNowPlaying: View {
                 in: 0 ... 1,
                 step: 0,
                 trackThickness: 8,
+                handleLength: 20,
                 activeColor: .white,
                 inactiveColor: Color.white.opacity(0.2),
                 stopIndicator: false,

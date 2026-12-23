@@ -17,7 +17,7 @@ struct SpeakerDialog: View {
         if let onDismiss {
             onDismiss()
         } else {
-            ui.dialog = nil
+            ui.dismissDialog()
         }
     }
 
@@ -66,6 +66,7 @@ struct SpeakerDialog: View {
             Task { await app.pc.refresh() }
         }
         .task {
+            speaker.refreshSavedPairing()
             await app.pc.refresh()
         }
     }

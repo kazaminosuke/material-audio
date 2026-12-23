@@ -206,7 +206,7 @@ struct SearchView: View {
                     }
                 }
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
-                .padding(.bottom, Appearance.sizes.playerBarClearance + 24)
+                .padding(.bottom, Appearance.sizes.playerBarClearance)
             }
         }
         .coordinateSpace(name: "searchScroll")

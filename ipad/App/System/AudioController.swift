@@ -127,10 +127,11 @@ final class AudioController: NSObject {
         // The PC speaker owns the lock screen's silence while it plays.
         if published == nil && !player.playing { return }
         let playing = player.state == .playing
+        let tempo = Double(model?.sound.tempo ?? 1.0)
         let image = picture(of: track)
-        let key = "\(track.id)/\(playing)/\(player.durationMs)/\(image != nil)"
+        let key = "\(track.id)/\(track.title)/\(track.artist)/\(track.album)/\(track.artworkURL ?? "")/\(playing)/\(tempo)/\(player.durationMs)/\(image != nil)"
         if let last = published, last.key == key {
-            let expected = last.positionMs + (playing ? Int(Date().timeIntervalSince(last.at) * 1000) : 0)
+            let expected = last.positionMs + (playing ? Int(Date().timeIntervalSince(last.at) * 1000 * tempo) : 0)
             if abs(player.positionMs - expected) < 1500 { return }
         }
         published = (key, player.positionMs, Date())
@@ -140,7 +141,7 @@ final class AudioController: NSObject {
             MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: Double(player.durationMs) / 1000,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(player.positionMs) / 1000,
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? tempo : 0.0,
         ]
         if let image { info[MPMediaItemPropertyArtwork] = Self.artwork(image) }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info

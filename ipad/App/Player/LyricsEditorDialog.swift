@@ -15,6 +15,7 @@ struct LyricsEditorDialog: View {
     @State private var textDraft = ""
     @State private var problem = ""
     @State private var selectedIndex = 0
+    @State private var focusInsertedIndex: Int? = nil
     @State private var playhead: Double = 0
     @State private var dialogWidth: CGFloat = 760
     @State private var clockTask: Task<Void, Never>?
@@ -107,6 +108,7 @@ struct LyricsEditorDialog: View {
             tr("Edit Lyrics"),
             symbol: "lyrics",
             width: 760,
+            contentPadding: 20,
             onDismiss: dismiss
         ) {
             VStack(alignment: .leading, spacing: 14) {
@@ -165,6 +167,8 @@ struct LyricsEditorDialog: View {
                             }
                         }
                     }
+                    .focusable(!asText)
+                    .focusEffectDisabled()
                     .onKeyPress(.space) {
                         guard !asText else { return .ignored }
                         mark(proxy: proxy)
@@ -238,6 +242,13 @@ struct LyricsEditorDialog: View {
                 }
             }
         }
+        .onChange(of: app.lyricsEditor.count) { _, count in
+            if count == 0 {
+                selectedIndex = 0
+            } else if selectedIndex >= count {
+                selectedIndex = count - 1
+            }
+        }
         .onDisappear {
             clockTask?.cancel()
             clockTask = nil
@@ -268,11 +279,17 @@ struct LyricsEditorDialog: View {
                                 narrow: narrow,
                                 selected: index == selectedIndex,
                                 sung: index == sungRow,
+                                autoFocus: focusInsertedIndex == index,
                                 stampText: stamp(row.timeMs),
-                                onChosen: { selectedIndex = index },
-                                onDone: {},
+                                onChosen: {
+                                    focusInsertedIndex = nil
+                                    selectedIndex = index
+                                },
+                                onDone: { focusInsertedIndex = nil },
                                 onAddBelow: {
-                                    selectedIndex = min(app.lyricsEditor.count - 1, index + 1)
+                                    let nextIndex = min(app.lyricsEditor.count - 1, index + 1)
+                                    selectedIndex = nextIndex
+                                    focusInsertedIndex = nextIndex
                                 }
                             )
                             .id(index)
@@ -306,7 +323,7 @@ struct LyricsEditorDialog: View {
                 }
             }
         }
-        .frame(height: max(160, 800 - (narrow ? 430 : 370)))
+        .frame(minHeight: 160, idealHeight: narrow ? 320 : 400, maxHeight: 440)
         .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large))
     }
 }

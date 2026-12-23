@@ -177,6 +177,7 @@ struct HomeView: View {
                                 subtitle: song.artist,
                                 badgeSymbol: "play_arrow",
                                 cardID: song.id,
+                                launchesHero: false,
                                 menuEntries: { SongOptionsMenu.entries(for: song, app: app, ui: ui) }
                             ) {
                                 app.player.play(app.library.recommendedSongs, at: index)
@@ -293,6 +294,7 @@ struct HomeView: View {
                                 current: current,
                                 badgeSymbol: current && app.player.playing ? "graphic_eq" : "play_arrow",
                                 cardID: song.id,
+                                launchesHero: false,
                                 menuEntries: { SongOptionsMenu.entries(for: song, app: app, ui: ui) }
                             ) {
                                 app.player.play(app.library.recentlyPlayed, at: index)
@@ -363,7 +365,7 @@ struct HomeView: View {
                     }
                 }
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
-                .padding(.bottom, Appearance.sizes.playerBarClearance + 24)
+                .padding(.bottom, Appearance.sizes.playerBarClearance)
             }
         }
         .coordinateSpace(name: "homeScroll")
@@ -533,6 +535,7 @@ struct HomeView: View {
                             lines: 1,
                             animateChange: true
                         )
+                        .frame(minWidth: 68, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                 }
@@ -541,7 +544,7 @@ struct HomeView: View {
                     "more_horiz",
                     label: tr("More"),
                     size: detailsWidth < 160 ? 28 : 36,
-                    iconSize: 22
+                    iconSize: 24
                 ) {
                     SongOptionsMenu.entries(for: song, app: app, ui: ui)
                 }

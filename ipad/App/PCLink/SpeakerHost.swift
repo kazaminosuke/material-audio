@@ -103,11 +103,18 @@ final class SpeakerHost {
         }
     }
 
+    /// Refreshes the shared `PairingStore`'s saved address from the Keychain
+    /// without starting a speaker connection.
+    func refreshSavedPairing() {
+        receiver.pairing.refreshSavedAddress()
+    }
+
     /// Saves a scanned or manually entered PC pairing directly to the Keychain
     /// and updates `PCLink` so SA01 sign-in handoff and lyric timing work right away.
     func savePairing(_ invite: Invitation) async throws {
         try await pairingSource.save(invite)
         savedAddress = invite.address
+        receiver.pairing.refreshSavedAddress()
         await pc?.refresh()
     }
 

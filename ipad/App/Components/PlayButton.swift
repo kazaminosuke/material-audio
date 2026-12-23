@@ -12,28 +12,35 @@ struct PlayButton: View {
     let size: CGFloat
     let playing: Bool
     let color: Color?
+    let hoverColor: Color?
     let iconColor: Color?
+    let iconSize: CGFloat?
     let action: () -> Void
 
     @State private var glyphScale: CGFloat = 1
+    @State private var glyphPopTask: Task<Void, Never>?
     @State private var centerInRoot: CGPoint = .zero
 
     init(
         size: CGFloat,
         playing: Bool,
         color: Color? = nil,
+        hoverColor: Color? = nil,
         iconColor: Color? = nil,
+        iconSize: CGFloat? = nil,
         action: @escaping () -> Void
     ) {
         self.size = size
         self.playing = playing
         self.color = color
+        self.hoverColor = hoverColor
         self.iconColor = iconColor
+        self.iconSize = iconSize
         self.action = action
     }
 
     var body: some View {
-        let iconSize = (size * 0.52).rounded()
+        let resolvedIconSize = iconSize ?? (size * 0.52).rounded()
         let label = playing ? tr("Pause") : tr("Play")
 
         ShapeButton(
@@ -43,7 +50,8 @@ struct PlayButton: View {
             color: color ?? colors.primary,
             size: size,
             label: label,
-            spinRate: 25
+            spinRate: playing ? 25 : 0,
+            hoverColor: hoverColor
         ) {
             if !playing {
                 ui.burst("play", at: centerInRoot)
@@ -52,7 +60,7 @@ struct PlayButton: View {
         } content: {
             Symbol(
                 playing ? "pause" : "play_arrow",
-                size: iconSize,
+                size: resolvedIconSize,
                 fill: 1,
                 color: iconColor ?? colors.onPrimary
             )
@@ -68,11 +76,23 @@ struct PlayButton: View {
             }
         )
         .onChange(of: playing) { _, _ in
-            guard !still.performance else { return }
-            glyphScale = 0.55
-            withAnimation(Motion.outBack(0.480, overshoot: 2.6)) {
+            glyphPopTask?.cancel()
+            guard !still.performance else {
                 glyphScale = 1
+                return
             }
+            glyphScale = 0.55
+            glyphPopTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                withAnimation(Motion.outBack(0.480, overshoot: 2.6)) {
+                    glyphScale = 1
+                }
+            }
+        }
+        .onDisappear {
+            glyphPopTask?.cancel()
+            glyphPopTask = nil
         }
     }
 }

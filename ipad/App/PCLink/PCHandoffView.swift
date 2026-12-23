@@ -70,13 +70,13 @@ struct PCHandoffView: View {
 
                     TextButton(tr("Change PC"), variant: .text, symbol: "qr_code_scanner") {
                         app.pc.clearProblem()
-                        ui.dialog = .pairPC
+                        ui.pushDialog(.pairPC)
                     }
                     .disabled(app.pc.receiving)
                 } else {
                     TextButton(tr("Pair a PC"), variant: .tonal, symbol: "qr_code_scanner") {
                         app.pc.clearProblem()
-                        ui.dialog = .pairPC
+                        ui.pushDialog(.pairPC)
                     }
                 }
             }

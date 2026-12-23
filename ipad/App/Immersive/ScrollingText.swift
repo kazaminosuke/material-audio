@@ -19,6 +19,7 @@ struct ScrollingText: View {
     var running: Bool
     var rounded: Bool
     var animateChange: Bool
+    var shrinkToFit: Bool
 
     @State private var containerWidth: CGFloat = 0
     @State private var textWidth: CGFloat = 0
@@ -35,7 +36,8 @@ struct ScrollingText: View {
         pauseDuration: Double = 2.0,
         running: Bool = true,
         rounded: Bool = false,
-        animateChange: Bool = false
+        animateChange: Bool = false,
+        shrinkToFit: Bool = false
     ) {
         self.text = text
         self.color = color
@@ -48,6 +50,7 @@ struct ScrollingText: View {
         self.running = running
         self.rounded = rounded
         self.animateChange = animateChange
+        self.shrinkToFit = shrinkToFit
     }
 
     private var resolvedColor: Color { color ?? colors.onSurface }
@@ -125,6 +128,7 @@ struct ScrollingText: View {
             }
         }
         .clipped()
+        .frame(maxWidth: shrinkToFit && textWidth > 0 ? textWidth + 1 : nil)
         .frame(height: measuredHeight)
         .background(
             labelView(elided: false)

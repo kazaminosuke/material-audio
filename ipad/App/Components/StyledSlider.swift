@@ -14,6 +14,8 @@ struct StyledSlider: View {
     let trackThickness: CGFloat
     let activeColor: Color?
     let inactiveColor: Color?
+    let handleColor: Color?
+    let customHandleLength: CGFloat?
     let stopIndicator: Bool
     let valueText: ((Double) -> String)?
     let label: String
@@ -22,6 +24,7 @@ struct StyledSlider: View {
 
     @State private var dragging = false
     @State private var dragValue: Double?
+    @GestureState private var gestureActive = false
 
     init(
         value: Double,
@@ -30,6 +33,8 @@ struct StyledSlider: View {
         trackThickness: CGFloat = 16,
         activeColor: Color? = nil,
         inactiveColor: Color? = nil,
+        handleColor: Color? = nil,
+        handleLength: CGFloat? = nil,
         stopIndicator: Bool = true,
         valueText: ((Double) -> String)? = nil,
         label: String,
@@ -42,6 +47,8 @@ struct StyledSlider: View {
         self.trackThickness = trackThickness
         self.activeColor = activeColor
         self.inactiveColor = inactiveColor
+        self.handleColor = handleColor
+        self.customHandleLength = handleLength
         self.stopIndicator = stopIndicator
         self.valueText = valueText
         self.label = label
@@ -57,7 +64,7 @@ struct StyledSlider: View {
         return CGFloat(min(max((shownValue - range.lowerBound) / span, 0), 1))
     }
 
-    private var handleLength: CGFloat { trackThickness + 14 }
+    private var handleLength: CGFloat { customHandleLength ?? (trackThickness + 14) }
     private var handleThickness: CGFloat { dragging ? 2 : 4 }
     private var outerRadius: CGFloat { min(trackThickness / 2, 8) }
     private let gap: CGFloat = 4
@@ -65,6 +72,7 @@ struct StyledSlider: View {
     var body: some View {
         let active = activeColor ?? colors.primary
         let inactive = inactiveColor ?? colors.secondaryContainer
+        let handle = handleColor ?? active
         let innerRadius = Appearance.rounding.unsharpen
 
         GeometryReader { proxy in
@@ -112,7 +120,7 @@ struct StyledSlider: View {
                 }
 
                 Capsule()
-                    .fill(active)
+                    .fill(handle)
                     .frame(width: handleThickness, height: handleLength)
                     .position(x: min(max(handleThickness / 2, handleAt), trackLength - handleThickness / 2), y: midY)
                     .animation(Motion.animation(Motion.fast, still: still), value: dragging)
@@ -129,6 +137,9 @@ struct StyledSlider: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($gestureActive) { _, state, _ in
+                        state = true
+                    }
                     .onChanged { gesture in
                         guard isEnabled else { return }
                         dragging = true
@@ -147,6 +158,14 @@ struct StyledSlider: View {
                         ended?()
                     }
             )
+            .onChange(of: gestureActive) { _, activeNow in
+                // Recover cleanly if a parent ScrollView cancels the drag before `onEnded`.
+                if !activeNow && (dragging || dragValue != nil) {
+                    dragging = false
+                    dragValue = nil
+                    ended?()
+                }
+            }
         }
         .frame(height: handleLength)
         .opacity(isEnabled ? 1 : 0.38)

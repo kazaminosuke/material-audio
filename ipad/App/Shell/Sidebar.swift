@@ -49,7 +49,12 @@ struct Sidebar: View {
             .item(MenuItem(
                 text: pinned ? tr("Unpin Playlist") : tr("Pin Playlist"),
                 symbol: pinned ? "keep_off" : "keep",
-                action: { app.library.togglePinned(playlist) }
+                action: {
+                    if !pinned, ui.lastMenuCenter != .zero {
+                        ui.burst("pin", at: ui.lastMenuCenter)
+                    }
+                    app.library.togglePinned(playlist)
+                }
             )),
         ]
         if playlistEditable(playlist) {
@@ -320,26 +325,24 @@ private struct CascadingPlaylistNavRow<Content: View>: View {
 
     var body: some View {
         let clamped = min(max(index, 0), 12)
+        let anim: Animation? = still.performance
+            ? nil
+            : collapsing
+            ? .easeIn(duration: 0.15).delay(Double(clamped) * 0.012)
+            : Motion.outBack(0.52, overshoot: 2.2).delay(Double(clamped) * 0.024)
         content()
             .opacity(collapsing ? 0 : (appeared ? 1 : 0))
             .scaleEffect(collapsing ? 0.75 : (appeared ? 1 : 0.7))
-            .animation(
-                still.performance ? nil
-                    : collapsing
-                    ? .easeIn(duration: 0.15).delay(Double(clamped) * 0.012)
-                    : Motion.outBack(0.52, overshoot: 2.2).delay(Double(clamped) * 0.024),
-                value: collapsing
-            )
-            .animation(
-                still.performance ? nil
-                    : Motion.outBack(0.52, overshoot: 2.2).delay(Double(clamped) * 0.024),
-                value: appeared
-            )
+            .animation(anim, value: collapsing)
+            .animation(anim, value: appeared)
             .onAppear {
                 if still.performance {
                     appeared = true
                 } else {
-                    appeared = true
+                    Task { @MainActor in
+                        await Task.yield()
+                        appeared = true
+                    }
                 }
             }
     }

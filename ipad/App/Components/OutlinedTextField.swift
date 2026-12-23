@@ -10,6 +10,7 @@ struct OutlinedTextField: View {
     @Binding var text: String
     let placeholder: String
     let labelRises: Bool
+    let compact: Bool
     let lines: ClosedRange<Int>
     let accepted: () -> Void
 
@@ -19,12 +20,14 @@ struct OutlinedTextField: View {
         text: Binding<String>,
         placeholder: String,
         labelRises: Bool = false,
+        compact: Bool = false,
         lines: ClosedRange<Int> = 1 ... 1,
         accepted: @escaping () -> Void = {}
     ) {
         self._text = text
         self.placeholder = placeholder
         self.labelRises = labelRises
+        self.compact = compact
         self.lines = lines
         self.accepted = accepted
     }
@@ -34,12 +37,16 @@ struct OutlinedTextField: View {
     }
 
     private var minHeight: CGFloat {
+        if compact && !labelRises && lines.lowerBound <= 1 {
+            return 40
+        }
         let lineSpacing: CGFloat = 20
         let contentHeight = CGFloat(max(1, lines.lowerBound)) * lineSpacing + 26
         return (labelRises ? 8 : 0) + max(48, contentHeight)
     }
 
     var body: some View {
+        let verticalPad: CGFloat = compact && !labelRises ? 8 : 13
         ZStack(alignment: .topLeading) {
             if labelRises || text.isEmpty {
                 StyledText(
@@ -48,8 +55,8 @@ struct OutlinedTextField: View {
                     color: (labelRisen && focused) ? colors.primary : colors.onSurfaceVariant,
                     lines: 1
                 )
-                .padding(.horizontal, 16)
-                .offset(y: labelRisen ? 7 : (labelRises ? 17 : 13))
+                .padding(.horizontal, compact ? 12 : 16)
+                .offset(y: labelRisen ? 7 : (labelRises ? 17 : (compact ? 10 : 13)))
                 .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.120), still: still), value: labelRisen)
                 .allowsHitTesting(false)
             }
@@ -68,9 +75,9 @@ struct OutlinedTextField: View {
             .tint(colors.primary)
             .focused($focused)
             .onSubmit(accepted)
-            .padding(.horizontal, 16)
-            .padding(.top, labelRises ? 25 : 13)
-            .padding(.bottom, labelRises ? 9 : 13)
+            .padding(.horizontal, compact ? 12 : 16)
+            .padding(.top, labelRises ? 25 : verticalPad)
+            .padding(.bottom, labelRises ? 9 : verticalPad)
             .accessibilityLabel(placeholder)
         }
         .frame(minHeight: minHeight, alignment: .topLeading)

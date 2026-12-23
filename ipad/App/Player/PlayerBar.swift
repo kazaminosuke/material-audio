@@ -18,6 +18,7 @@ struct PlayerBar: View {
     @State private var scrubPosition: Double? = nil
     @State private var artHovered = false
     @State private var popScale: CGFloat = 1
+    @State private var popTask: Task<Void, Never>?
     @State private var coverFrame: CGRect = .zero
 
     init(
@@ -82,11 +83,23 @@ struct PlayerBar: View {
             }
         )
         .onChange(of: app.player.current?.id) { _, _ in
-            guard !still.performance else { return }
-            popScale = 0.7
-            withAnimation(Motion.outBack(0.56, overshoot: 2.4)) {
+            popTask?.cancel()
+            guard !still.performance else {
                 popScale = 1
+                return
             }
+            popScale = 0.7
+            popTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                withAnimation(Motion.outBack(0.56, overshoot: 2.4)) {
+                    popScale = 1
+                }
+            }
+        }
+        .onDisappear {
+            popTask?.cancel()
+            popTask = nil
         }
     }
 
@@ -125,6 +138,7 @@ struct PlayerBar: View {
                 size: tiny ? 36 : (compact ? 40 : 44),
                 playing: app.player.playing,
                 color: colors.primary,
+                hoverColor: colors.primaryHover,
                 iconColor: colors.onPrimary
             ) {
                 app.player.togglePlayback()
@@ -227,16 +241,20 @@ struct PlayerBar: View {
                 if titleFits {
                     HStack(spacing: 4) {
                         VStack(alignment: .leading, spacing: 1) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                TitleText(
-                                    app.player.hasSong ? (app.player.current?.title ?? "") : tr("Not Playing"),
-                                    size: Appearance.fontSize.small,
-                                    color: colors.onSurface,
-                                    lines: 1
-                                )
+                            TitleText(
+                                app.player.hasSong ? (app.player.current?.title ?? "") : tr("Not Playing"),
+                                size: Appearance.fontSize.small,
+                                color: colors.onSurface,
+                                lines: 1,
+                                animateChange: true,
+                                changeDistanceX: 6,
+                                changeDistanceY: 0
+                            )
+                            .overlay(alignment: .bottom) {
                                 if app.player.loading {
                                     LoadingTitleGleam(color: colors.primary)
                                         .frame(height: 2)
+                                        .offset(y: 2)
                                         .transition(.opacity)
                                 }
                             }
@@ -294,7 +312,7 @@ struct PlayerBar: View {
 
                 // Compact 6-bar spectrum meter
                 if showsMeter {
-                    CompactMeter(active: app.player.playing)
+                    CompactMeter(active: app.player.playing && !ui.immersiveOpen)
                         .frame(width: 30, height: 34)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 }

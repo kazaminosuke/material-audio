@@ -26,7 +26,7 @@ struct TimingModelsSection: View {
         }
         switch app.settings.lyricsTimingPlace {
         case .automatic:
-            return tr("Uses the paired PC when reachable and this iPad’s model otherwise. Never downloads a model on its own.")
+            return tr("Uses this iPad’s model when installed for Japanese lyrics, and the paired PC otherwise. Never downloads a model on its own.")
         case .device:
             return tr("Runs the on-device model on this iPad without sending audio anywhere.")
         case .pc:
@@ -92,7 +92,7 @@ struct TimingModelsSection: View {
                         variant: .tonal,
                         symbol: app.pc.paired ? "speaker_group" : "qr_code_scanner"
                     ) {
-                        ui.dialog = app.pc.paired ? .speaker : .pairPC
+                        ui.pushDialog(app.pc.paired ? .speaker : .pairPC)
                     }
                     if app.pc.paired {
                         TextButton(
@@ -100,7 +100,7 @@ struct TimingModelsSection: View {
                             variant: .text,
                             symbol: "qr_code_scanner"
                         ) {
-                            ui.dialog = .pairPC
+                            ui.pushDialog(.pairPC)
                         }
                         TextButton(
                             tr("Stop and forget"),

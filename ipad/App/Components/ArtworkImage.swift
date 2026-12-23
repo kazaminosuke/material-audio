@@ -238,6 +238,12 @@ struct ArtworkImage: View {
             frontOpacity = 1
             return
         }
+        if !crossfade && loadedURL != target {
+            backImage = nil
+            frontImage = nil
+            loadedURL = ""
+            frontOpacity = 1
+        }
         let fetched = await ArtworkLoader.shared.image(target, pixels: decodePixels)
         guard !Task.isCancelled else { return }
         guard let fetched else {

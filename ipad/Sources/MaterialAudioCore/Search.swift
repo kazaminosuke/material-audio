@@ -90,7 +90,7 @@ public final class Search {
     @ObservationIgnored private let searchDelayMs: Int
     @ObservationIgnored private let suggestionDelayMs: Int
 
-    @ObservationIgnored private var nextCursor: String?
+    private var nextCursor: String?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var suggestionTask: Task<Void, Never>?
     @ObservationIgnored private var linkTask: Task<Void, Never>?

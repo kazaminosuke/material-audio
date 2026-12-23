@@ -56,7 +56,7 @@ struct LiquidBackdrop: View {
         self.shown = shown
     }
 
-    private var flows: Bool { app.settings.livingBackdrop && !still.reduceMotion }
+    private var flows: Bool { app.settings.livingBackdrop && !still.reduceMotion && !still.performance }
     private var wantsSpectrum: Bool { flows && shown }
     private var sigma: Double { app.settings.backdropBlur }
     private var renderScale: Double { sigma > 2 ? max(1.0 / 8.0, 2.0 / sigma) : 1 }
@@ -78,50 +78,69 @@ struct LiquidBackdrop: View {
     }
 
     var body: some View {
-        ZStack {
-            Color(red: 0x02 / 255.0, green: 0x02 / 255.0, blue: 0x03 / 255.0)
+        GeometryReader { geo in
+            let fullWidth = max(1, geo.size.width)
+            let fullHeight = max(1, geo.size.height)
+            let scale = max(1.0 / 8.0, min(1.0, renderScale))
+            // Render the fluid at reduced resolution matching PC LiquidBackdrop.qml's
+            // `textureSize = size * renderScale`, blur there with scaled sigma, and
+            // stretch to fill the viewport — cutting GPU blur work by up to 64x.
+            let texWidth = max(48, (fullWidth * CGFloat(scale)).rounded(.up))
+            let texHeight = max(48, (fullHeight * CGFloat(scale)).rounded(.up))
+            let scaledBlur = CGFloat(max(0, sigma * scale * 1.4))
+            let bleedScale = 1.0 + CGFloat(min(0.12, sigma / 280.0))
 
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animating)) { timeline in
-                let now = timeline.date.timeIntervalSinceReferenceDate
-                let sample = clock.sample(
-                    at: now,
-                    flows: flows && shown,
-                    playing: app.player.playing,
-                    reactivity: app.settings.backdropReactivity,
-                    pollLevels: { app.player.spectrumLevels() }
-                )
-                let c0 = shade(0)
-                let c1 = shade(1)
-                let c2 = shade(2)
-                let c3 = shade(3)
-                let c4 = shade(4)
+            ZStack {
+                Color(red: 0x02 / 255.0, green: 0x02 / 255.0, blue: 0x03 / 255.0)
 
-                Canvas { context, size in
-                    drawFluid(
-                        in: &context,
-                        size: size,
-                        time: sample.time,
-                        energies: sample.energies,
-                        palette: [c0, c1, c2, c3, c4]
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animating)) { timeline in
+                    let now = timeline.date.timeIntervalSinceReferenceDate
+                    let sample = clock.sample(
+                        at: now,
+                        flows: flows && shown,
+                        playing: app.player.playing,
+                        reactivity: app.settings.backdropReactivity,
+                        pollLevels: { app.player.spectrumLevels() }
                     )
-                }
-                .blur(radius: CGFloat(max(0, sigma * 1.4)))
-                .scaleEffect(1.0 + CGFloat(min(0.12, sigma / 280.0)))
-                .saturation(1.08)
-            }
-            .drawingGroup()
+                    let c0 = shade(0)
+                    let c1 = shade(1)
+                    let c2 = shade(2)
+                    let c3 = shade(3)
+                    let c4 = shade(4)
 
-            // backdrop_composite.frag: top 0.26 -> middle 0.0 -> bottom 0.46 shade + 0.8 wash
-            LinearGradient(
-                stops: [
-                    .init(color: Color.black.opacity(1 - (1 - 0.26) * 0.8), location: 0),
-                    .init(color: Color.black.opacity(1 - 0.8), location: 0.5),
-                    .init(color: Color.black.opacity(1 - (1 - 0.46) * 0.8), location: 1)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .allowsHitTesting(false)
+                    Canvas { context, size in
+                        drawFluid(
+                            in: &context,
+                            size: size,
+                            time: sample.time,
+                            energies: sample.energies,
+                            palette: [c0, c1, c2, c3, c4]
+                        )
+                    }
+                    .frame(width: texWidth, height: texHeight)
+                    .blur(radius: scaledBlur)
+                    .saturation(1.08)
+                    .drawingGroup()
+                    .scaleEffect(
+                        x: (fullWidth / texWidth) * bleedScale,
+                        y: (fullHeight / texHeight) * bleedScale
+                    )
+                    .frame(width: fullWidth, height: fullHeight)
+                }
+
+                // backdrop_composite.frag: top 0.26 -> middle 0.0 -> bottom 0.46 shade + 0.8 wash
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(1 - (1 - 0.26) * 0.8), location: 0),
+                        .init(color: Color.black.opacity(1 - 0.8), location: 0.5),
+                        .init(color: Color.black.opacity(1 - (1 - 0.46) * 0.8), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
+            }
+            .frame(width: fullWidth, height: fullHeight)
         }
         .clipped()
         .allowsHitTesting(false)

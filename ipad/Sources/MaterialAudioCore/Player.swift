@@ -160,6 +160,8 @@ public final class Player {
     public private(set) var loopStartMs = -1
     public private(set) var loopEndMs = -1
     public private(set) var crossfadeMs = 0
+    /// Incremented on explicit seeks so lyrics lists can exit manual browsing.
+    public private(set) var seekSerial = 0
     /// Go on with similar songs when everything chosen has played.
     public var autoplay = true { didSet { if autoplay { refill() } } }
     public let sleepTimer: SleepTimer
@@ -176,6 +178,8 @@ public final class Player {
     private static let maxLongSongEntries = 100
 
     private var crossfadeOverride: Int?
+    private var metadataVersion = 0
+    @ObservationIgnored private var skipSilenceOverride: Bool?
 
     @ObservationIgnored private let engine: PlaybackEngine
     @ObservationIgnored private let radioProvider: @Sendable (Track, Set<String>) async throws -> [Track]
@@ -328,14 +332,16 @@ public final class Player {
     public var canSkipForward: Bool { hasSong && (repeatMode == .all || !queue.upNext.isEmpty) }
 
     public var upNext: [QueueEntry] {
-        queue.upNext.compactMap { item in
+        _ = metadataVersion
+        return queue.upNext.compactMap { item in
             guard let track = known[item.trackID] else { return nil }
             return QueueEntry(id: item.id, track: track, manual: item.isManual)
         }
     }
 
     public var previouslyPlayed: [QueueEntry] {
-        queue.history.compactMap { item in
+        _ = metadataVersion
+        return queue.history.compactMap { item in
             guard let track = known[item.trackID] else { return nil }
             return QueueEntry(id: item.id, track: track, manual: item.isManual)
         }
@@ -423,6 +429,11 @@ public final class Player {
         engine.setSkipSilence(enabled)
     }
 
+    public func setSkipSilenceOverride(_ enabled: Bool?) {
+        skipSilenceOverride = enabled
+        engine.setSkipSilence(enabled ?? settings?.skipSilence ?? false)
+    }
+
     public func setSpectrumEnabled(_ enabled: Bool) {
         engine.setSpectrumEnabled(enabled)
     }
@@ -445,7 +456,8 @@ public final class Player {
         engine.qualityChanged(settings.youtubeAudioQuality)
         engine.setVolumeNormalization(settings.normalizeVolume)
         engine.setAutomix(settings.automix)
-        engine.setSkipSilence(settings.skipSilence)
+        engine.setSkipSilence(skipSilenceOverride ?? settings.skipSilence)
+        if let current { applyReplayGainIfNeeded(for: current) }
         if loaded { preloadNext() }
     }
 
@@ -459,6 +471,9 @@ public final class Player {
             _ = settings.crossfadeEnabled
             _ = settings.crossfadeDurationSeconds
             _ = settings.skipSilence
+            _ = settings.replayGainMode
+            _ = settings.replayGainPreampDb
+            _ = settings.replayGainUntaggedDb
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -545,10 +560,37 @@ public final class Player {
     /// Refreshes metadata for edited local tracks across current, queue and history.
     public func refreshTracks(_ fresh: [Track]) {
         guard !fresh.isEmpty else { return }
+        var updatedAny = false
         for track in fresh where known[track.id] != nil {
             known[track.id] = track
             if current?.id == track.id { current = track }
+            updatedAny = true
         }
+        if updatedAny { metadataVersion += 1 }
+    }
+
+    /// Developer mode helper: enters an indefinite loading state so visualizer
+    /// loading animations can be inspected (`AboutPage.qml`).
+    public func playLoadingTest() {
+        finishListenStretch()
+        abandon(stopEngine: true)
+        clearLoop()
+        problem = nil
+        reconnecting = false
+        streamFormat = ""
+        let sample = Track(
+            id: "loading-test",
+            title: tr("Loading Test"),
+            artist: "Material Audio",
+            durationMs: 180_000,
+            source: .file(name: "loading-test")
+        )
+        current = sample
+        positionMs = 0
+        durationMs = sample.durationMs
+        anchorClock(at: 0)
+        state = .loading
+        notifyTrackObservers()
     }
 
     private func setPlayingCollection(_ context: PlayContext?) {
@@ -874,6 +916,7 @@ public final class Player {
         positionMs = max(0, durationMs > 0 ? min(ms, durationMs) : ms)
         anchorClock(at: Double(positionMs))
         finished = false
+        seekSerial += 1
         if loaded { engine.seek(ms: positionMs) }
         if sleepTimer.atSongEnd { sleepTimer.tick() }
     }

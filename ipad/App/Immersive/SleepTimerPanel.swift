@@ -14,6 +14,7 @@ struct SleepTimerPanel: View {
     @State private var seconds = 0
     @State private var songs = 1
     @State private var remaining = 0
+    @State private var ringAvailableWidth: CGFloat = 236
     @State private var tickTask: Task<Void, Never>?
 
     init() {}
@@ -105,6 +106,8 @@ struct SleepTimerPanel: View {
                 return tr("until playback stops")
             }()
 
+            let ringSize = min(236, max(160, ringAvailableWidth))
+
             ZStack {
                 SquiggleRing(
                     color: colors.primary,
@@ -114,13 +117,13 @@ struct SleepTimerPanel: View {
                     wavelength: 24,
                     progress: progress
                 )
-                .frame(width: 236, height: 236)
+                .frame(width: ringSize, height: ringSize)
                 .animation(still.performance ? nil : .linear(duration: 1.0), value: progress)
 
                 VStack(spacing: 6) {
                     RollingText(
                         positional(remaining),
-                        size: 40,
+                        size: ringSize < 200 ? 32 : 40,
                         weight: .bold,
                         rounded: true,
                         color: ink
@@ -129,7 +132,14 @@ struct SleepTimerPanel: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 236)
+            .frame(height: ringSize)
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { ringAvailableWidth = geo.size.width }
+                        .onChange(of: geo.size.width) { _, w in ringAvailableWidth = w }
+                }
+            )
 
             TextButton(
                 tr("Cancel Timer"),

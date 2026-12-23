@@ -62,7 +62,7 @@ struct AccountPage: View {
                             busy: app.account.state == .checking
                         ) {
                             app.pc.clearProblem()
-                            ui.dialog = .signIn
+                            ui.pushDialog(.signIn)
                         }
                         .disabled(busy)
 
@@ -136,7 +136,7 @@ struct AccountPage: View {
                                     variant: .text,
                                     symbol: "qr_code_scanner"
                                 ) {
-                                    ui.dialog = .pairPC
+                                    ui.pushDialog(.pairPC)
                                 }
                                 .disabled(busy)
                             } else {
@@ -145,7 +145,7 @@ struct AccountPage: View {
                                     variant: .tonal,
                                     symbol: "qr_code_scanner"
                                 ) {
-                                    ui.dialog = .pairPC
+                                    ui.pushDialog(.pairPC)
                                 }
                                 .disabled(busy)
                             }
@@ -162,7 +162,7 @@ struct AccountPage: View {
 
     private func triggerPCHandoff() {
         if !app.pc.paired {
-            ui.dialog = .pairPC
+            ui.pushDialog(.pairPC)
             return
         }
         Task {

@@ -20,6 +20,7 @@ struct VerticalFader: View {
     var moved: (Double) -> Void
 
     @State private var dragging = false
+    @GestureState private var gestureActive = false
     @State private var originValue: Double = 0
 
     init(
@@ -114,6 +115,7 @@ struct VerticalFader: View {
         .animation(still.performance ? nil : .easeInOut(duration: 0.22), value: glowing)
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($gestureActive) { _, state, _ in state = true }
                 .onChanged { gesture in
                     guard isEnabled else { return }
                     if !dragging {
@@ -130,6 +132,9 @@ struct VerticalFader: View {
                     dragging = false
                 }
         )
+        .onChange(of: gestureActive) { _, active in
+            if !active && dragging { dragging = false }
+        }
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(String(format: "%.1f", value))

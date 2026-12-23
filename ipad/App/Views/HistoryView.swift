@@ -72,7 +72,7 @@ struct HistoryView: View {
                 .disabled(!signedIn || model.loading)
             }
         }
-        .task {
+        .task(id: app.library.signedIn) {
             if signedIn {
                 model.load()
             }

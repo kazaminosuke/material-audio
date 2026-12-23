@@ -20,6 +20,12 @@ enum SongOptionsMenu {
         let saved = app.library.isSaved(song)
         let queueActions = queueEntryID != nil
 
+        let burstAtMenu: (String) -> Void = { kind in
+            if ui.lastMenuCenter != .zero {
+                ui.burst(kind, at: ui.lastMenuCenter)
+            }
+        }
+
         // Save / remove from library
         if !local && (!isYouTube || app.library.signedIn) {
             let text = isYouTube
@@ -29,6 +35,7 @@ enum SongOptionsMenu {
                 text: text,
                 symbol: "star",
                 action: {
+                    if !saved { burstAtMenu("hearts") }
                     app.library.toggleSaved(song)
                 }
             )))
@@ -40,7 +47,10 @@ enum SongOptionsMenu {
             items.append(.item(MenuItem(
                 text: liked ? tr("Remove Like") : tr("Like Song"),
                 symbol: "thumb_up",
-                action: { app.library.toggleLiked(song) }
+                action: {
+                    if !liked { burstAtMenu("hearts") }
+                    app.library.toggleLiked(song)
+                }
             )))
 
             let disliked = app.library.isDisliked(song)
@@ -58,16 +68,6 @@ enum SongOptionsMenu {
                 symbol: "edit_note",
                 action: { ui.dialog = .editTrack(song) }
             )))
-
-            if let fileURL = app.localFiles.url(of: song) {
-                items.append(.item(MenuItem(
-                    text: tr("Show in Folder"),
-                    symbol: "folder_open",
-                    action: {
-                        UIApplication.shared.open(fileURL.deletingLastPathComponent())
-                    }
-                )))
-            }
         }
 
         // Navigation, link, history, radio, lyrics tools
@@ -175,7 +175,10 @@ enum SongOptionsMenu {
         var submenu: [MenuEntry] = editablePlaylists.map { playlist in
             .item(MenuItem(
                 text: playlist.title,
-                action: { app.library.add(song, to: playlist) }
+                action: {
+                    burstAtMenu("playlist")
+                    app.library.add(song, to: playlist)
+                }
             ))
         }
         if local {
@@ -184,6 +187,13 @@ enum SongOptionsMenu {
                 text: tr("New Playlist…"),
                 symbol: "add",
                 action: { ui.dialog = .newLocalPlaylist(first: song) }
+            )))
+        } else if app.library.signedIn {
+            if !submenu.isEmpty { submenu.append(.separator) }
+            submenu.append(.item(MenuItem(
+                text: tr("New Playlist…"),
+                symbol: "add",
+                action: { ui.dialog = .newPlaylist(first: song) }
             )))
         }
         if !submenu.isEmpty {

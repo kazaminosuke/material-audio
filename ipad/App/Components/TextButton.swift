@@ -28,11 +28,12 @@ struct TextButton: View {
     let customHeight: CGFloat?
     let customBackground: Color?
     let customHoverBackground: Color?
+    let customRippleColor: Color?
     let customLabelColor: Color?
     let action: () -> Void
 
     @State private var hovered = false
-    @State private var pressed = false
+    @GestureState private var pressed = false
     @State private var centerInRoot: CGPoint = .zero
 
     init(
@@ -47,6 +48,7 @@ struct TextButton: View {
         height: CGFloat? = nil,
         background: Color? = nil,
         hoverBackground: Color? = nil,
+        rippleColor: Color? = nil,
         labelColor: Color? = nil,
         action: @escaping () -> Void
     ) {
@@ -61,6 +63,7 @@ struct TextButton: View {
         self.customHeight = height
         self.customBackground = background
         self.customHoverBackground = hoverBackground
+        self.customRippleColor = rippleColor
         self.customLabelColor = labelColor
         self.action = action
     }
@@ -95,6 +98,7 @@ struct TextButton: View {
     }
 
     private var rippleColor: Color {
+        if let customRippleColor { return customRippleColor }
         switch variant {
         case .filled: return colors.primaryActive
         case .tonal: return colors.secondaryContainerActive
@@ -168,8 +172,7 @@ struct TextButton: View {
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in pressed = true }
-                .onEnded { _ in pressed = false }
+                .updating($pressed) { _, state, _ in state = true }
         )
         .onHover { hovered = $0 }
         .background(

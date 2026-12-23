@@ -174,6 +174,14 @@ struct SmartPlaylistEditor: View {
             sort = existing.sort
             limitText = existing.limit > 0 ? "\(existing.limit)" : ""
             rules = existing.rules.map { EditableRule(field: $0.field, op: $0.op, value: $0.value) }
+        } else if let template, !template.isEmpty,
+                  let preset = SmartPlaylists.templates.first(where: { $0.id == template || $0.name == template }) {
+            let def = preset.definition
+            name = def.name
+            match = def.match
+            sort = def.sort
+            limitText = def.limit > 0 ? "\(def.limit)" : ""
+            rules = def.rules.map { EditableRule(field: $0.field, op: $0.op, value: $0.value) }
         } else {
             name = ""
             match = .all
@@ -274,6 +282,7 @@ struct SmartPlaylistEditor: View {
                     OutlinedTextField(
                         text: $limitText,
                         placeholder: tr("No limit"),
+                        compact: true,
                         accepted: save
                     )
                     .keyboardType(.numberPad)
@@ -397,6 +406,7 @@ struct SmartPlaylistEditor: View {
             OutlinedTextField(
                 text: binding,
                 placeholder: kind == .text ? tr("Text") : tr("Number"),
+                compact: true,
                 accepted: save
             )
             .frame(height: 40)

@@ -16,7 +16,6 @@ struct MainView: View {
     @State private var pageScrolled = false
     @State private var heroDestination: HeroDestination?
     @State private var heroCardOrigins: [String: CGRect] = [:]
-    @State private var searchFocusTrigger = 0
     @State private var dropTargeted = false
     @State private var crowdedPanel = ""
 
@@ -47,13 +46,6 @@ struct MainView: View {
     private var evaluatingStoredLogin: Bool {
         if case .checking = app.account.state { return true }
         return false
-    }
-
-    private func syncSpectrumPresentation() {
-        let active = ui.immersiveOpen
-            ? (app.settings.immersiveVisualizer || app.settings.livingBackdrop)
-            : (app.settings.playerBarVisualizer || app.settings.trackListVisualizer)
-        app.player.setSpectrumEnabled(app.settings.visualizersEnabled && active)
     }
 
     private func runImmersiveTransition(opening: Bool) {
@@ -132,7 +124,27 @@ struct MainView: View {
         if case let .playlist(card) = ui.page, card.isLocal {
             app.localFiles.addFiles(urls, to: card)
             ui.toast(tr("Adding to “%1”…", card.title))
-        } else if app.localFiles.addSources(urls) > 0 {
+            return
+        }
+        var folders: [URL] = []
+        var audioFiles: [URL] = []
+        for url in urls where url.isFileURL {
+            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if isDir {
+                folders.append(url)
+            } else if LocalFiles.isMusicFile(url) {
+                audioFiles.append(url)
+            }
+        }
+        var accepted = 0
+        if !folders.isEmpty {
+            accepted += app.localFiles.addSources(folders)
+        }
+        if !audioFiles.isEmpty {
+            app.localFiles.addFiles(audioFiles)
+            accepted += audioFiles.count
+        }
+        if accepted > 0 {
             ui.open(.localTracks)
             ui.toast(tr("Looking for music…"))
         } else {
@@ -161,8 +173,8 @@ struct MainView: View {
             ZStack {
                 colors.layer0.ignoresSafeArea()
 
-                // Main shell (hidden while opaque immersive player covers the window)
-                if !evaluatingStoredLogin && immersiveReveal < 1 {
+                // Main shell (kept mounted so pages retain scroll/state while immersive covers it)
+                if !evaluatingStoredLogin {
                     HStack(spacing: 0) {
                         Sidebar(rail: sidebarIsRail)
                             .frame(width: effectiveSidebarWidth)
@@ -189,12 +201,9 @@ struct MainView: View {
                         ZStack(alignment: .top) {
                             colors.layer1
 
-                            PageHost(scrolled: $pageScrolled)
+                            PageHost(scrolled: $pageScrolled, heroDestination: heroDestination)
                                 .onPreferenceChange(HeroDestinationKey.self) { heroDestination = $0 }
                                 .onPreferenceChange(HeroCardOriginsKey.self) { heroCardOrigins = $0 }
-
-                            HeroFlight(destination: heroDestination, cardOrigins: heroCardOrigins)
-                                .allowsHitTesting(false)
 
                             EdgeFade(atBottom: false, ground: colors.layer1)
                                 .frame(height: Appearance.sizes.topBarHeight + 8)
@@ -205,7 +214,7 @@ struct MainView: View {
                             VStack {
                                 Spacer()
                                 EdgeFade(atBottom: true, ground: colors.layer1)
-                                    .frame(height: 112)
+                                    .frame(height: 108)
                                     .allowsHitTesting(false)
                             }
 
@@ -215,22 +224,14 @@ struct MainView: View {
                             TopBar(
                                 windowControlsOnRight: false,
                                 inspectorShown: inspectorShown,
-                                searchFocusTrigger: searchFocusTrigger
+                                searchFocusTrigger: ui.searchFocusTrigger
                             )
-
-                            Snackbar()
-                                .padding(.top, Appearance.sizes.topBarHeight + 4)
 
                             VStack {
                                 Spacer()
-                                PlayerBar(
-                                    externalArtworkFlight: false,
-                                    onImmersiveRequested: {
-                                        ui.immersiveOpen = true
-                                    }
-                                )
-                                .frame(width: max(0, min(720, sheetWidth - 36)))
-                                .padding(.bottom, 12)
+                                PlayerBar(externalArtworkFlight: false)
+                                    .frame(width: max(0, min(720, sheetWidth - 36)))
+                                    .padding(.bottom, 12)
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .continuous))
@@ -316,7 +317,14 @@ struct MainView: View {
                         }
                         return true
                     }
+                    .opacity(immersiveReveal >= 1 ? 0 : 1)
+                    .allowsHitTesting(immersiveReveal < 1)
+                    .accessibilityHidden(immersiveReveal >= 1)
                 }
+
+                HeroFlight(destination: heroDestination, cardOrigins: heroCardOrigins)
+                    .allowsHitTesting(false)
+                    .zIndex(1.5)
 
                 // Startup overlay while restoring saved login
                 if evaluatingStoredLogin {
@@ -349,6 +357,13 @@ struct MainView: View {
                 }
 
                 // Decorative overlays & global hosts
+                VStack {
+                    Snackbar()
+                        .padding(.top, Appearance.sizes.topBarHeight + 12)
+                    Spacer(minLength: 0)
+                }
+                .zIndex(3)
+
                 ToastHost()
                     .zIndex(3)
 
@@ -361,6 +376,7 @@ struct MainView: View {
                 // Active dialog modal
                 if let dialog = ui.dialog {
                     dialogHost(dialog)
+                        .id(dialog)
                         .zIndex(4)
                 }
 
@@ -395,17 +411,20 @@ struct MainView: View {
                     ui: uiState
                 )
             }
-            syncSpectrumPresentation()
+            app.player.onLongSongResumed = { [weak ui] ms in
+                ui?.toast(tr("Continuing from %1. Previous starts it over.", Format.playbackTime(ms)))
+            }
+            app.localFiles.onPlaylistCopyFinished = { [weak ui] count, error in
+                if let error, !error.isEmpty {
+                    ui?.toast(error)
+                } else if count > 0 {
+                    ui?.toast(tr("Tracks added: %1", count))
+                }
+            }
         }
         .onChange(of: ui.immersiveOpen) { _, opening in
             runImmersiveTransition(opening: opening)
-            syncSpectrumPresentation()
         }
-        .onChange(of: app.settings.visualizersEnabled) { _, _ in syncSpectrumPresentation() }
-        .onChange(of: app.settings.immersiveVisualizer) { _, _ in syncSpectrumPresentation() }
-        .onChange(of: app.settings.livingBackdrop) { _, _ in syncSpectrumPresentation() }
-        .onChange(of: app.settings.playerBarVisualizer) { _, _ in syncSpectrumPresentation() }
-        .onChange(of: app.settings.trackListVisualizer) { _, _ in syncSpectrumPresentation() }
         .onDisappear { immersiveMotionTask?.cancel() }
     }
 
@@ -434,6 +453,8 @@ struct MainView: View {
             SmartPlaylistEditor(playlistID: id, template: template)
         case let .editTrack(track):
             LocalTrackEditor(track: track)
+        case .saveEqPreset:
+            SaveEqPresetDialog()
         case .signIn:
             SignInView()
         case .pairPC:

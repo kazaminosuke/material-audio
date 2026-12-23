@@ -88,7 +88,7 @@ struct SavedSongsView: View {
                 }
             }
         }
-        .task(id: page) {
+        .task(id: "\(page)-\(app.library.signedIn)") {
             if !signedOut {
                 model.load()
             }

@@ -55,6 +55,7 @@ struct LyricsFinderDialog: View {
             tr("Look for Lyrics"),
             symbol: "manage_search",
             width: 600,
+            contentPadding: 20,
             onDismiss: dismiss
         ) {
             VStack(alignment: .leading, spacing: 14) {
@@ -220,7 +221,7 @@ struct LyricsFinderDialog: View {
             "search",
             label: tr("Search"),
             variant: .tonal,
-            size: 48,
+            size: 56,
             iconSize: 22
         ) {
             search()
@@ -228,7 +229,6 @@ struct LyricsFinderDialog: View {
         .disabled(
             app.lyricsFinder.searching
                 || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         )
     }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
+import UIKit
 
 /// Transport icon button with one-shot nudge/bounce effects and spring-in
 /// toggled/hover shapes (`qml/components/TransportButton.qml`, `contract.md` §6).
@@ -30,7 +31,8 @@ struct TransportButton: View {
     let action: () -> Void
 
     @State private var hovered = false
-    @State private var pressed = false
+    @GestureState private var pressed = false
+    @State private var suppressNextTap = false
     @State private var shiftX: CGFloat = 0
     @State private var popScale: CGFloat = 1
 
@@ -124,6 +126,10 @@ struct TransportButton: View {
                 toggledHoverBackground: hasShape ? .clear : colors.layer1Hover,
                 rippleEnabled: !hasShape
             ) {
+                if suppressNextTap {
+                    suppressNextTap = false
+                    return
+                }
                 triggerEffect()
                 action()
             } label: {
@@ -132,12 +138,20 @@ struct TransportButton: View {
             }
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.4)
-                    .onEnded { _ in onSecondaryClick?() }
+                    .onEnded { _ in
+                        guard let onSecondaryClick else { return }
+                        suppressNextTap = true
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onSecondaryClick()
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(350))
+                            suppressNextTap = false
+                        }
+                    }
             )
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in pressed = true }
-                    .onEnded { _ in pressed = false }
+                    .updating($pressed) { _, state, _ in state = true }
             )
         }
         .frame(width: size, height: size)

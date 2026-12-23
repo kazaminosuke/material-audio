@@ -16,6 +16,7 @@ struct MediaCard<BadgeOverlay: View>: View {
     var titleLines: Int = 2
     var wavyOnHover: Bool? = nil
     var cardID: String = ""
+    var launchesHero: Bool = true
     var menuEntries: (() -> [MenuEntry])? = nil
     let action: () -> Void
     @ViewBuilder var overlay: () -> BadgeOverlay
@@ -41,6 +42,7 @@ struct MediaCard<BadgeOverlay: View>: View {
         titleLines: Int = 2,
         wavyOnHover: Bool? = nil,
         cardID: String = "",
+        launchesHero: Bool = true,
         menuEntries: (() -> [MenuEntry])? = nil,
         action: @escaping () -> Void,
         @ViewBuilder overlay: @escaping () -> BadgeOverlay
@@ -57,6 +59,7 @@ struct MediaCard<BadgeOverlay: View>: View {
         self.titleLines = titleLines
         self.wavyOnHover = wavyOnHover
         self.cardID = cardID
+        self.launchesHero = launchesHero
         self.menuEntries = menuEntries
         self.action = action
         self.overlay = overlay
@@ -71,7 +74,7 @@ struct MediaCard<BadgeOverlay: View>: View {
     }
 
     private func triggerAction() {
-        if !still.reduceMotion, let artworkURL, !artworkURL.isEmpty, artworkFrame.width > 0 {
+        if launchesHero, !still.reduceMotion, !still.performance, let artworkURL, !artworkURL.isEmpty, artworkFrame.width > 0 {
             ui.hero = UiState.Hero(
                 artworkURL: artworkURL,
                 circular: circular,
@@ -180,6 +183,7 @@ extension MediaCard where BadgeOverlay == EmptyView {
         titleLines: Int = 2,
         wavyOnHover: Bool? = nil,
         cardID: String = "",
+        launchesHero: Bool = true,
         menuEntries: (() -> [MenuEntry])? = nil,
         action: @escaping () -> Void
     ) {
@@ -196,6 +200,7 @@ extension MediaCard where BadgeOverlay == EmptyView {
             titleLines: titleLines,
             wavyOnHover: wavyOnHover,
             cardID: cardID,
+            launchesHero: launchesHero,
             menuEntries: menuEntries,
             action: action
         ) {

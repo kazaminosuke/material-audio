@@ -69,7 +69,7 @@ struct MediaArtwork: View {
                     crop: circular,
                     squiggle: true,
                     squiggleTurning: hovered,
-                    border: current,
+                    border: false,
                     waviness: wavy && !circular ? 3.5 : 0
                 )
                 .overlay {

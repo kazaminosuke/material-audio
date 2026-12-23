@@ -30,6 +30,7 @@ struct RippleButton<Label: View>: View {
     @State private var pressLocation: CGPoint?
     @State private var pressSerial = 0
     @State private var width: CGFloat = 40
+    @GestureState private var gestureDown = false
 
     init(
         radius: CGFloat = Appearance.rounding.small,
@@ -101,6 +102,7 @@ struct RippleButton<Label: View>: View {
                                             RoundedRectangle(cornerRadius: clampedRadius, style: .continuous)
                                                 .strokeBorder(borderColor, lineWidth: borderWidth)
                                         )
+                                        .animation(Motion.animation(Motion.fast, still: still), value: pressed)
                                     if rippleEnabled {
                                         Ripple(
                                             color: resolvedRipple,
@@ -121,6 +123,7 @@ struct RippleButton<Label: View>: View {
         .buttonStyle(RipplePressStyle(pressed: $pressed))
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
+                .updating($gestureDown) { _, state, _ in state = true }
                 .onChanged { value in
                     if pressLocation == nil {
                         pressLocation = value.startLocation
@@ -131,13 +134,20 @@ struct RippleButton<Label: View>: View {
                     pressLocation = nil
                 }
         )
-        .scaleEffect(pressScale)
+        .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still)) { content in
+            content.scaleEffect(pressScale)
+        }
         .opacity(isEnabled ? 1 : 0.38)
         .onHover { hovered = $0 }
         .onChange(of: pressed) { _, down in
             if !down { pressLocation = nil }
         }
-        .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: pressed)
+        .onChange(of: gestureDown) { _, down in
+            if !down {
+                pressLocation = nil
+                pressed = false
+            }
+        }
         .animation(Motion.animation(Motion.fast, still: still), value: hovered)
         .animation(Motion.animation(Motion.fast, still: still), value: toggled)
     }

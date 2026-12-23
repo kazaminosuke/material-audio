@@ -95,6 +95,17 @@ final class PairingStore: ObservableObject, @unchecked Sendable {
         }
     }
 
+    func refreshSavedAddress() {
+        guard !busy else { return }
+        Task { @MainActor in
+            if let invite = try? await keychain.read() {
+                savedAddress = invite.address
+            } else {
+                savedAddress = nil
+            }
+        }
+    }
+
     func forget() {
         guard !busy else { return }
         begin(remember: false)

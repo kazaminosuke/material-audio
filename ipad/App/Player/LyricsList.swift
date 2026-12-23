@@ -181,6 +181,10 @@ struct LyricsList: View {
             .onChange(of: app.lyrics.activeIndex) { _, _ in
                 follow(proxy: proxy, animated: true)
             }
+            .onChange(of: app.player.seekSerial) { _, _ in
+                resetFollow()
+                follow(proxy: proxy, animated: true)
+            }
             .onChange(of: app.lyrics.lines.count) { _, _ in
                 resetFollow()
                 follow(proxy: proxy, animated: false)

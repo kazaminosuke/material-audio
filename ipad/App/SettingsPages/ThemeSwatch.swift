@@ -13,7 +13,7 @@ struct ThemeSwatch: View {
     let action: () -> Void
 
     @State private var hovered = false
-    @State private var pressed = false
+    @GestureState private var pressed = false
 
     init(option: ThemeOption, selected: Bool = false, action: @escaping () -> Void) {
         self.option = option
@@ -92,13 +92,13 @@ struct ThemeSwatch: View {
                             VStack {
                                 Spacer(minLength: 0)
                                 HStack(spacing: 4) {
-                                    MaterialShape("heart")
+                                    MaterialShape(still.noShapes ? "circle" : "heart")
                                         .fill(option.primary)
                                         .frame(width: 13, height: 13)
-                                    MaterialShape("clover4")
+                                    MaterialShape(still.noShapes ? "circle" : "clover4")
                                         .fill(option.secondary)
                                         .frame(width: 13, height: 13)
-                                    MaterialShape("cookie9")
+                                    MaterialShape(still.noShapes ? "circle" : "cookie9")
                                         .fill(option.tertiary)
                                         .frame(width: 13, height: 13)
                                 }
@@ -112,7 +112,7 @@ struct ThemeSwatch: View {
                     .frame(width: 124, height: 76)
 
                     ZStack {
-                        MaterialShape("cookie9")
+                        MaterialShape(still.noShapes ? "circle" : "cookie9")
                             .fill(colors.primary)
                             .rotationEffect(.degrees(selected ? 0 : -90))
                         Symbol("check", size: 16, weight: 700, color: colors.onPrimary)
@@ -136,12 +136,11 @@ struct ThemeSwatch: View {
             .frame(width: 124, height: 104, alignment: .top)
         }
         .scaleEffect(pressed ? 0.94 : (hovered ? 1.04 : 1))
-        .animation(still.performance ? nil : Motion.fast, value: pressed)
-        .animation(still.performance ? nil : Motion.fast, value: hovered)
+        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: pressed)
+        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: hovered)
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !pressed { pressed = true } }
-                .onEnded { _ in pressed = false }
+                .updating($pressed) { _, state, _ in state = true }
         )
         .onHover { hovered = $0 }
         .accessibilityLabel(tr(option.name))

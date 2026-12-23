@@ -21,7 +21,7 @@ struct LoadingSpinner: View {
     private static let turnPeriod: Double = 4.800
     private static let pulsePeriod: Double = 1.400
 
-    init(size: CGFloat = 48, color: Color? = nil, trackColor: Color? = nil, running: Bool = true) {
+    init(size: CGFloat = 40, color: Color? = nil, trackColor: Color? = nil, running: Bool = true) {
         self.size = size
         self.color = color
         self.trackColor = trackColor
@@ -62,7 +62,7 @@ struct LoadingSpinner: View {
             let fromName = Self.sequence[stepIndex % Self.sequence.count]
             let toName = Self.sequence[(stepIndex + 1) % Self.sequence.count]
             let turn = (elapsed / Self.turnPeriod * 360.0).truncatingRemainder(dividingBy: 360.0)
-            let kick = Double(stepIndex) * 90.0 + min(1.0, easedMorph) * 90.0
+            let kick = Double(stepIndex) * 90.0 + easedMorph * 90.0
             MaterialShape(fromName, morphTo: toName, morph: easedMorph, angle: (turn + kick).truncatingRemainder(dividingBy: 360.0))
                 .fill(fillColor)
         } else {

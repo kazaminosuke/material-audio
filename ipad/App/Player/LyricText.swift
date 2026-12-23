@@ -231,7 +231,7 @@ private final class LyricShapeCache: @unchecked Sendable {
         let widthHalfPt: Int
         let rubyKey: String
         let wordCount: Int
-        let firstWordMs: Int
+        let wordsHash: Int
     }
 
     private let lock = NSLock()
@@ -244,6 +244,13 @@ private final class LyricShapeCache: @unchecked Sendable {
         let uiWeight = Self.uiWeight(weight)
         let alignTag = alignment == .trailing ? 2 : (alignment == .center ? 1 : 0)
         let rubySignature = ruby.isEmpty ? "" : ruby.map { "\($0.at):\($0.length):\($0.kana)" }.joined(separator: "|")
+        var hasher = Hasher()
+        for word in words {
+            hasher.combine(word.at)
+            hasher.combine(word.length)
+            hasher.combine(word.startMs)
+            hasher.combine(word.endMs)
+        }
         let key = Key(
             text: text,
             fontSizeTenths: Int((fontSize * 10).rounded()),
@@ -252,7 +259,7 @@ private final class LyricShapeCache: @unchecked Sendable {
             widthHalfPt: max(1, Int((width * 2).rounded())),
             rubyKey: rubySignature,
             wordCount: words.count,
-            firstWordMs: words.first?.startMs ?? -1
+            wordsHash: hasher.finalize()
         )
         lock.lock()
         if let hit = entries[key] {
@@ -382,6 +389,12 @@ struct LyricText: View {
     }
 
     var body: some View {
+        // Subscribe to observable position/offset only while paused (matching
+        // LyricText.qml's `audioPosition`), so seeking while paused repaints
+        // without invalidating views during 60 fps playback.
+        let staticPosition: Double = wordHighlight && !clockRunning
+            ? Double(app.player.positionMs - app.lyrics.offsetMs)
+            : 0
         LyricMeasuredLayout(
             text: text,
             fontSize: fontSize,
@@ -391,7 +404,7 @@ struct LyricText: View {
             words: wordHighlight ? words : []
         ) {
             TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !clockRunning)) { _ in
-                let playhead = wordHighlight ? app.lyrics.playheadMs() : 0
+                let playhead = wordHighlight ? (clockRunning ? app.lyrics.playheadMs() : staticPosition) : 0
                 Canvas { context, size in
                     guard size.width > 0, size.height > 0 else { return }
                     let shaped = LyricShapeCache.shared.shaped(
@@ -431,12 +444,20 @@ struct LyricText: View {
             // Base pass in upcoming color
             drawAll(shaped: shaped, color: upcomingUI, in: cg)
 
-            // Swept pass row by row with soft trailing edge (LyricTextItem.cpp)
+            // Swept pass row by row with a single smooth gradient transparency mask
+            // (eliminating 7x glyph redraws and banding while matching LyricTextItem).
             let sung = shaped.sungAdvance(at: positionMs)
             guard sung > 0 else {
                 cg.restoreGState()
                 return
             }
+
+            let maskSpace = CGColorSpaceCreateDeviceRGB()
+            let maskColors = [
+                UIColor(white: 1, alpha: 1).cgColor,
+                UIColor(white: 1, alpha: 0).cgColor
+            ] as CFArray
+            let edgeGradient = CGGradient(colorsSpace: maskSpace, colors: maskColors, locations: [0, 1])
 
             for (rowIndex, row) in shaped.rows.enumerated() {
                 let sungHere = min(max(sung - row.advanceBefore, 0), row.advance)
@@ -447,31 +468,31 @@ struct LyricText: View {
                 let bandHeight = row.y + row.height - top
                 let edge = min(shaped.softness, min(2 * sungHere, 2 * (row.advance - sungHere)))
                 let fromX = row.x + sungHere - edge / 2
-                let brightWidth = sungHere >= row.advance
-                    ? size.width - row.x + 2
-                    : max(0, sungHere - edge / 2)
+                let toX = row.x + sungHere + edge / 2
 
-                if brightWidth > 0 {
+                if sungHere >= row.advance || edge <= 0.5 {
+                    let clipW = sungHere >= row.advance ? size.width - row.x + 2 : max(0, sungHere) + 2
                     cg.saveGState()
-                    cg.clip(to: CGRect(x: row.x - 2, y: top, width: brightWidth + 2, height: bandHeight))
+                    cg.clip(to: CGRect(x: row.x - 2, y: top, width: clipW, height: bandHeight))
                     drawRow(rowIndex, shaped: shaped, color: sungUI, in: cg)
                     cg.restoreGState()
-                }
-
-                if sungHere < row.advance, edge > 0.5 {
-                    let sliceWidth = edge / CGFloat(LyricShapedLine.edgeSteps)
-                    for step in 0 ..< LyricShapedLine.edgeSteps {
-                        let alpha = 1.0 - (CGFloat(step) + 0.5) / CGFloat(LyricShapedLine.edgeSteps)
-                        cg.saveGState()
-                        cg.clip(to: CGRect(
-                            x: fromX + sliceWidth * CGFloat(step),
-                            y: top,
-                            width: sliceWidth + 0.5,
-                            height: bandHeight
-                        ))
-                        drawRow(rowIndex, shaped: shaped, color: sungUI.withAlphaComponent(sungUI.cgColor.alpha * alpha), in: cg)
-                        cg.restoreGState()
+                } else {
+                    let bandRect = CGRect(x: row.x - 2, y: top, width: max(0, toX - (row.x - 2)) + 1, height: bandHeight)
+                    cg.saveGState()
+                    cg.clip(to: bandRect)
+                    cg.beginTransparencyLayer(in: bandRect, auxiliaryInfo: nil)
+                    drawRow(rowIndex, shaped: shaped, color: sungUI, in: cg)
+                    if let edgeGradient {
+                        cg.setBlendMode(.destinationIn)
+                        cg.drawLinearGradient(
+                            edgeGradient,
+                            start: CGPoint(x: fromX, y: top),
+                            end: CGPoint(x: toX, y: top),
+                            options: [.drawsBeforeStartLocation]
+                        )
                     }
+                    cg.endTransparencyLayer()
+                    cg.restoreGState()
                 }
             }
             cg.restoreGState()
@@ -494,14 +515,11 @@ struct LyricText: View {
 
     private func drawCTLine(_ ctLine: CTLine, at baselineOrigin: CGPoint, color: UIColor, in cg: CGContext) {
         let runs = CTLineGetGlyphRuns(ctLine) as NSArray
-        var r: CGFloat = 0
-        var g: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 0
-        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let cgColor = color.cgColor
+        let a = cgColor.alpha
 
         cg.saveGState()
-        cg.setFillColor(red: r, green: g, blue: b, alpha: a)
+        cg.setFillColor(cgColor)
         cg.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         cg.textPosition = baselineOrigin
         for case let run as CTRun in runs {

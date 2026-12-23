@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
+import UIKit
 
 /// Playing Next in the side panel: the current song, then what follows, with
 /// total remaining time, manual queue bar, and drag reordering
@@ -130,24 +131,26 @@ struct QueuePanel: View {
                                     }
                                 )
                                 .simultaneousGesture(
-                                    LongPressGesture(minimumDuration: 0.2)
-                                        .sequenced(before: DragGesture(minimumDistance: 6, coordinateSpace: .named("queueList")))
+                                    LongPressGesture(minimumDuration: 0.22)
+                                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("queueList")))
                                         .updating($reordering) { value, state, _ in
-                                            if case .second(true, _?) = value {
+                                            if case .second(true, _) = value {
                                                 state = true
                                             }
                                         }
                                         .onChanged { value in
                                             guard app.player.upNext.count > 1 else { return }
-                                            guard case let .second(true, drag?) = value else { return }
+                                            guard case let .second(true, drag) = value else { return }
                                             if dragState.fromIndex < 0 {
-                                                guard abs(drag.translation.height) > abs(drag.translation.width) else { return }
                                                 dragState.startDrag(index: index, entryID: entry.id)
+                                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                             }
-                                            dragState.updateDrag(
-                                                pointerY: drag.location.y,
-                                                count: app.player.upNext.count
-                                            )
+                                            if let drag {
+                                                dragState.updateDrag(
+                                                    pointerY: drag.location.y,
+                                                    count: app.player.upNext.count
+                                                )
+                                            }
                                         }
                                         .onEnded { _ in
                                             dragState.finishDrag(player: app.player)

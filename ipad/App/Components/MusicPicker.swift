@@ -87,9 +87,7 @@ private struct MusicPickerModifier: ViewModifier {
             return
         }
         if folder {
-            let before = app.localFiles.sources.count
-            app.localFiles.addSources(urls)
-            let added = app.localFiles.sources.count - before
+            let added = app.localFiles.addSources(urls)
             ui.toast(added > 0 ? tr("Looking for music…") : tr("Already in Local Files"))
         } else {
             app.localFiles.addFiles(urls, to: nil)

@@ -27,6 +27,7 @@ struct LyricLineView: View {
     @State private var highlighted = false
     @State private var rippleOffset: CGFloat = 0
     @State private var flashTask: Task<Void, Never>?
+    @State private var rippleTask: Task<Void, Never>?
 
     init(
         index: Int,
@@ -71,7 +72,7 @@ struct LyricLineView: View {
     private var restingScale: CGFloat { grand ? 0.96 : 0.9 }
     private var alignment: HorizontalAlignment { line.alternate ? .trailing : .leading }
     private var wordSweepEnabled: Bool {
-        app.settings.smoothLyrics && app.settings.wordLyrics && synchronized && active
+        app.settings.smoothLyrics && synchronized && active
     }
 
     private var presence: Double {
@@ -201,9 +202,14 @@ struct LyricLineView: View {
             guard synchronized, !suspended, !still.reduceMotion, !still.performance,
                   oldIndex >= 0, newIndex >= 0, oldIndex != newIndex else { return }
             let staggerMs = min(abs(index - newIndex), 8) * 16
+            rippleTask?.cancel()
             rippleOffset = newIndex > oldIndex ? 6 : -6
-            withAnimation(Motion.outBack(0.56, overshoot: 0.6).delay(Double(staggerMs) / 1000.0)) {
-                rippleOffset = 0
+            rippleTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                withAnimation(Motion.outBack(0.56, overshoot: 0.6).delay(Double(staggerMs) / 1000.0)) {
+                    rippleOffset = 0
+                }
             }
         }
         .contentShape(Rectangle())
@@ -219,6 +225,9 @@ struct LyricLineView: View {
             onSeek()
         }
         .onMenuRequest { menuEntries() }
-        .onDisappear { flashTask?.cancel() }
+        .onDisappear {
+            flashTask?.cancel()
+            rippleTask?.cancel()
+        }
     }
 }

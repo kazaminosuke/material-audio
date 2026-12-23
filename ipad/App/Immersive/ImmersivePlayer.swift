@@ -145,7 +145,8 @@ struct ImmersivePlayer: View {
             let panelHeight = CGFloat(max(0.0, min(620.0 * scaleUp, layout.contentHeight - miniSpace)))
             let panelSlide = CGFloat(min(140.0, Double(panelWidth) * 0.3))
             let spectrumWidth = max(0, width - 84)
-            let topBarHeight = max(CGFloat(ImmersiveLayout.topBarHeight), max(18, safeTop + 6) + 34 + 2)
+            let topBarHeight = CGFloat(ImmersiveLayout.topBarHeight)
+            let standalonePanelWithoutSong = !app.player.hasSong && (panel == "sleep" || panel == "audio")
 
             ZStack {
                 LiquidBackdrop(shown: true)
@@ -158,7 +159,13 @@ struct ImmersivePlayer: View {
                         .allowsHitTesting(controlsOpacity > 0)
 
                     ZStack {
-                        if !app.player.hasSong {
+                        if standalonePanelWithoutSong {
+                            panelView(width: panelWidth, roomForSplit: roomForSplit)
+                                .id(panel)
+                                .transition(.opacity)
+                                .frame(width: panelWidth, height: panelHeight)
+                                .opacity(panelDistractionFreeOpacity)
+                        } else if !app.player.hasSong {
                             EmptyState(
                                 symbol: "music_note",
                                 title: tr("Nothing Playing"),
@@ -167,6 +174,8 @@ struct ImmersivePlayer: View {
                         } else if panelOnly {
                             VStack(spacing: 12) {
                                 panelView(width: panelWidth, roomForSplit: false)
+                                    .id(panel)
+                                    .transition(.opacity)
                                     .frame(width: panelWidth, height: panelHeight)
                                     .opacity(panelDistractionFreeOpacity)
 
@@ -191,6 +200,8 @@ struct ImmersivePlayer: View {
 
                                 if sideBySide {
                                     panelView(width: panelWidth, roomForSplit: true)
+                                        .id(panel)
+                                        .transition(.opacity)
                                         .frame(width: panelWidth, height: panelHeight)
                                         .opacity(panelDistractionFreeOpacity)
                                         .transition(
@@ -220,6 +231,7 @@ struct ImmersivePlayer: View {
                         .padding(.top, CGFloat(layout.spectrumSpacing))
                         .opacity(usesPanelLayout ? 0.74 : 1.0)
                         .animation(still.performance ? nil : .easeOut(duration: 0.24), value: usesPanelLayout)
+                        .transition(.opacity.animation(still.performance ? nil : .easeOut(duration: 0.24)))
                     }
 
                     Spacer(minLength: CGFloat(ImmersiveLayout.bottomPadding))
@@ -236,6 +248,8 @@ struct ImmersivePlayer: View {
         }
         .ignoresSafeArea()
         .environment(\.scheme, playerStyle.darkScheme)
+        .focusable()
+        .focusEffectDisabled()
         .onAppear {
             panel = resolvedPanel(app.settings.immersivePlayerPanel)
         }
@@ -319,35 +333,37 @@ struct ImmersivePlayer: View {
 
             Spacer(minLength: 12)
 
-            VStack(spacing: 2) {
+            SegmentedControl(
+                [
+                    Segment(symbol: "image", label: tr("Artwork")),
+                    Segment(symbol: "lyrics", label: tr("Lyrics"), enabled: lyricsAvailable),
+                    Segment(symbol: "queue_music", label: tr("Queue")),
+                    Segment(symbol: "bedtime", label: tr("Sleep Timer")),
+                    Segment(symbol: "tune", label: tr("Sound"))
+                ],
+                current: panels.firstIndex(of: panel) ?? 0,
+                trackColor: Color.white.opacity(0.12),
+                indicatorColor: Color.white.opacity(0.92),
+                contentColor: Color.white.opacity(0.86),
+                selectedContentColor: Color(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x14 / 255.0),
+                segmentHeight: 30,
+                horizontalPadding: 12,
+                iconSize: 19
+            ) { index in
+                let next = panels[index]
+                if next != "lyrics" || lyricsAvailable {
+                    swapPanel(next, remembers: true)
+                }
+            }
+            .overlay(alignment: .top) {
                 if app.lyrics.loading {
                     LoadingSpinner(
                         size: 12,
                         color: .white,
                         trackColor: Color.white.opacity(0.16)
                     )
-                }
-                SegmentedControl(
-                    [
-                        Segment(symbol: "image", label: tr("Artwork")),
-                        Segment(symbol: "lyrics", label: tr("Lyrics"), enabled: lyricsAvailable),
-                        Segment(symbol: "queue_music", label: tr("Queue")),
-                        Segment(symbol: "bedtime", label: tr("Sleep Timer")),
-                        Segment(symbol: "tune", label: tr("Sound"))
-                    ],
-                    current: panels.firstIndex(of: panel) ?? 0,
-                    trackColor: Color.white.opacity(0.12),
-                    indicatorColor: Color.white.opacity(0.92),
-                    contentColor: Color.white.opacity(0.86),
-                    selectedContentColor: Color(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x14 / 255.0),
-                    segmentHeight: 30,
-                    horizontalPadding: 12,
-                    iconSize: 19
-                ) { index in
-                    let next = panels[index]
-                    if next != "lyrics" || lyricsAvailable {
-                        swapPanel(next, remembers: true)
-                    }
+                    .offset(y: -14)
+                    .allowsHitTesting(false)
                 }
             }
         }
@@ -372,7 +388,7 @@ struct ImmersivePlayer: View {
             FadingFlickable {
                 SoundPanel(immersive: true)
                     .padding(.top, 12)
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 12)
             }
         default:
             EmptyView()

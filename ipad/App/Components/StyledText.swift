@@ -25,6 +25,7 @@ struct StyledText: View {
     @State private var shiftX: CGFloat = 0
     @State private var shiftY: CGFloat = 0
     @State private var textOpacity: Double = 1
+    @State private var changeTask: Task<Void, Never>?
 
     init(
         _ text: String,
@@ -68,8 +69,13 @@ struct StyledText: View {
             }
         }
         .onChange(of: text) { _, next in
+            changeTask?.cancel()
+            changeTask = nil
             guard animateChange, !still.performance else {
                 shownText = next
+                shiftX = 0
+                shiftY = 0
+                textOpacity = 1
                 return
             }
             withAnimation(.easeIn(duration: 0.150)) {
@@ -77,17 +83,24 @@ struct StyledText: View {
                 shiftY = -changeDistanceY
                 textOpacity = 0
             }
-            Task { @MainActor in
+            changeTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
                 shownText = next
                 shiftX = changeDistanceX
                 shiftY = changeDistanceY
+                await Task.yield()
+                guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.150)) {
                     shiftX = 0
                     shiftY = 0
                     textOpacity = 1
                 }
             }
+        }
+        .onDisappear {
+            changeTask?.cancel()
+            changeTask = nil
         }
     }
 }

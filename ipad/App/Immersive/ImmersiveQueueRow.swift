@@ -16,7 +16,7 @@ struct ImmersiveQueueRow: View {
     var onTap: (() -> Void)?
 
     @State private var hovered = false
-    @State private var pressed = false
+    @GestureState private var pressed = false
 
     init(
         track: Track,
@@ -88,6 +88,7 @@ struct ImmersiveQueueRow: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
         .frame(minHeight: 70)
+        .opacity(track.isPlayable ? 1 : 0.38)
         .background(
             RoundedRectangle(cornerRadius: 14)
                 .fill(Color.white.opacity(current ? 0.07 : (pressed ? 0.08 : (hovered ? 0.04 : 0))))
@@ -98,14 +99,14 @@ struct ImmersiveQueueRow: View {
         .onHover { hovered = $0 }
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !current { pressed = true } }
-                .onEnded { _ in pressed = false }
+                .updating($pressed) { _, state, _ in
+                    if !current { state = true }
+                }
         )
         .onTapGesture {
             if !current {
                 onTap?()
             }
         }
-        .onMenuRequest { queueMenuEntries() }
     }
 }

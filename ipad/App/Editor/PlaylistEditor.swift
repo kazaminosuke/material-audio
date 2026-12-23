@@ -24,13 +24,13 @@ struct PlaylistEditor: View {
 
     @State private var name = ""
     @State private var description = ""
-    @State private var isPublic = false
     @State private var visibilityIndex = 0
     @State private var selectedDesign = -1
     @State private var pickedCover: Data?
     @State private var saving = false
     @State private var problem = ""
     @State private var paletteColors: [Color] = []
+    @State private var saveButtonCenter: CGPoint = .zero
 
     @State private var photoItem: PhotosPickerItem?
     @State private var photoPickerPresented = false
@@ -65,12 +65,10 @@ struct PlaylistEditor: View {
         if let playlist {
             name = playlist.title
             description = playlist.description
-            isPublic = playlist.isPublic
             visibilityIndex = visibilityOptions.firstIndex(of: playlist.visibility) ?? 0
         } else {
             name = ""
             description = ""
-            isPublic = false
             visibilityIndex = 0
         }
         selectedDesign = -1
@@ -117,6 +115,9 @@ struct PlaylistEditor: View {
             if let error, !error.isEmpty {
                 problem = tr(error)
             } else {
+                if saveButtonCenter != .zero {
+                    ui.burst("playlist", at: saveButtonCenter)
+                }
                 dismiss()
             }
         }
@@ -211,15 +212,6 @@ struct PlaylistEditor: View {
                         lines: 3 ... 6
                     )
 
-                    if !local && !youtubePlaylist {
-                        HStack {
-                            StyledText(tr("Public playlist"), size: Appearance.fontSize.small, lines: 1)
-                            Spacer()
-                            StyledSwitch(isOn: isPublic, label: tr("Public playlist")) { isPublic = $0 }
-                        }
-                        .frame(height: 36)
-                    }
-
                     if youtubePlaylist {
                         ConfigSelection(
                             text: tr("Visibility"),
@@ -235,10 +227,22 @@ struct PlaylistEditor: View {
                     }
                 }
             } buttons: {
-                TextButton(tr("Save"), busy: saving, burst: "playlist") {
+                TextButton(tr("Save"), busy: saving) {
                     save()
                 }
                 .disabled(nameIsEmpty || saving)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onAppear {
+                                let f = geo.frame(in: UiState.space)
+                                saveButtonCenter = CGPoint(x: f.midX, y: f.midY)
+                            }
+                            .onChange(of: geo.frame(in: UiState.space)) { _, f in
+                                saveButtonCenter = CGPoint(x: f.midX, y: f.midY)
+                            }
+                    }
+                )
 
                 TextButton(tr("Cancel"), variant: .text) {
                     dismiss()

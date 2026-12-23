@@ -57,6 +57,7 @@ struct HeroFlight: View {
 
     @State private var progress: CGFloat = 0
     @State private var activeHero: UiState.Hero?
+    @State private var flightTask: Task<Void, Never>?
     @State private var deadlineTask: Task<Void, Never>?
 
     private static let deadlineMs: UInt64 = 2200
@@ -116,6 +117,12 @@ struct HeroFlight: View {
         .onChange(of: still.reduceMotion) { _, reduced in
             if reduced { land() }
         }
+        .onDisappear {
+            flightTask?.cancel()
+            flightTask = nil
+            deadlineTask?.cancel()
+            deadlineTask = nil
+        }
     }
 
     private func resolvedTarget(for hero: UiState.Hero) -> HeroDestination? {
@@ -129,34 +136,42 @@ struct HeroFlight: View {
     }
 
     private func startFlight(_ hero: UiState.Hero?) {
+        flightTask?.cancel()
+        flightTask = nil
         deadlineTask?.cancel()
         deadlineTask = nil
         guard let hero, !still.reduceMotion, !still.performance else {
             activeHero = nil
+            progress = 0
             if ui.hero != nil { ui.hero = nil }
             return
         }
         activeHero = hero
         progress = 0
-        Motion.run(Motion.defaultSpatial(reduced: still.reduceMotion), still: still) {
-            progress = 1
+        flightTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, activeHero == hero else { return }
+            Motion.run(Motion.defaultSpatial(reduced: still.reduceMotion), still: still) {
+                progress = 1
+            }
+            try? await Task.sleep(for: .milliseconds(360))
+            guard !Task.isCancelled, activeHero == hero else { return }
+            land()
         }
         deadlineTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(Int(Self.deadlineMs)))
             guard !Task.isCancelled else { return }
             land()
         }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(360))
-            guard !Task.isCancelled, activeHero == hero else { return }
-            land()
-        }
     }
 
     private func land() {
+        flightTask?.cancel()
+        flightTask = nil
         deadlineTask?.cancel()
         deadlineTask = nil
         activeHero = nil
+        progress = 0
         if ui.hero != nil { ui.hero = nil }
     }
 }

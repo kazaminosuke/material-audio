@@ -346,6 +346,10 @@ public final class SongLyrics {
         }
     }
 
+    public func refreshPrefetch() {
+        prefetchNext()
+    }
+
     public func updateActiveLine() {
         let pos = livePositionMs - offsetMs
         let index = shown?.lineIndex(at: pos) ?? -1

@@ -80,6 +80,7 @@ struct QueueRow: View {
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
         .frame(minHeight: 54)
+        .opacity(track.isPlayable ? 1 : 0.38)
         .background(
             RoundedRectangle(cornerRadius: 10)
                 .fill(hovered && !current ? colors.layer1Hover : .clear)
@@ -91,6 +92,5 @@ struct QueueRow: View {
                 onTap?()
             }
         }
-        .onMenuRequest { queueMenuEntries() }
     }
 }

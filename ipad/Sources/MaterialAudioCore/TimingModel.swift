@@ -36,23 +36,44 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate,
     private var written: Int64
     private var lastReported: Double = -1
     private var continuation: CheckedContinuation<Void, Error>?
+    private var completedResult: Result<Void, Error>?
     private var failure: Error?
     private var begun = false
+    private let resumeOffset: Int64
 
     init(partURL: URL, resumeOffset: Int64, expectedSize: Int64,
          progress: @escaping @Sendable (Int64) -> Void) {
         self.partURL = partURL
+        self.resumeOffset = resumeOffset
         self.written = resumeOffset
         self.expectedSize = expectedSize
         self.progress = progress
     }
 
     func setContinuation(_ continuation: CheckedContinuation<Void, Error>) {
-        lock.withLock { self.continuation = continuation }
+        let alreadyFinished: Result<Void, Error>? = lock.withLock {
+            if let result = completedResult {
+                return result
+            }
+            self.continuation = continuation
+            return nil
+        }
+        if let alreadyFinished {
+            switch alreadyFinished {
+            case .success: continuation.resume()
+            case let .failure(error): continuation.resume(throwing: error)
+            }
+        }
+    }
+
+    func cancel() {
+        finish(.failure(CancellationError()))
     }
 
     private func finish(_ result: Result<Void, Error>) {
         let cont: CheckedContinuation<Void, Error>? = lock.withLock {
+            guard completedResult == nil else { return nil }
+            completedResult = result
             try? fileHandle?.synchronize()
             try? fileHandle?.close()
             fileHandle = nil
@@ -83,24 +104,47 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate,
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
                     didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse,
-              http.statusCode == 200 || http.statusCode == 206 else {
+        guard let http = response as? HTTPURLResponse else {
             lock.withLock { failure = ModelDownloadError.network }
             completionHandler(.cancel)
             return
+        }
+        if http.statusCode == 416 {
+            // Partial file offset is invalid on the server: drop it so retry starts cleanly.
+            try? FileManager.default.removeItem(at: partURL)
+            lock.withLock { failure = ModelDownloadError.network }
+            completionHandler(.cancel)
+            return
+        }
+        guard http.statusCode == 200 || http.statusCode == 206 else {
+            lock.withLock { failure = ModelDownloadError.network }
+            completionHandler(.cancel)
+            return
+        }
+        if http.statusCode == 206, let contentRange = http.value(forHTTPHeaderField: "Content-Range") {
+            guard Self.matchesContentRange(contentRange, expectedOffset: resumeOffset, expectedTotal: expectedSize) else {
+                try? FileManager.default.removeItem(at: partURL)
+                lock.withLock { failure = ModelDownloadError.oversized }
+                completionHandler(.cancel)
+                return
+            }
         }
         do {
             if !FileManager.default.fileExists(atPath: partURL.path) {
                 _ = FileManager.default.createFile(atPath: partURL.path, contents: nil)
             }
+            TimingModel.excludeFromBackup(partURL)
             let handle = try FileHandle(forWritingTo: partURL)
+            var resetProgress = false
             if http.statusCode == 200 {
                 try handle.truncate(atOffset: 0)
                 lock.withLock {
                     written = 0
+                    lastReported = -1
                     fileHandle = handle
                     begun = true
                 }
+                resetProgress = resumeOffset > 0
             } else {
                 let offset = try handle.seekToEnd()
                 lock.withLock {
@@ -109,11 +153,27 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate,
                     begun = true
                 }
             }
+            if resetProgress { progress(0) }
             completionHandler(.allow)
         } catch {
             lock.withLock { failure = ModelDownloadError.space }
             completionHandler(.cancel)
         }
+    }
+
+    private static func matchesContentRange(_ header: String, expectedOffset: Int64, expectedTotal: Int64) -> Bool {
+        let trimmed = header.trimmingCharacters(in: .whitespaces)
+        guard trimmed.lowercased().hasPrefix("bytes ") else { return false }
+        let body = trimmed.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        let slashParts = body.split(separator: "/", maxSplits: 1)
+        guard slashParts.count == 2 else { return false }
+        let rangeParts = slashParts[0].split(separator: "-", maxSplits: 1)
+        guard rangeParts.count == 2, let start = Int64(rangeParts[0]) else { return false }
+        if start != expectedOffset { return false }
+        if slashParts[1] != "*" {
+            guard let total = Int64(slashParts[1]), total == expectedTotal else { return false }
+        }
+        return true
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -193,11 +253,18 @@ public struct URLSessionTimingModelDownloader: TimingModelDownloader {
             defer { session.finishTasksAndInvalidate() }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 delegate.setContinuation(continuation)
-                task.resume()
+                if Task.isCancelled {
+                    task.cancel()
+                    session.invalidateAndCancel()
+                    delegate.cancel()
+                } else {
+                    task.resume()
+                }
             }
         } onCancel: {
             task.cancel()
             session.invalidateAndCancel()
+            delegate.cancel()
         }
     }
 }
@@ -310,6 +377,8 @@ public final class TimingModel {
 
         // It was verified when it arrived (matching PC `AiModel` constructor).
         if Self.fileSize(at: path) == spec.size {
+            Self.excludeFromBackup(directory)
+            Self.excludeFromBackup(path)
             self.state = .ready
             self.progress = 1
         }
@@ -319,6 +388,7 @@ public final class TimingModel {
         guard state == .absent else { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            Self.excludeFromBackup(directory)
         } catch {
             return fail("space")
         }
@@ -378,6 +448,7 @@ public final class TimingModel {
                     self.fail("space")
                     return
                 }
+                Self.excludeFromBackup(finalPath)
                 self.set(state: .ready, progress: 1, error: "")
             } catch is CancellationError {
                 // Cancelled: `.part` is kept so retrying resumes where it stopped.
@@ -457,6 +528,15 @@ public final class TimingModel {
         }
         let digest = hasher.finalize()
         return digest.map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()
+    }
+
+    public nonisolated static func excludeFromBackup(_ url: URL) {
+        #if os(iOS) || os(macOS)
+        var target = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? target.setResourceValues(values)
+        #endif
     }
 
     public nonisolated static func systemAvailableSpace(at directory: URL) -> Int64? {

@@ -72,7 +72,7 @@ struct AppIconChoice: View {
                     .frame(width: plate, height: plate)
 
                     ZStack {
-                        MaterialShape("cookie9")
+                        MaterialShape(still.noShapes ? "circle" : "cookie9")
                             .fill(colors.primary)
                             .rotationEffect(.degrees(selected || still.reduceMotion ? 0 : -90))
                         Symbol("check", size: 16, weight: 700, color: colors.onPrimary)

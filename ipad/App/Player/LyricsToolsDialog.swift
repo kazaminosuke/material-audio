@@ -113,6 +113,7 @@ struct LyricsToolsDialog: View {
             tr("Lyrics Tools"),
             symbol: "lyrics",
             width: 560,
+            contentPadding: 20,
             onDismiss: dismiss
         ) {
             ScrollView(.vertical) {
@@ -125,15 +126,13 @@ struct LyricsToolsDialog: View {
                     ) {
                         ConfigSelection(
                             text: tr("Highlighting"),
-                            currentIndex: (app.settings.smoothLyrics && app.settings.wordLyrics) ? 0 : 1,
+                            currentIndex: app.settings.smoothLyrics ? 0 : 1,
                             segments: [
                                 Segment(text: tr("Karaoke")),
                                 Segment(text: tr("Whole line"))
                             ]
                         ) { index in
-                            let karaoke = index == 0
-                            app.settings.smoothLyrics = karaoke
-                            app.settings.wordLyrics = karaoke
+                            app.settings.smoothLyrics = index == 0
                         }
 
                         ConfigSelection(
@@ -201,7 +200,9 @@ struct LyricsToolsDialog: View {
 
                         SettingRow(
                             text: tr("No model could be selected for this song"),
-                            note: tr("In AI Settings, download a compatible model or switch to Manual."),
+                            note: app.lyricsTools.placeProblem.isEmpty
+                                ? tr("Download %1 or pair a PC in AI Settings.", app.timingModel.name)
+                                : app.lyricsTools.placeProblem,
                             available: app.lyricsTools.timingAbstained,
                             interactive: true,
                             action: {

@@ -57,6 +57,7 @@ struct WebSignInSheet: UIViewRepresentable {
         private var finished: ((YouTubeSession) -> Void)?
         private var urlObservation: NSKeyValueObservation?
         private var attempt: Int
+        private var reloadGeneration = 0
         private var looking = false
         private var changed = false
 
@@ -118,10 +119,13 @@ struct WebSignInSheet: UIViewRepresentable {
                 // request programmatically (`ShouldNotAllow` external URLs).
                 let request = navigationAction.request
                 let ticket = attempt
+                reloadGeneration &+= 1
+                let reloadToken = reloadGeneration
                 decisionHandler(.cancel, preferences)
                 Task { @MainActor [weak self, weak webView] in
                     guard let self, let webView, self.view === webView,
                           self.attempt == ticket,
+                          self.reloadGeneration == reloadToken,
                           self.flow.step == .page || self.flow.step == .arriving else { return }
                     webView.load(request)
                 }
@@ -138,7 +142,7 @@ struct WebSignInSheet: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            flow.moved(to: webView.url)
+            flow.committed(webView.url)
             if flow.step == .arriving { look() }
         }
 

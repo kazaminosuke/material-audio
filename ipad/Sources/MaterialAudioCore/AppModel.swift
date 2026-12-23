@@ -150,7 +150,7 @@ public final class AppModel {
             sound: sound,
             player: player,
             directory: directory,
-            setSkipSilence: { [weak player] enabled in player?.setSkipSilence(enabled) }
+            setSkipSilence: { [weak player] enabled in player?.setSkipSilenceOverride(enabled) }
         )
         let analysis = Analysis(
             player: player,
@@ -201,14 +201,7 @@ public final class AppModel {
             },
             embeddedLyrics: embeddedLyrics,
             playFrom: { [weak player] track, ms in
-                guard let player else { return }
-                if player.current?.id == track.id {
-                    player.seek(ms: ms)
-                    if !player.playing { player.resume() }
-                } else {
-                    player.play([track])
-                    if ms > 0 { player.seek(ms: ms) }
-                }
+                player?.playFrom(track, positionMs: ms)
             }
         )
         let lyricsEditor = LyricsEditor(
@@ -296,7 +289,8 @@ public final class AppModel {
         localFiles.onPlaylistsChanged = { [weak library] in
             library?.syncDeviceCollections()
         }
-        localFiles.onTagsEdited = { [weak library, weak smartPlaylists] _ in
+        localFiles.onTagsEdited = { [weak library, weak smartPlaylists, weak player] updated in
+            player?.refreshTracks([updated])
             library?.syncDeviceCollections()
             smartPlaylists?.refresh()
         }
@@ -318,7 +312,11 @@ public final class AppModel {
             library?.syncRatings(from: tracks)
         }
 
-        observeLyricsSettings()
+        observeLyricsSourceSettings()
+        observeLyricsOffsetSetting()
+        observeLyricsToolSettings()
+        observeSearchSettings()
+        observeArtistInfoSettings()
         observePCLink()
     }
 
@@ -361,17 +359,42 @@ public final class AppModel {
         )
     }
 
-    private func observeLyricsSettings() {
+    private func observeLyricsSourceSettings() {
         guard alive else { return }
         withObservationTracking {
             _ = settings.wordLyrics
-            _ = settings.smoothLyrics
-            _ = settings.lyricsGlobalOffsetMs
-            _ = settings.lyricsReading
             _ = settings.externalLyricsEnabled
             _ = settings.externalLyricsForFiles
             _ = settings.externalLyricsOrder
             _ = settings.externalLyricsEnabledProviders
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.alive else { return }
+                self.lyrics.settingsChanged()
+                self.lyricsTools.settingsChanged()
+                self.observeLyricsSourceSettings()
+            }
+        }
+    }
+
+    private func observeLyricsOffsetSetting() {
+        guard alive else { return }
+        withObservationTracking {
+            _ = settings.lyricsGlobalOffsetMs
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.alive else { return }
+                self.lyrics.updateActiveLine()
+                self.observeLyricsOffsetSetting()
+            }
+        }
+    }
+
+    private func observeLyricsToolSettings() {
+        guard alive else { return }
+        withObservationTracking {
+            _ = settings.smoothLyrics
+            _ = settings.lyricsReading
             _ = settings.lyricsLookahead
             _ = settings.lyricsTimingMode
             _ = settings.lyricsTimingScope
@@ -379,9 +402,35 @@ public final class AppModel {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.alive else { return }
-                self.lyrics.settingsChanged()
+                self.lyrics.refreshPrefetch()
                 self.lyricsTools.settingsChanged()
-                self.observeLyricsSettings()
+                self.observeLyricsToolSettings()
+            }
+        }
+    }
+
+    private func observeSearchSettings() {
+        guard alive else { return }
+        withObservationTracking {
+            _ = settings.saveSearchHistory
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.alive else { return }
+                self.search.syncSaveSearchHistory()
+                self.observeSearchSettings()
+            }
+        }
+    }
+
+    private func observeArtistInfoSettings() {
+        guard alive else { return }
+        withObservationTracking {
+            _ = settings.artistInfo
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.alive else { return }
+                self.artistInfo.refresh()
+                self.observeArtistInfoSettings()
             }
         }
     }

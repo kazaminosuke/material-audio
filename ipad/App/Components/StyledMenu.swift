@@ -13,6 +13,7 @@ struct StyledMenu: View {
 
     @State private var submenuStack: [(title: String, entries: [MenuEntry])] = []
     @State private var appeared = false
+    @State private var contentHeight: CGFloat = 220
 
     private var activeEntries: [MenuEntry] {
         submenuStack.last?.entries ?? entries
@@ -51,10 +52,17 @@ struct StyledMenu: View {
                 }
             }
             .padding(8)
+            .background(
+                GeometryReader { inner in
+                    Color.clear
+                        .onAppear { contentHeight = inner.size.height }
+                        .onChange(of: inner.size.height) { _, h in contentHeight = h }
+                }
+            )
         }
         .scrollBounceBehavior(.basedOnSize)
-        .fixedSize(horizontal: false, vertical: true)
         .frame(minWidth: 220, maxWidth: 440)
+        .frame(height: max(44, contentHeight))
         .background(
             RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .continuous)
                 .fill(colors.surfaceContainer)

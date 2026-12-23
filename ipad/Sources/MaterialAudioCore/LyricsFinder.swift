@@ -77,7 +77,7 @@ public final class LyricsFinder {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !providers.isEmpty, lyrics.canAttach, let song = lyrics.currentTrack,
-              !trimmedTitle.isEmpty, !trimmedArtist.isEmpty else {
+              !trimmedTitle.isEmpty else {
             return
         }
         targetTrack = song

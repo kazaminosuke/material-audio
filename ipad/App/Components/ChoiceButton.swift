@@ -43,10 +43,12 @@ struct ChoiceButton: View {
         } label: {
             HStack(spacing: 8) {
                 StyledText(currentText, size: Appearance.fontSize.smallie, color: colors.onSurface, lines: 1)
+                Spacer(minLength: 0)
                 Symbol("expand_more", size: 18, color: colors.onSurfaceVariant)
             }
             .padding(.leading, 14)
             .padding(.trailing, 8)
+            .frame(maxWidth: .infinity)
             .frame(height: 40)
         }
         .background(

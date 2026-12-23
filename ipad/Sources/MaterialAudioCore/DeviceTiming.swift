@@ -276,14 +276,31 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
                     }
 
                     let box = TimingProgressBox(progress)
-                    let context = Unmanaged.passUnretained(box).toOpaque()
                     var ok = false
                     let sampleCount = pcm.count / 2
-                    let rawPtr: UnsafeMutablePointer<CChar>? = json.withCString { cJson in
-                        pcm.withUnsafeBytes { rawBytes in
-                            let samples = rawBytes.bindMemory(to: Int16.self).baseAddress
-                            return swiftify_timing_run(handle, cJson, samples, sampleCount,
-                                                       timingProgressTrampoline, context, &ok)
+                    let rawPtr: UnsafeMutablePointer<CChar>? = withExtendedLifetime(box) {
+                        let context = Unmanaged.passUnretained(box).toOpaque()
+                        return json.withCString { cJson in
+                            pcm.withUnsafeBytes { rawBytes in
+                                guard sampleCount > 0, let base = rawBytes.baseAddress else {
+                                    return swiftify_timing_run(handle, cJson, nil, 0,
+                                                               timingProgressTrampoline, context, &ok)
+                                }
+                                let alignment = UInt(MemoryLayout<Int16>.alignment)
+                                if UInt(bitPattern: base) % alignment == 0 {
+                                    let samples = base.assumingMemoryBound(to: Int16.self)
+                                    return swiftify_timing_run(handle, cJson, samples, sampleCount,
+                                                               timingProgressTrampoline, context, &ok)
+                                }
+                                var aligned = [Int16](repeating: 0, count: sampleCount)
+                                _ = aligned.withUnsafeMutableBytes { dst in
+                                    rawBytes.copyBytes(to: dst, count: sampleCount * 2)
+                                }
+                                return aligned.withUnsafeBufferPointer { buf in
+                                    swiftify_timing_run(handle, cJson, buf.baseAddress, sampleCount,
+                                                        timingProgressTrampoline, context, &ok)
+                                }
+                            }
                         }
                     }
                     let reply = takeString(rawPtr)
@@ -322,11 +339,14 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
                 }
             }
         } onCancel: {
-            let active = state.lock.withLock { () -> OpaquePointer? in
+            state.lock.withLock {
                 state.cancelled = true
-                return state.handle
+                if let active = state.handle {
+                    // Hold `state.lock` across the lock-free atomic flag store so
+                    // `audioQueue` cannot free `active` before `cancel` returns.
+                    swiftify_timing_cancel(active)
+                }
             }
-            if let active { swiftify_timing_cancel(active) }
         }
     }
 
@@ -334,27 +354,40 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
         try Task.checkCancellation()
         let jsonData = try JSONSerialization.data(withJSONObject: payload)
         let json = String(decoding: jsonData, as: UTF8.self)
-        return try await withCheckedThrowingContinuation { continuation in
-            textQueue.async { [self] in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                guard let handle = acquireTextHandle() else {
-                    continuation.resume(throwing: DeviceTimingError.failed("init"))
-                    return
-                }
-                var ok = false
-                let rawPtr = json.withCString { cJson in
-                    swiftify_timing_run(handle, cJson, nil, 0, nil, nil, &ok)
-                }
-                let reply = takeString(rawPtr)
-                if ok {
-                    continuation.resume(returning: Data(reply.utf8))
-                } else {
-                    continuation.resume(throwing: DeviceTimingError.parse(reply))
+
+        final class TextCancelState: @unchecked Sendable {
+            let lock = NSLock()
+            var cancelled = false
+        }
+        let cancelState = TextCancelState()
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                textQueue.async { [self] in
+                    if cancelState.lock.withLock({ cancelState.cancelled }) {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    guard let handle = acquireTextHandle() else {
+                        continuation.resume(throwing: DeviceTimingError.failed("init"))
+                        return
+                    }
+                    var ok = false
+                    let rawPtr = json.withCString { cJson in
+                        swiftify_timing_run(handle, cJson, nil, 0, nil, nil, &ok)
+                    }
+                    let reply = takeString(rawPtr)
+                    if cancelState.lock.withLock({ cancelState.cancelled }) {
+                        continuation.resume(throwing: CancellationError())
+                    } else if ok {
+                        continuation.resume(returning: Data(reply.utf8))
+                    } else {
+                        continuation.resume(throwing: DeviceTimingError.parse(reply))
+                    }
                 }
             }
+        } onCancel: {
+            cancelState.lock.withLock { cancelState.cancelled = true }
         }
     }
 

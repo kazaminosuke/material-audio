@@ -30,6 +30,7 @@ struct HeroButton: View {
     var minWidth: CGFloat?
     var background: Color?
     var hoverBackground: Color?
+    var rippleColor: Color?
     var labelColor: Color?
     let action: () -> Void
 
@@ -43,6 +44,7 @@ struct HeroButton: View {
         minWidth: CGFloat? = nil,
         background: Color? = nil,
         hoverBackground: Color? = nil,
+        rippleColor: Color? = nil,
         labelColor: Color? = nil,
         action: @escaping () -> Void
     ) {
@@ -55,6 +57,7 @@ struct HeroButton: View {
         self.minWidth = minWidth
         self.background = background
         self.hoverBackground = hoverBackground
+        self.rippleColor = rippleColor
         self.labelColor = labelColor
         self.action = action
     }
@@ -77,6 +80,7 @@ struct HeroButton: View {
             height: iconOnly ? compactSize : 48,
             background: background,
             hoverBackground: hoverBackground,
+            rippleColor: rippleColor,
             labelColor: labelColor,
             action: action
         )

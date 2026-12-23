@@ -18,11 +18,16 @@ struct SeekBar: View {
     let followsCrossfade: Bool
 
     @State private var hovered = false
+    @State private var hoverPreviewReady = false
+    @State private var hoverDelayTask: Task<Void, Never>?
     @State private var hoverX: CGFloat = 0
+    @State private var tooltipWidth: CGFloat = 88
     @State private var dragging = false
+    @GestureState private var gestureDragging = false
     @State private var dragSongID: String?
     @State private var dragPositionMs: Double = -1
     @State private var lastSongID: String = ""
+    @State private var lastTrackFraction: Double = 0
     @State private var handoverFrom: Double = 0
     @State private var handover: Double = 0
     @State private var shownAmplitude: CGFloat = 0
@@ -139,16 +144,24 @@ struct SeekBar: View {
                     }
 
                     // Hover / scrub preview tooltip
-                    if showsPreview && enabled && (hovered || dragging) {
+                    if showsPreview && enabled && (dragging || (hovered && hoverPreviewReady)) {
                         let pointerX = dragging && dragPositionMs >= 0 && durationMs > 0
                             ? CGFloat(dragPositionMs / durationMs) * width
                             : hoverX
                         let atMs = min(1, max(0, Double(pointerX / width))) * durationMs
                         let lyric = app.lyrics.synchronized ? app.lyrics.lineText(atMs: Int(atMs.rounded())) : ""
                         let text = lyric.isEmpty ? Format.playbackTime(atMs) : "\(Format.playbackTime(atMs))  ·  \(lyric)"
+                        let halfTip = min(width / 2, max(24, tooltipWidth / 2))
                         StyledToolTipBubble(text: text)
-                            .frame(maxWidth: 420)
-                            .position(x: min(max(44, pointerX), max(44, width - 44)), y: -18)
+                            .frame(maxWidth: min(420, max(120, width)))
+                            .background(
+                                GeometryReader { tipGeo in
+                                    Color.clear
+                                        .onAppear { tooltipWidth = tipGeo.size.width }
+                                        .onChange(of: tipGeo.size.width) { _, w in tooltipWidth = w }
+                                }
+                            )
+                            .position(x: min(max(halfTip, pointerX), max(halfTip, width - halfTip)), y: -18)
                             .allowsHitTesting(false)
                     }
                 }
@@ -157,14 +170,29 @@ struct SeekBar: View {
             .onContinuousHover { phase in
                 switch phase {
                 case let .active(location):
+                    let wasHovered = hovered
                     hovered = true
                     hoverX = location.x
+                    if !wasHovered {
+                        hoverDelayTask?.cancel()
+                        hoverPreviewReady = false
+                        hoverDelayTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(200))
+                            if !Task.isCancelled && hovered {
+                                hoverPreviewReady = true
+                            }
+                        }
+                    }
                 case .ended:
                     hovered = false
+                    hoverPreviewReady = false
+                    hoverDelayTask?.cancel()
+                    hoverDelayTask = nil
                 }
             }
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($gestureDragging) { _, state, _ in state = true }
                     .onChanged { gesture in
                         guard enabled else { return }
                         if !dragging {
@@ -188,11 +216,33 @@ struct SeekBar: View {
                         }
                     }
             )
+            .onChange(of: gestureDragging) { _, activeNow in
+                if !activeNow && dragging {
+                    dragging = false
+                    dragSongID = nil
+                    dragPositionMs = -1
+                    scrubbing = nil
+                }
+            }
         }
         .frame(height: 24)
         .onAppear {
             shownAmplitude = targetAmplitude
             lastSongID = player.current?.id ?? ""
+            expanded = hovered || dragging
+        }
+        .onDisappear {
+            hoverDelayTask?.cancel()
+            hoverDelayTask = nil
+            expanded = false
+        }
+        .onChange(of: hovered || dragging) { _, next in
+            if expanded != next { expanded = next }
+        }
+        .onChange(of: player.positionMs) { _, pos in
+            if durationMs > 0 && player.current?.id == lastSongID {
+                lastTrackFraction = min(1, max(0, Double(pos) / durationMs))
+            }
         }
         .onChange(of: targetAmplitude) { _, next in
             Motion.run(.timingCurve(0.22, 1, 0.36, 1, duration: 0.400), still: still) {
@@ -201,8 +251,9 @@ struct SeekBar: View {
         }
         .onChange(of: player.current?.id ?? "") { _, nextID in
             if nextID != lastSongID {
-                let prevFraction = durationMs > 0 ? min(1, max(0, Double(player.positionMs) / durationMs)) : 0
+                let prevFraction = lastTrackFraction
                 lastSongID = nextID
+                lastTrackFraction = 0
                 dragging = false
                 dragSongID = nil
                 dragPositionMs = -1
@@ -210,7 +261,7 @@ struct SeekBar: View {
                 if followsCrossfade && player.crossfadeMs > 0 && !still.reduceMotion && !still.performance {
                     handoverFrom = prevFraction
                     handover = 1
-                    withAnimation(.easeInOut(duration: Double(player.crossfadeMs) / 1000.0)) {
+                    withAnimation(.timingCurve(0.65, 0, 0.35, 1, duration: Double(player.crossfadeMs) / 1000.0)) {
                         handover = 0
                     }
                 } else {

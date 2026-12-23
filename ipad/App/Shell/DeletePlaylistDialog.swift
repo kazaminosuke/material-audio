@@ -46,7 +46,7 @@ struct DeletePlaylistDialog: View {
                 labelColor: colors.onError
             ) {
                 let target = playlist
-                if ui.page == .playlist(target) {
+                if case let .playlist(current) = ui.page, current.id == target.id {
                     ui.goBack()
                 }
                 dismiss()

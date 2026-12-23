@@ -206,52 +206,58 @@ private struct ArtistPlate: View {
     private static let creditInk = Color(red: 0x5b / 255.0, green: 0x57 / 255.0, blue: 0x4f / 255.0)
 
     var body: some View {
-        if let image {
-            let aspect = image.size.height > 0 ? image.size.width / image.size.height : 1
-            let pictureWidth = pictureHeight * aspect
-            let plateWidth = max(160, pictureWidth + 40)
+        Group {
+            if let image {
+                let aspect = image.size.height > 0 ? image.size.width / image.size.height : 1
+                let pictureWidth = pictureHeight * aspect
+                let plateWidth = max(160, pictureWidth + 40)
 
-            Button {
-                if let page {
-                    UIApplication.shared.open(page)
-                }
-            } label: {
-                VStack(spacing: 6) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: plateWidth - 40, maxHeight: pictureHeight)
-                        .padding(.top, 12)
-                        .padding(.horizontal, 20)
-
-                    if !credit.isEmpty {
-                        StyledText(
-                            credit,
-                            size: Appearance.fontSize.smallest,
-                            color: Self.creditInk,
-                            lines: 1
-                        )
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 8)
-                    } else {
-                        Spacer().frame(height: 12)
+                Button {
+                    if let page {
+                        UIApplication.shared.open(page)
                     }
+                } label: {
+                    VStack(spacing: 6) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: plateWidth - 40, maxHeight: pictureHeight)
+                            .padding(.top, 12)
+                            .padding(.horizontal, 20)
+
+                        if !credit.isEmpty {
+                            StyledText(
+                                credit,
+                                size: Appearance.fontSize.smallest,
+                                color: Self.creditInk,
+                                lines: 1
+                            )
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 8)
+                        } else {
+                            Spacer().frame(height: 12)
+                        }
+                    }
+                    .frame(minWidth: 160, maxWidth: plateWidth)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Self.paperColor)
+                    )
                 }
-                .frame(minWidth: 160, maxWidth: plateWidth)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Self.paperColor)
-                )
+                .buttonStyle(.plain)
+                .disabled(page == nil)
+            } else {
+                Color.clear
+                    .frame(width: 0, height: 0)
             }
-            .buttonStyle(.plain)
-            .disabled(page == nil)
-        } else {
-            Color.clear
-                .frame(width: 0, height: 0)
-                .task(id: source) {
-                    image = await ArtworkLoader.shared.image(source.absoluteString, pixels: Int(pictureHeight * 2))
-                }
+        }
+        .task(id: source) {
+            image = nil
+            image = await ArtworkLoader.shared.image(
+                source.absoluteString,
+                pixels: max(512, Int(pictureHeight * 6))
+            )
         }
     }
 }

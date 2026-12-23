@@ -328,7 +328,8 @@ struct StatsView: View {
                                 circular: true,
                                 badgeSymbol: hasCard ? "chevron_right" : "person",
                                 titleLines: 1,
-                                cardID: card?.id ?? entry.id
+                                cardID: card?.id ?? entry.id,
+                                launchesHero: hasCard
                             ) {
                                 if let card, !card.id.isEmpty {
                                     ui.open(.artist(card))
@@ -358,7 +359,8 @@ struct StatsView: View {
                                 fallbackKey: entry.id,
                                 subtitle: sub,
                                 badgeSymbol: hasCard ? "chevron_right" : "album",
-                                cardID: card?.id ?? entry.id
+                                cardID: card?.id ?? entry.id,
+                                launchesHero: hasCard
                             ) {
                                 if let card, !card.id.isEmpty {
                                     ui.open(.album(card))
@@ -506,7 +508,7 @@ struct StatsView: View {
                     }
                 }
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
-                .padding(.bottom, Appearance.sizes.playerBarClearance + 24)
+                .padding(.bottom, Appearance.sizes.playerBarClearance)
             }
         }
         .coordinateSpace(name: "statsScroll")

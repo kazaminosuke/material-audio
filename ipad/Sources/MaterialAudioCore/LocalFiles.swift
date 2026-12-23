@@ -99,6 +99,7 @@ public final class LocalFiles {
     private struct SourcesFile: Codable {
         var version: Int
         var sources: [String]
+        var bookmarks: [String: Data]?
     }
 
     private struct CacheFile: Codable {
@@ -117,11 +118,14 @@ public final class LocalFiles {
     @ObservationIgnored public var onScanned: (() -> Void)?
     @ObservationIgnored public var onPlaylistsChanged: (() -> Void)?
     @ObservationIgnored public var onTagsEdited: ((Track) -> Void)?
+    @ObservationIgnored public var onPlaylistCopyFinished: ((Int, String?) -> Void)?
 
     @ObservationIgnored private let errors: Errors?
     @ObservationIgnored private let tagReader: TagReader
     @ObservationIgnored private let tagWriter: TagWriter
     @ObservationIgnored private var sourcePaths: [String] = []
+    @ObservationIgnored private var sourceBookmarks: [String: Data] = [:]
+    @ObservationIgnored private var activeScopedURLs: [String: URL] = [:]
     @ObservationIgnored private var entries: [IndexedFile] = []
     @ObservationIgnored private var entriesByPath: [String: IndexedFile] = [:]
     @ObservationIgnored private var pathByTrackID: [String: String] = [:]
@@ -129,6 +133,7 @@ public final class LocalFiles {
     @ObservationIgnored private var playlistsReadable = true
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var copyTask: Task<Void, Never>?
+    @ObservationIgnored private var activeCopyCount = 0
     @ObservationIgnored private var rescanQueued = false
     @ObservationIgnored private var scanGeneration = 0
 
@@ -158,6 +163,11 @@ public final class LocalFiles {
     deinit {
         scanTask?.cancel()
         copyTask?.cancel()
+        #if !os(Linux)
+        for url in activeScopedURLs.values {
+            url.stopAccessingSecurityScopedResource()
+        }
+        #endif
     }
 
     /// All tracked local songs: scanned sources plus any local files copied into playlists.
@@ -247,7 +257,8 @@ public final class LocalFiles {
             guard rawURL.isFileURL else { continue }
             #if !os(Linux)
             let scoped = rawURL.startAccessingSecurityScopedResource()
-            defer { if scoped { rawURL.stopAccessingSecurityScopedResource() } }
+            var keptScoped = false
+            defer { if scoped && !keptScoped { rawURL.stopAccessingSecurityScopedResource() } }
             #endif
             let canonical = Self.canonicalPath(rawURL)
             var isDir: ObjCBool = false
@@ -258,8 +269,23 @@ public final class LocalFiles {
             if sourcePaths.contains(where: { Self.isParent(parent: $0, of: canonical) }) { continue }
             // Adding a parent folder subsumes any existing child sources inside it.
             if isDir.boolValue {
+                let removed = sourcePaths.filter { Self.isParent(parent: canonical, of: $0) }
                 sourcePaths.removeAll { Self.isParent(parent: canonical, of: $0) }
+                for child in removed {
+                    releaseScopedAccess(for: child)
+                    sourceBookmarks.removeValue(forKey: child)
+                }
             }
+            #if !os(Linux)
+            if scoped {
+                activeScopedURLs[canonical]?.stopAccessingSecurityScopedResource()
+                activeScopedURLs[canonical] = rawURL
+                keptScoped = true
+            }
+            if let bookmark = try? rawURL.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) {
+                sourceBookmarks[canonical] = bookmark
+            }
+            #endif
             sourcePaths.append(canonical)
             added += 1
         }
@@ -276,6 +302,7 @@ public final class LocalFiles {
         if let playlist, !playlist.isLocal { return }
         let targetPlaylistID = playlist?.id
         let previousCopy = copyTask
+        activeCopyCount += 1
         copying = true
         let musicDir = musicDirectory
         let playlistDir = playlistTracksDirectory
@@ -284,21 +311,25 @@ public final class LocalFiles {
 
         copyTask = Task { [weak self] in
             if let previousCopy { await previousCopy.value }
+            guard let self else { return }
+            defer {
+                self.activeCopyCount = max(0, self.activeCopyCount - 1)
+                self.copying = self.activeCopyCount > 0
+            }
             guard !Task.isCancelled else { return }
             if let targetPlaylistID {
-                let existingOrigins = self?.storedPlaylists.first(where: { $0.id == targetPlaylistID })?.origins ?? [:]
+                let existingOrigins = self.storedPlaylists.first(where: { $0.id == targetPlaylistID })?.origins ?? [:]
                 let copied = await Task.detached {
                     Self.copyFilesForPlaylist(urls, playlistID: targetPlaylistID, baseDir: playlistDir,
                                               artworkDir: artDir, existingOrigins: existingOrigins, reader: reader)
                 }.value
-                guard let self, !Task.isCancelled else { return }
+                guard !Task.isCancelled else { return }
                 self.finishPlaylistCopy(copied, playlistID: targetPlaylistID)
             } else {
                 let copiedCount = await Task.detached {
                     Self.copyFilesToLibrary(urls, musicDirectory: musicDir)
                 }.value
-                guard let self, !Task.isCancelled else { return }
-                self.copying = false
+                guard !Task.isCancelled else { return }
                 if copiedCount > 0 {
                     let musicPath = Self.canonicalPath(musicDir)
                     if !self.sourcePaths.contains(musicPath)
@@ -317,9 +348,19 @@ public final class LocalFiles {
         let before = sourcePaths.count
         sourcePaths.removeAll { $0 == id }
         guard sourcePaths.count != before else { return }
+        releaseScopedAccess(for: id)
+        sourceBookmarks.removeValue(forKey: id)
         publishSources()
         saveSources()
         rescan()
+    }
+
+    private func releaseScopedAccess(for path: String) {
+        #if !os(Linux)
+        if let url = activeScopedURLs.removeValue(forKey: path) {
+            url.stopAccessingSecurityScopedResource()
+        }
+        #endif
     }
 
     public func rescan() {
@@ -659,24 +700,32 @@ public final class LocalFiles {
     }
 
     private func finishPlaylistCopy(_ copied: (tracks: [Track], origins: [String: String]), playlistID: String) {
-        copying = false
-        guard playlistsReadable, let idx = storedPlaylists.firstIndex(where: { $0.id == playlistID }) else { return }
-        guard !copied.tracks.isEmpty else { return }
+        guard playlistsReadable, let idx = storedPlaylists.firstIndex(where: { $0.id == playlistID }) else {
+            onPlaylistCopyFinished?(0, tr("Could not add to the playlist."))
+            return
+        }
+        guard !copied.tracks.isEmpty else {
+            onPlaylistCopyFinished?(0, nil)
+            return
+        }
         var origins = storedPlaylists[idx].origins ?? [:]
         for (dest, src) in copied.origins { origins[dest] = src }
         storedPlaylists[idx].origins = origins
         var existingIDs = Set(storedPlaylists[idx].songs.map(\.id))
+        var newlyAdded = 0
         for track in copied.tracks {
             if case let .file(path) = track.source, path.hasPrefix("/") {
                 pathByTrackID[track.id] = path
             }
             if existingIDs.insert(track.id).inserted {
                 storedPlaylists[idx].songs.append(track)
+                newlyAdded += 1
             }
         }
         _ = savePlaylists()
         publishPlaylists()
         onPlaylistsChanged?()
+        onPlaylistCopyFinished?(newlyAdded, nil)
     }
 
     private func sweepUnusedPlaylistFiles() {
@@ -697,12 +746,32 @@ public final class LocalFiles {
     private func loadSources() {
         if let file = load(SourcesFile.self, from: sourcesFile), file.version == 1 {
             sourcePaths = file.sources
+            sourceBookmarks = file.bookmarks ?? [:]
+            #if !os(Linux)
+            var refreshedBookmarks = false
+            for i in sourcePaths.indices {
+                let path = sourcePaths[i]
+                guard let data = sourceBookmarks[path] else { continue }
+                var stale = false
+                if let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
+                    if url.startAccessingSecurityScopedResource() {
+                        activeScopedURLs[path] = url
+                    }
+                    if stale, let fresh = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) {
+                        sourceBookmarks[path] = fresh
+                        refreshedBookmarks = true
+                    }
+                }
+            }
+            if refreshedBookmarks { saveSources() }
+            #endif
             publishSources()
         }
     }
 
     private func saveSources() {
-        try? save(SourcesFile(version: 1, sources: sourcePaths), to: sourcesFile)
+        let bookmarks = sourceBookmarks.isEmpty ? nil : sourceBookmarks
+        try? save(SourcesFile(version: 1, sources: sourcePaths, bookmarks: bookmarks), to: sourcesFile)
     }
 
     private func loadCache() {

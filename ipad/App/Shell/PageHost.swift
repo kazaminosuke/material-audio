@@ -16,9 +16,11 @@ struct PageScrolledKey: PreferenceKey {
 /// motion (qml/shell/PageHost.qml).
 struct PageHost: View {
     @Binding var scrolled: Bool
+    var heroDestination: HeroDestination?
 
-    init(scrolled: Binding<Bool>) {
+    init(scrolled: Binding<Bool>, heroDestination: HeroDestination? = nil) {
         self._scrolled = scrolled
+        self.heroDestination = heroDestination
     }
 
     @Environment(AppModel.self) private var app
@@ -31,12 +33,53 @@ struct PageHost: View {
     @State private var entranceOpacity: Double = 1
     @State private var entranceOffsetX: CGFloat = 0
     @State private var entranceOffsetY: CGFloat = 0
+    @State private var entranceTask: Task<Void, Never>?
+    @State private var lastTopPage: Page?
+    @State private var lastHeroDestination: HeroDestination?
 
     private var topID: Int {
         ui.places.last?.id ?? 0
     }
 
+    private func triggerReturningHeroIfNeeded(from previous: Page?) {
+        guard ui.move == .back,
+              !still.reduceMotion,
+              !still.performance,
+              let previous,
+              let dest = lastHeroDestination,
+              !dest.rect.isEmpty
+        else { return }
+
+        let card: Card?
+        let circular: Bool
+        switch previous {
+        case let .album(c):
+            card = c
+            circular = false
+        case let .artist(c):
+            card = c
+            circular = true
+        case let .playlist(c):
+            card = c
+            circular = false
+        default:
+            card = nil
+            circular = false
+        }
+        guard let card, let url = card.artworkURL, !url.isEmpty, !card.id.isEmpty else { return }
+        ui.hero = UiState.Hero(
+            artworkURL: url,
+            circular: circular,
+            from: dest.rect,
+            fromRadius: dest.radius,
+            card: card.id,
+            returning: true
+        )
+    }
+
     private func animateEntrance() {
+        entranceTask?.cancel()
+        entranceTask = nil
         guard !still.performance else {
             entranceOpacity = 1
             entranceOffsetX = 0
@@ -52,14 +95,18 @@ struct PageHost: View {
         entranceOffsetX = still.reduceMotion ? 0 : step * 24
         entranceOffsetY = (still.reduceMotion || step != 0) ? 0 : 14
 
-        withAnimation(.easeOut(duration: 0.21)) {
-            entranceOpacity = 1
-        }
-        withAnimation(Motion.emphasizedDecel(0.35)) {
-            entranceOffsetX = 0
-        }
-        withAnimation(Motion.emphasizedDecel(0.4)) {
-            entranceOffsetY = 0
+        entranceTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.21)) {
+                entranceOpacity = 1
+            }
+            withAnimation(Motion.emphasizedDecel(0.35)) {
+                entranceOffsetX = 0
+            }
+            withAnimation(Motion.emphasizedDecel(0.4)) {
+                entranceOffsetY = 0
+            }
         }
     }
 
@@ -74,6 +121,9 @@ struct PageHost: View {
                 PageSlot(place: place, built: built) {
                     pageView(for: place.page)
                 }
+                .transformPreference(PageScrolledKey.self) { value in
+                    if !isTop { value = false }
+                }
                 .opacity(isTop ? entranceOpacity : 0)
                 .offset(x: isTop ? entranceOffsetX : 0, y: isTop ? entranceOffsetY : 0)
                 .allowsHitTesting(isTop)
@@ -82,12 +132,26 @@ struct PageHost: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            lastTopPage = ui.page
+        }
         .onPreferenceChange(PageScrolledKey.self) { value in
             scrolled = value
         }
+        .onChange(of: heroDestination) { _, dest in
+            if let dest { lastHeroDestination = dest }
+        }
         .onChange(of: topID) { _, _ in
+            let previous = lastTopPage
+            lastTopPage = ui.page
+            triggerReturningHeroIfNeeded(from: previous)
+            lastHeroDestination = nil
             scrolled = false
             animateEntrance()
+        }
+        .onDisappear {
+            entranceTask?.cancel()
+            entranceTask = nil
         }
     }
 

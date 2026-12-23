@@ -13,6 +13,7 @@ struct AppearancePage: View {
 
     @State private var currentIconName: String? = nil
     @State private var iconStatus: String = ""
+    @State private var pageWidth: CGFloat = 600
 
     private let languages = ["", "en", "ja"]
     private let themeModes: [ThemeMode] = [.system, .light, .dark]
@@ -42,7 +43,7 @@ struct AppearancePage: View {
                         Segment(text: "English"),
                         Segment(text: japaneseNativeName),
                     ],
-                    segmentPadding: 8
+                    segmentPadding: pageWidth < 360 ? 2 : 8
                 ) { index in
                     if languages.indices.contains(index) {
                         settings.language = languages[index]
@@ -68,7 +69,6 @@ struct AppearancePage: View {
                             AppIconChoice(
                                 source: "PulsePreview",
                                 selected: currentIconName == "PulseDark",
-                                caption: tr("Alternative icon"),
                                 accessibilityName: tr("Alternative icon")
                             ) {
                                 chooseAppIcon("PulseDark")
@@ -157,6 +157,13 @@ struct AppearancePage: View {
                 }
             }
         }
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { pageWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { _, w in pageWidth = w }
+            }
+        )
         .task {
             #if canImport(UIKit)
             currentIconName = UIApplication.shared.alternateIconName

@@ -17,6 +17,7 @@ final class ArtworkLoader {
     private let session: URLSession
     private let encodedCache = NSCache<NSString, NSData>()
     private let decodedCache = NSCache<NSString, UIImage>()
+    private var decodedKeysByURL: [String: Set<String>] = [:]
     private let fallbackCache = NSCache<NSString, UIImage>()
     private var paletteCache: [String: WeightedPalette] = [:]
     private var paletteOrder: [String] = []
@@ -79,6 +80,7 @@ final class ArtworkLoader {
             if let image {
                 let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
                 self.decodedCache.setObject(image, forKey: key as NSString, cost: max(1, cost))
+                self.decodedKeysByURL[url, default: []].insert(key)
             }
             return image
         }
@@ -120,6 +122,11 @@ final class ArtworkLoader {
 
     func invalidate(_ url: String) {
         encodedCache.removeObject(forKey: url as NSString)
+        if let decodedKeys = decodedKeysByURL.removeValue(forKey: url) {
+            for key in decodedKeys {
+                decodedCache.removeObject(forKey: key as NSString)
+            }
+        }
         paletteCache.removeValue(forKey: url)
         paletteOrder.removeAll { $0 == url }
         if let parsed = URL(string: url) {

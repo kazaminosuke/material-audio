@@ -37,14 +37,14 @@ public final class CollectionModel {
     public private(set) var subscribed: Bool?
     public private(set) var subscribers: String = ""
 
-    @ObservationIgnored private var continuation: String?
+    private var continuation: String?
     @ObservationIgnored private var loaded = false
-    @ObservationIgnored private var completePlaylistOrder = false
+    private var completePlaylistOrder = false
     @ObservationIgnored private var itemIDs: [String: String] = [:]
-    @ObservationIgnored private var songsPlaylistID: String?
-    @ObservationIgnored private var videosPlaylistID: String?
-    @ObservationIgnored private var albumsParams: String?
-    @ObservationIgnored private var singlesParams: String?
+    private var songsPlaylistID: String?
+    private var videosPlaylistID: String?
+    private var albumsParams: String?
+    private var singlesParams: String?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var releasesTask: Task<Void, Never>?
     @ObservationIgnored private var actionTask: Task<Void, Never>?

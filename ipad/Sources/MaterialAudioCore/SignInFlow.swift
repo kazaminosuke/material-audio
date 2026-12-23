@@ -58,16 +58,20 @@ public final class SignInFlow {
     /// Each one is a new page that knows nothing of the last.
     public private(set) var attempt = 0
     private var loaded = false
-    /// True once a sign-in page has finished loading and can trigger user gestures
-    /// (such as pressing "Next"), which WebKit would otherwise permit to launch
-    /// Universal Links.
-    @ObservationIgnored private var pageInteractive = false
+    /// True while a programmatic `WKWebView.load(_:)` is still in its provisional
+    /// navigation phase (including HTTP 301/302/303/307/308 redirect hops before
+    /// `didCommit`). WebKit carries `ShouldOpenExternalURLsPolicy::ShouldNotAllow`
+    /// across that entire server redirect chain, so mid-chain redirects must stay
+    /// `.allow` to preserve cookies and one-time sign-in tokens.
+    @ObservationIgnored private var inProvisionalProgrammaticChain = false
     /// One-shot URL of a programmatic `WKWebView.load(_:)` we initiated so the
     /// immediate `decidePolicyFor` callback allows it without looping.
     @ObservationIgnored private var pendingProgrammaticURL: URL?
-    /// Last URL allowed through a programmatic load; prevents an identical-URL
-    /// redirect loop while the load is still in flight.
-    @ObservationIgnored private var lastAllowedProgrammaticURL: URL?
+    /// URLs already converted via `.reloadInPlace` before the next commit/finish,
+    /// plus a hard cap to guarantee multi-hop ping-pong redirects can never loop.
+    @ObservationIgnored private var reloadedURLs: Set<String> = []
+    @ObservationIgnored private var consecutiveReloads = 0
+    private static let maxConsecutiveReloads = 6
 
     public init() {}
 
@@ -77,9 +81,10 @@ public final class SignInFlow {
         step = .page
         advice = nil
         loaded = false
-        pageInteractive = false
+        inProvisionalProgrammaticChain = false
         pendingProgrammaticURL = Self.address
-        lastAllowedProgrammaticURL = nil
+        reloadedURLs.removeAll()
+        consecutiveReloads = 0
     }
 
     /// Back to the two ways.
@@ -87,9 +92,10 @@ public final class SignInFlow {
         step = .choice
         advice = nil
         loaded = false
-        pageInteractive = false
+        inProvisionalProgrammaticChain = false
         pendingProgrammaticURL = nil
-        lastAllowedProgrammaticURL = nil
+        reloadedURLs.removeAll()
+        consecutiveReloads = 0
     }
 
     /// Whether the page, or a frame in it, may go there. An address made for
@@ -116,7 +122,20 @@ public final class SignInFlow {
     /// (for example, from `WKUIDelegate.createWebViewWith` on `window.open`).
     public func prepareProgrammaticLoad(_ url: URL?) {
         pendingProgrammaticURL = url
-        pageInteractive = false
+        inProvisionalProgrammaticChain = false
+    }
+
+    /// The page has committed and may now render interactive controls (even before
+    /// `didFinish`), ending the preceding provisional HTTP redirect chain.
+    public func committed(_ url: URL? = nil) {
+        inProvisionalProgrammaticChain = false
+        reloadedURLs.removeAll()
+        consecutiveReloads = 0
+        if let url { moved(to: url) }
+    }
+
+    private static func normalizedKey(_ url: URL) -> String {
+        url.standardized.absoluteString
     }
 
     /// Decide how the web view's navigation delegate must handle a navigation.
@@ -136,7 +155,7 @@ public final class SignInFlow {
         if isPopup {
             guard isWebHTTP && isGet else { return .cancel }
             pendingProgrammaticURL = url
-            pageInteractive = false
+            inProvisionalProgrammaticChain = false
             return .reloadInPlace
         }
 
@@ -147,50 +166,59 @@ public final class SignInFlow {
         // Non-HTTP main-frame schemes (`about:`, `blob:`, `data:`) never trigger Universal Links.
         if !isWebHTTP { return .allow }
 
+        let key = Self.normalizedKey(url)
+
         // Our own programmatic `WKWebView.load(_:)` arriving at `decidePolicyFor`:
-        // WebKit already sets `ShouldNotAllow` on it, so allow it straight through.
-        if pendingProgrammaticURL == url {
+        // WebKit already sets `ShouldNotAllow` on it (and inherits that policy
+        // across its 301/302 redirect chain until commit), so allow it through.
+        if let pending = pendingProgrammaticURL, Self.normalizedKey(pending) == key {
             pendingProgrammaticURL = nil
-            lastAllowedProgrammaticURL = url
+            inProvisionalProgrammaticChain = true
             moved(to: url)
             return .allow
         }
 
         // Never cancel and re-load a POST or non-GET request: `WKNavigationAction.request`
-        // drops `httpBody` across WebKit IPC. Any 302 redirect after a POST arrives here
-        // as a GET; YouTube Universal-Link hosts are still intercepted below.
+        // drops `httpBody` across WebKit IPC. Because a user-initiated POST carries
+        // `ShouldAllow`, clear `inProvisionalProgrammaticChain` so the first GET
+        // redirect landing on a Universal-Link host is converted once below.
         if !isGet {
-            lastAllowedProgrammaticURL = nil
-            pageInteractive = false
+            inProvisionalProgrammaticChain = false
             moved(to: url)
             return .allow
         }
 
-        // Guard against an identical-URL self-redirect loop while a programmatic load is in flight.
-        if !pageInteractive && lastAllowedProgrammaticURL == url {
+        // Already inside a programmatic `WKWebView.load(_:)` server-redirect chain
+        // (before `didCommit`) and not a fresh user link tap: WebKit already enforces
+        // `ShouldNotAllow` across every 302 hop (e.g. CheckCookie -> SetSID ->
+        // www.youtube.com/signin -> music.youtube.com), so never cancel mid-chain.
+        if inProvisionalProgrammaticChain && !isLinkActivated {
             moved(to: url)
             return .allow
         }
 
         let host = url.host?.lowercased() ?? ""
-        // Always convert user-tapped links, any YouTube Universal-Link host
-        // (`music.youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtube.com`, `youtu.be`),
-        // and post-interaction Google hops (e.g. pressing "Next" -> `CheckCookie`) into
-        // a programmatic `WKWebView.load(_:)` so iOS never launches the YouTube Music app.
-        // Mid-chain 302 hops on `accounts.google.com` / `accounts.youtube.com` while a
-        // programmatic load is already running stay `.allow` so their 302 Set-Cookie headers
-        // are never interrupted.
-        let mustReload = isLinkActivated
-            || Self.isYouTubeUniversalLinkHost(host)
-            || (pageInteractive && Self.isUniversalLinkHost(host))
+        // Convert user-tapped links and the first unprotected GET hop into a
+        // Universal-Link host (`accounts.google.com`, `www.youtube.com`,
+        // `music.youtube.com`, `m.youtube.com`, `youtu.be`, etc.) into a single
+        // programmatic `WKWebView.load(_:)` so WebKit attaches `ShouldNotAllow`.
+        let mustReload = isLinkActivated || Self.isUniversalLinkHost(host)
 
         if mustReload {
+            // Loop breaker: never reload the same URL twice or exceed the hop cap
+            // before a commit/finish resets the chain.
+            if reloadedURLs.contains(key) || consecutiveReloads >= Self.maxConsecutiveReloads {
+                moved(to: url)
+                return .allow
+            }
+            reloadedURLs.insert(key)
+            consecutiveReloads += 1
             pendingProgrammaticURL = url
-            pageInteractive = false
+            inProvisionalProgrammaticChain = false
             return .reloadInPlace
         }
 
-        lastAllowedProgrammaticURL = nil
+        inProvisionalProgrammaticChain = false
         moved(to: url)
         return .allow
     }
@@ -211,10 +239,10 @@ public final class SignInFlow {
     public func finishedLoading() {
         if step == .arriving {
             loaded = true
-        } else if step == .page {
-            pageInteractive = true
         }
-        lastAllowedProgrammaticURL = nil
+        inProvisionalProgrammaticChain = false
+        reloadedURLs.removeAll()
+        consecutiveReloads = 0
     }
 
     /// How long the session is awaited from now; nil while nothing is awaited.
@@ -230,8 +258,10 @@ public final class SignInFlow {
     public func session(in cookies: [BrowserCookie], userAgent: String) -> YouTubeSession? {
         guard step == .arriving, let session = YouTubeSession(browser: cookies, userAgent: userAgent) else { return nil }
         step = .finished
+        inProvisionalProgrammaticChain = false
         pendingProgrammaticURL = nil
-        lastAllowedProgrammaticURL = nil
+        reloadedURLs.removeAll()
+        consecutiveReloads = 0
         return session
     }
 
@@ -240,8 +270,10 @@ public final class SignInFlow {
     public func failed(_ error: Error) {
         guard step == .page || step == .arriving, let error = error as? URLError, error.code != .cancelled else { return }
         step = .offline
+        inProvisionalProgrammaticChain = false
         pendingProgrammaticURL = nil
-        lastAllowedProgrammaticURL = nil
+        reloadedURLs.removeAll()
+        consecutiveReloads = 0
     }
 
     /// YouTube itself, not the hops on the way that belong to the sign-in or
@@ -261,11 +293,12 @@ public final class SignInFlow {
         let parts = path.map { $0.lowercased() }
         // /v3/signin/rejected, /signin/v2/deniedsigninrejected
         if parts.contains(where: { $0.hasSuffix("rejected") }) { return .refused }
-        // /v3/signin/challenge/pk/presend, /v3/signin/challenge/sk/webauthn
+        // /v3/signin/challenge/pk/presend, /v3/signin/challenge/sk/webauthn, /v3/signin/challenge/passkey
         if let at = parts.firstIndex(of: "challenge"), at + 1 < parts.count,
-           ["pk", "sk", "webauthn"].contains(parts[at + 1]) {
+           ["pk", "sk", "webauthn", "passkey"].contains(parts[at + 1]) {
             return .passkey
         }
+        if parts.contains("passkey") { return .passkey }
         return nil
     }
 }

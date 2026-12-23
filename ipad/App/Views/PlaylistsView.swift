@@ -83,7 +83,12 @@ struct PlaylistsView: View {
             .item(MenuItem(
                 text: pinned ? tr("Unpin Playlist") : tr("Pin Playlist"),
                 symbol: pinned ? "keep_off" : "keep",
-                action: { app.library.togglePinned(playlist) }
+                action: {
+                    if !pinned, ui.lastMenuCenter != .zero {
+                        ui.burst("pin", at: ui.lastMenuCenter)
+                    }
+                    app.library.togglePinned(playlist)
+                }
             )),
         ]
         if playlist.isSmart {
@@ -113,7 +118,7 @@ struct PlaylistsView: View {
 
         ZStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 0) {
                     GeometryReader { geo in
                         let minY = geo.frame(in: .named("playlistsScroll")).minY
                         Color.clear
@@ -122,63 +127,63 @@ struct PlaylistsView: View {
                     .frame(height: 0)
 
                     // Header with stickers behind
-                    ZStack(alignment: .topLeading) {
-                        Stickers(stickersKey, count: 4, maximumSize: 150)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: showsTools ? 168 : 112)
-                            .offset(y: -24)
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                TitleText(headingTitle, size: Appearance.fontSize.display, lines: 1)
-                                Spacer()
-                                if local && !app.localFiles.sources.isEmpty {
-                                    HStack(spacing: 4) {
-                                        IconButton(
-                                            "refresh",
-                                            label: app.localFiles.scanning ? tr("Looking…") : tr("Look Again")
-                                        ) {
-                                            app.localFiles.rescan()
-                                        }
-                                        .disabled(app.localFiles.scanning)
-
-                                        TextButton(
-                                            tr("Add Folder"),
-                                            variant: .tonal,
-                                            symbol: "create_new_folder"
-                                        ) {
-                                            folderPickerPresented = true
-                                        }
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            TitleText(headingTitle, size: Appearance.fontSize.display, lines: 1)
+                            Spacer()
+                            if local && !app.localFiles.sources.isEmpty {
+                                HStack(spacing: 4) {
+                                    IconButton(
+                                        "refresh",
+                                        label: app.localFiles.scanning ? tr("Looking…") : tr("Look Again")
+                                    ) {
+                                        app.localFiles.rescan()
                                     }
-                                }
-                            }
-                            .frame(height: 64)
+                                    .disabled(app.localFiles.scanning)
 
-                            if showsTools {
-                                FlowLayout(spacing: 12) {
-                                    OutlinedTextField(
-                                        text: $filterText,
-                                        placeholder: tr("Filter playlists")
-                                    )
-                                    .frame(maxWidth: 320)
-
-                                    SegmentedControl(
-                                        [
-                                            Segment(text: tr("Recently Added"), symbol: "history"),
-                                            Segment(text: tr("Title"), symbol: "sort_by_alpha"),
-                                            Segment(text: tr("Owner"), symbol: "person"),
-                                        ],
-                                        current: sortIndex
-                                    ) { index in
-                                        sortIndex = index
+                                    TextButton(
+                                        tr("Add Folder"),
+                                        variant: .tonal,
+                                        symbol: "create_new_folder"
+                                    ) {
+                                        folderPickerPresented = true
                                     }
                                 }
                             }
                         }
+                        .frame(height: 64)
+
+                        if showsTools {
+                            FlowLayout(spacing: 12) {
+                                OutlinedTextField(
+                                    text: $filterText,
+                                    placeholder: tr("Filter playlists")
+                                )
+                                .frame(maxWidth: 320)
+
+                                SegmentedControl(
+                                    [
+                                        Segment(text: tr("Recently Added"), symbol: "history"),
+                                        Segment(text: tr("Title"), symbol: "sort_by_alpha"),
+                                        Segment(text: tr("Owner"), symbol: "person"),
+                                    ],
+                                    current: sortIndex
+                                ) { index in
+                                    sortIndex = index
+                                }
+                            }
+                        }
+                    }
+                    .padding(.bottom, 16)
+                    .background(alignment: .top) {
+                        Stickers(stickersKey, count: 4, maximumSize: 150)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: showsTools ? 168 : 112)
+                            .offset(y: -24)
                     }
 
                     // Adaptive tile grid
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
                         if !pinnedOnly {
                             newPlaylistTile
                                 .frame(height: tileSize + 86, alignment: .top)
@@ -257,7 +262,7 @@ struct PlaylistsView: View {
                 }
                 .padding(.horizontal, margin)
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
-                .padding(.bottom, Appearance.sizes.playerBarClearance + 24)
+                .padding(.bottom, Appearance.sizes.playerBarClearance)
             }
             .coordinateSpace(name: "playlistsScroll")
             .overscrollStretch()

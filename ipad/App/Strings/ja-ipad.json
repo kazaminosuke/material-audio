@@ -86,7 +86,7 @@
   "This iPad forgets your YouTube Music sign-in. Local files stay on this iPad, and you can sign in again any time.": "このiPadからYouTube Musicのサインイン情報を削除します。ローカルファイルはそのまま残り、いつでも再度サインインできます。",
   "Try again": "再試行",
   "Use the PC's sign-in": "PCのログインを使う",
-  "Uses the paired PC when reachable and this iPad’s model otherwise. Never downloads a model on its own.": "接続できるときはペアリング済みのPCを使い、それ以外のときはこのiPadのモデルを使います。モデルを自動でダウンロードすることはありません。",
+  "Uses this iPad’s model when installed for Japanese lyrics, and the paired PC otherwise. Never downloads a model on its own.": "日本語の歌詞ではインストール済みのこのiPadのモデルを使い、それ以外のときはペアリング済みのPCを使います。モデルを自動でダウンロードすることはありません。",
   "Where lyrics are timed": "歌詞タイミングの実行先",
   "YouTube Music opened without an account": "アカウントなしでYouTube Musicが開きました",
   "Your sign-in has expired. Sign in again.": "ログインの有効期限が切れました。もう一度ログインしてください。"

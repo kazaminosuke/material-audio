@@ -14,6 +14,7 @@ struct LyricsDock: View {
     var toolsShown: Bool
 
     @State private var autoDismissTask: Task<Void, Never>?
+    @State private var containerWidth: CGFloat = 540
 
     init(glass: Bool = false, toolsShown: Bool = true) {
         self.glass = glass
@@ -86,58 +87,60 @@ struct LyricsDock: View {
 
             // Status / preview dock pill
             if open {
-                GeometryReader { geo in
-                    let barWidth = min(max(0, geo.size.width - 20), 520)
-                    let stacked = asking && barWidth < 440
+                let barWidth = min(max(0, containerWidth - 20), 520)
+                let stacked = asking && barWidth < 440
 
-                    ZStack(alignment: .leading) {
-                        if working {
-                            Rectangle()
-                                .fill(colors.primary.opacity(0.18))
-                                .frame(width: barWidth * CGFloat(min(1, max(0, app.lyricsTools.progress))))
-                                .animation(still.performance ? nil : .easeOut(duration: 0.2), value: app.lyricsTools.progress)
-                        }
-
-                        Group {
-                            if stacked {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    messageLabel(minHeight: 28)
-                                        .padding(.top, 4)
-                                    HStack(spacing: 4) {
-                                        Spacer(minLength: 0)
-                                        dockButtons
-                                    }
-                                }
-                            } else {
-                                HStack(spacing: 4) {
-                                    messageLabel(minHeight: 40)
-                                    dockButtons
-                                }
+                Group {
+                    if stacked {
+                        VStack(alignment: .leading, spacing: 2) {
+                            messageLabel(minHeight: 28)
+                                .padding(.top, 4)
+                            HStack(spacing: 4) {
+                                Spacer(minLength: 0)
+                                dockButtons
                             }
                         }
-                        .padding(.leading, 18)
-                        .padding(.trailing, 8)
-                        .padding(.vertical, 8)
+                    } else {
+                        HStack(spacing: 4) {
+                            messageLabel(minHeight: 40)
+                            dockButtons
+                        }
                     }
-                    .frame(width: barWidth)
-                    .background(
-                        glass
-                            ? Color(red: 0.11, green: 0.11, blue: 0.12, opacity: 0.86)
-                            : colors.surfaceContainerHighest
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 28))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 10)
                 }
-                .frame(minHeight: 76)
+                .padding(.leading, 18)
+                .padding(.trailing, 8)
+                .padding(.vertical, 8)
+                .frame(width: barWidth)
+                .background(alignment: .leading) {
+                    if working {
+                        Rectangle()
+                            .fill(colors.primary.opacity(0.18))
+                            .frame(width: barWidth * CGFloat(min(1, max(0, app.lyricsTools.progress))))
+                            .animation(still.performance ? nil : .easeOut(duration: 0.2), value: app.lyricsTools.progress)
+                    }
+                }
+                .background(
+                    glass
+                        ? Color(red: 0.11, green: 0.11, blue: 0.12, opacity: 0.86)
+                        : colors.surfaceContainerHighest
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 28))
+                .padding(.bottom, 10)
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { containerWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { _, width in containerWidth = width }
+            }
+        )
         .animation(still.performance ? nil : Motion.fast, value: open)
         .animation(still.performance ? nil : Motion.fast, value: toolsShown)
-        .onChange(of: shouldAutoDismiss) { _, armed in
+        .onChange(of: "\(shouldAutoDismiss):\(app.lyricsTools.outcome)", initial: true) { _, _ in
             autoDismissTask?.cancel()
-            guard armed else { return }
+            guard shouldAutoDismiss else { return }
             autoDismissTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(8000))
                 if !Task.isCancelled && shouldAutoDismiss {

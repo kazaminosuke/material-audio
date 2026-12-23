@@ -40,10 +40,12 @@ struct Toast: View {
         .padding(.horizontal, 18)
         .frame(height: 48)
         .background(Capsule().fill(colors.inverseSurface))
-        .opacity(shown ? 1 : 0)
-        .scaleEffect(shown ? 1 : 0.9)
-        .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.250), still: still), value: shown)
-        .animation(Motion.animation(Motion.small, still: still), value: shown)
+        .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.250), still: still)) { view in
+            view.opacity(shown ? 1 : 0)
+        }
+        .animation(Motion.animation(Motion.small, still: still)) { view in
+            view.scaleEffect(shown ? 1 : 0.9)
+        }
         .allowsHitTesting(false)
     }
 }

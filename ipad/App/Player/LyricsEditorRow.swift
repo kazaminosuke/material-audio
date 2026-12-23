@@ -13,6 +13,7 @@ struct LyricsEditorRow: View {
     var narrow: Bool
     var selected: Bool
     var sung: Bool
+    var autoFocus: Bool
     var stampText: String
     var onChosen: () -> Void
     var onDone: () -> Void
@@ -20,6 +21,7 @@ struct LyricsEditorRow: View {
 
     @State private var hovered = false
     @State private var draft = ""
+    @State private var originalBeforeEdit = ""
     @FocusState private var editingWords: Bool
 
     init(
@@ -28,6 +30,7 @@ struct LyricsEditorRow: View {
         narrow: Bool = false,
         selected: Bool = false,
         sung: Bool = false,
+        autoFocus: Bool = false,
         stampText: String,
         onChosen: @escaping () -> Void,
         onDone: @escaping () -> Void,
@@ -38,6 +41,7 @@ struct LyricsEditorRow: View {
         self.narrow = narrow
         self.selected = selected
         self.sung = sung
+        self.autoFocus = autoFocus
         self.stampText = stampText
         self.onChosen = onChosen
         self.onDone = onDone
@@ -46,10 +50,21 @@ struct LyricsEditorRow: View {
 
     private func commitWords() {
         let clamped = String(draft.prefix(500))
+        if clamped != draft {
+            draft = clamped
+        }
         if clamped != row.words {
             app.lyricsEditor.setWords(index, clamped)
         }
-        draft = row.words
+    }
+
+    private func revertWords() {
+        draft = originalBeforeEdit
+        if originalBeforeEdit != row.words {
+            app.lyricsEditor.setWords(index, originalBeforeEdit)
+        }
+        editingWords = false
+        onDone()
     }
 
     var body: some View {
@@ -87,8 +102,21 @@ struct LyricsEditorRow: View {
                                 editingWords = false
                                 onDone()
                             }
+                            .onKeyPress(.escape) {
+                                revertWords()
+                                return .handled
+                            }
+                            .onChange(of: draft) { _, _ in
+                                if editingWords {
+                                    commitWords()
+                                }
+                            }
                             .onChange(of: editingWords) { _, focused in
-                                if !focused { commitWords() }
+                                if focused {
+                                    originalBeforeEdit = row.words
+                                } else {
+                                    commitWords()
+                                }
                             }
                     } else {
                         StyledText(
@@ -136,7 +164,21 @@ struct LyricsEditorRow: View {
                 onChosen()
             }
         }
-        .onAppear { draft = row.words }
+        .onAppear {
+            draft = row.words
+            originalBeforeEdit = row.words
+            if autoFocus && selected {
+                Task { @MainActor in
+                    await Task.yield()
+                    editingWords = true
+                }
+            }
+        }
+        .onChange(of: autoFocus) { _, wantsFocus in
+            if wantsFocus && selected {
+                editingWords = true
+            }
+        }
         .onChange(of: row.words) { _, next in
             if !editingWords { draft = next }
         }

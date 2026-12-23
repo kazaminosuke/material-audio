@@ -88,11 +88,13 @@ struct ToolbarButton: View {
                     MaterialShape(resolvedShape, angle: still.noShapes ? 0 : shapeAngle + delta)
                         .fill(backingColor)
                         .frame(width: size, height: size)
-                        .opacity(isEnabled ? 1 : 0.38)
-                        .scaleEffect(hovered && isEnabled ? 1 : 0.9)
-                        .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.140), still: still), value: isEnabled)
-                        .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: hovered)
-                        .animation(Motion.animation(Motion.fast, still: still), value: pressed)
+                        .animation(Motion.animation(Motion.fast, still: still), value: backingColor)
+                        .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.140), still: still)) { view in
+                            view.opacity(isEnabled ? 1 : 0.38)
+                        }
+                        .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still)) { view in
+                            view.scaleEffect(hovered && isEnabled ? 1 : 0.9)
+                        }
                 }
 
                 Symbol(
@@ -132,9 +134,8 @@ struct ToolbarButton: View {
                 }
             }
         case .spin:
-            spinDegrees = 0
             withAnimation(Motion.outBack(0.520, overshoot: 1.6)) {
-                spinDegrees = 180
+                spinDegrees += 180
             }
         case .pop:
             withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.100)) {

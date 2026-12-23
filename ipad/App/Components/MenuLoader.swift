@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
+import UIKit
 
 /// Lazy menu trigger helper (`qml/components/MenuLoader.qml`) and
 /// `View.onMenuRequest` modifier (`contract.md` §6: 0.4 s long press or
@@ -9,7 +10,8 @@ private struct MenuRequestModifier: ViewModifier {
 
     let entries: () -> [MenuEntry]
     @State private var frameInRoot: CGRect = .zero
-    @State private var lastTouchInRoot: CGPoint?
+    @State private var openedForCurrentPress = false
+    @GestureState private var pressing = false
 
     func body(content: Content) -> some View {
         content
@@ -23,24 +25,25 @@ private struct MenuRequestModifier: ViewModifier {
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.4)
                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: UiState.space))
-                    .onChanged { value in
-                        if case .second(true, let drag?) = value {
-                            lastTouchInRoot = drag.location
+                    .updating($pressing) { value, state, _ in
+                        if case .second(true, _) = value {
+                            state = true
                         }
                     }
-                    .onEnded { value in
-                        let point: CGPoint
-                        if case .second(true, let drag?) = value {
-                            point = drag.location
-                        } else if let recorded = lastTouchInRoot {
-                            point = recorded
-                        } else {
-                            point = CGPoint(x: frameInRoot.midX, y: frameInRoot.midY)
-                        }
-                        lastTouchInRoot = nil
+                    .onChanged { value in
+                        guard !openedForCurrentPress, case .second(true, let drag) = value else { return }
+                        openedForCurrentPress = true
+                        let point = drag?.location ?? CGPoint(x: frameInRoot.midX, y: frameInRoot.midY)
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         ui.popup(entries(), at: CGRect(origin: point, size: .zero))
                     }
+                    .onEnded { _ in
+                        openedForCurrentPress = false
+                    }
             )
+            .onChange(of: pressing) { _, active in
+                if !active { openedForCurrentPress = false }
+            }
     }
 }
 

@@ -40,6 +40,7 @@ struct SpectrumView: View {
     var cutRadius: CGFloat
     var cutAmplitude: CGFloat
     var cutPhase: Double
+    var cutFollowsPlayback: Bool
 
     @State private var bars = SpectrumBars()
     @State private var settling = false
@@ -54,7 +55,8 @@ struct SpectrumView: View {
         cutWaves: Int = 0,
         cutRadius: CGFloat = 0,
         cutAmplitude: CGFloat = 0,
-        cutPhase: Double = 0
+        cutPhase: Double = 0,
+        cutFollowsPlayback: Bool = false
     ) {
         self.kind = kind
         self.wave = wave
@@ -65,6 +67,7 @@ struct SpectrumView: View {
         self.cutRadius = cutRadius
         self.cutAmplitude = cutAmplitude
         self.cutPhase = cutPhase
+        self.cutFollowsPlayback = cutFollowsPlayback
     }
 
     private var wantsAnimation: Bool {
@@ -100,7 +103,7 @@ struct SpectrumView: View {
                     bands: source.levels,
                     loadingPhase: loadingPhase
                 )
-                draw(in: &context, size: size, style: style)
+                draw(in: &context, size: size, style: style, at: timeline.date)
             }
         }
         .allowsHitTesting(false)
@@ -160,7 +163,7 @@ struct SpectrumView: View {
         )
     }
 
-    private func draw(in context: inout GraphicsContext, size: CGSize, style: SpectrumStyle) {
+    private func draw(in context: inout GraphicsContext, size: CGSize, style: SpectrumStyle, at date: Date) {
         let opacity = bars.opacity
         guard opacity > 0.001 else { return }
         let (firstColor, secondColor) = palettePair()
@@ -169,7 +172,7 @@ struct SpectrumView: View {
 
         if style.radial {
             drawRadial(in: &context, size: size, style: style, opacity: opacity,
-                       firstColor: firstColor, secondColor: secondColor, first: first, second: second)
+                       firstColor: firstColor, secondColor: secondColor, first: first, second: second, at: date)
         } else {
             drawLinear(in: &context, size: size, style: style, opacity: opacity,
                        firstColor: firstColor, secondColor: secondColor, first: first, second: second)
@@ -248,20 +251,28 @@ struct SpectrumView: View {
 
     private func drawRadial(in context: inout GraphicsContext, size: CGSize, style: SpectrumStyle, opacity: Double,
                             firstColor: Color, secondColor: Color,
-                            first: (Double, Double, Double, Double), second: (Double, Double, Double, Double)) {
+                            first: (Double, Double, Double, Double), second: (Double, Double, Double, Double),
+                            at date: Date) {
         let edge = Double(min(size.width, size.height))
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let ring = bars.ring(edge: edge)
 
         let applyCut: (inout GraphicsContext) -> Void = { ctx in
             guard cutWaves > 0, cutRadius > 0 else { return }
+            let phase: Double = if cutFollowsPlayback {
+                (!still.reduceMotion && !still.performance)
+                    ? (Double(cutWaves) * 0.1 * AmbientSpin.value(at: date)).truncatingRemainder(dividingBy: 2 * .pi)
+                    : 0
+            } else {
+                cutPhase
+            }
             var clipPath = Path()
             clipPath.addRect(CGRect(origin: .zero, size: size))
-            let steps = max(64, cutWaves * 12)
+            let steps = max(72, cutWaves * 14)
             for i in 0 ... steps {
-                let theta = Double(i) / Double(steps) * 2 * .pi
-                let r = Double(cutRadius) + Double(cutAmplitude) * sin(Double(cutWaves) * theta + cutPhase)
-                let pt = CGPoint(x: Double(center.x) + cos(theta) * r, y: Double(center.y) + sin(theta) * r)
+                let turn = 2 * .pi * Double(i) / Double(steps)
+                let r = Double(cutRadius) + Double(cutAmplitude) * sin(Double(cutWaves) * turn - phase)
+                let pt = CGPoint(x: Double(center.x) + r * sin(turn), y: Double(center.y) - r * cos(turn))
                 if i == 0 { clipPath.move(to: pt) } else { clipPath.addLine(to: pt) }
             }
             clipPath.closeSubpath()

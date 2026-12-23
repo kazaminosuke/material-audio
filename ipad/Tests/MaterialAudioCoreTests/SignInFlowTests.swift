@@ -73,48 +73,63 @@ final class SignInFlowTests: XCTestCase {
         let flow = SignInFlow()
         flow.begin()
 
-        // 1. Initial programmatic load of SignInFlow.address is allowed once.
+        // 1. Initial programmatic load of SignInFlow.address is allowed once and starts
+        //    a protected provisional programmatic chain (`ShouldNotAllow`).
         XCTAssertEqual(flow.decideNavigation(url: SignInFlow.address), .allow)
         XCTAssertEqual(flow.step, .page)
 
         // 2. Initial server 302 on accounts.google.com stays .allow (preserves 302 Set-Cookie).
         let identifierURL = URL(string: "https://accounts.google.com/v3/signin/identifier?service=youtube")!
         XCTAssertEqual(flow.decideNavigation(url: identifierURL), .allow)
+        flow.committed(identifierURL)
         flow.finishedLoading()
 
         // 3. User presses "Next" (次へ): GET navigation on accounts.google.com is converted
-        //    to a programmatic reload so WebKit sets ShouldNotAllow for Universal Links.
+        //    ONCE to a programmatic reload so WebKit sets ShouldNotAllow for Universal Links.
         let checkCookieURL = URL(string: "https://accounts.google.com/CheckCookie?continue=https%3A%2F%2Fwww.youtube.com%2Fsignin")!
         XCTAssertEqual(flow.decideNavigation(url: checkCookieURL), .reloadInPlace)
-        // Immediate programmatic callback for CheckCookie is allowed.
+        // Immediate programmatic callback for CheckCookie is allowed and enters the protected chain.
         XCTAssertEqual(flow.decideNavigation(url: checkCookieURL), .allow)
 
-        // 4. Mid-chain 302 to accounts.youtube.com/accounts/SetSID stays .allow so YouTube
-        //    cookies from SetSID are never dropped.
+        // 4. Mid-chain 302 hops (CheckCookie -> SetSID -> www.youtube.com/signin -> music.youtube.com)
+        //    all inherit WebKit's `ShouldNotAllow` from the programmatic load and MUST stay `.allow`
+        //    so one-time sign-in tokens and Set-Cookie chains are never broken or looped.
         let setSIDURL = URL(string: "https://accounts.youtube.com/accounts/SetSID?osidt=123")!
         XCTAssertEqual(flow.decideNavigation(url: setSIDURL), .allow)
         XCTAssertEqual(flow.step, .page)
 
-        // 5. Redirect to www.youtube.com/signin MUST reload in place so the YouTube iOS app
-        //    cannot hijack it via Universal Links.
         let ytSigninURL = URL(string: "https://www.youtube.com/signin?action_handle_signin=true&app=desktop&next=https%3A%2F%2Fmusic.youtube.com%2F")!
-        XCTAssertEqual(flow.decideNavigation(url: ytSigninURL), .reloadInPlace)
         XCTAssertEqual(flow.decideNavigation(url: ytSigninURL), .allow)
         XCTAssertEqual(flow.step, .arriving)
 
-        // 6. Redirect to music.youtube.com MUST reload in place so the YouTube Music iOS app
-        //    cannot hijack it via Universal Links.
         let ytmURL = URL(string: "https://music.youtube.com/")!
-        XCTAssertEqual(flow.decideNavigation(url: ytmURL), .reloadInPlace)
         XCTAssertEqual(flow.decideNavigation(url: ytmURL), .allow)
         XCTAssertEqual(flow.step, .arriving)
 
-        // 7. Identical-URL bounce while still loading does not infinite-loop.
-        XCTAssertEqual(flow.decideNavigation(url: ytmURL), .allow)
-
-        // 8. Other YouTube Universal-Link hosts are also caught.
+        // 5. After commit/finish, any new user-triggered or post-commit navigation to a
+        //    YouTube Universal-Link host is converted once to `.reloadInPlace`.
+        flow.committed(ytmURL)
         XCTAssertEqual(flow.decideNavigation(url: URL(string: "https://m.youtube.com/")!), .reloadInPlace)
+        XCTAssertEqual(flow.decideNavigation(url: URL(string: "https://m.youtube.com/")!), .allow)
+
+        flow.committed(URL(string: "https://m.youtube.com/")!)
         XCTAssertEqual(flow.decideNavigation(url: URL(string: "https://youtu.be/dQw4w9WgXcQ")!), .reloadInPlace)
+    }
+
+    func testLoopBreakerPreventsMultiHopReloadInfiniteLoops() {
+        let flow = SignInFlow()
+        flow.begin()
+        _ = flow.decideNavigation(url: SignInFlow.address)
+        flow.committed(SignInFlow.address)
+
+        // Repeated ping-pong hops without committing must never reload the same URL twice.
+        let hopA = URL(string: "https://www.youtube.com/signin?step=1")!
+        let hopB = URL(string: "https://music.youtube.com/?hl=ja")!
+        XCTAssertEqual(flow.decideNavigation(url: hopA), .reloadInPlace)
+        // Suppose an unexpected redirect arrives before the programmatic load starts:
+        XCTAssertEqual(flow.decideNavigation(url: hopB), .reloadInPlace)
+        // Bouncing back to hopA without a commit is allowed through instead of looping.
+        XCTAssertEqual(flow.decideNavigation(url: hopA), .allow)
     }
 
     func testPostFormSubmissionsAndSubframesAreNotClobbered() {

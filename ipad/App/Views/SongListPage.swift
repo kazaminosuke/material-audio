@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
+import UIKit
 
 /// A collection page: a header, then its songs as list rows, with room for a
 /// loading or empty state in between (qml/views/SongListPage.qml).
@@ -119,48 +120,49 @@ struct SongListPage<Hero: View>: View {
                     )
                     .frame(maxWidth: 420)
                     .padding(.horizontal, margin)
+                    .padding(.vertical, 24)
                     .frame(maxWidth: .infinity, minHeight: 280)
                 } else {
                     ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
-                        VStack(spacing: 0) {
+                        SongRow(
+                            index: index,
+                            song: song,
+                            songs: songs,
+                            context: context,
+                            allowsPlaylistRemoval: allowsPlaylistRemoval,
+                            removalPlaylist: removalPlaylist
+                        )
+                        .padding(.horizontal, margin)
+                        .opacity(draggedIndex == index ? 0.55 : 1)
+                        .overlay(alignment: .top) {
                             if reorderable, dropTargetIndex == index {
                                 reorderDropMarker
                             }
-
-                            SongRow(
-                                index: index,
-                                song: song,
-                                songs: songs,
-                                context: context,
-                                allowsPlaylistRemoval: allowsPlaylistRemoval,
-                                removalPlaylist: removalPlaylist
-                            )
-                            .padding(.horizontal, margin)
-                            .opacity(draggedIndex == index ? 0.55 : 1)
-                            .modifier(ReorderDragModifier(
-                                enabled: reorderable,
-                                index: index,
-                                totalCount: songs.count,
-                                draggedIndex: $draggedIndex,
-                                dropTargetIndex: $dropTargetIndex,
-                                onMove: onMove
-                            ))
-                            .onAppear {
-                                if let onLoadMore, index >= max(0, songs.count - 12) {
-                                    onLoadMore()
-                                }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if reorderable, index == songs.count - 1, dropTargetIndex == songs.count {
+                                reorderDropMarker
                             }
                         }
-                    }
-
-                    if reorderable, dropTargetIndex == songs.count {
-                        reorderDropMarker
+                        .modifier(ReorderDragModifier(
+                            enabled: reorderable,
+                            index: index,
+                            totalCount: songs.count,
+                            draggedIndex: $draggedIndex,
+                            dropTargetIndex: $dropTargetIndex,
+                            onMove: onMove
+                        ))
+                        .onAppear {
+                            if let onLoadMore, index >= max(0, songs.count - 12) {
+                                onLoadMore()
+                            }
+                        }
                     }
                 }
 
                 if loadingMore {
                     HStack(spacing: 12) {
-                        LoadingSpinner(size: 32)
+                        LoadingSpinner()
                         StyledText(
                             loadingMoreText,
                             size: Appearance.fontSize.small,
@@ -175,6 +177,7 @@ struct SongListPage<Hero: View>: View {
             .padding(.top, Appearance.sizes.topBarHeight)
             .padding(.bottom, Appearance.sizes.playerBarClearance)
         }
+        .scrollDisabled(draggedIndex != nil)
         .coordinateSpace(name: "songListScroll")
         .overscrollStretch()
     }
@@ -184,6 +187,7 @@ struct SongListPage<Hero: View>: View {
             .fill(colors.primary)
             .frame(height: 2)
             .padding(.horizontal, margin)
+            .allowsHitTesting(false)
             .zIndex(2)
     }
 }
@@ -196,36 +200,59 @@ private struct ReorderDragModifier: ViewModifier {
     @Binding var dropTargetIndex: Int?
     let onMove: ((Int, Int) -> Void)?
 
+    @GestureState private var gestureActive = false
     private let rowHeight: CGFloat = 58
 
     func body(content: Content) -> some View {
         if enabled {
-            content.overlay(alignment: .leading) {
-                // Keep vertical touch scrolling smooth across the row body;
-                // dragging from the leading number slot reorders the playlist.
-                Color.clear
-                    .frame(width: 44, height: rowHeight)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 6)
-                            .onChanged { value in
-                                draggedIndex = index
-                                let deltaRows = Int((value.translation.height / rowHeight).rounded())
-                                let proposed = min(max(0, index + deltaRows), totalCount)
-                                dropTargetIndex = proposed
-                            }
-                            .onEnded { _ in
-                                if let from = draggedIndex, let to = dropTargetIndex,
-                                   to != from && to != from + 1 {
-                                    onMove?(from, to)
+            content
+                .overlay(alignment: .leading) {
+                    // Long-press on the leading slot locks scroll and reorders without blocking row taps.
+                    Color.clear
+                        .frame(width: 44, height: rowHeight)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(
+                            LongPressGesture(minimumDuration: 0.2)
+                                .sequenced(before: DragGesture(minimumDistance: 0))
+                                .updating($gestureActive) { value, state, _ in
+                                    if case .second(true, _) = value { state = true }
                                 }
-                                draggedIndex = nil
-                                dropTargetIndex = nil
-                            }
-                    )
-            }
+                                .onChanged { value in
+                                    guard case let .second(true, drag) = value else { return }
+                                    if draggedIndex == nil {
+                                        draggedIndex = index
+                                        dropTargetIndex = index
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    if let drag {
+                                        let deltaRows = Int((drag.translation.height / rowHeight).rounded())
+                                        dropTargetIndex = min(max(0, index + deltaRows), totalCount)
+                                    }
+                                }
+                                .onEnded { _ in
+                                    commitMove()
+                                }
+                        )
+                }
+                .onChange(of: gestureActive) { _, active in
+                    if !active && draggedIndex == index {
+                        commitMove()
+                    }
+                }
         } else {
             content
         }
+    }
+
+    private func commitMove() {
+        defer {
+            draggedIndex = nil
+            dropTargetIndex = nil
+        }
+        guard let from = draggedIndex, let slot = dropTargetIndex,
+              slot != from && slot != from + 1 else { return }
+        // Convert insertion slot (0...count) to destination array index (0..<count).
+        let destination = slot > from ? slot - 1 : slot
+        onMove?(from, destination)
     }
 }

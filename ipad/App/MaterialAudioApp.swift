@@ -85,8 +85,23 @@ struct MaterialAudioApp: App {
             MacMenuBar(
                 app: app,
                 ui: ui,
-                onFind: { ui.show(.search) },
-                onCatalogueSearch: { ui.show(.search) }
+                onFind: {
+                    let hasInPageFilter: Bool
+                    switch ui.page {
+                    case .search, .savedSongs, .likedSongs, .playlist:
+                        hasInPageFilter = true
+                    default:
+                        hasInPageFilter = false
+                    }
+                    if !hasInPageFilter {
+                        ui.show(.search)
+                    }
+                    ui.requestSearchFocus()
+                },
+                onCatalogueSearch: {
+                    ui.show(.search)
+                    ui.requestSearchFocus()
+                }
             )
         }
     }
@@ -191,6 +206,8 @@ private struct AppRootContainer: View {
             }
             .onChange(of: app.settings.language) { _, next in
                 MaterialAudioApp.applyLanguage(next, bridge: bridge)
+                app.stats.refresh()
+                app.artistInfo.refresh()
                 languageRevision += 1
             }
             .onChange(of: app.player.current?.artworkURL) { _, nextURL in
