@@ -90,12 +90,12 @@ struct ImmersiveQueueRow: View {
         .frame(minHeight: 70)
         .opacity(track.isPlayable ? 1 : 0.38)
         .background(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 14, style: .circular)
                 .fill(Color.white.opacity(current ? 0.07 : (pressed ? 0.08 : (hovered ? 0.04 : 0))))
                 .animation(still.performance ? nil : Motion.fast, value: hovered)
                 .animation(still.performance ? nil : Motion.fast, value: pressed)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .circular))
         .onHover { hovered = $0 }
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)

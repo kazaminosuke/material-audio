@@ -28,7 +28,7 @@ struct SearchField: View {
 
     var body: some View {
         let active = focused || editing
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
             Symbol("search", size: 20, color: colors.onSurfaceVariant)
                 .padding(.leading, 12)
 
@@ -49,6 +49,8 @@ struct SearchField: View {
                     .accessibilityLabel(placeholder)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 10)
+            .padding(.trailing, 12)
 
             if !text.isEmpty && width >= 100 {
                 IconButton("close", label: tr("Clear"), size: 32, iconSize: 18) {
@@ -56,16 +58,14 @@ struct SearchField: View {
                     focused = true
                 }
                 .padding(.trailing, 4)
-            } else {
-                Spacer().frame(width: 12)
             }
         }
         .frame(height: 40)
         .background(
-            Capsule()
+            Capsule(style: .circular)
                 .fill(active ? colors.surfaceContainerHighest.opacity(0.5) : colors.surfaceContainerHigh)
                 .overlay(
-                    Capsule()
+                    Capsule(style: .circular)
                         .strokeBorder(colors.primary, lineWidth: active ? 2 : 0)
                 )
         )
@@ -76,7 +76,7 @@ struct SearchField: View {
                     .onChange(of: proxy.size.width) { _, w in width = w }
             }
         )
-        .contentShape(Capsule())
+        .contentShape(Capsule(style: .circular))
         .onTapGesture {
             if !focused { focused = true }
         }

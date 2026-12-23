@@ -77,8 +77,8 @@ struct SettingsDialog: View {
                 colors.scrimOverlay
                     .ignoresSafeArea()
                     .opacity(appeared && !closing ? 1 : 0)
-                    .animation(still.performance ? nil : .easeOut(duration: 0.15), value: appeared)
-                    .animation(still.performance ? nil : .easeOut(duration: 0.12), value: closing)
+                    .animation(still.performance ? nil : .timingCurve(0.215, 0.61, 0.355, 1, duration: 0.15), value: appeared)
+                    .animation(still.performance ? nil : .timingCurve(0.215, 0.61, 0.355, 1, duration: 0.15), value: closing)
                     .onTapGesture {
                         dismiss()
                     }
@@ -91,18 +91,18 @@ struct SettingsDialog: View {
                 )
                 .frame(width: sheetWidth, height: sheetHeight)
                 .background(
-                    RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .continuous)
+                    RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .circular)
                         .fill(colors.layer0)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .continuous)
+                    RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .circular)
                         .strokeBorder(colors.layer0Border, lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .continuous))
-                .animation(still.performance ? nil : .easeOut(duration: closing ? 0.12 : 0.15)) { view in
+                .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .circular))
+                .animation(still.performance ? nil : .linear(duration: closing ? 0.12 : 0.15)) { view in
                     view.opacity(appeared && !closing ? 1 : 0)
                 }
-                .animation(still.performance ? nil : (closing ? .easeOut(duration: 0.12) : Motion.expressiveFastSpatial(0.38))) { view in
+                .animation(still.performance ? nil : (closing ? .linear(duration: 0.12) : Motion.expressiveFastSpatial(0.38))) { view in
                     view.scaleEffect(closing ? 0.97 : (appeared ? 1 : 0.94))
                 }
                 .padding(.top, window.safeAreaInsets.top)
@@ -317,9 +317,7 @@ struct SettingsDialog: View {
         let targetID = "\(result.page)::\(result.rowKey)"
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(50))
-            withAnimation(still.performance ? nil : .easeOut(duration: 0.22)) {
-                proxy.scrollTo(targetID, anchor: UnitPoint(x: 0.5, y: 0.3))
-            }
+            proxy.scrollTo(targetID, anchor: UnitPoint(x: 0.5, y: 0.3))
             highlight = SettingsHighlight(key: targetID, serial: highlight.serial + 1)
         }
     }

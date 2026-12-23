@@ -5,7 +5,6 @@ import SwiftUI
 /// (qml/views/HistoryView.qml).
 struct HistoryView: View {
     @Environment(AppModel.self) private var app
-    @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors: MaterialScheme
 
     init() {}
@@ -27,9 +26,6 @@ struct HistoryView: View {
             emptyDescription: signedIn
                 ? tr("Songs you play on YouTube Music appear here.")
                 : tr("Your saved and liked songs, albums, artists and playlists appear here once your account is connected."),
-            emptyAction: signedIn ? "" : tr("Connect Account"),
-            emptyActionSymbol: "login",
-            onEmptyAction: { ui.openSettings("account") },
             loadingMore: model.loadingMore,
             onLoadMore: model.hasMore ? { model.loadMore() } : nil
         ) {
@@ -40,7 +36,7 @@ struct HistoryView: View {
                 facts: Format.joined([Format.songCount(songs.count)], "  •  ")
             ) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: Appearance.sizes.artworkRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: Appearance.sizes.artworkRadius, style: .circular)
                         .fill(
                             LinearGradient(
                                 colors: [colors.secondary, colors.tertiary],

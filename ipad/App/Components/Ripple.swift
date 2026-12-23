@@ -70,7 +70,7 @@ struct Ripple: View {
                     bottomLeadingRadius: min(bottom, min(size.width, size.height) / 2),
                     bottomTrailingRadius: min(bottom, min(size.width, size.height) / 2),
                     topTrailingRadius: min(top, min(size.width, size.height) / 2),
-                    style: .continuous
+                    style: .circular
                 )
             )
             .onAppear { boxSize = size }

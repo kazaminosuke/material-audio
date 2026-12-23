@@ -52,7 +52,7 @@ struct StatusRow<Below: View>: View {
             rowKey: rowKey,
             control: {
                 HStack(spacing: 8) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    RoundedRectangle(cornerRadius: 4, style: .circular)
                         .fill(good ? colors.primary : colors.error)
                         .frame(width: 8, height: 8)
                     StyledText(

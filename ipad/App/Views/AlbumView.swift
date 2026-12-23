@@ -26,9 +26,6 @@ struct AlbumView: View {
             context: context,
             loading: model.loading && songs.isEmpty,
             loadingText: tr("Loading album…"),
-            showsEmpty: !model.loading && songs.isEmpty,
-            emptySymbol: "album",
-            emptyTitle: tr("No Songs"),
             loadingMore: model.loadingMore,
             onLoadMore: model.hasMore ? { model.loadMore() } : nil
         ) {

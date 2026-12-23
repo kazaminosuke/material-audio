@@ -71,12 +71,12 @@ struct StyledMenuItem: View {
                 }
             }
             .background(
-                RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .continuous)
+                RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .circular)
                     .fill(backgroundFill)
                     .animation(Motion.animation(Motion.fast, still: still), value: hovered)
                     .animation(Motion.animation(Motion.fast, still: still), value: pressed)
             )
-            .contentShape(RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .circular))
         }
         .buttonStyle(MenuItemPressStyle(pressed: $pressed))
         .disabled(!item.enabled)

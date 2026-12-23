@@ -74,7 +74,7 @@ final class SignInFlowTests: XCTestCase {
         flow.begin()
 
         // 1. Initial programmatic load of SignInFlow.address is allowed once and starts
-        //    a protected provisional programmatic chain (`ShouldNotAllow`).
+        //    a protected provisional programmatic chain (no app links).
         XCTAssertEqual(flow.decideNavigation(url: SignInFlow.address), .allow)
         XCTAssertEqual(flow.step, .page)
 
@@ -85,14 +85,14 @@ final class SignInFlowTests: XCTestCase {
         flow.finishedLoading()
 
         // 3. User presses "Next" (次へ): GET navigation on accounts.google.com is converted
-        //    ONCE to a programmatic reload so WebKit sets ShouldNotAllow for Universal Links.
+        //    ONCE to a programmatic reload so WebKit opens no Universal Links.
         let checkCookieURL = URL(string: "https://accounts.google.com/CheckCookie?continue=https%3A%2F%2Fwww.youtube.com%2Fsignin")!
         XCTAssertEqual(flow.decideNavigation(url: checkCookieURL), .reloadInPlace)
         // Immediate programmatic callback for CheckCookie is allowed and enters the protected chain.
         XCTAssertEqual(flow.decideNavigation(url: checkCookieURL), .allow)
 
         // 4. Mid-chain 302 hops (CheckCookie -> SetSID -> www.youtube.com/signin -> music.youtube.com)
-        //    all inherit WebKit's `ShouldNotAllow` from the programmatic load and MUST stay `.allow`
+        //    all inherit WebKit's no-app-links policy from the programmatic load and MUST stay `.allow`
         //    so one-time sign-in tokens and Set-Cookie chains are never broken or looped.
         let setSIDURL = URL(string: "https://accounts.youtube.com/accounts/SetSID?osidt=123")!
         XCTAssertEqual(flow.decideNavigation(url: setSIDURL), .allow)

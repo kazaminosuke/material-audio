@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-/// Preference key reporting whether the active page has scrolled past 8 pt,
-/// driving `MainView`'s top `EdgeFade`.
+/// Preference key reporting whether the active page has scrolled 8 pt past its
+/// own start, the margin under the top bar not counted (`contentY > originY + 8`), driving `MainView`'s top `EdgeFade`.
 struct PageScrolledKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) {
         value = value || nextValue()
+    }
+}
+
+extension AnyTransition {
+    /// `Reveal.shown` of the PC's pages (src/motion/Reveal.h): springs in from a
+    /// little smaller while it fades up, and shrinks away fading.
+    static func pageReveal(_ still: Stillness, overshoot: Double = 2.2) -> AnyTransition {
+        guard !still.performance else { return .identity }
+        let small = AnyTransition.scale(scale: 0.85)
+        let shown = AnyTransition.opacity.animation(.easeOut(duration: 0.2))
+            .combined(with: small.animation(Motion.outBack(0.44, overshoot: overshoot)))
+        let gone = AnyTransition.opacity.animation(.easeIn(duration: 0.15))
+            .combined(with: small.animation(.easeIn(duration: 0.17)))
+        return .asymmetric(insertion: shown, removal: gone)
     }
 }
 
@@ -89,7 +103,8 @@ struct PageHost: View {
         let step: CGFloat = switch ui.move {
         case .forward: 1
         case .back: -1
-        case .jump: 0
+        // on the PC a sidebar page is a step of the history too (LibraryStore::navigate)
+        case .jump: ui.canGoBack ? 1 : 0
         }
         entranceOpacity = 0
         entranceOffsetX = still.reduceMotion ? 0 : step * 24
@@ -98,7 +113,7 @@ struct PageHost: View {
         entranceTask = Task { @MainActor in
             await Task.yield()
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.21)) {
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.21)) {
                 entranceOpacity = 1
             }
             withAnimation(Motion.emphasizedDecel(0.35)) {

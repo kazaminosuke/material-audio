@@ -88,7 +88,7 @@ struct SoundPanel: View {
                 action: { app.sound.applyPreset(preset) }
             )))
         }
-        ui.popup(entries, at: presetButtonFrame)
+        ui.popup(entries, at: presetButtonFrame.offsetBy(dx: 0, dy: 4))
     }
 
     var body: some View {
@@ -725,7 +725,7 @@ struct SoundPanel: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
-                Capsule()
+                Capsule(style: .circular)
                     .fill(ink.opacity(modified ? 0.16 : 0.08))
             )
         }
@@ -738,6 +738,7 @@ struct SaveEqPresetDialog: View {
     @Environment(UiState.self) private var ui
 
     @State private var presetDraft = ""
+    @State private var nameFocused = false
 
     private func commitSavePreset() {
         let trimmed = presetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -756,6 +757,7 @@ struct SaveEqPresetDialog: View {
             OutlinedTextField(
                 text: $presetDraft,
                 placeholder: tr("Name"),
+                focus: $nameFocused,
                 accepted: commitSavePreset
             )
         } buttons: {
@@ -770,6 +772,12 @@ struct SaveEqPresetDialog: View {
         }
         .onAppear {
             presetDraft = app.sound.activePresetName
+        }
+        .task {
+            // once the dialog is in the window, as the PC focuses it once open
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
+            nameFocused = true
         }
     }
 }

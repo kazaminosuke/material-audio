@@ -24,7 +24,7 @@ struct PanelCard<Trailing: View, Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !title.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: 0) {
                     StyledText(
                         title,
                         size: Appearance.fontSize.small,
@@ -44,7 +44,7 @@ struct PanelCard<Trailing: View, Content: View>: View {
         .padding(.vertical, 15)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 20)
+            RoundedRectangle(cornerRadius: 20, style: .circular)
                 .fill(colors.onSurface.opacity(0.07))
         )
     }

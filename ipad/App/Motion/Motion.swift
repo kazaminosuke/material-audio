@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import Observation
 import SwiftUI
 
 /// Material 3 Expressive & end4 motion curves (`contract.md` §6, `qml/motion/*`).
@@ -175,13 +176,66 @@ struct EmphasizedCurveAnimation: CustomAnimation {
     }
 }
 
-/// Shared continuous spin clock (`UiState.spin` / `AmbientClock::spin`) evaluated
-/// on demand by `TimelineView` consumers so idle UI does zero frame work.
+/// The one turn shared by everything that spins (`UiState.spin`, UiState.qml):
+/// 0.9 rad/s while music plays, eased in and out over 900 ms (InOutSine) and
+/// held where it was in between. Evaluated on demand, so idle UI does no work.
 enum AmbientSpin {
-    /// Radians per second matching the PC's shared music spin clock (`0.9` rad/s).
+    /// Radians per second at full speed.
     static let rate: Double = 0.9
+    fileprivate static let easing: Double = 0.9
+
+    private static var changed = Date(timeIntervalSinceReferenceDate: 0)
+    private static var turned: Double = 0
+    private static var fromSpeed: Double = 0
+    private static var toSpeed: Double = 0
 
     static func value(at date: Date) -> Double {
-        date.timeIntervalSinceReferenceDate * rate
+        let elapsed = max(0, date.timeIntervalSince(changed))
+        let eased = min(elapsed, easing)
+        // the integral of the InOutSine ramp between the two speeds
+        let ramp = 0.5 * eased - 0.5 * easing / Double.pi * sin(Double.pi * eased / easing)
+        return turned + fromSpeed * eased + (toSpeed - fromSpeed) * ramp + toSpeed * (elapsed - eased)
+    }
+
+    private static func speed(at date: Date) -> Double {
+        let share = min(max(0, date.timeIntervalSince(changed)) / easing, 1)
+        return fromSpeed + (toSpeed - fromSpeed) * 0.5 * (1 - cos(Double.pi * share))
+    }
+
+    fileprivate static func head(for speed: Double) {
+        guard speed != toSpeed else { return }
+        let now = Date()
+        let turnedNow = value(at: now)
+        let speedNow = Self.speed(at: now)
+        turned = turnedNow
+        fromSpeed = speedNow
+        toSpeed = speed
+        changed = now
+    }
+}
+
+/// Whether the shared turn is moving, for the views that draw it to run their
+/// timelines by. `BurstHost`, always in the window, tells it of the music.
+@MainActor
+@Observable
+final class SpinClock {
+    static let shared = SpinClock()
+
+    private(set) var moving = false
+    @ObservationIgnored private var rest: Task<Void, Never>?
+
+    func setSpinning(_ spinning: Bool) {
+        rest?.cancel()
+        rest = nil
+        AmbientSpin.head(for: spinning ? AmbientSpin.rate : 0)
+        if spinning {
+            if !moving { moving = true }
+        } else if moving {
+            rest = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(Int(AmbientSpin.easing * 1000)))
+                guard !Task.isCancelled else { return }
+                self?.moving = false
+            }
+        }
     }
 }

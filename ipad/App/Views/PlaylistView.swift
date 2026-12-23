@@ -78,7 +78,7 @@ struct PlaylistView: View {
                             symbol: "play_arrow",
                             wavy: true,
                             burst: "play",
-                            minWidth: 120
+                            asWideAs: [HeroButtonWords(text: tr("Play"), extra: 28), HeroButtonWords(text: tr("Shuffle"))]
                         ) {
                             app.player.playInOrder(shownSongs, from: context)
                         }
@@ -90,7 +90,7 @@ struct PlaylistView: View {
                             symbol: "shuffle",
                             wavy: true,
                             burst: "play",
-                            minWidth: 120,
+                            asWideAs: [HeroButtonWords(text: tr("Play"), extra: 28), HeroButtonWords(text: tr("Shuffle"))],
                             background: colors.primaryContainer,
                             hoverBackground: colors.primaryContainerHover,
                             rippleColor: colors.primaryContainerActive,

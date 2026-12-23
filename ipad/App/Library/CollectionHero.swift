@@ -89,30 +89,32 @@ struct CollectionHero<CustomArtwork: View, Actions: View>: View {
     }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        Group {
+            if stacked {
+                VStack(alignment: .leading, spacing: 20) {
+                    artworkView
+                    detailsView
+                }
+            } else {
+                // the words end where the cover does, and start with it when they are taller
+                HStack(alignment: .top, spacing: 24) {
+                    artworkView
+                    detailsView
+                        .frame(minHeight: artworkSize, alignment: .bottom)
+                }
+            }
+        }
+        .padding(.horizontal, margin)
+        .padding(.vertical, 40)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // behind it all and as large; beside it in a stack they would be ten points high
+        .background {
             Stickers(
                 kind + title,
                 count: 5,
                 minimumSize: 80,
                 maximumSize: 230
             )
-
-            Group {
-                if stacked {
-                    VStack(alignment: .leading, spacing: 20) {
-                        artworkView
-                        detailsView
-                    }
-                } else {
-                    HStack(alignment: .bottom, spacing: 24) {
-                        artworkView
-                        detailsView
-                    }
-                }
-            }
-            .padding(.horizontal, margin)
-            .padding(.vertical, 40)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(
             GeometryReader { geo in
@@ -139,7 +141,6 @@ struct CollectionHero<CustomArtwork: View, Actions: View>: View {
                     artworkURL,
                     radius: Appearance.sizes.artworkRadius,
                     circular: circular,
-                    placeholder: kindSymbol,
                     fallbackKey: effectiveFallbackKey,
                     crop: circular
                 )
@@ -173,7 +174,7 @@ struct CollectionHero<CustomArtwork: View, Actions: View>: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(Capsule().fill(colors.primaryContainer))
+            .background(Capsule(style: .circular).fill(colors.primaryContainer))
 
             TitleText(title, size: titleSize, lines: 2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -199,7 +200,7 @@ struct CollectionHero<CustomArtwork: View, Actions: View>: View {
                         )
                         .padding(.horizontal, 9)
                         .frame(height: 24)
-                        .background(Capsule().fill(colors.surfaceContainerHigh))
+                        .background(Capsule(style: .circular).fill(colors.surfaceContainerHigh))
                     }
                 }
             }

@@ -2,7 +2,7 @@
 
 Material Audio（リポジトリ名 swiftify）に含まれる第三者のもの、配布物に同梱・リンクするもの、使う外部サービス、アイデアだけを参考にしたものを、このファイル1つにまとめた。ライセンス文そのものは配布物に同梱するファイル（[`packaging/licenses/`](packaging/licenses/) ほか、各節に記載）にある。
 
-- 確認日: 2026-12-23。`main`（`251c9f9`）時点の本体一覧に加え、iPad 版の PC UI 1:1 化とオンデバイス歌詞タイミング（`dot/ipa-pc-ui`：`ipad/timing`、`ipad/Sources/CMaterialColor`、`ShapeGeometry.swift`/`ShapeCatalog.swift`、フォント同梱）を反映。
+- 確認日: 2026-12-24。`main`（`251c9f9`）時点の本体一覧に加え、iPad 版の PC UI 1:1 化とオンデバイス歌詞タイミング（`main` に統合済み：`ipad/timing`、`ipad/Sources/CMaterialColor`、`ShapeGeometry.swift`/`ShapeCatalog.swift`、フォント同梱）を反映。
 - 作業ブランチ `claude/material-audio-overhaul-20261214`（`cd1f1b7`、main 未マージ）は、Cargo.toml・Cargo.lock・CMake の依存関係・`third_party/` を変えていない。
 - Rust クレートの一覧は `spotify-core/Cargo.lock` と `ai/Cargo.lock` に変更がないことを確認し、`packaging/licenses/rust-crates.LICENSE`・`ai-crates.LICENSE` のクレート一覧（370件・107件、重複除き 418件）と一致することを確かめた。
 - 法的な判断を確定するものではない。判断できなかった点は「未確認」と書いた。
@@ -29,9 +29,9 @@ Material Audio（リポジトリ名 swiftify）に含まれる第三者のもの
 | --- | --- | --- | --- |
 | Material Audio 本体（C++・QML・Rust・シェーダー・Swift） | GPL-3.0-or-later（[LICENSE](LICENSE)） | Copyright (C) 2026 shred0s、上流の貢献者、kazaminosuke ほか。各ファイル冒頭の表示に従う | このリポジトリ |
 | 上流の Swiftify | GPL-3.0-or-later | Copyright (C) 2026 shred0s と [上流の貢献者](https://github.com/swiftify-org/swiftify/graphs/contributors) | [swiftify-org/swiftify](https://github.com/swiftify-org/swiftify)。このリポジトリはそのフォーク |
-| GPL-3.0-only の部分 | GPL-3.0-only | 移植元の表示（[4 節](#4-移植翻案したコード)） | `src/playback/WeightedShuffle.cpp`、`spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations`、研究用の `tools/pyshiro/` |
+| GPL-3.0-only の部分 | GPL-3.0-only | 移植元の表示（[4 節](#4-移植翻案したコード)） | `src/playback/WeightedShuffle.cpp`、`ipad/Sources/MaterialAudioCore/WeightedShuffle.swift`、`spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations`、研究用の `tools/pyshiro/` |
 | iPad 用レシーバー（`receiver/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。Apple の Network・CryptoKit・AVAudioEngine を直接使い、第三者のコードは含まない（`4c7b2a0` のコミットメッセージ） |
-| iPad 版アプリ（`ipad/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。IPA は `receiver/` のコード、Apple のフレームワーク、`spotify-core`（`capi,lyric-timing` 構成、静的リンク：`ipad/timing` の `rten`・`lindera`・`mecab-ipadic`・`ai/data/{cmudict.txt,kanji.txt,letters.txt}` と既存クレート・AWS-LC・QuickJS・YouTube 用リゾルバー資産を含む）、`third_party/material-color-utilities`（`ipad/Sources/CMaterialColor/scheme.cc`）、`rounded-polygon-qmljs` の Swift 移植（`ShapeGeometry.swift`・`ShapeCatalog.swift`）、Material Symbols Rounded と Google Sans Flex フォントを含む。ライセンス文はアプリ内の `Licenses.txt` と `GoogleSansFlex-OFL.txt` にまとめる |
+| iPad 版アプリ（`ipad/`） | GPL-3.0-or-later（`WeightedShuffle.swift` と `lrclib.rs` の一部は GPL-3.0-only） | 本体と同じ | このリポジトリ。IPA は `receiver/` のコード、Apple のフレームワーク、`spotify-core`（`capi,lyric-timing` 構成、静的リンク：`ipad/timing` の `rten`・`lindera`・`mecab-ipadic`・`ai/data/{cmudict.txt,kanji.txt,letters.txt}` と既存クレート・AWS-LC・QuickJS・YouTube 用リゾルバー資産を含む）、`third_party/material-color-utilities`（`ipad/Sources/CMaterialColor/scheme.cc`）、`rounded-polygon-qmljs` の Swift 移植（`ShapeGeometry.swift`・`ShapeCatalog.swift`）、Material Symbols Rounded と Google Sans Flex フォントを含む。ライセンス文はアプリ内の `Licenses.txt` と `GoogleSansFlex-OFL.txt` にまとめる |
 | YouTube Music 接続用の Firefox アドオン（`packaging/youtube-music-connect/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ |
 
 GPL-3.0-only の部分を含むため、それを含む配布物全体は実質的に GPL-3.0 として扱う（「or later」による GPL の新しい版の選択は、GPL-3.0-only の部分には及ばない）。
@@ -94,7 +94,7 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 | `spotify-core/src/youtube/resolver_assets/CAYA.js`、`resolver.rs` のプレーヤー判定 | Caya innertube-rs `src/utils/decipher.rs` | MIT | `resolver_assets/NOTICE.md`、`CAYA-LICENSE.txt` |
 | `resolver_assets/yt.solver.*.min.js` | yt-dlp/ejs 0.8.0（ytm-rs `90b86ac` 経由、未改変） | Unlicense（同梱の meriyah は ISC、astring は MIT） | `resolver_assets/NOTICE.md` |
 | `spotify-core/src/crossfeed.rs`（ヘッドホンのクロスフィード） | [libbs2b](http://bs2b.sourceforge.net/) 3.1.0 `src/bs2b.c` の `init` と `cross_feed_d` | MIT | Copyright (c) 2005 Boris Mikhaylov。ファイル先頭と `packaging/licenses/libbs2b.LICENSE` |
-| `src/playback/WeightedShuffle.cpp`（よく聴く曲を先にするシャッフル） | [MusicBeatSP](https://github.com/Kdroidwin/MusicBeatSP) `QueueShuffle.kt` の `weightedShuffle`・`weightedScore`・`avoidIdentityShuffle`（`913376c`） | GPL-3.0-only | Copyright (C) Kdroidwin and the MusicBeatSP contributors。ファイル先頭の SPDX（`GPL-3.0-only`）、出典、改変の旨と日付 |
+| `src/playback/WeightedShuffle.cpp`、`ipad/Sources/MaterialAudioCore/WeightedShuffle.swift`（よく聴く曲を先にするシャッフル。Swift 版は 2026-12-23 に C++ 版から書き換え） | [MusicBeatSP](https://github.com/Kdroidwin/MusicBeatSP) `QueueShuffle.kt` の `weightedShuffle`・`weightedScore`・`avoidIdentityShuffle`（`913376c`） | GPL-3.0-only | Copyright (C) Kdroidwin and the MusicBeatSP contributors。ファイル先頭の SPDX（`GPL-3.0-only`）、出典、改変の旨と日付 |
 | `spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations` | MusicBeatSP `NetEaseLyrics.kt` の `removePairedChineseTranslationRows`（2026-12-01） | GPL-3.0-only | 関数のコメントとファイル先頭の SPDX（`GPL-3.0-or-later AND GPL-3.0-only`） |
 | `ai/data/kanji.txt`（中国語字体と日本語字体の対応表） | [OpenCC](https://github.com/BYVoid/OpenCC) の `STCharacters.txt`・`JPShinjitaiCharacters.txt`（`e527f74`） | Apache-2.0 | Copyright Carbo Kuo and contributors。ファイル先頭の出典と改変の旨（2026-12-11）、`packaging/licenses/opencc.LICENSE` |
 | `ai/data/cmudict.txt`（日英混在歌唱用の英語発音辞書、10,849語） | [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict)（`74790861f652b15e4ac49015a90074ad62a27690`）から主要語彙を抽出し小文字化・強勢記号除去（2026-12-19） | BSD-2-Clause | Copyright (C) 1993-2015 Carnegie Mellon University。ファイル先頭の出典・著作権表示と改変の旨、`packaging/licenses/cmudict.LICENSE` |

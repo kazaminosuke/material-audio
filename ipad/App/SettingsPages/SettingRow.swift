@@ -30,32 +30,67 @@ extension EnvironmentValues {
 
 /// Lays out a row's title/note beside its right-hand control, or drops the
 /// control underneath when there is not enough room (SettingRow.qml lines 58–66).
+/// Beside a control comes a third, unseen subview: the name alone on one line,
+/// which is what the room is reckoned by, whatever the note would take.
 private struct SettingHeadLayout: Layout {
     let hasLabels: Bool
     let hasControl: Bool
+
+    private func nameWidth(_ subviews: Subviews) -> CGFloat {
+        (subviews.count >= 3 ? subviews[2] : subviews[0]).sizeThatFits(.unspecified).width
+    }
+
+    private func isStacked(_ subviews: Subviews, controlWidth: CGFloat, width: CGFloat) -> Bool {
+        controlWidth > 0 && min(nameWidth(subviews), 240) + 16 + controlWidth > width
+    }
+
+    /// As wide as it would like, or as there is room for; the half keeps a
+    /// rounded measure from cutting its words.
+    private func controlProposal(_ ideal: CGFloat, width: CGFloat) -> ProposedViewSize {
+        ProposedViewSize(width: min(ideal + 0.5, width), height: nil)
+    }
+
+    private func onlyProposal(_ only: LayoutSubview, width: CGFloat) -> ProposedViewSize {
+        guard hasControl && !hasLabels else { return ProposedViewSize(width: width, height: nil) }
+        return controlProposal(only.sizeThatFits(.unspecified).width, width: width)
+    }
+
+    /// The symbol lines up with the name where the control is under it.
+    func explicitAlignment(
+        of guide: VerticalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGFloat? {
+        guard guide == .center, hasLabels, hasControl, subviews.count >= 2 else { return nil }
+        let controlWidth = subviews[1].sizeThatFits(.unspecified).width
+        guard isStacked(subviews, controlWidth: controlWidth, width: bounds.width) else { return nil }
+        let labels = subviews[0].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        return bounds.minY + max(12, labels.height / 2)
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 0
         if hasLabels && hasControl && subviews.count >= 2 {
             let labels = subviews[0]
             let control = subviews[1]
-            let labelsIdeal = labels.sizeThatFits(.unspecified)
             let controlIdeal = control.sizeThatFits(.unspecified)
-            let stacked = controlIdeal.width > 0 && min(labelsIdeal.width, 240) + 16 + controlIdeal.width > width
+            let stacked = isStacked(subviews, controlWidth: controlIdeal.width, width: width)
             if stacked {
                 let labelSize = labels.sizeThatFits(ProposedViewSize(width: width, height: nil))
-                let controlSize = control.sizeThatFits(ProposedViewSize(width: width, height: nil))
+                let controlSize = control.sizeThatFits(controlProposal(controlIdeal.width, width: width))
                 let gap: CGFloat = labelSize.height > 0 && controlSize.height > 0 ? 10 : 0
                 return CGSize(width: width, height: labelSize.height + gap + controlSize.height)
             } else {
-                let controlSize = control.sizeThatFits(ProposedViewSize(width: min(controlIdeal.width, width), height: nil))
-                let labelWidth = max(0, width - controlSize.width - 16)
+                let controlSize = control.sizeThatFits(controlProposal(controlIdeal.width, width: width))
+                let labelWidth = controlIdeal.width > 0 ? max(0, width - controlSize.width - 16) : width
                 let labelSize = labels.sizeThatFits(ProposedViewSize(width: labelWidth, height: nil))
                 return CGSize(width: width, height: max(labelSize.height, controlSize.height))
             }
         }
         guard let only = subviews.first else { return CGSize(width: width, height: 0) }
-        let size = only.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let size = only.sizeThatFits(onlyProposal(only, width: width))
         return CGSize(width: width, height: size.height)
     }
 
@@ -64,12 +99,11 @@ private struct SettingHeadLayout: Layout {
         if hasLabels && hasControl && subviews.count >= 2 {
             let labels = subviews[0]
             let control = subviews[1]
-            let labelsIdeal = labels.sizeThatFits(.unspecified)
             let controlIdeal = control.sizeThatFits(.unspecified)
-            let stacked = controlIdeal.width > 0 && min(labelsIdeal.width, 240) + 16 + controlIdeal.width > width
+            let stacked = isStacked(subviews, controlWidth: controlIdeal.width, width: width)
             if stacked {
                 let labelSize = labels.sizeThatFits(ProposedViewSize(width: width, height: nil))
-                let controlSize = control.sizeThatFits(ProposedViewSize(width: width, height: nil))
+                let controlSize = control.sizeThatFits(controlProposal(controlIdeal.width, width: width))
                 let gap: CGFloat = labelSize.height > 0 && controlSize.height > 0 ? 10 : 0
                 labels.place(
                     at: CGPoint(x: bounds.minX, y: bounds.minY),
@@ -79,11 +113,11 @@ private struct SettingHeadLayout: Layout {
                 control.place(
                     at: CGPoint(x: bounds.minX, y: bounds.minY + labelSize.height + gap),
                     anchor: .topLeading,
-                    proposal: ProposedViewSize(width: width, height: controlSize.height)
+                    proposal: controlProposal(controlIdeal.width, width: width)
                 )
             } else {
-                let controlSize = control.sizeThatFits(ProposedViewSize(width: min(controlIdeal.width, width), height: nil))
-                let labelWidth = max(0, width - controlSize.width - 16)
+                let controlSize = control.sizeThatFits(controlProposal(controlIdeal.width, width: width))
+                let labelWidth = controlIdeal.width > 0 ? max(0, width - controlSize.width - 16) : width
                 let labelSize = labels.sizeThatFits(ProposedViewSize(width: labelWidth, height: nil))
                 labels.place(
                     at: CGPoint(x: bounds.minX, y: bounds.midY),
@@ -93,18 +127,50 @@ private struct SettingHeadLayout: Layout {
                 control.place(
                     at: CGPoint(x: bounds.maxX, y: bounds.midY),
                     anchor: .trailing,
-                    proposal: ProposedViewSize(width: controlSize.width, height: controlSize.height)
+                    proposal: controlProposal(controlIdeal.width, width: width)
                 )
+            }
+            if subviews.count >= 3 {
+                subviews[2].place(at: bounds.origin, anchor: .topLeading, proposal: .zero)
             }
             return
         }
         guard let only = subviews.first else { return }
-        let size = only.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let size = only.sizeThatFits(onlyProposal(only, width: width))
         only.place(
             at: CGPoint(x: bounds.minX, y: bounds.midY),
             anchor: .leading,
-            proposal: ProposedViewSize(width: width, height: size.height)
+            proposal: onlyProposal(only, width: width)
         )
+    }
+}
+
+/// The head over what is below it, 8 apart where both are there: a row whose
+/// lower part shows nothing now is no taller for it (SettingRow.qml line 67).
+private struct SettingBodyLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        var height: CGFloat = 0
+        for subview in subviews {
+            let part = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+            guard part > 0 else { continue }
+            height += height > 0 ? part + 8 : part
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for subview in subviews {
+            let part = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
+            if part > 0 && y > bounds.minY { y += 8 }
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: part)
+            )
+            y += part
+        }
     }
 }
 
@@ -183,7 +249,7 @@ struct SettingRow<Control: View, Below: View>: View {
             bottomLeadingRadius: bottomRadius,
             bottomTrailingRadius: bottomRadius,
             topTrailingRadius: topRadius,
-            style: .continuous
+            style: .circular
         )
     }
 
@@ -221,7 +287,7 @@ struct SettingRow<Control: View, Below: View>: View {
                         .allowsHitTesting(false)
                 }
 
-                VStack(alignment: .leading, spacing: hasHead && hasBelow ? 8 : 0) {
+                SettingBodyLayout {
                     if hasHead {
                         HStack(alignment: .center, spacing: 16) {
                             if !symbol.isEmpty {
@@ -250,7 +316,11 @@ struct SettingRow<Control: View, Below: View>: View {
                                     HStack(spacing: 8) {
                                         control
                                     }
-                                    .fixedSize(horizontal: true, vertical: false)
+                                    if !text.isEmpty {
+                                        StyledText(text, lines: 1)
+                                            .hidden()
+                                            .accessibilityHidden(true)
+                                    }
                                 }
                             }
                         }
@@ -302,12 +372,12 @@ struct SettingRow<Control: View, Below: View>: View {
                 if !Task.isCancelled { flashOpacity = 0 }
                 return
             }
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.16)) {
                 flashOpacity = 1
             }
-            try? await Task.sleep(for: .milliseconds(700))
+            try? await Task.sleep(for: .milliseconds(160 + 700))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.7)) {
+            withAnimation(.timingCurve(0.455, 0.03, 0.515, 0.955, duration: 0.7)) {
                 flashOpacity = 0
             }
         }

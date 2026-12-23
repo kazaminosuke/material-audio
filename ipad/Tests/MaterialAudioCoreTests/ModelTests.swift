@@ -156,7 +156,7 @@ final class ModelsAndQueryTests: XCTestCase {
         XCTAssertFalse(card.isLocal)
         XCTAssertFalse(card.isSmart)
         XCTAssertEqual(card.songCount, -1)
-        XCTAssertEqual(card.visibility, .private)
+        XCTAssertNil(card.visibility) // the service did not say
         XCTAssertEqual(card.shareURL?.absoluteString, "https://music.youtube.com/playlist?list=PLtest123")
 
         let localCard = Card(kind: .playlist, id: "local:abc", title: "Local")

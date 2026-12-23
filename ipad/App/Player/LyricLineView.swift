@@ -26,6 +26,7 @@ struct LyricLineView: View {
     @State private var hovered = false
     @State private var highlighted = false
     @State private var rippleOffset: CGFloat = 0
+    @State private var restWidth: CGFloat = 0
     @State private var flashTask: Task<Void, Never>?
     @State private var rippleTask: Task<Void, Never>?
 
@@ -70,7 +71,7 @@ struct LyricLineView: View {
     private var inset: CGFloat { grand ? 24 : 0 }
     private var verticalPadding: CGFloat { grand ? 22 : 0 }
     private var restingScale: CGFloat { grand ? 0.96 : 0.9 }
-    private var alignment: HorizontalAlignment { line.alternate ? .trailing : .leading }
+    private var alignment: HorizontalAlignment { line.alternate && !line.rest ? .trailing : .leading }
     private var wordSweepEnabled: Bool {
         app.settings.smoothLyrics && synchronized && active
     }
@@ -115,14 +116,14 @@ struct LyricLineView: View {
                         cornerRadius: min(32, geo.size.height / 2)
                     )
                     .frame(
-                        width: line.rest ? min(geo.size.width, textSize * 1.5 + 2 * inset + 12) : geo.size.width,
+                        width: line.rest ? min(geo.size.width, restWidth + 2 * inset + 12) : geo.size.width,
                         height: geo.size.height
                     )
                     .animation(still.performance ? nil : .easeInOut(duration: 0.32), value: active)
                 }
             }
 
-            RoundedRectangle(cornerRadius: grand ? 20 : 12)
+            RoundedRectangle(cornerRadius: grand ? 20 : 12, style: .circular)
                 .fill(resolvedInk.opacity(highlighted ? 0.13 : (hovered && synchronized ? 0.05 : 0)))
                 .padding(grand ? 0 : -8)
                 .animation(still.performance ? nil : .easeOut(duration: 0.18), value: highlighted)
@@ -131,6 +132,13 @@ struct LyricLineView: View {
             VStack(alignment: alignment, spacing: 0) {
                 if line.rest {
                     LyricRest(fontSize: textSize, color: resolvedInk)
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear
+                                    .onAppear { restWidth = geo.size.width }
+                                    .onChange(of: geo.size.width) { _, width in restWidth = width }
+                            }
+                        )
                         .padding(.leading, grand ? 6 : 0)
                         .opacity(presence)
                         .animation(fadeAnimation, value: presence)

@@ -8,8 +8,8 @@ struct PlaybackPage: View {
 
     private let shuffleModes: [ShuffleMode] = [.random, .favourites, .spread]
 
-    private var shuffleNote: String {
-        switch app.settings.shuffleMode {
+    static func shuffleNote(_ mode: ShuffleMode) -> String {
+        switch mode {
         case .favourites:
             return tr("Songs you have played often, and lately, tend to come sooner. Every song still comes.")
         case .spread:
@@ -85,7 +85,7 @@ struct PlaybackPage: View {
 
                 ConfigSelection(
                     text: tr("Shuffle order"),
-                    note: shuffleNote,
+                    note: Self.shuffleNote(settings.shuffleMode),
                     rowKey: "shuffleModeSelection",
                     currentIndex: shuffleModes.firstIndex(of: settings.shuffleMode) ?? 0,
                     segments: [

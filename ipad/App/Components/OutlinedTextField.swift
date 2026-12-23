@@ -12,6 +12,8 @@ struct OutlinedTextField: View {
     let labelRises: Bool
     let compact: Bool
     let lines: ClosedRange<Int>
+    /// follows the field's focus, and sets it: QML's `inputItem.forceActiveFocus()`
+    let focus: Binding<Bool>?
     let accepted: () -> Void
 
     @FocusState private var focused: Bool
@@ -22,6 +24,7 @@ struct OutlinedTextField: View {
         labelRises: Bool = false,
         compact: Bool = false,
         lines: ClosedRange<Int> = 1 ... 1,
+        focus: Binding<Bool>? = nil,
         accepted: @escaping () -> Void = {}
     ) {
         self._text = text
@@ -29,6 +32,7 @@ struct OutlinedTextField: View {
         self.labelRises = labelRises
         self.compact = compact
         self.lines = lines
+        self.focus = focus
         self.accepted = accepted
     }
 
@@ -40,7 +44,7 @@ struct OutlinedTextField: View {
         if compact && !labelRises && lines.lowerBound <= 1 {
             return 40
         }
-        let lineSpacing: CGFloat = 20
+        let lineSpacing: CGFloat = 19
         let contentHeight = CGFloat(max(1, lines.lowerBound)) * lineSpacing + 26
         return (labelRises ? 8 : 0) + max(48, contentHeight)
     }
@@ -57,7 +61,7 @@ struct OutlinedTextField: View {
                 )
                 .padding(.horizontal, compact ? 12 : 16)
                 .offset(y: labelRisen ? 7 : (labelRises ? 17 : (compact ? 10 : 13)))
-                .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.120), still: still), value: labelRisen)
+                .animation(Motion.animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.120), still: still), value: labelRisen)
                 .allowsHitTesting(false)
             }
 
@@ -82,14 +86,23 @@ struct OutlinedTextField: View {
         }
         .frame(minHeight: minHeight, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .continuous)
+            RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .circular)
                 .fill(Color.clear)
                 .overlay(
-                    RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .continuous)
+                    RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .circular)
                         .strokeBorder(focused ? colors.primary : colors.outline, lineWidth: focused ? 2 : 1)
                 )
         )
-        .contentShape(RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .circular))
         .onTapGesture { focused = true }
+        .onAppear {
+            if focus?.wrappedValue == true { focused = true }
+        }
+        .onChange(of: focus?.wrappedValue ?? false) { _, wanted in
+            if focus != nil && focused != wanted { focused = wanted }
+        }
+        .onChange(of: focused) { _, now in
+            if let focus, focus.wrappedValue != now { focus.wrappedValue = now }
+        }
     }
 }

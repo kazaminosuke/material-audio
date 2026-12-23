@@ -51,7 +51,7 @@ struct StyledDialog<Content: View, Buttons: View>: View {
                 colors.scrimOverlay
                     .ignoresSafeArea()
                     .opacity(shown ? 1 : 0)
-                    .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: shown ? 0.150 : 0.120), still: still), value: shown)
+                    .animation(Motion.animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: shown ? 0.150 : 0.120), still: still), value: shown)
                     .onTapGesture { dismiss() }
 
                 VStack(alignment: .leading, spacing: 16) {
@@ -87,14 +87,15 @@ struct StyledDialog<Content: View, Buttons: View>: View {
                 .frame(width: maxDialogWidth)
                 .frame(maxHeight: maxDialogHeight)
                 .background(
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    RoundedRectangle(cornerRadius: 28, style: .circular)
                         .fill(colors.surfaceContainerHigh)
                 )
                 .animation(Motion.animation(.linear(duration: shown ? 0.150 : 0.120), still: still)) { view in
                     view.opacity(shown ? 1 : 0)
                 }
                 .animation(Motion.animation(Motion.expressiveFastSpatial(0.350), still: still)) { view in
-                    view.scaleEffect(shown ? 1 : 0.9)
+                    // going, it only fades
+                    view.scaleEffect(shown || dismissing ? 1 : 0.9)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)

@@ -62,7 +62,10 @@ struct LoadingSpinner: View {
             let fromName = Self.sequence[stepIndex % Self.sequence.count]
             let toName = Self.sequence[(stepIndex + 1) % Self.sequence.count]
             let turn = (elapsed / Self.turnPeriod * 360.0).truncatingRemainder(dividingBy: 360.0)
-            let kick = Double(stepIndex) * 90.0 + easedMorph * 90.0
+            // the kick is a spring of its own (stiffness and damping), not the morph's curve
+            let kickTime = rawT * Self.stepDuration
+            let kickLeft = exp(-9.375 * kickTime) * (cos(9.98 * kickTime) + 0.939 * sin(9.98 * kickTime))
+            let kick = (Double(stepIndex) + 1 - kickLeft) * 90.0
             MaterialShape(fromName, morphTo: toName, morph: easedMorph, angle: (turn + kick).truncatingRemainder(dividingBy: 360.0))
                 .fill(fillColor)
         } else {

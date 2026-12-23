@@ -32,7 +32,7 @@ struct AboutPage: View {
                             .interpolation(.high)
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 56, height: 56)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .circular))
 
                         VStack(alignment: .leading, spacing: 2) {
                             StyledText(
@@ -76,13 +76,11 @@ struct AboutPage: View {
                 SettingRow(
                     text: tr("Play Loading Test"),
                     note: tr("plays a song that never finishes loading, so the visualizers loading animation can be watched"),
+                    symbol: "hourglass_empty",
                     available: settings.debuggingEnabled,
+                    interactive: true,
                     rowKey: "playLoadingTest",
-                    control: {
-                        TextButton(tr("Play"), variant: .tonal) {
-                            app.player.playLoadingTest()
-                        }
-                    }
+                    action: { app.player.playLoadingTest() }
                 )
             }
         }

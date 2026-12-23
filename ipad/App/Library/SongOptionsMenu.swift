@@ -47,10 +47,7 @@ enum SongOptionsMenu {
             items.append(.item(MenuItem(
                 text: liked ? tr("Remove Like") : tr("Like Song"),
                 symbol: "thumb_up",
-                action: {
-                    if !liked { burstAtMenu("hearts") }
-                    app.library.toggleLiked(song)
-                }
+                action: { app.library.toggleLiked(song) }
             )))
 
             let disliked = app.library.isDisliked(song)
@@ -188,18 +185,10 @@ enum SongOptionsMenu {
                 symbol: "add",
                 action: { ui.dialog = .newLocalPlaylist(first: song) }
             )))
-        } else if app.library.signedIn {
-            if !submenu.isEmpty { submenu.append(.separator) }
-            submenu.append(.item(MenuItem(
-                text: tr("New Playlist…"),
-                symbol: "add",
-                action: { ui.dialog = .newPlaylist(first: song) }
-            )))
         }
         if !submenu.isEmpty {
             items.append(.item(MenuItem(
                 text: tr("Add to Playlist"),
-                symbol: "playlist_add",
                 submenu: submenu
             )))
         }

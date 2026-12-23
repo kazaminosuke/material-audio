@@ -17,6 +17,9 @@ struct Sidebar: View {
 
     @State private var collapsingAll = false
     @State private var collapseTask: Task<Void, Never>?
+    /// When the rows of every playlist were last put in: only those cascade in,
+    /// not the ones scrolled to later.
+    @State private var allExpandedAt = Date()
 
     private var signedIn: Bool { app.library.signedIn }
 
@@ -26,6 +29,7 @@ struct Sidebar: View {
 
     private func toggleAllPlaylists() {
         if !app.settings.allPlaylistsExpanded {
+            allExpandedAt = Date()
             app.settings.allPlaylistsExpanded = true
             return
         }
@@ -67,6 +71,10 @@ struct Sidebar: View {
             )))
         }
         return entries
+    }
+
+    private var pinnedOpen: Bool {
+        app.settings.pinnedPlaylistsExpanded && !(rail && app.library.pinnedPlaylists.isEmpty)
     }
 
     private var localSelected: Bool {
@@ -206,29 +214,32 @@ struct Sidebar: View {
                         .animation(still.performance ? nil : Motion.small, value: app.settings.pinnedPlaylistsExpanded)
                     }
 
-                    if app.settings.pinnedPlaylistsExpanded {
-                        VStack(alignment: .leading, spacing: 2) {
-                            if app.library.pinnedPlaylists.isEmpty && !rail {
-                                StyledText(
-                                    tr("No playlists"),
-                                    size: Appearance.fontSize.smaller,
-                                    color: colors.onSurfaceVariant,
-                                    lines: 1
-                                )
-                                .padding(.leading, 28)
-                                .frame(height: 28, alignment: .leading)
-                            } else {
-                                ForEach(app.library.pinnedPlaylists) { playlist in
-                                    playlistRow(playlist)
-                                }
+                    // The pinned group opens and shuts on a spring, cut to its height
+                    VStack(alignment: .leading, spacing: 2) {
+                        if app.library.pinnedPlaylists.isEmpty && !rail {
+                            StyledText(
+                                tr("No playlists"),
+                                size: Appearance.fontSize.smaller,
+                                color: colors.onSurfaceVariant,
+                                lines: 1
+                            )
+                            .padding(.leading, 28)
+                            .frame(height: 28, alignment: .leading)
+                        } else {
+                            ForEach(app.library.pinnedPlaylists) { playlist in
+                                playlistRow(playlist)
                             }
                         }
-                        .animation(
-                            still.performance ? nil : .easeOut(duration: 0.22),
-                            value: app.settings.pinnedPlaylistsExpanded
-                        )
-                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(pinnedOpen ? 1 : 0)
+                    .animation(still.performance ? nil : .easeOut(duration: 0.22), value: pinnedOpen)
+                    .frame(height: pinnedOpen ? nil : 0, alignment: .top)
+                    .clipped()
+                    // shut, it takes no gap either
+                    .padding(.bottom, pinnedOpen ? 0 : -2)
+                    .allowsHitTesting(pinnedOpen)
+                    .accessibilityHidden(!pinnedOpen)
 
                     NavigationItem(
                         tr("All Playlists"),
@@ -266,7 +277,8 @@ struct Sidebar: View {
                         ForEach(Array(app.library.playlists.enumerated()), id: \.element.id) { index, playlist in
                             CascadingPlaylistNavRow(
                                 index: index,
-                                collapsing: collapsingAll
+                                collapsing: collapsingAll,
+                                cascades: Date().timeIntervalSince(allExpandedAt) < 0.5
                             ) {
                                 playlistRow(playlist)
                             }
@@ -309,6 +321,7 @@ struct Sidebar: View {
         ) {
             if pinned {
                 Symbol("push_pin", size: 14, fill: 1, color: colors.primary)
+                    .transition(.pageReveal(still))
             }
         }
         .onMenuRequest { menuEntries(for: playlist) }
@@ -318,10 +331,17 @@ struct Sidebar: View {
 private struct CascadingPlaylistNavRow<Content: View>: View {
     let index: Int
     let collapsing: Bool
-    @ViewBuilder let content: () -> Content
+    let content: () -> Content
 
     @Environment(\.stillness) private var still
-    @State private var appeared = false
+    @State private var appeared: Bool
+
+    init(index: Int, collapsing: Bool, cascades: Bool, @ViewBuilder content: @escaping () -> Content) {
+        self.index = index
+        self.collapsing = collapsing
+        self.content = content
+        self._appeared = State(initialValue: !cascades)
+    }
 
     var body: some View {
         let clamped = min(max(index, 0), 12)

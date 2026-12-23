@@ -84,7 +84,7 @@ struct RankRow: View {
         Button(action: action) {
             ZStack(alignment: .leading) {
                 // Background + share wash from the left
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .circular)
                     .fill(
                         current ? colors.primary.opacity(0.08)
                             : hovered ? colors.onSurface.opacity(0.05)
@@ -93,14 +93,14 @@ struct RankRow: View {
                     .overlay(alignment: .leading) {
                         GeometryReader { geo in
                             let clamped = max(0, min(1, share))
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 12, style: .circular)
                                 .fill(colors.primary.opacity(podium ? 0.10 : 0.06))
                                 .frame(width: geo.size.width * clamped)
                                 .animation(still.performance ? nil : .easeOut(duration: 0.5), value: clamped)
                         }
                     }
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: 12, style: .circular)
                             .strokeBorder(colors.secondary.opacity(0), lineWidth: 2)
                     )
                     .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
@@ -123,7 +123,6 @@ struct RankRow: View {
                         radius: 8,
                         circular: circular,
                         placeholder: placeholderSymbol,
-                        fallbackKey: name,
                         squiggle: false
                     )
                     .frame(width: 42, height: 42)
@@ -172,7 +171,7 @@ struct RankRow: View {
                 .padding(.trailing, 14)
             }
             .frame(height: 60)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .circular))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }

@@ -179,20 +179,22 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
     private let textQueue = DispatchQueue(label: "org.swiftify.materialaudio.timing.text", qos: .userInitiated)
     private var audioHandle: OpaquePointer?
     private var textHandle: OpaquePointer?
+    /// How long an unused model or dictionary stays in memory. The PC's helper
+    /// process ends after the same time (`kIdleMs` in src/ai/AiHelper.cpp).
+    private let idle: TimeInterval
+    /// Jobs done so far, each touched on its own queue only.
+    private var audioJobs: UInt64 = 0
+    private var textJobs: UInt64 = 0
 
-    public init() {}
+    public init(idle: TimeInterval = 45) {
+        self.idle = idle
+    }
 
     deinit {
-        audioQueue.sync {
-            if let handle = lock.withLock({ let h = audioHandle; audioHandle = nil; return h }) {
-                swiftify_timing_free(handle)
-            }
-        }
-        textQueue.sync {
-            if let handle = lock.withLock({ let h = textHandle; textHandle = nil; return h }) {
-                swiftify_timing_free(handle)
-            }
-        }
+        // A queued job holds on to self, so nothing runs on the handles any
+        // more. The last one may end here on its own queue: never wait for it.
+        if let audioHandle { swiftify_timing_free(audioHandle) }
+        if let textHandle { swiftify_timing_free(textHandle) }
     }
 
     public static func defaultThreadCount() -> Int {
@@ -224,10 +226,42 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
     }
 
     public func releaseModel() {
-        audioQueue.async { [self] in
-            if let handle = lock.withLock({ let h = audioHandle; audioHandle = nil; return h }) {
-                swiftify_timing_free(handle)
-            }
+        audioQueue.async { [self] in dropAudioHandle() }
+    }
+
+    /// Whether the model or the dictionary is held in memory.
+    var holdsMemory: Bool { lock.withLock { audioHandle != nil || textHandle != nil } }
+
+    /// On `audioQueue`, where nothing else runs on the handle.
+    private func dropAudioHandle() {
+        if let handle = lock.withLock({ let h = audioHandle; audioHandle = nil; return h }) {
+            swiftify_timing_free(handle)
+        }
+    }
+
+    /// On `textQueue`, likewise.
+    private func dropTextHandle() {
+        if let handle = lock.withLock({ let h = textHandle; textHandle = nil; return h }) {
+            swiftify_timing_free(handle)
+        }
+    }
+
+    /// Lets the model go when no other song is timed for a while.
+    private func audioJobEnded() {
+        audioJobs &+= 1
+        let last = audioJobs
+        audioQueue.asyncAfter(deadline: .now() + idle) { [weak self] in
+            guard let self, self.audioJobs == last else { return }
+            self.dropAudioHandle()
+        }
+    }
+
+    private func textJobEnded() {
+        textJobs &+= 1
+        let last = textJobs
+        textQueue.asyncAfter(deadline: .now() + idle) { [weak self] in
+            guard let self, self.textJobs == last else { return }
+            self.dropTextHandle()
         }
     }
 
@@ -274,6 +308,8 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
                         continuation.resume(throwing: CancellationError())
                         return
                     }
+
+                    defer { audioJobEnded() }
 
                     let box = TimingProgressBox(progress)
                     var ok = false
@@ -372,6 +408,7 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
                         continuation.resume(throwing: DeviceTimingError.failed("init"))
                         return
                     }
+                    defer { textJobEnded() }
                     var ok = false
                     let rawPtr = json.withCString { cJson in
                         swiftify_timing_run(handle, cJson, nil, 0, nil, nil, &ok)

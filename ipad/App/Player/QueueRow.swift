@@ -82,10 +82,10 @@ struct QueueRow: View {
         .frame(minHeight: 54)
         .opacity(track.isPlayable ? 1 : 0.38)
         .background(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 10, style: .circular)
                 .fill(hovered && !current ? colors.layer1Hover : .clear)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .circular))
         .onHover { hovered = $0 }
         .onTapGesture {
             if !current {

@@ -50,7 +50,7 @@ struct PlayButton: View {
             color: color ?? colors.primary,
             size: size,
             label: label,
-            spinRate: playing ? 25 : 0,
+            spinRate: 25,
             hoverColor: hoverColor
         ) {
             if !playing {

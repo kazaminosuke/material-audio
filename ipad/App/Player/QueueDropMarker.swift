@@ -88,7 +88,7 @@ struct QueueDropMarker: View {
 
     var body: some View {
         if state.active {
-            RoundedRectangle(cornerRadius: 1)
+            RoundedRectangle(cornerRadius: 1, style: .circular)
                 .fill(color ?? colors.primary)
                 .frame(height: 2)
                 .offset(y: state.markerY - 1)

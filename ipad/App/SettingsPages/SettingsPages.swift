@@ -82,7 +82,14 @@ struct SettingsPages: View {
         guard !words.isEmpty else { return [] }
 
         let pagesByName = Dictionary(uniqueKeysWithValues: allPages.map { ($0.name, $0) })
-        let catalog = searchIndex(app: app)
+        var catalog = searchIndex(app: app)
+        // the rows that lists make, where their pages have them
+        if let place = catalog.firstIndex(where: { $0.rowKey == "resetProviderOrder" }) {
+            catalog.insert(contentsOf: lyricsProviderEntries(app: app), at: place)
+        }
+        if let place = catalog.firstIndex(where: { $0.rowKey == "addYourMusic" }) {
+            catalog.insert(contentsOf: localSourceEntries(app: app), at: place)
+        }
         var results: [SettingsSearchResult] = []
         results.reserveCapacity(16)
 
@@ -134,7 +141,7 @@ struct SettingsPages: View {
             guard !still.performance else { return }
             arrivalOpacity = 0
             arrivalOffset = 16
-            withAnimation(.easeOut(duration: 0.22)) {
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.22)) {
                 arrivalOpacity = 1
             }
             withAnimation(Motion.emphasizedDecel(0.38)) {
@@ -168,6 +175,32 @@ struct SettingsPages: View {
             self.keywords = keywords
             self.rowKey = rowKey
             self.available = available
+        }
+    }
+
+    @MainActor
+    private static func lyricsProviderEntries(app: AppModel) -> [SearchEntry] {
+        app.settings.externalLyricsOrder.enumerated().map { index, id in
+            let row = LyricsPage.providerRow(id, at: index)
+            return SearchEntry(
+                page: "lyrics", section: tr("Sources"),
+                title: row.text,
+                note: row.note,
+                rowKey: "lyricsProviderRow_\(id)",
+                available: app.settings.externalLyricsEnabled
+            )
+        }
+    }
+
+    @MainActor
+    private static func localSourceEntries(app: AppModel) -> [SearchEntry] {
+        app.localFiles.sources.map { source in
+            SearchEntry(
+                page: "library", section: tr("Local Files"),
+                title: source.name,
+                note: source.detail,
+                rowKey: "localSource_\(source.id)"
+            )
         }
     }
 
@@ -231,7 +264,7 @@ struct SettingsPages: View {
             SearchEntry(
                 page: "playback", section: tr("Queue"),
                 title: tr("Shuffle order"),
-                note: tr("Every order is as likely as any other."),
+                note: PlaybackPage.shuffleNote(s.shuffleMode),
                 rowKey: "shuffleModeSelection"
             ),
             SearchEntry(
@@ -341,6 +374,12 @@ struct SettingsPages: View {
                 note: tr("The current song comes first. At zero, only its lyrics are requested. External sources follow the settings below."),
                 rowKey: "lyricsLookahead",
                 available: s.lyricsTimingMode != .off || s.externalLyricsEnabled
+            ),
+            SearchEntry(
+                page: "lyrics", section: tr("Prepare lyrics"),
+                title: tr("Automatic timing status"),
+                rowKey: "lyricsPreparationStatus",
+                available: aiAvailable && !app.lyricsTools.preparationStatus.isEmpty
             ),
             SearchEntry(
                 page: "lyrics", section: tr("Sources"),
@@ -579,6 +618,13 @@ struct SettingsPages: View {
                 title: tr("Debugging shortcuts"),
                 note: tr("Adds a seconds dial to the sleep timer, and a song that never finishes loading."),
                 rowKey: "debuggingEnabled"
+            ),
+            SearchEntry(
+                page: "about", section: tr("Debugging"),
+                title: tr("Play Loading Test"),
+                note: tr("plays a song that never finishes loading, so the visualizers loading animation can be watched"),
+                rowKey: "playLoadingTest",
+                available: s.debuggingEnabled
             ),
         ]
     }

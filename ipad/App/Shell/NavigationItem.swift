@@ -85,10 +85,10 @@ struct NavigationItem<Trailing: View>: View {
                 HStack(spacing: 2) {
                     trailing()
                 }
-                .padding(.leading, 4)
+                .padding(.leading, 8)
                 .padding(.trailing, 8)
             } else if !compact {
-                Spacer().frame(width: 8)
+                Spacer().frame(width: 16)
             }
         }
         .frame(maxWidth: .infinity)
@@ -96,7 +96,7 @@ struct NavigationItem<Trailing: View>: View {
         .background {
             ZStack {
                 // Unselected state layer
-                Capsule()
+                Capsule(style: .circular)
                     .fill(
                         !selected && pressed
                             ? colors.layer1Active
@@ -110,7 +110,7 @@ struct NavigationItem<Trailing: View>: View {
                     let openness: CGFloat = selected ? 1 : 0
                     let pillWidth = geo.size.width * (0.35 + 0.65 * openness)
                     WavyClip(radius: height / 2, wavy: selected && hovered, depth: 2, wavelength: 14) {
-                        Capsule()
+                        Capsule(style: .circular)
                             .fill(
                                 pressed ? colors.secondaryContainerActive
                                     : hovered ? colors.secondaryContainerHover
@@ -129,10 +129,10 @@ struct NavigationItem<Trailing: View>: View {
                 }
 
                 // Focus ring role preserved for visual parity
-                Capsule()
+                Capsule(style: .circular)
                     .strokeBorder(colors.secondary.opacity(0), lineWidth: 2)
             }
-            .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.full, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.full, style: .circular))
         }
         .onHover { hovered = $0 }
         .help(compact ? text : "")
@@ -197,7 +197,6 @@ private struct NavigationItemContent: View {
                     artworkURL,
                     radius: 5,
                     circular: false,
-                    placeholder: "queue_music",
                     fallbackKey: fallbackKey
                 )
                 .frame(width: 24, height: 24)
@@ -211,7 +210,7 @@ private struct NavigationItemContent: View {
                             weight: hovered ? 600 : 400,
                             color: colors.onSurfaceVariant
                         )
-                        .transition(.opacity.combined(with: .scale(scale: 0.7)))
+                        .transition(.pageReveal(still))
                     }
                     if selected {
                         ShapeIcon(
@@ -225,11 +224,10 @@ private struct NavigationItemContent: View {
                             keepsShape: keepsShape,
                             hovered: hovered
                         )
-                        .transition(.scale(scale: 0.5).combined(with: .opacity))
+                        .transition(.pageReveal(still, overshoot: 2.4))
                     }
                 }
                 .frame(width: 24, height: 24)
-                .animation(still.performance ? nil : Motion.outBack(0.32, overshoot: 2.4), value: selected)
             }
 
             if !compact {

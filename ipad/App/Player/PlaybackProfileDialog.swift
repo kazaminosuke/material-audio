@@ -85,7 +85,7 @@ struct PlaybackProfileDialog: View {
                 }
             ))
         }
-        ui.popup(entries, at: curveButtonFrame)
+        ui.popup(entries, at: curveButtonFrame.offsetBy(dx: 0, dy: 4))
     }
 
     var body: some View {
@@ -96,7 +96,7 @@ struct PlaybackProfileDialog: View {
             width: 480,
             onDismiss: dismiss
         ) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 choiceBlock(
                     label: tr("Speed"),
                     segments: [Segment(text: tr("Settings")), Segment(text: tr("Its own"))],

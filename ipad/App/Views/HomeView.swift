@@ -6,6 +6,7 @@ struct HomeView: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
 
     @State private var containerWidth: CGFloat = 900
     @State private var greetingHovered = false
@@ -84,19 +85,14 @@ struct HomeView: View {
                 Stickers("home", count: 5)
                     .frame(maxWidth: .infinity)
                     .frame(height: 260)
+                    .padding(.top, Appearance.sizes.topBarHeight)
 
                 VStack(alignment: .leading, spacing: Appearance.sizes.sectionGap) {
-                    GeometryReader { geo in
-                        let minY = geo.frame(in: .named("homeScroll")).minY
-                        Color.clear
-                            .preference(key: PageScrolledKey.self, value: minY < Appearance.sizes.topBarHeight + 16)
-                    }
-                    .frame(height: 0)
-
                     // Heading + time-of-day greeting
                     VStack(alignment: .leading, spacing: 6) {
-                        TitleText("Material Audio", size: Appearance.fontSize.display, lines: 1)
-                            .kerning(-0.8)
+                        // a TitleText with its own spacing, which TitleText would override
+                        StyledText("Material Audio", size: Appearance.fontSize.display, weight: .bold, rounded: true)
+                            .tracking(-0.8)
 
                         HStack(spacing: 10) {
                             ShapeIcon(
@@ -132,12 +128,14 @@ struct HomeView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 220)
+                        .transition(.pageReveal(still))
                     }
 
                     // Spotlight card: what is playing, or what played last
                     if !initialLoading, let song = spotlightSong {
                         spotlightCard(song)
                             .padding(.horizontal, margin)
+                            .transition(.pageReveal(still))
                     }
 
                     // Two library shortcuts
@@ -160,6 +158,7 @@ struct HomeView: View {
                             }
                         }
                         .padding(.horizontal, margin)
+                        .transition(.pageReveal(still))
                     }
 
                     // Recommended Songs
@@ -175,14 +174,13 @@ struct HomeView: View {
                                 title: song.title,
                                 fallbackKey: song.uri,
                                 subtitle: song.artist,
-                                badgeSymbol: "play_arrow",
                                 cardID: song.id,
-                                launchesHero: false,
-                                menuEntries: { SongOptionsMenu.entries(for: song, app: app, ui: ui) }
+                                launchesHero: false
                             ) {
                                 app.player.play(app.library.recommendedSongs, at: index)
                             }
                         }
+                        .transition(.pageReveal(still))
                     }
 
                     // Recommended Playlists
@@ -195,7 +193,6 @@ struct HomeView: View {
                         ) { _, playlist in
                             MediaCard(
                                 artworkURL: playlist.artworkURL,
-                                placeholderSymbol: "queue_music",
                                 title: playlist.title,
                                 fallbackKey: playlist.id,
                                 subtitle: playlist.ownerDisplayName,
@@ -204,24 +201,21 @@ struct HomeView: View {
                                 ui.open(.playlist(playlist))
                             }
                         }
+                        .transition(.pageReveal(still))
                     }
 
                     // Refresh / Load more recommendations
                     HStack(spacing: 8) {
                         TextButton(
                             tr("Refresh Home"),
-                            symbol: "refresh",
-                            busy: app.library.loadingHome
+                            symbol: "refresh"
                         ) {
                             app.library.refreshHome()
                         }
                         .disabled(app.library.loadingHome)
 
                         if app.library.homeHasMore {
-                            TextButton(
-                                tr("Load more recommendations"),
-                                busy: app.library.loadingMoreHome
-                            ) {
+                            TextButton(tr("Load more recommendations")) {
                                 app.library.loadMoreHome()
                             }
                             .disabled(app.library.loadingHome || app.library.loadingMoreHome)
@@ -241,7 +235,6 @@ struct HomeView: View {
                         ) { _, playlist in
                             MediaCard(
                                 artworkURL: playlist.artworkURL,
-                                placeholderSymbol: "queue_music",
                                 title: playlist.title,
                                 fallbackKey: playlist.id.isEmpty ? playlist.title : playlist.id,
                                 subtitle: playlist.isSmart
@@ -252,6 +245,7 @@ struct HomeView: View {
                                 ui.open(.playlist(playlist))
                             }
                         }
+                        .transition(.pageReveal(still))
                     }
 
                     // Your Playlists
@@ -266,7 +260,6 @@ struct HomeView: View {
                         ) { _, playlist in
                             MediaCard(
                                 artworkURL: playlist.artworkURL,
-                                placeholderSymbol: "queue_music",
                                 title: playlist.title,
                                 fallbackKey: playlist.id.isEmpty ? playlist.title : playlist.id,
                                 subtitle: playlist.ownerDisplayName,
@@ -275,6 +268,7 @@ struct HomeView: View {
                                 ui.open(.playlist(playlist))
                             }
                         }
+                        .transition(.pageReveal(still))
                     }
 
                     // Recently Played
@@ -289,7 +283,6 @@ struct HomeView: View {
                             MediaCard(
                                 artworkURL: song.artworkURL,
                                 title: song.title,
-                                fallbackKey: song.id,
                                 subtitle: song.artist,
                                 current: current,
                                 badgeSymbol: current && app.player.playing ? "graphic_eq" : "play_arrow",
@@ -300,6 +293,7 @@ struct HomeView: View {
                                 app.player.play(app.library.recentlyPlayed, at: index)
                             }
                         }
+                        .transition(.pageReveal(still))
                     }
 
                     // Artists in Your Rotation
@@ -312,9 +306,7 @@ struct HomeView: View {
                         ) { _, artist in
                             MediaCard(
                                 artworkURL: artist.artworkURL,
-                                placeholderSymbol: "person",
                                 title: artist.title,
-                                fallbackKey: artist.id.isEmpty ? artist.title : artist.id,
                                 circular: true,
                                 badgeSymbol: "chevron_right",
                                 titleLines: 1,
@@ -323,6 +315,7 @@ struct HomeView: View {
                                 ui.open(.artist(artist))
                             }
                         }
+                        .transition(.pageReveal(still))
                     }
 
                     // Albums From Your Listening
@@ -335,15 +328,14 @@ struct HomeView: View {
                         ) { _, album in
                             MediaCard(
                                 artworkURL: album.artworkURL,
-                                placeholderSymbol: "album",
                                 title: album.title,
-                                fallbackKey: album.id.isEmpty ? album.title : album.id,
                                 subtitle: album.detail,
                                 cardID: album.id
                             ) {
                                 ui.open(.album(album))
                             }
                         }
+                        .transition(.pageReveal(still))
                     }
 
                     // Explore Genres
@@ -366,6 +358,13 @@ struct HomeView: View {
                 }
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
                 .padding(.bottom, Appearance.sizes.playerBarClearance)
+            }
+            .background {
+                GeometryReader { geo in
+                    let minY = geo.frame(in: .named("homeScroll")).minY
+                    Color.clear
+                        .preference(key: PageScrolledKey.self, value: minY < -(Appearance.sizes.topBarHeight + 8))
+                }
             }
         }
         .coordinateSpace(name: "homeScroll")
@@ -430,8 +429,16 @@ struct HomeView: View {
             : tr("Play")
 
         return ZStack(alignment: .bottomLeading) {
-            // Blurred artwork wash behind the card
-            SpotlightBlurBackdrop(url: song.artworkURL, dark: colors.dark)
+            // Wave along the bottom, flowing while playing
+            WavyLine(
+                color: colors.primary.opacity(0.45),
+                moving: spotlightIsCurrent && app.player.playing
+            )
+            .frame(height: 10)
+            .padding(.leading, stacked ? inset : inset + artSize + 24)
+            .padding(.trailing, 26)
+            .padding(.bottom, 12)
+            .allowsHitTesting(false)
 
             // Main content
             Group {
@@ -448,25 +455,16 @@ struct HomeView: View {
                 }
             }
             .padding(inset)
-
-            // Wave along the bottom, flowing while playing
-            WavyLine(
-                color: colors.primary.opacity(0.45),
-                moving: spotlightIsCurrent && app.player.playing
-            )
-            .frame(height: 10)
-            .padding(.leading, stacked ? inset : inset + artSize + 24)
-            .padding(.trailing, 26)
-            .padding(.bottom, 12)
-            .allowsHitTesting(false)
         }
+        // Blurred artwork wash behind the card, as large as the card
+        .background(SpotlightBlurBackdrop(url: song.artworkURL, dark: colors.dark))
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .circular)
                 .fill(colors.surfaceContainerLow)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .circular))
         .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .circular)
                 .strokeBorder(colors.onSurface.opacity(0.09), lineWidth: 0.75)
         )
         .onMenuRequest { SongOptionsMenu.entries(for: song, app: app, ui: ui) }
@@ -496,8 +494,8 @@ struct HomeView: View {
             )
             .kerning(0.7)
 
-            TitleText(song.title, size: Appearance.fontSize.headline, lines: 1)
-                .kerning(-0.5)
+            StyledText(song.title, size: Appearance.fontSize.headline, weight: .bold, rounded: true)
+                .tracking(-0.5)
 
             StyledText(
                 song.artist,
@@ -528,14 +526,20 @@ struct HomeView: View {
                     Button {
                         playSpotlight(song)
                     } label: {
-                        StyledText(
-                            resumeLabelText,
-                            size: Appearance.fontSize.normal,
-                            weight: .semibold,
-                            lines: 1,
-                            animateChange: true
-                        )
-                        .frame(minWidth: 68, alignment: .leading)
+                        // as wide as its longest word, so the button beside it stays put
+                        ZStack(alignment: .leading) {
+                            ForEach([tr("Pause"), tr("Resume"), tr("Play")], id: \.self) { word in
+                                StyledText(word, size: Appearance.fontSize.normal, weight: .semibold)
+                                    .hidden()
+                            }
+                            StyledText(
+                                resumeLabelText,
+                                size: Appearance.fontSize.normal,
+                                weight: .semibold,
+                                lines: 1,
+                                animateChange: true
+                            )
+                        }
                     }
                     .buttonStyle(.plain)
                 }

@@ -14,7 +14,7 @@ struct StyledToolTipBubble: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .continuous)
+                RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .circular)
                     .fill(colors.tooltip)
             )
     }
@@ -59,7 +59,7 @@ struct StyledToolTip: View {
                     Motion.run(Motion.outBack(0.380, overshoot: 2.2), still: still) {
                         shownScale = 1
                     }
-                    Motion.run(.timingCurve(0.22, 1, 0.36, 1, duration: 0.150), still: still) {
+                    Motion.run(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.150), still: still) {
                         shownOpacity = 1
                     }
                 } else {

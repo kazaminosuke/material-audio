@@ -17,9 +17,10 @@ struct PlaylistsView: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
 
-    @State private var filterText = ""
-    @State private var sortIndex = 0
+    /// Shared with the albums and the artists.
+    @State private var tools = LibraryPageTools.shared
     @State private var containerWidth: CGFloat = 800
     @State private var folderPickerPresented = false
     @State private var filePickerPresented = false
@@ -122,14 +123,14 @@ struct PlaylistsView: View {
                     GeometryReader { geo in
                         let minY = geo.frame(in: .named("playlistsScroll")).minY
                         Color.clear
-                            .preference(key: PageScrolledKey.self, value: minY < Appearance.sizes.topBarHeight + 16)
+                            .preference(key: PageScrolledKey.self, value: minY < -8)
                     }
                     .frame(height: 0)
 
-                    // Header with stickers behind
-                    VStack(alignment: .leading, spacing: 12) {
+                    // Header with stickers behind: 64 high, 120 with its tools at 72
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            TitleText(headingTitle, size: Appearance.fontSize.display, lines: 1)
+                            StyledText(headingTitle, size: Appearance.fontSize.display, weight: .bold, lines: 1, rounded: true)
                             Spacer()
                             if local && !app.localFiles.sources.isEmpty {
                                 HStack(spacing: 4) {
@@ -156,10 +157,10 @@ struct PlaylistsView: View {
                         if showsTools {
                             FlowLayout(spacing: 12) {
                                 OutlinedTextField(
-                                    text: $filterText,
+                                    text: $tools.filter,
                                     placeholder: tr("Filter playlists")
                                 )
-                                .frame(maxWidth: 320)
+                                .frame(width: min(320, available - 20))
 
                                 SegmentedControl(
                                     [
@@ -169,17 +170,16 @@ struct PlaylistsView: View {
                                     ],
                                     current: sortIndex
                                 ) { index in
-                                    sortIndex = index
+                                    tools.sort = index
                                 }
                             }
                         }
                     }
-                    .padding(.bottom, 16)
-                    .background(alignment: .top) {
+                    .frame(minHeight: showsTools ? 120 : 64, alignment: .top)
+                    .background {
                         Stickers(stickersKey, count: 4, maximumSize: 150)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: showsTools ? 168 : 112)
-                            .offset(y: -24)
+                            .padding(.horizontal, -10)
+                            .padding(.vertical, -24)
                     }
 
                     // Adaptive tile grid
@@ -223,6 +223,7 @@ struct PlaylistsView: View {
                                     .frame(width: 28, height: 28)
                                     .padding(8)
                                     .allowsHitTesting(false)
+                                    .transition(.pageReveal(still))
                                 }
                             }
                             .frame(height: tileSize + 86, alignment: .top)
@@ -236,6 +237,7 @@ struct PlaylistsView: View {
                             SmartTemplates()
                         }
                         .padding(.top, 12)
+                        .padding(.bottom, 36)
                     }
 
                     // Folder or account prompt footer
@@ -257,7 +259,7 @@ struct PlaylistsView: View {
                         }
                         .frame(maxWidth: 420)
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 24)
+                        .padding(.vertical, 24)
                     }
                 }
                 .padding(.horizontal, margin)
@@ -273,6 +275,7 @@ struct PlaylistsView: View {
                     title: tr("No Pinned Playlists"),
                     description: tr("Right-click a playlist to pin it here.")
                 )
+                .transition(.pageReveal(still))
             }
         }
         .background(
@@ -309,24 +312,24 @@ struct PlaylistsView: View {
                     ui.beginCreatePlaylist(signedIn: app.library.signedIn)
                 }
             } label: {
-                VStack(spacing: 10) {
-                    ZStack {
-                        Circle()
-                            .fill(colors.primaryContainer)
-                            .frame(width: 44, height: 44)
-                        Symbol("add", size: 26, color: colors.onPrimaryContainer)
-                    }
-
-                    StyledText(
-                        smart ? tr("New Smart Playlist") : tr("New Playlist"),
-                        size: Appearance.fontSize.small,
-                        weight: .semibold,
-                        lines: 2
-                    )
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 8)
+                // the circle in the middle of the tile, the words 10 below it
+                ZStack {
+                    Circle()
+                        .fill(colors.primaryContainer)
+                        .frame(width: 44, height: 44)
+                    Symbol("add", size: 26, color: colors.onPrimaryContainer)
                 }
                 .frame(width: tileSize, height: tileSize)
+                .overlay(alignment: .top) {
+                    StyledText(
+                        smart ? tr("New Smart Playlist") : tr("New Playlist"),
+                        weight: .semibold,
+                        lines: nil
+                    )
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: tileSize - 16)
+                    .padding(.top, tileSize / 2 + 32)
+                }
             }
             .frame(width: tileSize, height: tileSize)
         }

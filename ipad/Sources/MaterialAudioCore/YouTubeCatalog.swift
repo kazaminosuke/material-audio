@@ -69,7 +69,7 @@ enum CoreReply {
         if detail.isEmpty { detail = text(row["subscribers"]) }
         if detail.isEmpty { detail = text(row["releaseDate"]) }
         let songCount = (row["songCount"] as? NSNumber)?.intValue ?? -1
-        let visibility = optional(row["privacy"]).flatMap(PlaylistDraft.Visibility.init(rawValue:)) ?? .private
+        let visibility = optional(row["privacy"]).flatMap(PlaylistDraft.Visibility.init(rawValue:))
         return Card(kind: kind, id: id, title: title, detail: detail, artworkURL: optional(row["artworkURL"]),
                     owned: row["owned"] as? Bool ?? false,
                     description: text(row["description"]),

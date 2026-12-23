@@ -13,6 +13,8 @@ struct LyricsFinderDialog: View {
     @State private var title = ""
     @State private var artist = ""
     @State private var contentWidth: CGFloat = 560
+    @State private var windowHeight: CGFloat = 800
+    @State private var resultsHeight: CGFloat = 220
 
     init(onDismiss: (() -> Void)? = nil) {
         self.onDismiss = onDismiss
@@ -20,6 +22,12 @@ struct LyricsFinderDialog: View {
 
     private var allowed: Bool {
         app.settings.externalLyricsEnabled && !app.settings.externalLyricsEnabledProviders.isEmpty
+    }
+
+    /// As tall as the results, up to what the window leaves for them.
+    private var resultsAreaHeight: CGFloat {
+        let least: CGFloat = app.lyricsFinder.results.isEmpty ? 220 : 0
+        return max(least, min(resultsHeight, max(120, windowHeight - 320)))
     }
 
     private func dismiss() {
@@ -58,26 +66,24 @@ struct LyricsFinderDialog: View {
             contentPadding: 20,
             onDismiss: dismiss
         ) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 if allowed {
                     Group {
                         if contentWidth < 460 {
-                            VStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 OutlinedTextField(
                                     text: $title,
                                     placeholder: tr("Title"),
                                     labelRises: true,
                                     accepted: search
                                 )
-                                HStack(spacing: 8) {
-                                    OutlinedTextField(
-                                        text: $artist,
-                                        placeholder: tr("Artist"),
-                                        labelRises: true,
-                                        accepted: search
-                                    )
-                                    searchButton
-                                }
+                                OutlinedTextField(
+                                    text: $artist,
+                                    placeholder: tr("Artist"),
+                                    labelRises: true,
+                                    accepted: search
+                                )
+                                searchButton
                             }
                         } else {
                             HStack(spacing: 8) {
@@ -128,7 +134,7 @@ struct LyricsFinderDialog: View {
                         .frame(maxWidth: .infinity, minHeight: 220)
                     } else {
                         ScrollView(.vertical) {
-                            LazyVStack(spacing: 4) {
+                            VStack(spacing: 4) {
                                 ForEach(Array(app.lyricsFinder.results.enumerated()), id: \.element.id) { index, item in
                                     let details = Format.joined([
                                         timingLabel(for: item.timing),
@@ -175,14 +181,21 @@ struct LyricsFinderDialog: View {
                                                 color: colors.onSurfaceVariant
                                             )
                                         }
-                                        .padding(.horizontal, 16)
+                                        .padding(.horizontal, 24)
                                         .padding(.vertical, 12)
                                     }
                                     .accessibilityLabel(tr(item.provider) + ", " + details)
                                 }
                             }
+                            .background(
+                                GeometryReader { geo in
+                                    Color.clear
+                                        .onAppear { resultsHeight = geo.size.height }
+                                        .onChange(of: geo.size.height) { _, height in resultsHeight = height }
+                                }
+                            )
                         }
-                        .frame(maxHeight: 400)
+                        .frame(height: resultsAreaHeight)
                     }
                 }
 
@@ -201,6 +214,13 @@ struct LyricsFinderDialog: View {
                 dismiss()
             }
         }
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { windowHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, height in windowHeight = height }
+            }
+        )
         .onAppear {
             title = app.player.current?.title ?? ""
             artist = app.player.current?.artist ?? ""
@@ -229,6 +249,7 @@ struct LyricsFinderDialog: View {
         .disabled(
             app.lyricsFinder.searching
                 || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         )
     }
 }

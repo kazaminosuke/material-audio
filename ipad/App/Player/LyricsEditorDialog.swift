@@ -18,6 +18,7 @@ struct LyricsEditorDialog: View {
     @State private var focusInsertedIndex: Int? = nil
     @State private var playhead: Double = 0
     @State private var dialogWidth: CGFloat = 760
+    @State private var windowHeight: CGFloat = 800
     @State private var clockTask: Task<Void, Never>?
 
     init(line: Int = -1, onDismiss: (() -> Void)? = nil) {
@@ -111,7 +112,7 @@ struct LyricsEditorDialog: View {
             contentPadding: 20,
             onDismiss: dismiss
         ) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 SegmentedControl(
                     [
                         Segment(text: tr("Line by Line")),
@@ -123,7 +124,7 @@ struct LyricsEditorDialog: View {
                 }
 
                 ScrollViewReader { proxy in
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
                         editorArea(proxy: proxy)
 
                         if !asText {
@@ -169,9 +170,15 @@ struct LyricsEditorDialog: View {
                     }
                     .focusable(!asText)
                     .focusEffectDisabled()
-                    .onKeyPress(.space) {
+                    .onKeyPress(.space, phases: [.down, .repeat]) { press in
                         guard !asText else { return .ignored }
-                        mark(proxy: proxy)
+                        if press.phase == .down {
+                            if press.modifiers.contains(.control) {
+                                app.player.togglePlayback()
+                            } else {
+                                mark(proxy: proxy)
+                            }
+                        }
                         return .handled
                     }
                     .onKeyPress(.upArrow) {
@@ -211,8 +218,8 @@ struct LyricsEditorDialog: View {
             .background(
                 GeometryReader { geo in
                     Color.clear
-                        .onAppear { dialogWidth = geo.size.width }
-                        .onChange(of: geo.size.width) { _, w in dialogWidth = w }
+                        .onAppear { dialogWidth = geo.size.width + 40 }
+                        .onChange(of: geo.size.width) { _, w in dialogWidth = w + 40 }
                 }
             )
         } buttons: {
@@ -225,6 +232,13 @@ struct LyricsEditorDialog: View {
                 dismiss()
             }
         }
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { windowHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, height in windowHeight = height }
+            }
+        )
         .onAppear {
             problem = ""
             let row = app.lyricsEditor.begin(line: line)
@@ -257,7 +271,7 @@ struct LyricsEditorDialog: View {
 
     private func editorArea(proxy: ScrollViewProxy) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: Appearance.rounding.large)
+            RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular)
                 .fill(colors.surfaceContainerLow)
 
             if !asText && app.lyricsEditor.count == 0 {
@@ -295,8 +309,9 @@ struct LyricsEditorDialog: View {
                             .id(index)
                         }
                     }
-                    .padding(6)
+                    .padding(.trailing, 8)
                 }
+                .padding(6)
                 .onAppear {
                     if selectedIndex >= 0 && selectedIndex < app.lyricsEditor.count {
                         proxy.scrollTo(selectedIndex, anchor: .center)
@@ -319,11 +334,13 @@ struct LyricsEditorDialog: View {
                         .styledFont(size: Appearance.fontSize.normal)
                         .foregroundStyle(colors.onSurface)
                         .tint(colors.primary)
-                        .padding(16)
+                        // with the insets the editor has of its own, 16 all round
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
                 }
             }
         }
-        .frame(minHeight: 160, idealHeight: narrow ? 320 : 400, maxHeight: 440)
-        .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large))
+        .frame(height: max(160, windowHeight - (narrow ? 430 : 370)))
+        .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular))
     }
 }

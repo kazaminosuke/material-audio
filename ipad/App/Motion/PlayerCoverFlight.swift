@@ -1,97 +1,80 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-/// Shared cover flying between the mini player bar and the immersive player
-/// (`qml/motion/PlayerCoverFlight.qml`).
-struct PlayerCoverFlight: View {
-    @Environment(\.stillness) private var still
+/// Where a player shows its cover, in the root's coordinates.
+struct PlayerCoverSpot: Equatable, Sendable {
+    enum Place: Hashable, Sendable { case bar, strip, artwork }
 
-    var artworkURL: String?
-    var departure: CGRect
-    var landing: CGRect
-    var startRadius: CGFloat
-    var endRadius: CGFloat
-    var durationMs: Int = 440
-    var hold: Bool = false
-    @Binding var flying: Bool
+    var frame: CGRect
+    var radius: CGFloat
+}
 
-    @State private var progress: CGFloat = 0
-
-    private var edge: CGFloat {
-        max(1, departure.width + (landing.width - departure.width) * progress)
+struct PlayerCoverKey: PreferenceKey {
+    static let defaultValue: [PlayerCoverSpot.Place: PlayerCoverSpot] = [:]
+    static func reduce(value: inout [PlayerCoverSpot.Place: PlayerCoverSpot],
+                       nextValue: () -> [PlayerCoverSpot.Place: PlayerCoverSpot]) {
+        value.merge(nextValue()) { _, new in new }
     }
+}
 
-    private var corner: CGFloat {
-        max(0, min(edge / 2, startRadius + (endRadius - startRadius) * progress))
-    }
-
-    private var currentBox: CGRect {
-        CGRect(
-            x: departure.minX + (landing.minX - departure.minX) * progress,
-            y: departure.minY + (landing.minY - departure.minY) * progress,
-            width: edge,
-            height: edge
+extension View {
+    /// Tells the flights where this cover is.
+    func playerCoverSpot(_ place: PlayerCoverSpot.Place, radius: CGFloat) -> some View {
+        background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: PlayerCoverKey.self,
+                    value: [place: PlayerCoverSpot(frame: geo.frame(in: UiState.space), radius: radius)]
+                )
+            }
         )
     }
+}
 
-    private var thumbnailSize: CGFloat { max(1, min(departure.width, landing.width)) }
-    private var fullSize: CGFloat { max(1, max(departure.width, landing.width)) }
+/// The cover shared by a player strip and its expanded view
+/// (qml/motion/PlayerCoverFlight.qml). The owner animates `progress` from 0 at
+/// `from` to 1 at `to`, and hides both covers meanwhile; turned round halfway,
+/// it flies back from where it is.
+struct PlayerCoverFlight: View {
+    @Environment(AppModel.self) private var app
+
+    let from: PlayerCoverSpot
+    let to: PlayerCoverSpot
+    let progress: CGFloat
+
+    private func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
 
     var body: some View {
-        Group {
-            if flying, !still.reduceMotion, !still.performance, departure.width > 0, landing.width > 0 {
-                let thumbScale = edge / thumbnailSize
-                let fullScale = edge / fullSize
-                ZStack(alignment: .topLeading) {
-                    ArtworkImage(
-                        artworkURL,
-                        radius: corner / max(0.01, thumbScale),
-                        fades: false
-                    )
-                    .frame(width: thumbnailSize, height: thumbnailSize)
-                    .scaleEffect(thumbScale, anchor: .topLeading)
+        GeometryReader { geo in
+            let origin = geo.frame(in: UiState.space).origin
+            let edge = max(1, between(from.frame.width, to.frame.width))
+            let corner = max(0, min(edge / 2, between(from.radius, to.radius)))
+            let x = between(from.frame.minX, to.frame.minX) - origin.x
+            let y = between(from.frame.minY, to.frame.minY) - origin.y
+            let small = max(1, min(from.frame.width, to.frame.width))
+            let large = max(small, max(from.frame.width, to.frame.width))
+            // the two sizes the covers are decoded at already, scaled
+            ZStack(alignment: .topLeading) {
+                face(small, edge: edge, corner: corner)
+                face(large, edge: edge, corner: corner)
+            }
+            .frame(width: edge, height: edge, alignment: .topLeading)
+            .position(x: x + edge / 2, y: y + edge / 2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 
-                    if fullSize > thumbnailSize {
-                        ArtworkImage(
-                            artworkURL,
-                            radius: corner / max(0.01, fullScale),
-                            fades: false
-                        )
-                        .frame(width: fullSize, height: fullSize)
-                        .scaleEffect(fullScale, anchor: .topLeading)
-                    }
-                }
-                .frame(width: edge, height: edge, alignment: .topLeading)
-                .position(x: currentBox.midX, y: currentBox.midY)
-                .allowsHitTesting(false)
-            }
-        }
-        .onChange(of: flying) { _, active in
-            guard active else {
-                progress = 0
-                return
-            }
-            guard !still.reduceMotion, !still.performance else {
-                flying = false
-                return
-            }
-            progress = 0
-            let seconds = Double(durationMs) / 1000.0
-            Motion.run(Motion.expressiveDefaultSpatial(seconds), still: still) {
-                progress = 1
-            }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(durationMs))
-                if !hold { flying = false }
-            }
-        }
-        .onChange(of: hold) { _, isHeld in
-            if flying && !isHeld && progress >= 1 {
-                flying = false
-            }
-        }
-        .onChange(of: still.reduceMotion) { _, reduced in
-            if reduced { flying = false }
-        }
+    private func face(_ size: CGFloat, edge: CGFloat, corner: CGFloat) -> some View {
+        let scale: CGFloat = edge / size
+        return ArtworkImage(
+            app.player.current?.artworkURL,
+            radius: corner / scale,
+            fallbackKey: app.player.current?.id ?? "",
+            fades: false
+        )
+        .frame(width: size, height: size)
+        .scaleEffect(scale, anchor: .topLeading)
+        .frame(width: edge, height: edge, alignment: .topLeading)
     }
 }

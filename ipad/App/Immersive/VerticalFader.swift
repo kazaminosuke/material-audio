@@ -73,17 +73,17 @@ struct VerticalFader: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Capsule()
+            Capsule(style: .circular)
                 .fill(trackColor)
                 .frame(width: 5, height: faderHeight)
 
-            Capsule()
+            Capsule(style: .circular)
                 .fill(accent)
                 .frame(width: 5, height: abs(displacement))
                 .offset(y: faderHeight / 2 + min(0, displacement))
 
             ZStack {
-                Capsule()
+                Capsule(style: .circular)
                     .fill(capColor)
                     .frame(width: capWidth, height: capHeight)
                     .softShadow(
@@ -99,7 +99,7 @@ struct VerticalFader: View {
                         color: Color.black.opacity(0.3)
                     )
 
-                RoundedRectangle(cornerRadius: 1)
+                RoundedRectangle(cornerRadius: 1, style: .circular)
                     .fill(accent.opacity(0.55))
                     .frame(width: capWidth - 12, height: 2)
             }

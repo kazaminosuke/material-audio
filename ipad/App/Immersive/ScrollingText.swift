@@ -62,14 +62,15 @@ struct ScrollingText: View {
         min(0.12, max(0.04, containerWidth > 0 ? 24.0 / containerWidth : 0.08))
     }
 
-    private func labelView(elided: Bool) -> some View {
+    private func labelView(elided: Bool, animates: Bool = false) -> some View {
         StyledText(
             text,
             size: size,
             weight: weight,
             color: resolvedColor,
             lines: 1,
-            rounded: rounded
+            rounded: rounded,
+            animateChange: animates
         )
         .fixedSize(horizontal: !elided, vertical: true)
     }
@@ -113,7 +114,7 @@ struct ScrollingText: View {
                         }
                     }
                 } else {
-                    labelView(elided: overflows)
+                    labelView(elided: overflows, animates: animateChange)
                         .frame(
                             width: geo.size.width,
                             height: geo.size.height,

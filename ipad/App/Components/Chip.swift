@@ -38,22 +38,23 @@ struct Chip: View {
             borderColor: colors.outlineVariant,
             action: action
         ) {
-            HStack(spacing: 8) {
-                if let symbol, !symbol.isEmpty {
-                    Symbol(symbol, size: 18, color: toggled ? colors.onSecondaryContainer : colors.onSurfaceVariant)
+            CappedWidth(maximum: maximumWidth) {
+                HStack(spacing: 8) {
+                    if let symbol, !symbol.isEmpty {
+                        Symbol(symbol, size: 18, color: toggled ? colors.onSecondaryContainer : colors.onSurfaceVariant)
+                    }
+                    StyledText(
+                        text,
+                        size: Appearance.fontSize.smallie,
+                        weight: .medium,
+                        color: toggled ? colors.onSecondaryContainer : colors.onSurface,
+                        lines: 1
+                    )
                 }
-                StyledText(
-                    text,
-                    size: Appearance.fontSize.smallie,
-                    weight: .medium,
-                    color: toggled ? colors.onSecondaryContainer : colors.onSurface,
-                    lines: 1
-                )
+                .padding(.leading, hasSymbol ? 12 : 16)
+                .padding(.trailing, hasSymbol ? 18 : 16)
+                .frame(height: 32)
             }
-            .padding(.leading, hasSymbol ? 12 : 16)
-            .padding(.trailing, 14)
-            .frame(height: 32)
-            .frame(maxWidth: maximumWidth)
         }
         .accessibilityLabel(text)
     }

@@ -67,7 +67,7 @@ struct LyricsDock: View {
                     ) {
                         app.sound.karaoke.toggle()
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .transition(.pageReveal(still))
                 }
 
                 if toolsShown && !open && app.player.hasSong && !app.lyrics.loading {
@@ -80,7 +80,7 @@ struct LyricsDock: View {
                     ) {
                         ui.dialog = .lyricsTools
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .transition(.pageReveal(still))
                 }
             }
             .padding(10)
@@ -124,9 +124,9 @@ struct LyricsDock: View {
                         ? Color(red: 0.11, green: 0.11, blue: 0.12, opacity: 0.86)
                         : colors.surfaceContainerHighest
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 28))
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .circular))
                 .padding(.bottom, 10)
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .transition(.pageReveal(still))
             }
         }
         .background(

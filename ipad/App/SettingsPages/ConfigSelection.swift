@@ -26,15 +26,27 @@ struct ConfigSelection: View {
             enabled: enabled,
             rowKey: rowKey,
             control: {
-                SegmentedControl(
-                    segments,
-                    current: currentIndex,
-                    segmentHeight: 32,
-                    horizontalPadding: segmentPadding,
-                    activated: activated
-                )
+                ViewThatFits(in: .horizontal) {
+                    choices(segmentWidth: 0)
+                    // too many to fit: an even share each
+                    GeometryReader { proxy in
+                        choices(segmentWidth: max(1, floor((proxy.size.width - 8) / CGFloat(max(1, segments.count)))))
+                    }
+                    .frame(height: 40)
+                }
                 .disabled(!enabled)
             }
+        )
+    }
+
+    private func choices(segmentWidth: CGFloat) -> some View {
+        SegmentedControl(
+            segments,
+            current: currentIndex,
+            segmentHeight: 32,
+            horizontalPadding: segmentPadding,
+            segmentWidth: segmentWidth,
+            activated: activated
         )
     }
 }

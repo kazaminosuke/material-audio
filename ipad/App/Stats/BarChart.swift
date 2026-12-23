@@ -59,11 +59,11 @@ struct BarChart: View {
 
                         VStack(spacing: 0) {
                             ZStack(alignment: .bottom) {
-                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                RoundedRectangle(cornerRadius: radius, style: .circular)
                                     .fill(colors.onSurface.opacity(0.04))
                                     .frame(width: barWidth, height: chartHeight)
 
-                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                RoundedRectangle(cornerRadius: radius, style: .circular)
                                     .fill(
                                         peak ? colors.primary
                                             : hovered ? colors.tertiary
@@ -127,7 +127,7 @@ struct BarChart: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .continuous)
+                        RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .circular)
                             .fill(colors.tooltip)
                     )
                     .position(x: clampedX, y: 12)

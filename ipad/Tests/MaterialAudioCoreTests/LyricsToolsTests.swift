@@ -357,4 +357,71 @@ final class LyricsToolsTests: XCTestCase {
         XCTAssertEqual(tools.lastPlace, .device)
         XCTAssertEqual(tools.preparationStatus.first?.state, "applied")
     }
+
+    func testNothingIsTimedAheadOnThisIPadInTheBackground() async {
+        let dir = makeToolsTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = Settings(directory: dir)
+        settings.externalLyricsEnabled = false
+        settings.lyricsTimingMode = .always
+        settings.lyricsTimingScope = .untimedOnly
+        settings.lyricsTimingPlace = .device
+
+        let store = LyricsStore(directory: dir.appendingPathComponent("Lyrics", isDirectory: true))
+        let provider = ToolsStubProvider()
+        provider.youtube["jp"] = #"{"source":"YTM","timed":false,"lines":[{"text":"君は空へ"},{"text":"星が光る"}]}"#
+        let songLyrics = SongLyrics(settings: settings, store: store, providerClient: provider)
+        let device = MockDeviceEngine()
+        let tools = LyricsTools(
+            lyrics: songLyrics, settings: settings,
+            timingModel: makeReadyModel(in: dir.appendingPathComponent("Models", isDirectory: true)),
+            deviceTiming: device, pcAligner: MockRemoteAligner(),
+            audioSource: ClosureTimingAudioSource { _, _ in Data(count: 64_000) },
+            isPCPaired: { false }, pcEndpoint: { nil },
+            prepareDebounceMs: 0
+        )
+        tools.setInBackground(true)
+
+        let track = Track(id: "jp", title: "JP", artist: "A", durationMs: 20_000, source: .youtube("jp"))
+        songLyrics.trackChanged(to: track, durationMs: 20_000)
+        await songLyrics.waitForLoad()
+        songLyrics.playbackUpdated(positionMs: 1000, durationMs: 20_000, playing: true, loading: false)
+        await tools.waitForWork()
+        XCTAssertTrue(device.recordedTimingCalls.isEmpty)
+        XCTAssertFalse(tools.previewing)
+
+        tools.setInBackground(false)
+        await tools.waitForWork()
+        XCTAssertEqual(device.recordedTimingCalls.count, 1)
+        XCTAssertTrue(tools.previewing)
+    }
+
+    func testPCFindingNothingToCorrectIsNoError() async {
+        let dir = makeToolsTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = Settings(directory: dir)
+        settings.externalLyricsEnabled = false
+        settings.lyricsTimingPlace = .pc
+        let store = LyricsStore(directory: dir.appendingPathComponent("Lyrics", isDirectory: true))
+        let provider = ToolsStubProvider()
+        provider.youtube["en"] = #"{"source":"YTM","timed":true,"lines":[{"startMs":1000,"endMs":3000,"text":"Hello world"}]}"#
+        let songLyrics = SongLyrics(settings: settings, store: store, providerClient: provider)
+        let endpoint = AlignEndpoint(host: "192.168.1.5", port: 24864, secret: Data(count: 16))
+        let tools = LyricsTools(
+            lyrics: songLyrics, settings: settings,
+            timingModel: TimingModel(directory: dir.appendingPathComponent("Models", isDirectory: true)),
+            deviceTiming: MockDeviceEngine(),
+            pcAligner: MockRemoteAligner { _ in throw AlignError.refused("unchanged") },
+            audioSource: ClosureTimingAudioSource { _, _ in Data(count: 64_000) },
+            isPCPaired: { true }, pcEndpoint: { endpoint },
+            prepareDebounceMs: 0
+        )
+        let track = Track(id: "en", title: "EN", artist: "A", durationMs: 20_000, source: .youtube("en"))
+        songLyrics.trackChanged(to: track, durationMs: 20_000)
+        await songLyrics.waitForLoad()
+        tools.timeLyrics()
+        await tools.waitForWork()
+        XCTAssertEqual(tools.error, "")
+        XCTAssertFalse(tools.outcome.isEmpty)
+    }
 }

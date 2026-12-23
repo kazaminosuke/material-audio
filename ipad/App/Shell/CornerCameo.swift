@@ -42,7 +42,8 @@ struct CornerCameo: View {
             Motion.run(Motion.outBack(0.56, overshoot: 1.7), still: still) {
                 lift = 1
             }
-            try? await Task.sleep(for: .milliseconds(5000))
+            // up in 560 ms, then held for five seconds
+            try? await Task.sleep(for: .milliseconds(still.performance ? 5000 : 5560))
             guard !Task.isCancelled else { return }
             Motion.run(Motion.inBack(0.42, overshoot: 1.4), still: still) {
                 lift = 0
@@ -52,7 +53,7 @@ struct CornerCameo: View {
 
     var body: some View {
         GeometryReader { geo in
-            if due && lift > 0 {
+            if due {
                 let figureHeight = min(geo.size.height * 0.55, 440)
                 let figureWidth = figureHeight * 534 / 909
                 let x = geo.size.width - figureWidth - 28
@@ -69,6 +70,7 @@ struct CornerCameo: View {
                 }
             }
         }
+        .clipped()
         .allowsHitTesting(false)
         .onChange(of: app.player.positionMs) { _, _ in check() }
         .onChange(of: app.player.current?.id) { _, _ in check() }

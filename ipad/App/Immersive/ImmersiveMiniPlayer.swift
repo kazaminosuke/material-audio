@@ -36,6 +36,7 @@ struct ImmersiveMiniPlayer: View {
                     )
                     .frame(width: 48, height: 48)
                     .opacity(coverInFlight ? 0 : 1)
+                    .playerCoverSpot(.strip, radius: 12)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tr("Artwork"))
@@ -65,7 +66,8 @@ struct ImmersiveMiniPlayer: View {
                         size: 40,
                         iconSize: 28,
                         alwaysFilled: true,
-                        color: .white
+                        color: .white,
+                        hoverBackground: Color.white.opacity(0.1)
                     ) {
                         app.player.skipBackward()
                     }
@@ -88,7 +90,8 @@ struct ImmersiveMiniPlayer: View {
                         size: 40,
                         iconSize: 28,
                         alwaysFilled: true,
-                        color: .white
+                        color: .white,
+                        hoverBackground: Color.white.opacity(0.1)
                     ) {
                         app.player.skipForward()
                     }
@@ -96,6 +99,6 @@ struct ImmersiveMiniPlayer: View {
                 }
             }
         }
-        .frame(height: 80)
+        .frame(height: 80, alignment: .top)
     }
 }

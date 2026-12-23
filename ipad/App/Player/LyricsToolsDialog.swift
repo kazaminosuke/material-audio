@@ -2,8 +2,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Everything about the playing song's lyrics in one place: highlighting mode,
-/// readings, per-song delay, on-device vs PC SA01 AI timing, kanji spelling
+/// Everything about the playing song's lyrics in one place: readings,
+/// per-song delay, on-device vs PC SA01 AI timing, kanji spelling
 /// corrections, and lyrics sources (qml/player/LyricsToolsDialog.qml).
 struct LyricsToolsDialog: View {
     @Environment(AppModel.self) private var app
@@ -13,6 +13,8 @@ struct LyricsToolsDialog: View {
     var onDismiss: (() -> Void)?
 
     @State private var pickingFile = false
+    @State private var windowHeight: CGFloat = 800
+    @State private var toolsHeight: CGFloat = 520
 
     init(onDismiss: (() -> Void)? = nil) {
         self.onDismiss = onDismiss
@@ -122,22 +124,11 @@ struct LyricsToolsDialog: View {
                     ContentSection(
                         tr("Display"),
                         symbol: "translate",
-                        available: app.lyricsTools.hasLyrics
+                        available: app.lyricsTools.available && app.lyricsTools.hasLyrics
+                            && app.lyricsTools.japanese
                     ) {
                         ConfigSelection(
-                            text: tr("Highlighting"),
-                            currentIndex: app.settings.smoothLyrics ? 0 : 1,
-                            segments: [
-                                Segment(text: tr("Karaoke")),
-                                Segment(text: tr("Whole line"))
-                            ]
-                        ) { index in
-                            app.settings.smoothLyrics = index == 0
-                        }
-
-                        ConfigSelection(
                             text: tr("Readings"),
-                            available: app.lyricsTools.available && app.lyricsTools.japanese,
                             currentIndex: readingIndex,
                             segments: [
                                 Segment(text: tr("Off")),
@@ -159,7 +150,7 @@ struct LyricsToolsDialog: View {
                             text: tr("Timing of this song"),
                             available: app.lyrics.synchronized || app.lyrics.delayMs != 0,
                             control: {
-                                HStack(spacing: 4) {
+                                HStack(spacing: 8) {
                                     if app.lyrics.synchronized {
                                         IconButton(
                                             "remove",
@@ -275,7 +266,7 @@ struct LyricsToolsDialog: View {
                             content: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     ForEach(Array(app.lyricsTools.corrections.prefix(5))) { change in
-                                        VStack(alignment: .leading, spacing: 2) {
+                                        VStack(alignment: .leading, spacing: 0) {
                                             Text(diffAttributed(
                                                 change.before,
                                                 comparedTo: change.after,
@@ -351,8 +342,15 @@ struct LyricsToolsDialog: View {
                         )
                     }
                 }
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onAppear { toolsHeight = geo.size.height }
+                            .onChange(of: geo.size.height) { _, height in toolsHeight = height }
+                    }
+                )
             }
-            .frame(maxHeight: 520)
+            .frame(height: min(toolsHeight, max(120, windowHeight - 220)))
         } buttons: {
             TextButton(tr("Done")) {
                 dismiss()
@@ -365,6 +363,13 @@ struct LyricsToolsDialog: View {
                 }
             }
         }
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { windowHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, height in windowHeight = height }
+            }
+        )
         .onAppear {
             app.lyricsTools.checkSpelling()
         }

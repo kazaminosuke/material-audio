@@ -131,11 +131,13 @@ public struct Card: Identifiable, Codable, Hashable, Sendable {
     /// -1 when the service did not say.
     public var songCount: Int
     public var releaseDate: String
-    public var visibility: PlaylistDraft.Visibility
+    /// nil when the service did not say: never to be taken for private, or
+    /// saving another change would hide a public playlist.
+    public var visibility: PlaylistDraft.Visibility?
 
     public init(kind: Kind, id: String, title: String, detail: String = "", artworkURL: String? = nil,
                 owned: Bool = false, description: String = "", songCount: Int = -1, releaseDate: String = "",
-                visibility: PlaylistDraft.Visibility = .private) {
+                visibility: PlaylistDraft.Visibility? = nil) {
         self.kind = kind
         self.id = id
         self.title = title
@@ -163,7 +165,7 @@ public struct Card: Identifiable, Codable, Hashable, Sendable {
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         songCount = try c.decodeIfPresent(Int.self, forKey: .songCount) ?? -1
         releaseDate = try c.decodeIfPresent(String.self, forKey: .releaseDate) ?? ""
-        visibility = try c.decodeIfPresent(PlaylistDraft.Visibility.self, forKey: .visibility) ?? .private
+        visibility = try c.decodeIfPresent(PlaylistDraft.Visibility.self, forKey: .visibility)
     }
 
     public var isLocal: Bool { kind == .playlist && id.hasPrefix("local:") }
@@ -204,13 +206,14 @@ public struct PlaylistDraft: Hashable, Sendable {
     public var local: Bool
     public var name: String
     public var description: String
-    public var visibility: Visibility
+    /// nil leaves an account playlist's as it is.
+    public var visibility: Visibility?
     public var first: Track?
     public var coverJPEG: Data?
     public var removesCover: Bool
 
     public init(id: String? = nil, local: Bool = false, name: String = "", description: String = "",
-                visibility: Visibility = .private, first: Track? = nil, coverJPEG: Data? = nil,
+                visibility: Visibility? = .private, first: Track? = nil, coverJPEG: Data? = nil,
                 removesCover: Bool = false) {
         self.id = id
         self.local = local

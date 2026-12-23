@@ -104,6 +104,12 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate,
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
                     didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        // Stopped while the answer was on its way: the file may belong to the
+        // next download already.
+        guard lock.withLock({ completedResult == nil }) else {
+            completionHandler(.cancel)
+            return
+        }
         guard let http = response as? HTTPURLResponse else {
             lock.withLock { failure = ModelDownloadError.network }
             completionHandler(.cancel)

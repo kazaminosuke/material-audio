@@ -7,11 +7,11 @@ struct MenuHost: View {
     @Environment(UiState.self) private var ui
     @Environment(PlayerStyle.self) private var playerStyle
     @Environment(\.scheme) private var chromeScheme
+    @Environment(\.stillness) private var still
 
     @State private var menuSize: CGSize = CGSize(width: 240, height: 220)
 
     private let margin: CGFloat = 8
-    private let overlap: CGFloat = 4
 
     var body: some View {
         GeometryReader { proxy in
@@ -29,7 +29,6 @@ struct MenuHost: View {
                         ui.menu = nil
                     }
                     .environment(\.scheme, resolvedScheme)
-                    .frame(maxHeight: max(120, bounds.height - margin * 2))
                     .background(
                         GeometryReader { inner in
                             Color.clear
@@ -43,23 +42,17 @@ struct MenuHost: View {
                     ui.menu = nil
                     return .handled
                 }
+                .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
+        .animation(ui.menu == nil ? Motion.animation(.linear(duration: 0.100), still: still) : nil, value: ui.menu == nil)
     }
 
+    /// Right under what it opens beside, or at the point; where there is no
+    /// room it moves back inside the margins, over its anchor, as Qt moves it.
     private func menuPosition(for anchor: CGRect, menuSize: CGSize, bounds: CGSize) -> CGPoint {
         let maxX = max(margin, bounds.width - menuSize.width - margin)
         let maxY = max(margin, bounds.height - menuSize.height - margin)
-        let rawX = anchor.width > 0 ? anchor.minX : anchor.minX
-        let belowY = anchor.height > 0 ? anchor.maxY + overlap : anchor.minY
-        let y: CGFloat
-        if belowY + menuSize.height + margin <= bounds.height {
-            y = belowY
-        } else if anchor.minY - menuSize.height - overlap >= margin {
-            y = anchor.minY - menuSize.height - overlap
-        } else {
-            y = min(max(margin, belowY), maxY)
-        }
-        return CGPoint(x: min(max(margin, rawX), maxX), y: min(max(margin, y), maxY))
+        return CGPoint(x: min(max(margin, anchor.minX), maxX), y: min(max(margin, anchor.maxY), maxY))
     }
 }

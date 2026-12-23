@@ -36,7 +36,7 @@ struct StyledScrollBar: View {
                 let thumbLen = max(12, track * thumbFraction)
                 let offset = max(0, min(track - thumbLen, track * position))
 
-                Capsule()
+                Capsule(style: .circular)
                     .fill(pressed ? colors.onSurface : colors.onSurfaceVariant)
                     .opacity(shown ? 0.45 : 0)
                     .frame(

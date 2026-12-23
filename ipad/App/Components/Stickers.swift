@@ -93,15 +93,20 @@ struct Stickers: View {
         if !still.noShapes && count > 0 {
             let alpha = (colors.dark ? 0.32 : 0.5) * strength
             let items = specs
-            let spinning = !still.reduceMotion && !still.performance
+            let spinning = SpinClock.shared.moving
+            // with no clip of their own they reach past the box, which a canvas would cut
+            let bleedX: CGFloat = clipRadius >= 0 ? 0 : maximumSize / 2
+            let bleedY: CGFloat = clipRadius >= 0 ? 0 : maximumSize
 
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !spinning)) { timeline in
-                let spin = spinning ? AmbientSpin.value(at: timeline.date) : 0
+                let spin = AmbientSpin.value(at: timeline.date)
                 Canvas { context, size in
+                    let boxWidth = size.width - 2 * bleedX
+                    let boxHeight = size.height - 2 * bleedY
                     for spec in items {
                         let rect = CGRect(
-                            x: spec.x * size.width - spec.size / 2,
-                            y: spec.y * size.height - spec.size / 2,
+                            x: bleedX + spec.x * boxWidth - spec.size / 2,
+                            y: bleedY + spec.y * boxHeight - spec.size / 2,
                             width: spec.size,
                             height: spec.size
                         )
@@ -112,8 +117,10 @@ struct Stickers: View {
                 }
             }
             .clipShape(
-                RoundedRectangle(cornerRadius: max(0, clipRadius), style: .continuous)
+                RoundedRectangle(cornerRadius: max(0, clipRadius), style: .circular)
             )
+            .padding(.horizontal, -bleedX)
+            .padding(.vertical, -bleedY)
             .allowsHitTesting(false)
         }
     }

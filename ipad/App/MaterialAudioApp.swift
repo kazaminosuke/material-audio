@@ -217,6 +217,9 @@ private struct AppRootContainer: View {
                 if phase == .background {
                     app.player.flushListen()
                 }
+                if phase != .inactive {
+                    app.lyricsTools.setInBackground(phase == .background)
+                }
             }
     }
 }

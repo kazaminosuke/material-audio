@@ -36,7 +36,7 @@ struct SpeakerDialog: View {
                         .frame(maxWidth: .infinity)
                         .padding(16)
                         .background(
-                            RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .continuous)
+                            RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .circular)
                                 .fill(colors.layer1)
                         )
 
@@ -49,7 +49,7 @@ struct SpeakerDialog: View {
                     .frame(maxWidth: .infinity)
                     .padding(16)
                     .background(
-                        RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .continuous)
+                        RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .circular)
                             .fill(colors.layer1)
                     )
                 }

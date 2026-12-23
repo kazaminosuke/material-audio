@@ -19,41 +19,41 @@ struct Snackbar: View {
         let message = app.errors.message
         let shown = !message.isEmpty
 
-        HStack(spacing: 12) {
-            ShapeIcon(
-                "warning",
-                shape: "softBoom",
-                size: 32,
-                iconSize: 18,
-                color: colors.error,
-                iconColor: colors.onError
-            )
+        // as wide as its message, up to 560
+        CappedWidth(maximum: 560) {
+            HStack(spacing: 12) {
+                ShapeIcon(
+                    "warning",
+                    shape: "softBoom",
+                    size: 32,
+                    iconSize: 18,
+                    color: colors.error,
+                    iconColor: colors.onError
+                )
 
-            StyledText(
-                message,
-                size: Appearance.fontSize.small,
-                color: colors.onErrorContainer,
-                lines: nil
-            )
-            .textSelection(.enabled)
-            .frame(maxWidth: 440, alignment: .leading)
+                StyledText(
+                    message,
+                    size: Appearance.fontSize.small,
+                    color: colors.onErrorContainer,
+                    lines: nil
+                )
+                .textSelection(.enabled)
 
-            IconButton(
-                "close",
-                label: tr("Close"),
-                size: 32,
-                iconSize: 20,
-                color: colors.onErrorContainer
-            ) {
-                dismiss()
+                IconButton(
+                    "close",
+                    label: tr("Close"),
+                    size: 32,
+                    iconSize: 20,
+                    color: colors.onErrorContainer
+                ) {
+                    dismiss()
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 8)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 560)
         .background(
-            RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .continuous)
+            RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .circular)
                 .fill(colors.errorContainer)
         )
         .animation(Motion.animation(.linear(duration: shown ? 0.200 : 0.150), still: still)) { view in

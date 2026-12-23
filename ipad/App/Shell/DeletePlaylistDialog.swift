@@ -47,7 +47,9 @@ struct DeletePlaylistDialog: View {
             ) {
                 let target = playlist
                 if case let .playlist(current) = ui.page, current.id == target.id {
+                    // out of the history, and on to the list it was in
                     ui.goBack()
+                    ui.show(target.isLocal ? .localFiles : target.isSmart ? .smartPlaylists : .playlists)
                 }
                 dismiss()
                 Task {

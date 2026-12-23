@@ -61,7 +61,7 @@ private struct LyricMatchRowButtonStyle: ButtonStyle {
             ? colors.surfaceContainerHighest
             : hovered ? colors.surfaceContainerHigh : colors.surfaceContainer
         configuration.label
-            .background(Capsule().fill(fill))
+            .background(Capsule(style: .circular).fill(fill))
             .animation(still.performance ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
             .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
     }

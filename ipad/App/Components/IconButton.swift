@@ -25,6 +25,8 @@ struct IconButton: View {
     let burst: String?
     let customBackground: Color?
     let customBorder: Color?
+    let customHoverBackground: Color?
+    let customRippleColor: Color?
     let autoRepeat: Bool
     let action: () -> Void
 
@@ -42,6 +44,8 @@ struct IconButton: View {
         burst: String? = nil,
         background: Color? = nil,
         border: Color? = nil,
+        hoverBackground: Color? = nil,
+        rippleColor: Color? = nil,
         autoRepeat: Bool = false,
         action: @escaping () -> Void
     ) {
@@ -56,6 +60,8 @@ struct IconButton: View {
         self.burst = burst
         self.customBackground = background
         self.customBorder = border
+        self.customHoverBackground = hoverBackground
+        self.customRippleColor = rippleColor
         self.autoRepeat = autoRepeat
         self.action = action
     }
@@ -84,7 +90,8 @@ struct IconButton: View {
         }
     }
 
-    private var hoverBackground: Color {
+    private var restHoverBackground: Color {
+        if let customHoverBackground { return customHoverBackground }
         switch variant {
         case .filled:
             return colors.primaryHover
@@ -95,8 +102,8 @@ struct IconButton: View {
         }
     }
 
-    private var rippleColor: Color {
-        variant == .filled ? colors.primaryActive : colors.layer1Active
+    private var pressRippleColor: Color {
+        customRippleColor ?? (variant == .filled ? colors.primaryActive : colors.layer1Active)
     }
 
     private var restRadius: CGFloat {
@@ -114,12 +121,12 @@ struct IconButton: View {
             toggled: toggled,
             background: restBackground,
             toggledBackground: (variant == .standard || variant == .outlined) ? (customBackground ?? .clear) : restBackground,
-            ripple: rippleColor,
+            ripple: pressRippleColor,
             bounce: true,
             pressedRadius: pressedRadius,
-            hoverBackground: hoverBackground,
-            toggledHoverBackground: (variant == .standard || variant == .outlined) ? colors.layer1Hover : hoverBackground,
-            toggledRipple: rippleColor,
+            hoverBackground: restHoverBackground,
+            toggledHoverBackground: (variant == .standard || variant == .outlined) ? colors.layer1Hover : restHoverBackground,
+            toggledRipple: pressRippleColor,
             borderWidth: hasBorder ? 1 : 0,
             borderColor: customBorder ?? (variant == .outlined ? colors.outlineVariant : colors.secondary)
         ) {

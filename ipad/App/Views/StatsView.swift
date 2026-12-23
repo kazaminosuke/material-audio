@@ -123,19 +123,13 @@ struct StatsView: View {
                 Stickers("stats", count: 5)
                     .frame(maxWidth: .infinity)
                     .frame(height: 260)
+                    .padding(.top, Appearance.sizes.topBarHeight)
 
                 VStack(alignment: .leading, spacing: 24) {
-                    GeometryReader { geo in
-                        let minY = geo.frame(in: .named("statsScroll")).minY
-                        Color.clear
-                            .preference(key: PageScrolledKey.self, value: minY < Appearance.sizes.topBarHeight + 16)
-                    }
-                    .frame(height: 0)
-
                     // Heading
                     VStack(alignment: .leading, spacing: 6) {
-                        TitleText(tr("Stats"), size: Appearance.fontSize.display, lines: 1)
-                            .kerning(-0.8)
+                        StyledText(tr("Stats"), size: Appearance.fontSize.display, weight: .bold, lines: 1, rounded: true)
+                            .tracking(-0.8)
 
                         HStack(spacing: 10) {
                             ShapeIcon(
@@ -212,7 +206,7 @@ struct StatsView: View {
                                 : tr("Listening tracking is off. Turn it on in Settings to collect stats.")
                         )
                         .padding(.horizontal, margin)
-                        .frame(maxWidth: .infinity, minHeight: 220)
+                        .frame(maxWidth: .infinity)
                     }
 
                     // Overview tiles
@@ -323,7 +317,6 @@ struct StatsView: View {
                                 artworkURL: entry.artworkURL,
                                 placeholderSymbol: "person",
                                 title: "\(index + 1). \(entry.name)",
-                                fallbackKey: entry.id,
                                 subtitle: amount(plays: entry.plays, listenedMs: entry.listenedMs),
                                 circular: true,
                                 badgeSymbol: hasCard ? "chevron_right" : "person",
@@ -356,7 +349,6 @@ struct StatsView: View {
                                 artworkURL: entry.artworkURL,
                                 placeholderSymbol: "album",
                                 title: "\(index + 1). \(entry.name)",
-                                fallbackKey: entry.id,
                                 subtitle: sub,
                                 badgeSymbol: hasCard ? "chevron_right" : "album",
                                 cardID: card?.id ?? entry.id,
@@ -395,10 +387,10 @@ struct StatsView: View {
                                         .padding(.horizontal, 14)
                                         .frame(height: chipHeight)
                                         .background(
-                                            Capsule().fill(colors.primary.opacity(0.08 + 0.32 * genre.share))
+                                            Capsule(style: .circular).fill(colors.primary.opacity(0.08 + 0.32 * genre.share))
                                         )
                                         .overlay(
-                                            Capsule().strokeBorder(
+                                            Capsule(style: .circular).strokeBorder(
                                                 colors.primary.opacity(index < 3 ? 0.5 : 0),
                                                 lineWidth: index < 3 ? 1 : 0
                                             )
@@ -509,6 +501,13 @@ struct StatsView: View {
                 }
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
                 .padding(.bottom, Appearance.sizes.playerBarClearance)
+                .background {
+                    GeometryReader { geo in
+                        let minY = geo.frame(in: .named("statsScroll")).minY
+                        Color.clear
+                            .preference(key: PageScrolledKey.self, value: minY < -(Appearance.sizes.topBarHeight + 8))
+                    }
+                }
             }
         }
         .coordinateSpace(name: "statsScroll")
@@ -541,8 +540,10 @@ private struct StatsSectionCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 ShapeIcon(symbol, shape: iconShape, size: 32, iconSize: 18)
+                // the note gives way, never the title
                 StyledText(title, size: Appearance.fontSize.larger, weight: .bold, lines: 1)
-                Spacer(minLength: 8)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
                 if !note.isEmpty {
                     StyledText(
                         note,
@@ -563,11 +564,11 @@ private struct StatsSectionCard<Content: View>: View {
         .padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .circular)
                 .fill(colors.surfaceContainer)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .circular)
                 .strokeBorder(colors.onSurface.opacity(0.08), lineWidth: 0.75)
         )
     }

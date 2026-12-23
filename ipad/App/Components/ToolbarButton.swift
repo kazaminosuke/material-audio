@@ -89,7 +89,7 @@ struct ToolbarButton: View {
                         .fill(backingColor)
                         .frame(width: size, height: size)
                         .animation(Motion.animation(Motion.fast, still: still), value: backingColor)
-                        .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.140), still: still)) { view in
+                        .animation(Motion.animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.140), still: still)) { view in
                             view.opacity(isEnabled ? 1 : 0.38)
                         }
                         .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still)) { view in
@@ -124,7 +124,7 @@ struct ToolbarButton: View {
         switch effect {
         case .nudgeLeft, .nudgeRight:
             let delta: CGFloat = effect == .nudgeLeft ? -6 : 6
-            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.090)) {
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.090)) {
                 shiftX = delta
             }
             Task { @MainActor in
@@ -138,7 +138,7 @@ struct ToolbarButton: View {
                 spinDegrees += 180
             }
         case .pop:
-            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.100)) {
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.100)) {
                 popScale = 1.22
             }
             Task { @MainActor in

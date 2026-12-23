@@ -39,7 +39,7 @@ struct LyricsPanel: View {
                     LoadingSpinner()
                     StyledText(tr("Loading lyrics…"), color: colors.onSurfaceVariant)
                 }
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             } else if !app.lyrics.has {
                 EmptyState(
                     symbol: "lyrics",
@@ -51,7 +51,7 @@ struct LyricsPanel: View {
                     ui.dialog = .lyricsFinder
                 }
                 .padding(.horizontal, 16)
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             } else {
                 LyricsList(
                     grand: false,
@@ -65,7 +65,7 @@ struct LyricsPanel: View {
                     footerTopPadding: 18,
                     footerColor: colors.outline
                 )
-                .transition(.opacity)
+                .transition(.pageReveal(still))
 
                 VStack(spacing: 0) {
                     EdgeFade(atBottom: false, ground: colors.layer1)
@@ -75,8 +75,7 @@ struct LyricsPanel: View {
                                 topLeadingRadius: Appearance.rounding.large,
                                 bottomLeadingRadius: 0,
                                 bottomTrailingRadius: 0,
-                                topTrailingRadius: Appearance.rounding.large
-                            )
+                                topTrailingRadius: Appearance.rounding.large, style: .circular)
                         )
                     Spacer(minLength: 0)
                     EdgeFade(atBottom: true, ground: colors.layer1)
@@ -86,8 +85,7 @@ struct LyricsPanel: View {
                                 topLeadingRadius: 0,
                                 bottomLeadingRadius: Appearance.rounding.large,
                                 bottomTrailingRadius: Appearance.rounding.large,
-                                topTrailingRadius: 0
-                            )
+                                topTrailingRadius: 0, style: .circular)
                         )
                 }
                 .allowsHitTesting(false)

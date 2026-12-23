@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
+/// How tall the list and its lines are, as last laid out. Not observed: only
+/// `follow` reads it.
+private final class LyricsListHeights {
+    var list: CGFloat = 0
+    var lines: [Int: CGFloat] = [:]
+}
+
 /// The auto-following lyrics list shared by the side panel and the immersive
 /// player (qml/player/LyricsList.qml).
 struct LyricsList: View {
@@ -24,6 +31,7 @@ struct LyricsList: View {
 
     @State private var manualBrowsing = false
     @State private var resumeTask: Task<Void, Never>?
+    @State private var heights = LyricsListHeights()
 
     init(
         grand: Bool = false,
@@ -79,22 +87,33 @@ struct LyricsList: View {
         manualBrowsing = false
     }
 
+    /// The anchor that puts the middle of a line at 34 % of the list's height,
+    /// as the PC does; `scrollTo` lines up the same point of both.
+    private func followAnchor(for index: Int) -> UnitPoint {
+        let line = heights.lines[index] ?? 0
+        let room = heights.list - line
+        guard line > 0, room > 1 else { return UnitPoint(x: 0.5, y: 0.34) }
+        let y = (heights.list * 0.34 - line / 2) / room
+        return UnitPoint(x: 0.5, y: min(1, max(0, y)))
+    }
+
     private func follow(proxy: ScrollViewProxy, animated: Bool) {
         guard app.lyrics.synchronized, !suspended, !manualBrowsing else { return }
         let count = app.lyrics.lines.count
         guard count > 0 else { return }
         let target = app.lyrics.activeIndex
-        let perform = {
-            if target < 0 {
-                proxy.scrollTo(0, anchor: .top)
-            } else if target < count {
-                proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: 0.34))
-            }
+        if target < 0 {
+            proxy.scrollTo("lyricsTop", anchor: .top)
+            return
         }
+        guard target < count else { return }
+        let anchor = followAnchor(for: target)
         if animated && !still.performance {
-            withAnimation(.easeOut(duration: 0.42)) { perform() }
+            withAnimation(.easeOut(duration: 0.42)) {
+                proxy.scrollTo(target, anchor: anchor)
+            }
         } else {
-            perform()
+            proxy.scrollTo(target, anchor: anchor)
         }
     }
 
@@ -151,6 +170,13 @@ struct LyricsList: View {
                                 lineMenuEntries(for: index)
                             }
                         )
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear
+                                    .onAppear { heights.lines[index] = geo.size.height }
+                                    .onChange(of: geo.size.height) { _, height in heights.lines[index] = height }
+                            }
+                        )
                         .id(index)
                     }
 
@@ -162,14 +188,23 @@ struct LyricsList: View {
                             lines: nil
                         )
                         .padding(.leading, footerLeftPadding)
-                        .padding(.top, footerTopPadding)
+                        // the PC's list has no spacing between the last line and its footer
+                        .padding(.top, footerTopPadding - spacing)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .padding(.top, topMargin)
                 .padding(.bottom, bottomMargin + 56)
                 .padding(.horizontal, horizontalMargin)
+                .id("lyricsTop")
             }
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { heights.list = geo.size.height }
+                        .onChange(of: geo.size.height) { _, height in heights.list = height }
+                }
+            )
             .overscrollStretch()
             .simultaneousGesture(
                 DragGesture(minimumDistance: 6)
@@ -192,7 +227,7 @@ struct LyricsList: View {
             .onChange(of: app.player.current?.id) { _, _ in
                 resetFollow()
                 if !app.lyrics.lines.isEmpty {
-                    proxy.scrollTo(0, anchor: .top)
+                    proxy.scrollTo("lyricsTop", anchor: .top)
                 }
             }
             .onChange(of: suspended) { _, isSuspended in

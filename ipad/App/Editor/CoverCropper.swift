@@ -118,7 +118,7 @@ struct CoverCropper: View {
                         .offset(x: offset.width, y: offset.height)
                 }
                 .frame(width: viewport, height: viewport)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .circular))
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture()

@@ -84,9 +84,9 @@ struct ModelRow: View {
                 if isBusy {
                     GeometryReader { proxy in
                         ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            RoundedRectangle(cornerRadius: 2, style: .circular)
                                 .fill(colors.secondaryContainer)
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            RoundedRectangle(cornerRadius: 2, style: .circular)
                                 .fill(colors.primary)
                                 .frame(width: proxy.size.width * max(0, min(1, model.progress)))
                         }

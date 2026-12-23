@@ -2,8 +2,12 @@
 import SwiftUI
 
 /// Window-level host rendering active `ShapeBurst`s from `ui.bursts` (`contract.md` §6).
+/// Always in the window, it also turns the shared spin with the music, as
+/// Main.qml sets `UiState.spinning`.
 struct BurstHost: View {
+    @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
+    @Environment(\.stillness) private var still
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -16,5 +20,8 @@ struct BurstHost: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
+        .onChange(of: app.player.playing && !still.reduceMotion && !still.performance, initial: true) { _, spinning in
+            SpinClock.shared.setSpinning(spinning)
+        }
     }
 }

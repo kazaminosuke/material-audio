@@ -8,6 +8,7 @@ struct SearchView: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
 
     @State private var containerWidth: CGFloat = 900
     @State private var lyricsAsked = false
@@ -37,18 +38,22 @@ struct SearchView: View {
                 Stickers("search", count: 4)
                     .frame(maxWidth: .infinity)
                     .frame(height: 220)
+                    .padding(.top, Appearance.sizes.topBarHeight)
 
                 VStack(alignment: .leading, spacing: 0) {
                     GeometryReader { geo in
                         let minY = geo.frame(in: .named("searchScroll")).minY
                         Color.clear
-                            .preference(key: PageScrolledKey.self, value: minY < Appearance.sizes.topBarHeight + 16)
+                            .preference(key: PageScrolledKey.self, value: minY < 16)
                     }
                     .frame(height: 0)
 
                     // Empty state: recent searches, played from search, categories
                     if empty {
-                        emptyContent(innerWidth: innerWidth)
+                        VStack(alignment: .leading, spacing: 0) {
+                            emptyContent(innerWidth: innerWidth)
+                        }
+                        .transition(.pageReveal(still))
                     }
 
                     // Catchphrase easter egg
@@ -61,6 +66,7 @@ struct SearchView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 360)
+                        .transition(.pageReveal(still))
                     }
 
                     // Filter chips & suggestions
@@ -115,9 +121,11 @@ struct SearchView: View {
                                 }
                                 .frame(height: 36)
                                 .accessibilityLabel(tr("Search suggestions"))
+                                .transition(.pageReveal(still))
                             }
                         }
                         .padding(.horizontal, margin)
+                        .transition(.pageReveal(still))
                     }
 
                     // Link hint
@@ -130,6 +138,7 @@ struct SearchView: View {
                         )
                         .padding(.horizontal, margin)
                         .padding(.top, 12)
+                        .transition(.pageReveal(still))
                     }
 
                     // Searching spinner
@@ -145,6 +154,7 @@ struct SearchView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 280)
+                        .transition(.pageReveal(still))
                     }
 
                     // No results
@@ -158,6 +168,7 @@ struct SearchView: View {
                         )
                         .frame(maxWidth: .infinity)
                         .frame(height: 360)
+                        .transition(.pageReveal(still))
                     }
 
                     // Search failure
@@ -173,22 +184,25 @@ struct SearchView: View {
                             }
                         }
                         .padding(.horizontal, margin)
-                        .padding(.top, 12)
+                        .transition(.pageReveal(still))
                     }
 
                     // Lyrics matches first when phrase or requested
                     if findsLyrics && lyricsFirst {
                         LyricMatches(margin: margin)
+                            .transition(.pageReveal(still))
                     }
 
                     // Main results
                     if !empty && !search.isCatchphrase && !search.searching && search.hasResults {
                         resultsSections
+                            .transition(.pageReveal(still))
                     }
 
                     // Lyrics matches below results otherwise
                     if findsLyrics && !lyricsFirst {
                         LyricMatches(margin: margin)
+                            .transition(.pageReveal(still))
                     }
 
                     // Load More Results
@@ -202,7 +216,7 @@ struct SearchView: View {
                         }
                         .disabled(search.searching || search.loadingMore)
                         .padding(.horizontal, margin)
-                        .padding(.top, 16)
+                        .transition(.pageReveal(still))
                     }
                 }
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
@@ -339,9 +353,7 @@ struct SearchView: View {
                         ForEach(search.albums) { album in
                             MediaCard(
                                 artworkURL: album.artworkURL,
-                                placeholderSymbol: "album",
                                 title: album.title,
-                                fallbackKey: album.id.isEmpty ? album.title : album.id,
                                 subtitle: album.detail,
                                 artworkSize: gridTile,
                                 cardID: album.id
@@ -362,9 +374,7 @@ struct SearchView: View {
                         ForEach(search.artists) { artist in
                             MediaCard(
                                 artworkURL: artist.artworkURL,
-                                placeholderSymbol: "person",
                                 title: artist.title,
-                                fallbackKey: artist.id.isEmpty ? artist.title : artist.id,
                                 circular: true,
                                 badgeSymbol: "chevron_right",
                                 artworkSize: gridTile,
@@ -387,7 +397,6 @@ struct SearchView: View {
                         ForEach(search.playlists) { playlist in
                             MediaCard(
                                 artworkURL: playlist.artworkURL,
-                                placeholderSymbol: "queue_music",
                                 title: playlist.title,
                                 fallbackKey: playlist.id.isEmpty ? playlist.title : playlist.id,
                                 subtitle: playlist.ownerDisplayName,
@@ -440,11 +449,11 @@ private struct RecentSearchChip: View {
         }
         .frame(height: 36)
         .background(
-            Capsule()
+            Capsule(style: .circular)
                 .fill(hovered ? colors.surfaceContainerHigh : colors.surfaceContainer)
         )
         .overlay(
-            Capsule()
+            Capsule(style: .circular)
                 .strokeBorder(focused ? colors.secondary : colors.outlineVariant, lineWidth: focused ? 2 : 1)
         )
         .onHover { hovered = $0 }

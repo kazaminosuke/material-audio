@@ -34,81 +34,88 @@ struct AppIconChoice: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
-                ZStack(alignment: .topTrailing) {
-                    ZStack {
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    RoundedRectangle(
+                        cornerRadius: selected ? Appearance.rounding.normal : Appearance.rounding.veryLarge,
+                        style: .circular
+                    )
+                    .fill(
+                        selected
+                            ? colors.secondaryContainer
+                            : hovered ? colors.layer1Hover : Color.clear
+                    )
+                    .overlay(
                         RoundedRectangle(
                             cornerRadius: selected ? Appearance.rounding.normal : Appearance.rounding.veryLarge,
-                            style: .continuous
+                            style: .circular
                         )
-                        .fill(
-                            selected
-                                ? colors.secondaryContainer
-                                : hovered ? colors.layer1Hover : Color.clear
+                        .strokeBorder(
+                            selected ? colors.primary : colors.outlineVariant,
+                            lineWidth: selected ? 3 : 1
                         )
-                        .overlay(
-                            RoundedRectangle(
-                                cornerRadius: selected ? Appearance.rounding.normal : Appearance.rounding.veryLarge,
-                                style: .continuous
-                            )
-                            .strokeBorder(
-                                selected ? colors.primary : colors.outlineVariant,
-                                lineWidth: selected ? 3 : 1
-                            )
-                        )
-                        .animation(still.performance ? nil : Motion.elementMove, value: selected)
-                        .animation(still.performance ? nil : Motion.fast, value: hovered)
-
-                        Image(source)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .scaleEffect(selected ? 1.06 : (hovered ? 1.02 : 0.96))
-                            .animation(still.performance ? nil : Motion.small, value: selected)
-                            .animation(still.performance ? nil : Motion.small, value: hovered)
-                    }
-                    .frame(width: plate, height: plate)
-
-                    ZStack {
-                        MaterialShape(still.noShapes ? "circle" : "cookie9")
-                            .fill(colors.primary)
-                            .rotationEffect(.degrees(selected || still.reduceMotion ? 0 : -90))
-                        Symbol("check", size: 16, weight: 700, color: colors.onPrimary)
-                    }
-                    .frame(width: 26, height: 26)
-                    .scaleEffect(selected ? 1 : 0.01)
-                    .opacity(selected ? 1 : 0)
-                    .offset(x: 5, y: -5)
-                    .animation(still.performance ? nil : Motion.small, value: selected)
-                }
-
-                if !caption.isEmpty {
-                    StyledText(
-                        caption,
-                        size: Appearance.fontSize.smaller,
-                        weight: selected ? .semibold : .regular,
-                        color: selected ? colors.primary : colors.onSurfaceVariant,
-                        lines: 1
                     )
-                    .frame(width: plate, alignment: .center)
+                    .animation(still.performance ? nil : Motion.elementMove, value: selected)
+                    .animation(still.performance ? nil : Motion.fast, value: hovered)
+
+                    Image(source)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .circular))
+                        .scaleEffect(selected ? 1.06 : (hovered ? 1.02 : 0.96))
+                        .animation(still.performance ? nil : Motion.small, value: selected)
+                        .animation(still.performance ? nil : Motion.small, value: hovered)
                 }
+                .frame(width: plate, height: plate)
+
+                ZStack {
+                    MaterialShape(still.noShapes ? "circle" : "cookie9")
+                        .fill(colors.primary)
+                        .rotationEffect(.degrees(selected || still.reduceMotion ? 0 : -90))
+                    Symbol("check", size: 16, weight: 700, color: colors.onPrimary)
+                }
+                .frame(width: 26, height: 26)
+                .scaleEffect(selected ? 1 : 0.01)
+                .opacity(selected ? 1 : 0)
+                .offset(x: 5, y: -5)
+                .animation(still.performance ? nil : Motion.small, value: selected)
             }
         }
-        .buttonStyle(AppIconPressStyle(still: still.performance))
+        .buttonStyle(AppIconPressStyle(still: still.performance, caption: captionLabel))
         .onHover { hovered = $0 }
         .accessibilityLabel(accessibilityName.isEmpty ? caption : accessibilityName)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
+
+    @ViewBuilder
+    private var captionLabel: some View {
+        if !caption.isEmpty {
+            StyledText(
+                caption,
+                size: Appearance.fontSize.smaller,
+                weight: selected ? .semibold : .regular,
+                color: selected ? colors.primary : colors.onSurfaceVariant,
+                lines: 1
+            )
+            .frame(width: plate, alignment: .center)
+        }
+    }
 }
 
-private struct AppIconPressStyle: ButtonStyle {
+/// A press dips the tile; its name stays where it is.
+private struct AppIconPressStyle<Caption: View>: ButtonStyle {
     let still: Bool
+    let caption: Caption
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .animation(still ? nil : Motion.fast, value: configuration.isPressed)
+        VStack(spacing: 6) {
+            configuration.label
+                .scaleEffect(configuration.isPressed ? 0.94 : 1)
+                .animation(still ? nil : Motion.fast, value: configuration.isPressed)
+            caption
+        }
+        .contentShape(Rectangle())
     }
 }

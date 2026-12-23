@@ -39,8 +39,8 @@ struct Toast: View {
         }
         .padding(.horizontal, 18)
         .frame(height: 48)
-        .background(Capsule().fill(colors.inverseSurface))
-        .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.250), still: still)) { view in
+        .background(Capsule(style: .circular).fill(colors.inverseSurface))
+        .animation(Motion.animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.250), still: still)) { view in
             view.opacity(shown ? 1 : 0)
         }
         .animation(Motion.animation(Motion.small, still: still)) { view in

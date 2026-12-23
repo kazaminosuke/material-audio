@@ -433,7 +433,7 @@ public final class Library {
                 let updated = Card(
                     kind: .playlist, id: id, title: name, detail: existing?.detail ?? "",
                     artworkURL: existing?.artworkURL, owned: true, description: draft.description,
-                    songCount: existing?.songCount ?? -1, visibility: draft.visibility
+                    songCount: existing?.songCount ?? -1, visibility: draft.visibility ?? existing?.visibility
                 )
                 if let idx = accountPlaylists.firstIndex(where: { $0.id == id }) {
                     accountPlaylists[idx] = updated
@@ -443,8 +443,9 @@ public final class Library {
                 collections[.playlist(id)]?.syncCard(updated)
                 return nil
             } else {
+                let visibility = draft.visibility ?? .private
                 let outcome = try await catalog.performAction(
-                    .createYouTubePlaylist(title: name, description: draft.description, visibility: draft.visibility)
+                    .createYouTubePlaylist(title: name, description: draft.description, visibility: visibility)
                 )
                 guard let newID = outcome.playlistID, !newID.isEmpty else {
                     return tr("Could not confirm playlist creation. Check your library before trying again.")
@@ -460,7 +461,7 @@ public final class Library {
                 let created = Card(
                     kind: .playlist, id: newID, title: name, detail: "",
                     artworkURL: artworkURL, owned: true, description: draft.description,
-                    songCount: songCount, visibility: draft.visibility
+                    songCount: songCount, visibility: visibility
                 )
                 accountPlaylists.insert(created, at: 0)
                 lastSavedPlaylist = created

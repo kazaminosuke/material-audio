@@ -48,14 +48,15 @@ struct ShapeButton<Content: View>: View {
     var body: some View {
         let baseColor = color ?? colors.primary
         let resolvedColor = hovered ? (hoverColor ?? baseColor) : baseColor
-        let shouldSpin = spinRate != 0 && !still.reduceMotion && !still.noShapes && !still.performance
+        let turns = spinRate != 0 && !still.noShapes
+        let spinning = turns && SpinClock.shared.moving
         let room = (size * 0.16).rounded()
         let extent = size / max(1, size + 2 * room)
 
         Button(action: action) {
             ZStack {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldSpin)) { timeline in
-                    let turn = shouldSpin
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !spinning)) { timeline in
+                    let turn = turns
                         ? (AmbientSpin.value(at: timeline.date) * spinRate).truncatingRemainder(dividingBy: 360)
                         : 0
                     let fromName = still.noShapes ? "circle" : shape

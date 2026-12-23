@@ -38,9 +38,10 @@ public final class SignInFlow {
         /// Allow the navigation inside the web view.
         case allow
         /// Cancel the user-triggered navigation and re-load the same request
-        /// programmatically via `WKWebView.load(_:)`. Programmatic loads carry
-        /// WebKit's `ShouldNotAllow` external-URL policy, preventing Universal
-        /// Links (YouTube Music / YouTube / Google apps) from hijacking sign-in.
+        /// programmatically via `WKWebView.load(_:)`. WebKit gives such loads its
+        /// `ShouldAllowExternalSchemesButNotAppLinks` policy, so Universal Links
+        /// (YouTube Music / YouTube / Google apps) cannot hijack sign-in; other
+        /// apps' schemes are dropped by `opens(_:)`.
         case reloadInPlace
         /// Drop the navigation (custom app schemes or inactive flow).
         case cancel
@@ -60,7 +61,7 @@ public final class SignInFlow {
     private var loaded = false
     /// True while a programmatic `WKWebView.load(_:)` is still in its provisional
     /// navigation phase (including HTTP 301/302/303/307/308 redirect hops before
-    /// `didCommit`). WebKit carries `ShouldOpenExternalURLsPolicy::ShouldNotAllow`
+    /// `didCommit`). WebKit carries the load's policy, which opens no app links,
     /// across that entire server redirect chain, so mid-chain redirects must stay
     /// `.allow` to preserve cookies and one-time sign-in tokens.
     @ObservationIgnored private var inProvisionalProgrammaticChain = false
@@ -169,7 +170,7 @@ public final class SignInFlow {
         let key = Self.normalizedKey(url)
 
         // Our own programmatic `WKWebView.load(_:)` arriving at `decidePolicyFor`:
-        // WebKit already sets `ShouldNotAllow` on it (and inherits that policy
+        // WebKit opens no app links for it (and inherits that policy
         // across its 301/302 redirect chain until commit), so allow it through.
         if let pending = pendingProgrammaticURL, Self.normalizedKey(pending) == key {
             pendingProgrammaticURL = nil
@@ -190,7 +191,7 @@ public final class SignInFlow {
 
         // Already inside a programmatic `WKWebView.load(_:)` server-redirect chain
         // (before `didCommit`) and not a fresh user link tap: WebKit already enforces
-        // `ShouldNotAllow` across every 302 hop (e.g. CheckCookie -> SetSID ->
+        // that policy across every 302 hop (e.g. CheckCookie -> SetSID ->
         // www.youtube.com/signin -> music.youtube.com), so never cancel mid-chain.
         if inProvisionalProgrammaticChain && !isLinkActivated {
             moved(to: url)
@@ -201,7 +202,7 @@ public final class SignInFlow {
         // Convert user-tapped links and the first unprotected GET hop into a
         // Universal-Link host (`accounts.google.com`, `www.youtube.com`,
         // `music.youtube.com`, `m.youtube.com`, `youtu.be`, etc.) into a single
-        // programmatic `WKWebView.load(_:)` so WebKit attaches `ShouldNotAllow`.
+        // programmatic `WKWebView.load(_:)` so WebKit opens no app links for it.
         let mustReload = isLinkActivated || Self.isUniversalLinkHost(host)
 
         if mustReload {

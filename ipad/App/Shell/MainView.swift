@@ -27,6 +27,16 @@ struct MainView: View {
     @State private var immersiveFade: Double = 1
     @State private var revealShape = "cookie9"
     @State private var immersiveMotionTask: Task<Void, Never>?
+    /// Opened from the player bar's cover, the player grows out of that cover's
+    /// rectangle instead, and shrinks back into it.
+    @State private var barContainer = false
+    @State private var barProgress: Double = 0
+    @State private var barOrigin: CGRect = .zero
+    /// The cover on its way between the bar (0) and the player (1).
+    @State private var coverFlying = false
+    @State private var coverProgress: CGFloat = 0
+    @State private var coverSong: String?
+    @State private var coverSpots: [PlayerCoverSpot.Place: PlayerCoverSpot] = [:]
 
     // Drag resize anchors
     @State private var sidebarDragStartWidth: CGFloat?
@@ -50,12 +60,24 @@ struct MainView: View {
 
     private func runImmersiveTransition(opening: Bool) {
         immersiveMotionTask?.cancel()
+        let origin = ui.immersiveOrigin
+        ui.immersiveOrigin = nil
         if still.performance {
+            barContainer = false
             immersiveFade = 1
             revealReach = opening ? 1 : 0
             immersiveReveal = opening ? 1 : 0
             return
         }
+        if opening, !still.reduceMotion, app.player.hasSong, let origin {
+            openFromBar(origin)
+            return
+        }
+        if !opening, barContainer, !still.reduceMotion {
+            closeIntoBar()
+            return
+        }
+        barContainer = false
 
         revealSpinStart = revealSpin.truncatingRemainder(dividingBy: 2 * .pi)
         revealSpin = revealSpinStart
@@ -67,6 +89,9 @@ struct MainView: View {
                     immersiveFade = 0
                     revealReach = 1
                     immersiveReveal = 0.01
+                    // in the window before it moves, or it would start at the end
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard !Task.isCancelled else { return }
                     withAnimation(.easeOut(duration: 0.24)) {
                         immersiveFade = 1
                     }
@@ -77,6 +102,8 @@ struct MainView: View {
                     immersiveFade = 1
                     immersiveReveal = 0.01
                     revealReach = 0
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard !Task.isCancelled else { return }
                     withAnimation(.linear(duration: 0.6)) {
                         revealSpin = revealSpinStart + 1.6 * .pi
                     }
@@ -106,7 +133,7 @@ struct MainView: View {
                     revealReach = 0
                     immersiveFade = 1
                 } else {
-                    withAnimation(.easeOut(duration: 0.52)) {
+                    withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.52)) {
                         revealReach = 0
                         revealSpin = revealSpinStart + 1.4
                     }
@@ -116,6 +143,78 @@ struct MainView: View {
                     immersiveFade = 1
                 }
             }
+        }
+    }
+
+    /// Where the open player shows its cover, large or in its strip.
+    private var coverLanding: PlayerCoverSpot? { coverSpots[.artwork] ?? coverSpots[.strip] }
+    private var coverInFlight: Bool { coverFlying && coverLanding != nil }
+
+    /// `immersiveCover` of Main.qml.
+    @ViewBuilder
+    private var coverFlight: some View {
+        if coverFlying, let landing = coverLanding {
+            PlayerCoverFlight(
+                from: PlayerCoverSpot(frame: barOrigin, radius: Appearance.sizes.smallArtworkRadius),
+                to: landing,
+                progress: coverProgress
+            )
+        }
+    }
+
+    /// `barMotion` of Main.qml: the reveal edge runs from the cover to the window.
+    private func openFromBar(_ origin: CGRect) {
+        if !barContainer {
+            barOrigin = origin
+            barProgress = 0
+        }
+        if !coverFlying { coverProgress = 0 }
+        coverSong = app.player.current?.id
+        coverFlying = true
+        barContainer = true
+        immersiveFade = 1
+        revealReach = 1
+        if immersiveReveal <= 0 { immersiveReveal = 0.01 }
+        immersiveMotionTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled else { return }
+            withAnimation(Motion.emphasized(0.44)) {
+                barProgress = 1
+            }
+            withAnimation(Motion.expressiveDefaultSpatial(0.44)) {
+                coverProgress = 1
+            }
+            try? await Task.sleep(for: .milliseconds(440))
+            guard !Task.isCancelled else { return }
+            coverFlying = false
+            immersiveReveal = 1
+        }
+    }
+
+    private func closeIntoBar() {
+        immersiveReveal = min(immersiveReveal, 0.99)
+        if app.player.hasSong, app.player.current?.id == coverSong {
+            if !coverFlying { coverProgress = 1 }
+            coverFlying = true
+        } else {
+            coverFlying = false
+        }
+        immersiveMotionTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled else { return }
+            withAnimation(Motion.expressiveDefaultSpatial(0.38)) {
+                coverProgress = 0
+            }
+            withAnimation(Motion.emphasized(0.38)) {
+                barProgress = 0
+            }
+            try? await Task.sleep(for: .milliseconds(380))
+            guard !Task.isCancelled else { return }
+            immersiveReveal = 0
+            revealReach = 0
+            barContainer = false
+            coverFlying = false
+            coverSpots = [:]
         }
     }
 
@@ -169,6 +268,8 @@ struct MainView: View {
                 0,
                 layoutWidth - effectiveSidebarWidth - 24 - (inspectorShown ? inspectorWidth + 8 : 0)
             )
+            let playerBarWidth: CGFloat = max(0, min(720, sheetWidth - 36))
+            let playerBarHeight: CGFloat = playerBarWidth < 400 ? 56 : 64
 
             ZStack {
                 colors.layer0.ignoresSafeArea()
@@ -205,6 +306,17 @@ struct MainView: View {
                                 .onPreferenceChange(HeroDestinationKey.self) { heroDestination = $0 }
                                 .onPreferenceChange(HeroCardOriginsKey.self) { heroCardOrigins = $0 }
 
+                            // A cover on its way between a card and a page's hero, over the
+                            // pages but under the top bar and the player; it is placed in
+                            // the window's coordinates
+                            Color.clear
+                                .overlay(alignment: .topLeading) {
+                                    HeroFlight(destination: heroDestination, cardOrigins: heroCardOrigins)
+                                        .frame(width: outer.size.width, height: outer.size.height)
+                                        .offset(x: -(effectiveSidebarWidth + 16), y: -8)
+                                }
+                                .allowsHitTesting(false)
+
                             EdgeFade(atBottom: false, ground: colors.layer1)
                                 .frame(height: Appearance.sizes.topBarHeight + 8)
                                 .opacity(pageScrolled ? 1 : 0)
@@ -214,7 +326,7 @@ struct MainView: View {
                             VStack {
                                 Spacer()
                                 EdgeFade(atBottom: true, ground: colors.layer1)
-                                    .frame(height: 108)
+                                    .frame(height: playerBarHeight + 44)
                                     .allowsHitTesting(false)
                             }
 
@@ -227,14 +339,17 @@ struct MainView: View {
                                 searchFocusTrigger: ui.searchFocusTrigger
                             )
 
+                            Snackbar()
+                                .padding(.top, Appearance.sizes.topBarHeight + 4)
+
                             VStack {
                                 Spacer()
-                                PlayerBar(externalArtworkFlight: false)
-                                    .frame(width: max(0, min(720, sheetWidth - 36)))
+                                PlayerBar(externalArtworkFlight: coverInFlight)
+                                    .frame(width: playerBarWidth)
                                     .padding(.bottom, 12)
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular))
                         .padding(.vertical, 8)
                         .padding(.trailing, inspectorShown ? 0 : 8)
 
@@ -271,36 +386,37 @@ struct MainView: View {
                     }
                     .animation(still.performance ? nil : Motion.defaultSpatial, value: inspectorShown)
                     .overlay {
-                        if dropTargeted {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .continuous)
-                                    .fill(colors.primaryContainer.opacity(0.88))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .continuous)
-                                            .strokeBorder(colors.primary, lineWidth: 2)
-                                    )
-                                    .padding(8)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular)
+                                .fill(colors.primaryContainer.opacity(0.88))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular)
+                                        .strokeBorder(colors.primary, lineWidth: 2)
+                                )
+                                .padding(8)
 
-                                VStack(spacing: 14) {
-                                    ShapeIcon(
-                                        "folder_open",
-                                        shape: "clamShell",
-                                        size: 72,
-                                        iconSize: 36,
-                                        color: colors.primary,
-                                        iconColor: colors.onPrimary,
-                                        hovered: dropTargeted
-                                    )
-                                    TitleText(
-                                        tr("Add to Local Files"),
-                                        size: Appearance.fontSize.headline,
-                                        color: colors.onPrimaryContainer,
-                                        lines: 1
-                                    )
-                                }
+                            VStack(spacing: 14) {
+                                ShapeIcon(
+                                    "folder_open",
+                                    shape: "clamShell",
+                                    size: 72,
+                                    iconSize: 36,
+                                    color: colors.primary,
+                                    iconColor: colors.onPrimary,
+                                    hovered: dropTargeted
+                                )
+                                TitleText(
+                                    tr("Add to Local Files"),
+                                    size: Appearance.fontSize.headline,
+                                    color: colors.onPrimaryContainer,
+                                    lines: 1
+                                )
                             }
-                            .allowsHitTesting(false)
                         }
+                        .opacity(dropTargeted ? 1 : 0)
+                        .animation(still.performance ? nil : .easeOut(duration: 0.16), value: dropTargeted)
+                        .accessibilityHidden(!dropTargeted)
+                        .allowsHitTesting(false)
                     }
                     .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
                         let collector = DropCollector()
@@ -322,14 +438,10 @@ struct MainView: View {
                     .accessibilityHidden(immersiveReveal >= 1)
                 }
 
-                HeroFlight(destination: heroDestination, cardOrigins: heroCardOrigins)
-                    .allowsHitTesting(false)
-                    .zIndex(1.5)
-
                 // Startup overlay while restoring saved login
                 if evaluatingStoredLogin {
                     StartupView()
-                        .transition(.opacity)
+                        .transition(.asymmetric(insertion: .identity, removal: .pageReveal(still)))
                         .zIndex(1)
                 }
 
@@ -337,33 +449,44 @@ struct MainView: View {
                 if immersiveReveal > 0 {
                     let diag = hypot(outer.size.width, outer.size.height)
                     ImmersivePlayer(
-                        externalArtworkFlight: false,
+                        externalArtworkFlight: coverInFlight,
                         onClose: { ui.immersiveOpen = false }
                     )
                     .environment(\.scheme, playerStyle.darkScheme)
                     .opacity(immersiveFade)
                     .mask {
-                        if immersiveReveal >= 1 || immersiveFades {
+                        if immersiveReveal >= 1 || (immersiveFades && !barContainer) {
                             Rectangle()
+                        } else if barContainer {
+                            GeometryReader { geo in
+                                barClip(in: geo)
+                            }
                         } else {
-                            let reach = max(0.001, revealReach) * diag * 1.25
+                            // far enough that even its valleys clear the corners
+                            let valley = 1 - Shapes.params(revealShape).depth
+                            let grown = CGFloat(max(0.001, revealReach) * max(1.25, 1 / valley))
+                            let reach: CGFloat = grown * diag
                             MaterialShape(revealShape)
                                 .rotation(.radians(revealSpin))
                                 .frame(width: reach, height: reach)
                         }
                     }
                     .ignoresSafeArea()
+                    .onPreferenceChange(PlayerCoverKey.self) { coverSpots = $0 }
+                    .onChange(of: app.player.current?.id) { _, _ in coverFlying = false }
+                    .onChange(of: outer.size) { _, _ in
+                        // the bar's cover is somewhere else now: close the ordinary way
+                        coverFlying = false
+                        barContainer = false
+                    }
+                    .transition(.identity)
                     .zIndex(2)
                 }
 
-                // Decorative overlays & global hosts
-                VStack {
-                    Snackbar()
-                        .padding(.top, Appearance.sizes.topBarHeight + 12)
-                    Spacer(minLength: 0)
-                }
-                .zIndex(3)
+                coverFlight
+                    .zIndex(2.5)
 
+                // Decorative overlays & global hosts
                 ToastHost()
                     .zIndex(3)
 
@@ -426,6 +549,20 @@ struct MainView: View {
             runImmersiveTransition(opening: opening)
         }
         .onDisappear { immersiveMotionTask?.cancel() }
+    }
+
+    /// `barClip` of Main.qml, between the bar's cover and the whole window.
+    private func barClip(in geo: GeometryProxy) -> some View {
+        let frame = geo.frame(in: UiState.space)
+        let from = barOrigin.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let grown = CGFloat(barProgress)
+        let width: CGFloat = from.width + (geo.size.width - from.width) * grown
+        let height: CGFloat = from.height + (geo.size.height - from.height) * grown
+        let x: CGFloat = from.midX + (geo.size.width / 2 - from.midX) * grown
+        let y: CGFloat = from.midY + (geo.size.height / 2 - from.midY) * grown
+        return Rectangle()
+            .frame(width: width, height: height)
+            .position(x: x, y: y)
     }
 
     @ViewBuilder

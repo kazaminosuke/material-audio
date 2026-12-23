@@ -94,7 +94,9 @@ struct ArtworkImage: View {
             let squiggleAmplitude = max(1.4, squiggleThickness * 0.7)
             let squiggleMiddle = minSide / 2 - squiggleAmplitude - squiggleThickness / 2 - 0.75
             let squiggleWaves = max(8.0, (2 * .pi * Double(squiggleMiddle) / Double(8 * squiggleThickness)).rounded())
-            let turning = showsSquiggle && (squiggleFollowsPlayback || squiggleTurning || hovered) && !still.reduceMotion && !still.performance
+            let turning = showsSquiggle && (squiggleFollowsPlayback
+                ? SpinClock.shared.moving
+                : (squiggleTurning || hovered) && !still.reduceMotion && !still.performance)
             let effectiveWaviness: CGFloat = still.noShapes ? 0 : waviness
             let waving = !showsSquiggle && abs(effectiveWaviness) > 0.01 && !still.reduceMotion && !still.performance
 
@@ -103,7 +105,7 @@ struct ArtworkImage: View {
                 let squigglePhase: Double = {
                     guard showsSquiggle else { return 0 }
                     if squiggleFollowsPlayback {
-                        return turning ? (squiggleWaves * 0.1 * AmbientSpin.value(at: timeline.date)).truncatingRemainder(dividingBy: 2 * .pi) : 0
+                        return (squiggleWaves * 0.1 * AmbientSpin.value(at: timeline.date)).truncatingRemainder(dividingBy: 2 * .pi)
                     }
                     squiggleDrift.speed = squiggleWaves * 0.075
                     return squiggleDrift.step(at: timeline.date, active: squiggleTurning || hovered, reduceMotion: still.reduceMotion)
@@ -143,7 +145,7 @@ struct ArtworkImage: View {
                                 )
                             )
                     } else {
-                        let shape = RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous)
+                        let shape = RoundedRectangle(cornerRadius: effectiveRadius, style: .circular)
                         content
                             .clipShape(shape)
                             .overlay {
@@ -259,7 +261,7 @@ struct ArtworkImage: View {
         loadedURL = target
         if fades && !sameCover && !still.performance {
             frontOpacity = 0
-            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.280)) {
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.280)) {
                 frontOpacity = 1
             }
         } else {

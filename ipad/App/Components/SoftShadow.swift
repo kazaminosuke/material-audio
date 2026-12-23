@@ -19,7 +19,7 @@ private struct SoftShadowModifier: ViewModifier {
                 let coreH = max(0, proxy.size.height - 2 * inset)
                 let clampedRadius = min(max(0, radius), min(proxy.size.width, proxy.size.height) / 2)
                 let coreRadius = max(0, clampedRadius - 0.75 * b)
-                RoundedRectangle(cornerRadius: coreRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: coreRadius, style: .circular)
                     .fill(color)
                     .frame(width: coreW, height: coreH)
                     .blur(radius: b * 0.55)

@@ -28,16 +28,22 @@ struct ImmersiveQueue: View {
                 )
                 .padding(.top, 80)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             } else {
                 ScrollView(.vertical) {
                     ZStack(alignment: .top) {
                         LazyVStack(alignment: .leading, spacing: 10) {
-                            if app.player.hasSong, let current = app.player.current {
-                                ImmersiveQueueRow(track: current, current: true)
-                            }
+                            if app.player.hasSong || app.player.manualQueueCount > 0 {
+                                VStack(spacing: 0) {
+                                    if app.player.hasSong, let current = app.player.current {
+                                        ImmersiveQueueRow(track: current, current: true)
+                                    }
 
-                            ManualQueueBar()
+                                    ManualQueueBar()
+                                }
+                                // only the current song is set apart from the first row
+                                .padding(.bottom, app.player.hasSong ? 0 : -10)
+                            }
 
                             ForEach(Array(app.player.upNext.enumerated()), id: \.element.id) { index, entry in
                                 let manual = app.player.isManuallyQueued(entry.id)
@@ -46,7 +52,7 @@ struct ImmersiveQueue: View {
                                         app.player.playFromQueue(entry.id)
                                     }
                                     if manual {
-                                        RoundedRectangle(cornerRadius: 1.5)
+                                        RoundedRectangle(cornerRadius: 1.5, style: .circular)
                                             .fill(colors.primary)
                                             .frame(width: 3, height: 70 * 0.56)
                                     }
@@ -132,8 +138,10 @@ struct ImmersiveQueue: View {
                         endPoint: .bottom
                     )
                 }
-                .animation(still.performance ? nil : Motion.defaultSpatial, value: app.player.upNext.map(\.id))
+                .animation(still.performance ? nil : Motion.expressiveDefaultSpatial(settleDuration), value: app.player.upNext.map(\.id))
+                .transition(.pageReveal(still))
             }
         }
+        .animation(still.performance ? nil : Motion.fast, value: app.player.hasSong || !app.player.upNext.isEmpty)
     }
 }

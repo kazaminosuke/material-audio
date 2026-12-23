@@ -60,6 +60,8 @@ struct HomeShortcut: View {
                         )
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // the words run up to the chevron
+                    .padding(.trailing, -12)
 
                     Symbol("chevron_right", size: 18, color: colors.outline)
                 }
@@ -68,7 +70,7 @@ struct HomeShortcut: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 64)
                 .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: 16, style: .circular)
                         .fill(hovered ? colors.surfaceContainerHighest : colors.surfaceContainerHigh)
                         .animation(still.performance ? nil : Motion.fast, value: hovered)
                 )

@@ -28,8 +28,10 @@ struct Shelf<Data: RandomAccessCollection, ID: Hashable, CardContent: View>: Vie
                 }
                 .padding(.horizontal, pageMargin)
             }
+            // shadows, wavy edges and a hovered card reach past the row, as on the PC
+            .scrollClipDisabled()
             .frame(height: rowHeight)
-            .overscrollStretch()
+            .overscrollStretch(horizontal: true)
         }
     }
 }

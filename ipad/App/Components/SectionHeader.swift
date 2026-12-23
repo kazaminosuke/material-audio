@@ -27,36 +27,15 @@ struct SectionHeader: View {
     }
 
     var body: some View {
-        let compact = availableWidth < 320
-        let veryNarrow = availableWidth < 280
-        HStack(spacing: 0) {
-            if !symbol.isEmpty {
-                ShapeIcon(symbol, shape: iconShape, size: 34, iconSize: 18, hovered: hovered)
-                    .padding(.trailing, 12)
-            }
-
-            TitleText(
-                title,
-                size: compact ? Appearance.fontSize.larger : Appearance.fontSize.title,
-                color: colors.onSurface,
-                lines: 1
-            )
-            .layoutPriority(1)
-
-            WavyLine(color: colors.outlineVariant)
-                .frame(minWidth: 24, maxWidth: .infinity)
-                .padding(.leading, 16)
-                .padding(.trailing, 14)
-
-            if let seeAll {
-                TextButton(
-                    tr("See All"),
-                    variant: .tonal,
-                    symbol: "arrow_forward",
-                    iconOnly: compact,
-                    compactSize: veryNarrow ? 32 : 40,
-                    action: seeAll
-                )
+        Group {
+            if seeAll == nil {
+                row(iconOnly: false)
+            } else {
+                // the button drops its words where they and the title do not fit
+                ViewThatFits(in: .horizontal) {
+                    row(iconOnly: false)
+                    row(iconOnly: true)
+                }
             }
         }
         .frame(height: 40)
@@ -68,5 +47,49 @@ struct SectionHeader: View {
             }
         )
         .onHover { hovered = $0 }
+    }
+
+    private func row(iconOnly: Bool) -> some View {
+        HStack(spacing: 0) {
+            if !symbol.isEmpty {
+                ShapeIcon(symbol, shape: iconShape, size: 34, iconSize: 18, hovered: hovered)
+                    .padding(.trailing, 12)
+            }
+
+            TitleText(
+                title,
+                size: availableWidth < 320 ? Appearance.fontSize.larger : Appearance.fontSize.title,
+                color: colors.onSurface,
+                lines: 1
+            )
+            .layoutPriority(1)
+
+            // at least 12 before the button; the squiggle is 16 from the title
+            // and 14 from the button, and shows once it is longer than 24
+            Color.clear
+                .frame(minWidth: seeAll == nil ? 0 : 12, idealWidth: 24, maxWidth: .infinity)
+                .frame(height: 8)
+                .overlay(alignment: .leading) {
+                    GeometryReader { proxy in
+                        let length = proxy.size.width - 30
+                        if length > 24 {
+                            WavyLine(color: colors.outlineVariant)
+                                .frame(width: length, height: 8)
+                                .offset(x: 16)
+                        }
+                    }
+                }
+
+            if let seeAll {
+                TextButton(
+                    tr("See All"),
+                    variant: .tonal,
+                    symbol: "arrow_forward",
+                    iconOnly: iconOnly,
+                    compactSize: availableWidth < 280 ? 32 : 40,
+                    action: seeAll
+                )
+            }
+        }
     }
 }

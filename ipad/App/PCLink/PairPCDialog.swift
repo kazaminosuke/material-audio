@@ -66,7 +66,7 @@ struct PairPCDialog: View {
                     }
                     .padding(12)
                     .background(
-                        RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .continuous)
+                        RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .circular)
                             .fill(colors.layer1)
                     )
                 }
@@ -100,7 +100,7 @@ struct PairPCDialog: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 13)
                         .background(
-                            RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .continuous)
+                            RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .circular)
                                 .strokeBorder(codeFocused ? colors.primary : colors.outline, lineWidth: codeFocused ? 2 : 1)
                         )
                 }
@@ -211,7 +211,7 @@ private struct PCQRScannerSheet: View {
                         unavailable = true
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if invalidCode {

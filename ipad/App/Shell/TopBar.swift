@@ -134,10 +134,7 @@ struct TopBar: View {
             entries.append(.item(MenuItem(
                 text: tr("Copy Link"),
                 symbol: "link",
-                action: {
-                    UIPasteboard.general.string = link.absoluteString
-                    ui.toast(tr("Playlist link copied"))
-                }
+                action: { UIPasteboard.general.string = link.absoluteString }
             )))
         }
         if playlistEditable || card.isSmart {
@@ -290,10 +287,10 @@ struct TopBar: View {
                 if showsSearch {
                     ZStack {
                         if editingSearch {
-                            Capsule()
+                            Capsule(style: .circular)
                                 .fill(colors.layer1)
-                                .overlay(Capsule().fill(.ultraThinMaterial))
-                                .overlay(Capsule().fill(colors.surfaceContainerHighest.opacity(0.18)))
+                                .overlay(Capsule(style: .circular).fill(.ultraThinMaterial))
+                                .overlay(Capsule(style: .circular).fill(colors.surfaceContainerHighest.opacity(0.18)))
                                 .frame(height: 40)
                         }
 

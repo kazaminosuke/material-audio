@@ -78,7 +78,7 @@ struct StyledText: View {
                 textOpacity = 1
                 return
             }
-            withAnimation(.easeIn(duration: 0.150)) {
+            withAnimation(.timingCurve(0.47, 0, 0.745, 0.715, duration: 0.150)) {
                 shiftX = -changeDistanceX
                 shiftY = -changeDistanceY
                 textOpacity = 0
@@ -91,7 +91,7 @@ struct StyledText: View {
                 shiftY = changeDistanceY
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.150)) {
+                withAnimation(.timingCurve(0.39, 0.575, 0.565, 1, duration: 0.150)) {
                     shiftX = 0
                     shiftY = 0
                     textOpacity = 1

@@ -16,6 +16,14 @@ struct SignInView: View {
     @Environment(\.stillness) private var still
 
     @State private var flow = SignInFlow()
+    /// the service's answer about the session of this attempt is here
+    @State private var checked = false
+
+    /// The answer may come after this was closed, over another dialog.
+    private func signedIn() {
+        guard onDismiss != nil || ui.dialog == .signIn else { return }
+        dismissDialog()
+    }
 
     private func dismissDialog() {
         app.pc.clearProblem()
@@ -84,12 +92,12 @@ struct SignInView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .continuous)
+                    RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular)
                         .fill(colors.layer1)
                 )
 
                 PCHandoffView {
-                    dismissDialog()
+                    signedIn()
                 }
             }
         } buttons: {
@@ -124,11 +132,14 @@ struct SignInView: View {
                     ZStack {
                         if flow.step == .page || flow.step == .arriving {
                             WebSignInSheet(flow: flow) { session in
+                                checked = false
                                 Task {
                                     await app.account.signIn(session)
                                     if app.account.isSignedIn {
                                         ui.toast(tr("Connected"))
-                                        dismissDialog()
+                                        signedIn()
+                                    } else {
+                                        checked = true
                                     }
                                 }
                             }
@@ -155,10 +166,10 @@ struct SignInView: View {
                 }
                 .frame(width: modalWidth, height: modalHeight)
                 .background(
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    RoundedRectangle(cornerRadius: 28, style: .circular)
                         .fill(colors.surfaceContainerHigh)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .circular))
                 .softShadow(radius: 28, blur: 24, y: 8, color: colors.shadowColor)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -214,7 +225,7 @@ struct SignInView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .continuous)
+            RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .circular)
                 .fill(bg)
         )
     }
@@ -236,7 +247,7 @@ struct SignInView: View {
 
     private var checkingView: some View {
         VStack(spacing: 14) {
-            if app.account.state == .checking {
+            if app.account.state == .checking || !checked {
                 LoadingSpinner(size: 40)
                 StyledText(
                     tr("Checking the sign-in…"),
@@ -260,7 +271,7 @@ struct SignInView: View {
                             await app.account.retry()
                             if app.account.isSignedIn {
                                 ui.toast(tr("Connected"))
-                                dismissDialog()
+                                signedIn()
                             }
                         }
                     } else {

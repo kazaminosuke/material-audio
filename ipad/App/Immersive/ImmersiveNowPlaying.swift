@@ -73,7 +73,7 @@ struct ImmersiveNowPlaying: View {
         compactHorizontal ? 0 : CGFloat(((compactHorizontal ? 52 : 60) + 30 + layout.contentSpacing * 2) / 2)
     }
     private var detailsWidth: CGFloat {
-        compactHorizontal ? max(220, playingWidth - artworkSize - 24) : playingWidth
+        compactHorizontal ? max(0, playingWidth - artworkSize - 24) : playingWidth
     }
     private var progressWidth: CGFloat {
         min(detailsWidth, compactHorizontal ? detailsWidth : max(320, artworkSize + 80))
@@ -194,6 +194,11 @@ struct ImmersiveNowPlaying: View {
         }
         .frame(width: artworkSize, height: artworkSize)
         .scaleEffect(popScale)
+        .background(
+            Color.clear
+                .frame(width: innerSize, height: innerSize)
+                .playerCoverSpot(.artwork, radius: roundCover ? innerSize / 2 : artworkRadius)
+        )
     }
 
     private var detailsBlock: some View {
@@ -250,7 +255,7 @@ struct ImmersiveNowPlaying: View {
         let showLike = app.library.signedIn && app.player.hasSong && !(displaySong?.isLocalFile ?? true)
         let buttonsWidth: CGFloat = (showMore ? 28 : 0) + (showLike ? (showMore ? 30 : 28) : 0)
         let sideMargin: CGFloat = buttonsWidth > 0 ? buttonsWidth + 4 : 0
-        let maxTextWidth = max(40, maxWidth - sideMargin * 2)
+        let maxTextWidth = max(40, maxWidth - (buttonsWidth + 6) * 2)
 
         return HStack(spacing: 0) {
             if sideMargin > 0 {
@@ -284,7 +289,8 @@ struct ImmersiveNowPlaying: View {
                             label: tr("More"),
                             size: 28,
                             iconSize: 20,
-                            color: Color.white.opacity(0.62)
+                            color: Color.white.opacity(0.62),
+                            hoverBackground: Color.white.opacity(0.1)
                         ) {
                             SongMenus.entries(
                                 for: current,
@@ -306,7 +312,8 @@ struct ImmersiveNowPlaying: View {
                             size: 28,
                             iconSize: 18,
                             alwaysFilled: liked,
-                            color: liked ? colors.primary : Color.white.opacity(0.62)
+                            color: liked ? colors.primary : Color.white.opacity(0.62),
+                            hoverBackground: Color.white.opacity(0.1)
                         ) {
                             app.library.toggleLiked(song)
                         }
@@ -393,7 +400,7 @@ struct ImmersiveNowPlaying: View {
             lines: 1,
             tabular: true
         )
-        .shadow(color: Color.black.opacity(0.45), radius: 1, x: 0, y: 1)
+        .shadow(color: Color.black.opacity(0.45), radius: 0, x: 0, y: 1)
     }
 
     private var transportBlock: some View {
@@ -413,6 +420,7 @@ struct ImmersiveNowPlaying: View {
                 size: btnSize,
                 iconSize: 24,
                 toggled: app.player.shuffle,
+                fillsWhenToggled: false,
                 color: app.player.shuffle ? colors.primary : .white,
                 onSecondaryClick: { app.player.reshuffle() }
             ) {
@@ -476,6 +484,7 @@ struct ImmersiveNowPlaying: View {
                 size: btnSize,
                 iconSize: 24,
                 toggled: repeatMode != .off,
+                fillsWhenToggled: false,
                 color: repeatMode != .off ? colors.primary : .white
             ) {
                 app.player.cycleRepeatMode()
@@ -497,7 +506,8 @@ struct ImmersiveNowPlaying: View {
                 label: vol <= 0.01 ? tr("Unmute") : tr("Mute"),
                 size: 30,
                 iconSize: 20,
-                color: Color.white.opacity(0.78)
+                color: Color.white.opacity(0.78),
+                hoverBackground: Color.white.opacity(0.1)
             ) {
                 app.player.toggleMute()
             }
@@ -511,6 +521,7 @@ struct ImmersiveNowPlaying: View {
                 activeColor: .white,
                 inactiveColor: Color.white.opacity(0.2),
                 stopIndicator: false,
+                showsValueTip: true,
                 valueText: { "\(Int(($0 * 100).rounded()))%" },
                 label: tr("Volume")
             ) { next in

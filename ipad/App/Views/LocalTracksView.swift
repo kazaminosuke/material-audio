@@ -45,7 +45,7 @@ struct LocalTracksView: View {
                 facts: Format.joined([Format.songCount(songs.count), Format.totalDuration(totalMs)], "  •  ")
             ) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: Appearance.sizes.artworkRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: Appearance.sizes.artworkRadius, style: .circular)
                         .fill(
                             LinearGradient(
                                 colors: [colors.tertiaryContainer, colors.primaryContainer],
@@ -61,7 +61,7 @@ struct LocalTracksView: View {
                     symbol: "play_arrow",
                     wavy: true,
                     burst: "play",
-                    minWidth: 120
+                    asWideAs: [HeroButtonWords(text: tr("Play"), extra: 28), HeroButtonWords(text: tr("Shuffle"))]
                 ) {
                     app.player.play(songs, at: 0, from: context)
                 }
@@ -73,7 +73,7 @@ struct LocalTracksView: View {
                     symbol: "shuffle",
                     wavy: true,
                     burst: "play",
-                    minWidth: 120,
+                    asWideAs: [HeroButtonWords(text: tr("Play"), extra: 28), HeroButtonWords(text: tr("Shuffle"))],
                     background: colors.primaryContainer,
                     hoverBackground: colors.primaryContainerHover,
                     rippleColor: colors.primaryContainerActive,
@@ -115,7 +115,7 @@ private struct LocalRescanButton: View {
         IconButton(
             "refresh",
             label: tr("Look Again"),
-            size: metrics.compactActions ? metrics.actionSize : 36,
+            size: metrics.actionSize,
             action: action
         )
         .disabled(!enabled)

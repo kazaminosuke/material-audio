@@ -166,6 +166,8 @@ public final class LyricsTools {
     @ObservationIgnored private var skipCurrent = false
     private var automaticPreviewScope: LyricsTimingScope?
     @ObservationIgnored private var activeTimingPlace: LyricsTimingPlace?
+    @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var preparingPlace: LyricsTimingPlace?
 
     @ObservationIgnored private var hearingTask: Task<Void, Never>?
     @ObservationIgnored private var hearingGeneration: UInt64 = 0
@@ -284,6 +286,16 @@ public final class LyricsTools {
 
     public func pcLinkChanged() {
         handleRoutingChanged()
+    }
+
+    /// iPadOS ends an app that works its processor hard while another is in
+    /// front, and the music with it: songs are not timed ahead on this iPad
+    /// then. The PC may go on, and so does what the person started.
+    public func setInBackground(_ background: Bool) {
+        guard inBackground != background else { return }
+        inBackground = background
+        if background && preparingPlace == .device { stopPreparation() }
+        schedulePreparation()
     }
 
     private func handleRoutingChanged() {
@@ -596,7 +608,10 @@ public final class LyricsTools {
         } catch let alignError as AlignError {
             guard hearingGeneration == ticket else { return }
             hearingTask = nil
-            endWithMessage(errorMessage: Self.alignErrorMessage(alignError), outcomeMessage: "")
+            // Nothing to put right is a result, not a failure, as on this iPad.
+            let message = Self.alignErrorMessage(alignError)
+            let unchanged = alignError == .refused("unchanged")
+            endWithMessage(errorMessage: unchanged ? "" : message, outcomeMessage: unchanged ? message : "")
             return
         } catch {
             errorCode = "song"
@@ -965,6 +980,7 @@ public final class LyricsTools {
         prepareGeneration &+= 1
         prepareTask?.cancel()
         prepareTask = nil
+        preparingPlace = nil
         preparingTrackID = ""
         preparingKey = ""
         preparingState = ""
@@ -1027,13 +1043,15 @@ public final class LyricsTools {
 
         func startIfWaiting(track: Track, source: Lyrics, durationMs: Int, current: Bool) -> Bool {
             let route = plan(track: track, lyrics: source, durationMs: durationMs, current: current)
-            guard route.state == "waiting", let targetPlace = route.place else { return false }
+            guard route.state == "waiting", let targetPlace = route.place,
+                  !(inBackground && targetPlace == .device) else { return false }
             prepareGeneration &+= 1
             let ticket = prepareGeneration
             preparingTrackID = track.id
             preparingKey = route.key
             preparingDuration = durationMs
             preparingState = "waiting"
+            preparingPlace = targetPlace
             prepareTask = Task { [weak self] in
                 await self?.runPrepare(track: track, source: source, durationMs: durationMs,
                                        place: targetPlace, key: route.key, ticket: ticket)
@@ -1180,6 +1198,7 @@ public final class LyricsTools {
 
         guard prepareGeneration == ticket else { return }
         prepareTask = nil
+        preparingPlace = nil
         preparingTrackID = ""
         preparingKey = ""
         preparingState = ""

@@ -12,6 +12,7 @@ struct ArtistView: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
 
     private var page: Page { .artist(artist) }
     private var margin: CGFloat { Appearance.sizes.pageMargin }
@@ -29,19 +30,11 @@ struct ArtistView: View {
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                GeometryReader { geo in
-                    let minY = geo.frame(in: .named("artistScroll")).minY
-                    Color.clear
-                        .preference(key: PageScrolledKey.self, value: minY < Appearance.sizes.topBarHeight - 8)
-                }
-                .frame(height: 0)
-
                 CollectionHero(
                     artworkURL: model.artworkURL ?? card.artworkURL,
                     circular: true,
                     kind: "ARTIST",
                     title: artistName,
-                    facts: model.subscribers,
                     titleSize: 38
                 ) {
                     HeroButton(
@@ -68,7 +61,7 @@ struct ArtistView: View {
                     }
                 }
 
-                if model.loading && topSongs.isEmpty && releases.isEmpty && videos.isEmpty {
+                if model.loading {
                     VStack(spacing: 12) {
                         LoadingSpinner()
                         StyledText(
@@ -80,6 +73,7 @@ struct ArtistView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 240)
+                    .transition(.pageReveal(still))
                 }
 
                 // Top Songs
@@ -133,21 +127,22 @@ struct ArtistView: View {
                     if releases.isEmpty {
                         EmptyState(symbol: "album", title: tr("No Albums Found"))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
+                            .transition(.pageReveal(still))
                     } else {
-                        let gridCols = [GridItem(.adaptive(minimum: Appearance.sizes.cardSize), spacing: Appearance.sizes.shelfGap, alignment: .top)]
+                        // as many of one width as fit, from the left (Flow)
+                        let cardSize = Appearance.sizes.cardSize
+                        let gridCols = [GridItem(.adaptive(minimum: cardSize, maximum: cardSize), spacing: Appearance.sizes.shelfGap, alignment: .top)]
                         LazyVGrid(columns: gridCols, alignment: .leading, spacing: Appearance.sizes.shelfGap) {
                             ForEach(releases) { album in
                                 MediaCard(
                                     artworkURL: album.artworkURL,
-                                    placeholderSymbol: "album",
                                     title: album.title,
-                                    fallbackKey: album.id.isEmpty ? album.title : album.id,
                                     subtitle: String(album.releaseDate.prefix(4)),
                                     cardID: album.id
                                 ) {
                                     ui.open(.album(album))
                                 }
+                                .frame(height: cardSize + 64, alignment: .top)
                             }
                         }
                         .padding(.horizontal, margin)
@@ -174,6 +169,13 @@ struct ArtistView: View {
                 // Wikipedia, Wikidata and Commons
                 ArtistAbout(artist: card, margin: margin)
             }
+            .background {
+                GeometryReader { geo in
+                    let minY = geo.frame(in: .named("artistScroll")).minY
+                    Color.clear
+                        .preference(key: PageScrolledKey.self, value: minY < -8)
+                }
+            }
             .padding(.top, Appearance.sizes.topBarHeight)
             .padding(.bottom, Appearance.sizes.playerBarClearance)
         }
@@ -194,5 +196,6 @@ struct ArtistView: View {
             .padding(.horizontal, margin)
             .padding(.top, 24)
             .padding(.bottom, 10)
+            .transition(.pageReveal(still))
     }
 }

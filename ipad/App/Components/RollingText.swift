@@ -84,22 +84,23 @@ private struct RollingCell: View {
 
     var body: some View {
         let travel: CGFloat = still.reduceMotion ? 0 : cellHeight * (countsDown ? 1 : -1)
-        ZStack {
-            if !previous.isEmpty && progress < 1 {
+        // as wide as the new character; the old one is always there to roll away
+        StyledText(current, size: size, weight: weight, color: color, lines: 1, tabular: true, rounded: rounded)
+            .offset(y: -travel * (1 - progress))
+            .opacity(Double(progress))
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.onAppear { cellHeight = max(1, proxy.size.height) }
+                }
+            )
+            .overlay(alignment: .topLeading) {
                 StyledText(previous, size: size, weight: weight, color: color, lines: 1, tabular: true, rounded: rounded)
+                    .fixedSize()
                     .offset(y: travel * progress)
                     .opacity(Double(1 - progress))
+                    .accessibilityHidden(true)
             }
-            StyledText(current, size: size, weight: weight, color: color, lines: 1, tabular: true, rounded: rounded)
-                .offset(y: -travel * (1 - progress))
-                .opacity(Double(progress))
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.onAppear { cellHeight = max(1, proxy.size.height) }
-                    }
-                )
-        }
-        .clipped()
+            .clipped()
         .onChange(of: character) { _, next in
             guard next != current else { return }
             previous = current
@@ -109,7 +110,7 @@ private struct RollingCell: View {
                 return
             }
             progress = 0
-            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.250)) {
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.250)) {
                 progress = 1
             }
         }

@@ -71,11 +71,12 @@ struct LyricsEditorRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
                 // Active sung indicator bar
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: 2, style: .circular)
                     .fill(colors.primary)
                     .frame(width: 4, height: 20)
                     .opacity(sung ? 1 : 0)
                     .padding(.leading, 4)
+                    .offset(y: 1)
 
                 StyledText(
                     stampText,
@@ -129,7 +130,7 @@ struct LyricsEditorRow: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
                 .padding(.leading, 8)
-                .padding(.trailing, selected && !narrow ? 8 : 12)
+                .padding(.trailing, selected && !narrow ? 2 : 12)
 
                 if selected && !narrow {
                     toolsRow
@@ -146,9 +147,9 @@ struct LyricsEditorRow: View {
                 .padding(.bottom, 4)
             }
         }
-        .frame(minHeight: selected && narrow ? 92 : 44)
+        .frame(minHeight: selected && narrow ? 92 : 44, alignment: .top)
         .background(
-            RoundedRectangle(cornerRadius: Appearance.rounding.small)
+            RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .circular)
                 .fill(
                     selected ? colors.secondaryContainer
                         : (hovered ? colors.layer1Hover : .clear)

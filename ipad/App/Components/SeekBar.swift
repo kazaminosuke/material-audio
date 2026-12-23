@@ -61,6 +61,104 @@ struct SeekBar: View {
         return isExpanded ? 2.4 : 1.6
     }
 
+    private func lineThickness(_ expansion: CGFloat) -> CGFloat {
+        restThickness + (expandedThickness - restThickness) * expansion
+    }
+
+    private func line(
+        fraction: Double,
+        phase: Double,
+        amplitude: CGFloat,
+        expansion: CGFloat,
+        active: Color,
+        track: Color
+    ) -> some View {
+        Canvas { context, size in
+            let thickness = lineThickness(expansion)
+            let handleWidth = 4 * expansion
+            let midY = size.height / 2
+            let half = thickness * 0.5
+            let handleX = CGFloat(fraction) * size.width
+            let handleSpace = handleWidth > 0 ? gap + handleWidth * 0.5 : 0
+
+            // Played segment (wavy when playing, flat otherwise)
+            let activeEnd = handleX - handleSpace
+            if activeEnd > half {
+                var playedPath = Path()
+                if amplitude <= 0.01 {
+                    playedPath.move(to: CGPoint(x: half, y: midY))
+                    playedPath.addLine(to: CGPoint(x: activeEnd, y: midY))
+                } else {
+                    let steps = max(2, Int(ceil((activeEnd - half) / 2.0)))
+                    for i in 0 ... steps {
+                        let x = half + (activeEnd - half) * CGFloat(i) / CGFloat(steps)
+                        let angle = 2 * .pi * Double(x) / Double(wavelength) + phase
+                        let y = midY + amplitude * CGFloat(sin(angle))
+                        if i == 0 { playedPath.move(to: CGPoint(x: x, y: y)) } else { playedPath.addLine(to: CGPoint(x: x, y: y)) }
+                    }
+                }
+                context.stroke(playedPath, with: .color(active), style: StrokeStyle(lineWidth: thickness, lineCap: .round, lineJoin: .round))
+            }
+
+            // Remaining track
+            let trackStart = handleX + (handleWidth > 0 ? handleSpace : gap)
+            if trackStart < size.width - half {
+                var restPath = Path()
+                restPath.move(to: CGPoint(x: trackStart, y: midY))
+                restPath.addLine(to: CGPoint(x: size.width - half, y: midY))
+                context.stroke(restPath, with: .color(track), style: StrokeStyle(lineWidth: thickness, lineCap: .round))
+            }
+
+            // Handle pill
+            if handleWidth > 0.2 {
+                let rect = CGRect(x: handleX - handleWidth / 2, y: midY - handleHeight / 2, width: handleWidth, height: handleHeight)
+                context.fill(Path(roundedRect: rect, cornerRadius: handleWidth / 2), with: .color(active))
+            }
+        }
+    }
+
+    /// The A-B repeat section over the line.
+    @ViewBuilder
+    private func loopSection(width: CGFloat, durationMs: Double, thickness: CGFloat, active: Color) -> some View {
+        let player = app.player
+        if durationMs > 0 && player.loopStartMs >= 0 {
+            let startX = width * CGFloat(min(1, Double(player.loopStartMs) / max(1, durationMs)))
+            let endX = player.loopEndMs >= 0
+                ? width * CGFloat(min(1, Double(player.loopEndMs) / max(1, durationMs)))
+                : startX
+            Capsule(style: .circular)
+                .fill(active)
+                .opacity(player.loopActive ? 0.3 : 0.7)
+                .frame(width: max(3, (endX - startX).rounded()), height: thickness + 8)
+                .offset(x: startX.rounded())
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// Where a press would land, with the line sung there.
+    private func preview(width: CGFloat, durationMs: Double, shown: Bool) -> some View {
+        let pointerX = dragging && dragPositionMs >= 0 && durationMs > 0
+            ? CGFloat(dragPositionMs / durationMs) * width
+            : hoverX
+        let atMs = min(1, max(0, Double(pointerX / width))) * durationMs
+        let lyric = shown && app.lyrics.synchronized ? app.lyrics.lineText(atMs: Int(atMs.rounded())) : ""
+        let text = lyric.isEmpty ? Format.playbackTime(atMs) : "\(Format.playbackTime(atMs))  ·  \(lyric)"
+        let halfTip = min(width / 2, tooltipWidth / 2)
+        return CappedWidth(maximum: 420) {
+            StyledToolTip(text: text, visible: shown)
+        }
+        .background(
+            GeometryReader { tipGeo in
+                Color.clear
+                    .onAppear { tooltipWidth = tipGeo.size.width }
+                    .onChange(of: tipGeo.size.width) { _, w in tooltipWidth = w }
+            }
+        )
+        // 8 over the bar, and half of its own 27
+        .position(x: min(max(halfTip, pointerX), max(halfTip, width - halfTip)), y: -21.5)
+        .allowsHitTesting(false)
+    }
+
     var body: some View {
         let player = app.player
         let durationMs = Double(player.durationMs)
@@ -68,102 +166,51 @@ struct SeekBar: View {
         let active = activeColor ?? colors.primary
         let track = trackColor ?? colors.secondaryContainer
         let running = player.playing && !still.reduceMotion && !still.performance && durationMs > 0
-        let thickness = isExpanded ? expandedThickness : restThickness
-        let handleWidth: CGFloat = isExpanded ? 4 : 0
+        let turning = SpinClock.shared.moving
+        let tipShown = showsPreview && enabled && (dragging || (hovered && hoverPreviewReady))
 
         GeometryReader { proxy in
             let width = max(1, proxy.size.width)
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !running && handover <= 0.001)) { timeline in
-                let liveMs = dragging && dragPositionMs >= 0
-                    ? dragPositionMs
-                    : (running ? player.exactPositionMs() : Double(player.positionMs))
-                let rawFraction = durationMs > 0 ? min(1, max(0, liveMs / durationMs)) : 0
-                let shownFraction = rawFraction + (handoverFrom - rawFraction) * handover
-                let phase = (shownAmplitude > 0.01 && running)
-                    ? -(AmbientSpin.value(at: timeline.date) * 4.36).truncatingRemainder(dividingBy: 2 * .pi)
-                    : 0
+            ZStack(alignment: .leading) {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !running && !turning)) { timeline in
+                    let liveMs = dragging && dragPositionMs >= 0
+                        ? dragPositionMs
+                        : (running ? player.exactPositionMs() : Double(player.positionMs))
+                    let fraction = durationMs > 0 ? min(1, max(0, liveMs / durationMs)) : 0
+                    let phase = -(AmbientSpin.value(at: timeline.date) * 4.36).truncatingRemainder(dividingBy: 2 * .pi)
 
-                ZStack(alignment: .leading) {
-                    Canvas { context, size in
-                        let midY = size.height / 2
-                        let half = thickness * 0.5
-                        let handleX = CGFloat(shownFraction) * size.width
-                        let handleSpace = handleWidth > 0 ? gap + handleWidth * 0.5 : 0
-
-                        // Played segment (wavy when playing, flat otherwise)
-                        let activeEnd = handleX - handleSpace
-                        if activeEnd > half {
-                            var playedPath = Path()
-                            if shownAmplitude <= 0.01 {
-                                playedPath.move(to: CGPoint(x: half, y: midY))
-                                playedPath.addLine(to: CGPoint(x: activeEnd, y: midY))
-                            } else {
-                                let steps = max(2, Int(ceil((activeEnd - half) / 2.0)))
-                                for i in 0 ... steps {
-                                    let x = half + (activeEnd - half) * CGFloat(i) / CGFloat(steps)
-                                    let angle = 2 * .pi * Double(x) / Double(wavelength) + phase
-                                    let y = midY + shownAmplitude * CGFloat(sin(angle))
-                                    if i == 0 { playedPath.move(to: CGPoint(x: x, y: y)) } else { playedPath.addLine(to: CGPoint(x: x, y: y)) }
+                    // a canvas takes its values as they are: `Eased` hands it
+                    // those on the way, each along its own curve
+                    Eased(value: CGFloat(handover)) { handoverNow in
+                        Eased(value: isExpanded ? 1 : 0) { expansion in
+                            ZStack(alignment: .leading) {
+                                Eased(value: shownAmplitude) { amplitude in
+                                    line(
+                                        fraction: fraction + (handoverFrom - fraction) * Double(handoverNow),
+                                        phase: phase,
+                                        amplitude: amplitude,
+                                        expansion: expansion,
+                                        active: active,
+                                        track: track
+                                    )
                                 }
+                                .opacity(player.hasSong ? 1 : 0.45)
+
+                                loopSection(
+                                    width: width,
+                                    durationMs: durationMs,
+                                    thickness: lineThickness(expansion),
+                                    active: active
+                                )
                             }
-                            context.stroke(playedPath, with: .color(active), style: StrokeStyle(lineWidth: thickness, lineCap: .round, lineJoin: .round))
                         }
-
-                        // Remaining track
-                        let trackStart = handleX + (handleWidth > 0 ? handleSpace : gap)
-                        if trackStart < size.width - half {
-                            var restPath = Path()
-                            restPath.move(to: CGPoint(x: trackStart, y: midY))
-                            restPath.addLine(to: CGPoint(x: size.width - half, y: midY))
-                            context.stroke(restPath, with: .color(track), style: StrokeStyle(lineWidth: thickness, lineCap: .round))
-                        }
-
-                        // Handle pill
-                        if handleWidth > 0.2 {
-                            let hx = min(max(handleWidth / 2, handleX), size.width - handleWidth / 2)
-                            let rect = CGRect(x: hx - handleWidth / 2, y: midY - handleHeight / 2, width: handleWidth, height: handleHeight)
-                            context.fill(Path(roundedRect: rect, cornerRadius: handleWidth / 2), with: .color(active))
-                        }
+                        .animation(Motion.animation(Motion.fast, still: still), value: isExpanded)
                     }
-                    .opacity(player.hasSong ? 1 : 0.45)
+                }
 
-                    // A-B repeat section overlay
-                    if durationMs > 0 && player.loopStartMs >= 0 {
-                        let startX = width * CGFloat(min(1, Double(player.loopStartMs) / max(1, durationMs)))
-                        let endX = player.loopEndMs >= 0
-                            ? width * CGFloat(min(1, Double(player.loopEndMs) / max(1, durationMs)))
-                            : startX
-                        let pillW = max(3, (endX - startX).rounded())
-                        let pillH = thickness + 8
-                        Capsule()
-                            .fill(active)
-                            .opacity(player.loopActive ? 0.3 : 0.7)
-                            .frame(width: pillW, height: pillH)
-                            .offset(x: startX.rounded())
-                            .allowsHitTesting(false)
-                    }
-
-                    // Hover / scrub preview tooltip
-                    if showsPreview && enabled && (dragging || (hovered && hoverPreviewReady)) {
-                        let pointerX = dragging && dragPositionMs >= 0 && durationMs > 0
-                            ? CGFloat(dragPositionMs / durationMs) * width
-                            : hoverX
-                        let atMs = min(1, max(0, Double(pointerX / width))) * durationMs
-                        let lyric = app.lyrics.synchronized ? app.lyrics.lineText(atMs: Int(atMs.rounded())) : ""
-                        let text = lyric.isEmpty ? Format.playbackTime(atMs) : "\(Format.playbackTime(atMs))  ·  \(lyric)"
-                        let halfTip = min(width / 2, max(24, tooltipWidth / 2))
-                        StyledToolTipBubble(text: text)
-                            .frame(maxWidth: min(420, max(120, width)))
-                            .background(
-                                GeometryReader { tipGeo in
-                                    Color.clear
-                                        .onAppear { tooltipWidth = tipGeo.size.width }
-                                        .onChange(of: tipGeo.size.width) { _, w in tooltipWidth = w }
-                                }
-                            )
-                            .position(x: min(max(halfTip, pointerX), max(halfTip, width - halfTip)), y: -18)
-                            .allowsHitTesting(false)
-                    }
+                // Hover / scrub preview tooltip
+                if showsPreview {
+                    preview(width: width, durationMs: durationMs, shown: tipShown)
                 }
             }
             .contentShape(Rectangle())
@@ -245,7 +292,7 @@ struct SeekBar: View {
             }
         }
         .onChange(of: targetAmplitude) { _, next in
-            Motion.run(.timingCurve(0.22, 1, 0.36, 1, duration: 0.400), still: still) {
+            Motion.run(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.400), still: still) {
                 shownAmplitude = next
             }
         }
@@ -276,4 +323,18 @@ struct SeekBar: View {
             player.seekBy(ms: direction == .increment ? 5000 : -5000)
         }
     }
+}
+
+/// Hands its content a value on the way from one to the next, for a canvas,
+/// which draws outside SwiftUI's own animation.
+private struct Eased<Content: View>: View, Animatable {
+    var value: CGFloat
+    @ViewBuilder let content: (CGFloat) -> Content
+
+    var animatableData: CGFloat {
+        get { value }
+        set { value = newValue }
+    }
+
+    var body: some View { content(value) }
 }

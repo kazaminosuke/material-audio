@@ -46,6 +46,7 @@ struct VolumeControl: View {
                             trackThickness: 8,
                             handleLength: 20,
                             stopIndicator: false,
+                            showsValueTip: true,
                             valueText: { "\(Int(($0 * 100).rounded()))%" },
                             label: tr("Volume"),
                             ended: { scheduleAutoCollapse() },
@@ -81,7 +82,7 @@ struct VolumeControl: View {
                 }
                 .frame(width: expanded ? 172 : 32, height: expanded ? 42 : 32, alignment: .trailing)
                 .background(
-                    RoundedRectangle(cornerRadius: Appearance.rounding.normal)
+                    RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .circular)
                         .fill(colors.surfaceContainerHighest.opacity(expanded ? 1 : 0))
                 )
                 .animation(still.performance ? nil : Motion.small, value: expanded)

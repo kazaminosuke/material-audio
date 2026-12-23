@@ -76,14 +76,6 @@ struct SongListPage<Hero: View>: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                // Scroll offset sensor for TopBar EdgeFade
-                GeometryReader { geo in
-                    let minY = geo.frame(in: .named("songListScroll")).minY
-                    Color.clear
-                        .preference(key: PageScrolledKey.self, value: minY < Appearance.sizes.topBarHeight - 8)
-                }
-                .frame(height: 0)
-
                 // Hero + divider
                 VStack(alignment: .leading, spacing: 0) {
                     hero()
@@ -133,7 +125,6 @@ struct SongListPage<Hero: View>: View {
                             removalPlaylist: removalPlaylist
                         )
                         .padding(.horizontal, margin)
-                        .opacity(draggedIndex == index ? 0.55 : 1)
                         .overlay(alignment: .top) {
                             if reorderable, dropTargetIndex == index {
                                 reorderDropMarker
@@ -142,6 +133,7 @@ struct SongListPage<Hero: View>: View {
                         .overlay(alignment: .bottom) {
                             if reorderable, index == songs.count - 1, dropTargetIndex == songs.count {
                                 reorderDropMarker
+                                    .offset(y: 2)
                             }
                         }
                         .modifier(ReorderDragModifier(
@@ -174,6 +166,15 @@ struct SongListPage<Hero: View>: View {
                     .frame(height: 72)
                 }
             }
+            .background {
+                // Scroll offset sensor for TopBar EdgeFade; behind the whole
+                // list, as the list lets go of rows that scroll away
+                GeometryReader { geo in
+                    let minY = geo.frame(in: .named("songListScroll")).minY
+                    Color.clear
+                        .preference(key: PageScrolledKey.self, value: minY < -8)
+                }
+            }
             .padding(.top, Appearance.sizes.topBarHeight)
             .padding(.bottom, Appearance.sizes.playerBarClearance)
         }
@@ -183,7 +184,7 @@ struct SongListPage<Hero: View>: View {
     }
 
     private var reorderDropMarker: some View {
-        RoundedRectangle(cornerRadius: 1, style: .continuous)
+        RoundedRectangle(cornerRadius: 1, style: .circular)
             .fill(colors.primary)
             .frame(height: 2)
             .padding(.horizontal, margin)

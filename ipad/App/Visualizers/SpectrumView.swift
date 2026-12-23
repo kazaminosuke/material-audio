@@ -198,13 +198,13 @@ struct SpectrumView: View {
 
                 let stops: [Gradient.Stop] = style.symmetricGradient
                     ? [
-                        .init(color: firstColor.opacity(0.95), location: 0),
-                        .init(color: secondColor.opacity(0.95), location: 0.5),
-                        .init(color: firstColor.opacity(0.95), location: 1)
+                        .init(color: firstColor, location: 0),
+                        .init(color: secondColor, location: 0.5),
+                        .init(color: firstColor, location: 1)
                     ]
                     : [
-                        .init(color: firstColor.opacity(0.95), location: 0),
-                        .init(color: secondColor.opacity(0.95), location: 1)
+                        .init(color: firstColor, location: 0),
+                        .init(color: secondColor, location: 1)
                     ]
                 let shading = GraphicsContext.Shading.linearGradient(
                     Gradient(stops: stops),

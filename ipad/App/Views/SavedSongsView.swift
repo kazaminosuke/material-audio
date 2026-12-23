@@ -55,7 +55,7 @@ struct SavedSongsView: View {
                     : Format.joined([Format.songCount(allSongs.count), Format.totalDuration(totalMs)], "  •  ")
             ) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: Appearance.sizes.artworkRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: Appearance.sizes.artworkRadius, style: .circular)
                         .fill(
                             LinearGradient(
                                 colors: [colors.primary, colors.tertiary],
@@ -79,8 +79,7 @@ struct SavedSongsView: View {
 
                     HeroButton(
                         text: tr("Refresh Library"),
-                        symbol: "refresh",
-                        busy: model.loading
+                        symbol: "refresh"
                     ) {
                         model.reload()
                     }

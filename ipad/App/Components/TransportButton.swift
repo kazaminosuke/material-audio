@@ -26,7 +26,9 @@ struct TransportButton: View {
     let hoverShape: String?
     let hoverAngle: Double
     let alwaysFilled: Bool
+    let fillsWhenToggled: Bool
     let color: Color?
+    let hoverBackground: Color?
     let onSecondaryClick: (() -> Void)?
     let action: () -> Void
 
@@ -47,7 +49,9 @@ struct TransportButton: View {
         hoverShape: String? = nil,
         hoverAngle: Double = 0,
         alwaysFilled: Bool = false,
+        fillsWhenToggled: Bool = true,
         color: Color? = nil,
+        hoverBackground: Color? = nil,
         onSecondaryClick: (() -> Void)? = nil,
         action: @escaping () -> Void
     ) {
@@ -61,7 +65,9 @@ struct TransportButton: View {
         self.hoverShape = hoverShape
         self.hoverAngle = hoverAngle
         self.alwaysFilled = alwaysFilled
+        self.fillsWhenToggled = fillsWhenToggled
         self.color = color
+        self.hoverBackground = hoverBackground
         self.onSecondaryClick = onSecondaryClick
         self.action = action
     }
@@ -102,16 +108,22 @@ struct TransportButton: View {
 
     var body: some View {
         let shapeSize = (size + 8) * 0.9
+        let restHover = hoverBackground ?? colors.layer1Hover
+        let glyphFill: Double = alwaysFilled || (toggled && fillsWhenToggled) ? 1 : 0
         ZStack {
             if hasShape {
                 MaterialShape(backingShape, angle: backingAngle)
                     .fill(backingColor)
                     .frame(width: shapeSize, height: shapeSize)
-                    .opacity(showsShape ? 1 : 0)
-                    .scaleEffect(showsShape ? 1 : 0.35)
-                    .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.140), still: still), value: showsShape)
-                    .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: showsShape)
                     .animation(Motion.animation(Motion.fast, still: still), value: backingColor)
+                    .opacity(showsShape ? 1 : 0)
+                    .animation(Motion.animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.140), still: still), value: showsShape)
+                    .scaleEffect(showsShape ? 1 : 0.35)
+                    .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: showsShape)
+                    // it is part of the button, and squishes and dims with it
+                    .scaleEffect(pressed && isEnabled ? 1 - min(0.1, 5 / max(size, 1)) : 1)
+                    .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: pressed)
+                    .opacity(isEnabled ? 1 : 0.38)
                     .allowsHitTesting(false)
             }
 
@@ -122,8 +134,9 @@ struct TransportButton: View {
                 toggledBackground: .clear,
                 ripple: colors.layer1Active,
                 bounce: true,
-                hoverBackground: hasShape ? .clear : colors.layer1Hover,
-                toggledHoverBackground: hasShape ? .clear : colors.layer1Hover,
+                hoverBackground: hasShape ? .clear : restHover,
+                toggledHoverBackground: hasShape ? .clear : restHover,
+                toggledRipple: colors.layer1Active,
                 rippleEnabled: !hasShape
             ) {
                 if suppressNextTap {
@@ -133,7 +146,7 @@ struct TransportButton: View {
                 triggerEffect()
                 action()
             } label: {
-                Symbol(symbol, size: iconSize, fill: (alwaysFilled || toggled) ? 1 : 0, color: resolvedIconColor)
+                Symbol(symbol, size: iconSize, fill: glyphFill, color: resolvedIconColor)
                     .frame(width: size, height: size)
             }
             .simultaneousGesture(
@@ -169,7 +182,7 @@ struct TransportButton: View {
             break
         case .nudgeLeft, .nudgeRight:
             let delta: CGFloat = effect == .nudgeLeft ? -4 : 4
-            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.090)) {
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.090)) {
                 shiftX = delta
             }
             Task { @MainActor in
@@ -179,7 +192,7 @@ struct TransportButton: View {
                 }
             }
         case .bounce:
-            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.110)) {
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.110)) {
                 popScale = 1.15
             }
             Task { @MainActor in

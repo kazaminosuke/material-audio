@@ -25,7 +25,8 @@ struct MaterialShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        let side = min(rect.width, rect.height)
+        // MaterialShapeItem keeps this much back for its soft edge
+        let side = min(rect.width, rect.height) - 1.5
         guard side > 0 else { return Path() }
         let originX = rect.midX - side / 2
         let originY = rect.midY - side / 2

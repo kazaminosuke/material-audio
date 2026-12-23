@@ -159,6 +159,11 @@ final class LibraryCoreTests: XCTestCase {
         let ytCard = library.lastSavedPlaylist!
         XCTAssertEqual(ytCard.id, "PLnew")
         XCTAssertEqual(ytCard.visibility, .unlisted)
+        // Renamed with its visibility unknown, it keeps the one it has.
+        let renameErr = await library.save(PlaylistDraft(id: ytCard.id, name: "Cloud 2", visibility: nil))
+        XCTAssertNil(renameErr)
+        XCTAssertEqual(library.lastSavedPlaylist?.title, "Cloud 2")
+        XCTAssertEqual(library.lastSavedPlaylist?.visibility, .unlisted)
 
         // Local tracks are only offered local editable playlists.
         XCTAssertEqual(library.editablePlaylists(for: fileTrack).map(\.id), [localCard.id])

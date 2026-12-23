@@ -80,7 +80,7 @@ struct TimingModelsSection: View {
             StatusRow(
                 text: tr("Paired PC"),
                 note: app.pc.paired
-                    ? tr("The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing.")
+                    ? tr("The paired PC’s models can time lyrics in any language. Press Start under “Lyric timing for the iPad” on it first.")
                     : tr("Pair this iPad with the PC first."),
                 rowKey: "pairedPCTiming",
                 value: app.pc.paired ? app.pc.name : tr("Not paired"),

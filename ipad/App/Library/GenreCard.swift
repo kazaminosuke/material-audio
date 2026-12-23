@@ -106,6 +106,8 @@ private struct GenreCardBody: View {
                         MaterialShape(still.noShapes ? "circle" : shapeName)
                             .fill(Color.white.opacity(0.16))
                             .frame(width: 136, height: 136)
+                            .rotationEffect(.degrees(hovered ? 34 : 8))
+                            .animation(still.performance ? nil : Motion.bounce, value: hovered)
 
                         Symbol(
                             symbol,
@@ -117,8 +119,6 @@ private struct GenreCardBody: View {
                         .rotationEffect(.degrees(10))
                         .offset(x: -8, y: 8)
                     }
-                    .rotationEffect(.degrees(hovered ? 34 : 8))
-                    .animation(still.performance ? nil : Motion.bounce, value: hovered)
                     .position(x: geo.size.width - 100 + 68, y: -16 + 68)
 
                     StyledText(
@@ -130,7 +130,7 @@ private struct GenreCardBody: View {
                     )
                     .padding(14)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Appearance.sizes.artworkRadius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Appearance.sizes.artworkRadius, style: .circular))
             }
         }
         .softShadow(

@@ -40,7 +40,7 @@ struct StartupView: View {
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 64, height: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .circular))
                         .softShadow(
                             radius: 14,
                             blur: 14,

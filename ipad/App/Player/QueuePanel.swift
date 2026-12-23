@@ -80,7 +80,7 @@ struct QueuePanel: View {
                                 }
 
                                 if !app.player.upNext.isEmpty {
-                                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 0) {
                                         StyledText(
                                             tr("Up Next"),
                                             size: Appearance.fontSize.smaller,
@@ -106,7 +106,8 @@ struct QueuePanel: View {
 
                                 ManualQueueBar()
                             }
-                            .padding(.bottom, 4)
+                            // the PC's list has no gap between its header and the first row
+                            .padding(.bottom, -2)
 
                             ForEach(Array(app.player.upNext.enumerated()), id: \.element.id) { index, entry in
                                 let manual = app.player.isManuallyQueued(entry.id)
@@ -115,7 +116,7 @@ struct QueuePanel: View {
                                         app.player.playFromQueue(entry.id)
                                     }
                                     if manual {
-                                        RoundedRectangle(cornerRadius: 1.5)
+                                        RoundedRectangle(cornerRadius: 1.5, style: .circular)
                                             .fill(colors.primary)
                                             .frame(width: 3, height: 54 * 0.56)
                                     }

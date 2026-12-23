@@ -17,7 +17,7 @@ struct WavyLine: View {
         color: Color? = nil,
         thickness: CGFloat = 1.5,
         amplitude: CGFloat = 1.6,
-        wavelength: CGFloat = 22,
+        wavelength: CGFloat = 14,
         moving: Bool = false
     ) {
         self.color = color
@@ -28,13 +28,14 @@ struct WavyLine: View {
     }
 
     var body: some View {
-        let animate = moving && !still.reduceMotion && !still.noShapes && !still.performance
+        let flows = moving && !still.noShapes
+        let animate = flows && SpinClock.shared.moving
         let effectiveAmplitude: CGFloat = still.noShapes ? 0 : amplitude
         let lineColor = color ?? colors.outlineVariant
         let minHeight = ceil(2 * amplitude + thickness + 2)
 
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animate)) { timeline in
-            let phase = animate ? (AmbientSpin.value(at: timeline.date) * 4.36).truncatingRemainder(dividingBy: 2 * .pi) : 0
+            let phase = flows ? (AmbientSpin.value(at: timeline.date) * 4).truncatingRemainder(dividingBy: 2 * .pi) : 0
             Canvas { context, size in
                 guard size.width > thickness, wavelength > 0 else { return }
                 let half = thickness * 0.5

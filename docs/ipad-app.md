@@ -14,6 +14,7 @@ PC との連携（どちらも任意、PC なしでも単体で動作）は次�
 - **ブラウズ・ライブラリ**: ホーム、検索（インクリメンタル検索・候補・履歴・YouTube Music URL 認識）、アルバム・アーティスト（Wikidata/Wikipedia/Wikimedia Commons アーティスト情報対応）・プレイリスト、高評価・保存済み楽曲、再生履歴・履歴の一時停止、ローカルファイル（ソース管理・タグ編集・カバー設定）、スマートプレイリスト（12 項目ルール・6 テンプレート）、ローカル統計（期間切替・時間帯・曜日・年間ヒートマップ・CSV エクスポート）。
 - **プレーヤー・イマーシブ表示**: フローティングプレーヤーバー、サイドパネル（歌詞・キュー）、全画面イマーシブプレーヤー（`LiquidBackdrop`、ダーク配色自動適用、手動優先キューとドラッグ並び替え、A-B ループ、クロスフェード／Automix、スリープタイマー、10 バンド EQ・AutoEq/Equalizer APO パラメトリック EQ・速度／ピッチ・クロスフィード・カラオケボーカル抑制、曲・コレクション別の再生プロファイル）。
 - **設定**: PC 版と同じ構成（外観・言語・アイコン切替・再生・サウンド・プレーヤー・歌詞・AI・ライブラリ・プライバシー・アカウント・PC 連携・アプリ情報）＋横断検索。
+- **PC 版と意図して変えている点**: リスト端の伸びは iPadOS 標準のバウンス（iOS 17 の SwiftUI では引き量を取得できない）、ダイアログは外側のタップでも閉じる、サブメニューは同じメニュー内で切り替わる、キューの長押しは並べ替えの開始（メニューは「その他」から開く）。Spotify・stats.fm とデスクトップ専用の項目は表示しない。
 
 ## 再生
 
@@ -31,7 +32,9 @@ PC との連携（どちらも任意、PC なしでも単体で動作）は次�
   - 単語単位の歌詞タイミング補正（RTen CPU 推論 + Lindera IPADIC + CMUDict、PC と同じ信頼度・境界判定・+10 ms 再確認）。
   - ふりがな（ルビ）・ローマ字の自動付与（Lindera IPADIC）。
   - 日本語歌詞の旧字体／簡体字などの漢字表記チェックと一括適用（OpenCC 字体表）。
-  - 実行先の切替（**自動** / **この iPad** / **ペアリング済み PC**）。自動設定ではオンデバイスモデルが準備済みなら iPad で、未準備ならペアリング済み PC（SA01）へフォールバックする。
+  - モデルと辞書は、使わないまま 45 秒たつとメモリーから外す（PC の補助プログラムが終了する時間と同じ）。
+  - ほかのアプリが前面にある間は、この iPad での自動補正を始めず、途中なら中止する（バックグラウンドで CPU を使い続けると iPadOS に再生ごと終了させられるおそれがあるため）。PC での補正と、手動で始めた補正は続ける。
+  - 実行先の切替（**自動** / **この iPad** / **ペアリング済み PC**）。自動設定では、日本語の歌詞はオンデバイスモデルが準備済みなら iPad で処理する。モデルが未準備のときと日本語以外の歌詞は、ペアリング済み PC（SA01）で処理する。モデルを勝手に取得することはない。
 
 ## ログイン（Universal Links 修正・パスキー評価・PC 引き継ぎ）
 
@@ -42,7 +45,7 @@ PC との連携（どちらも任意、PC なしでも単体で動作）は次�
 iPad に YouTube Music 公式アプリが入っている環境で、ログイン途中に「次へ」を押すと iOS の Universal Links によって外部アプリへ飛ばされる問題を、**iOS 公開 SDK のみ**で修正した（`SignInFlow.swift`・`WebSignInSheet.swift`）。
 
 - `WKNavigationDelegate.webView(_:decidePolicyFor:preferences:decisionHandler:)` で常に `.desktop` コンテンツモードを指定し、`WKUIDelegate.createWebViewWith` で `target="_blank"` / `window.open` を同一 `WKWebView` 内に取り込み、`allowsLinkPreview = false` を設定する。
-- `SignInFlow.decideNavigation(...)` は非 Web スキーム（`youtubemusic://`、`youtube://`、`vnd.youtube://`、`googleapp://`、`intent://` 等）を遮断し、Universal Links 対象ホスト（`music.youtube.com`、`youtube.com`、`www.youtube.com`、`m.youtube.com`、`youtu.be`、ユーザー操作後の Google 遷移・ポップアップ・リンクタップ）への GET 遷移を `.cancel` してプログラム的 `WKWebView.load(request)` で再発行する。WebKit はプログラム的読み込みに `ShouldOpenExternalURLsPolicy::ShouldNotAllow` を適用するため、POST 本文や 302 `Set-Cookie` 連鎖（`accounts.youtube.com/accounts/SetSID`）を壊さず、User-Agent 偽装も使わずに外部アプリ起動を確実に防ぐ。
+- `SignInFlow.decideNavigation(...)` は非 Web スキーム（`youtubemusic://`、`youtube://`、`vnd.youtube://`、`googleapp://`、`intent://` 等）を遮断し、Universal Links 対象ホスト（`music.youtube.com`、`youtube.com`、`www.youtube.com`、`m.youtube.com`、`youtu.be`、ユーザー操作後の Google 遷移・ポップアップ・リンクタップ）への GET 遷移を `.cancel` してプログラム的 `WKWebView.load(request)` で再発行する。WebKit はプログラム的読み込みに `ShouldOpenExternalURLsPolicy::ShouldAllowExternalSchemesButNotAppLinks` を適用し、App Link を開くのは `ShouldAllow` のときだけなので（[`WebPageProxy.cpp`](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/WebPageProxy.cpp)、[`APINavigationAction.h`](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/APINavigationAction.h)）、POST 本文や 302 `Set-Cookie` 連鎖（`accounts.youtube.com/accounts/SetSID`）を壊さず、User-Agent 偽装も使わずに外部アプリ起動を防ぐ。リダイレクトの途中（`didCommit` 前）と POST は作り直さずに通す。
 
 ### `ASWebAuthenticationSession` に関する技術評価（パスキー対応の制約）
 
@@ -55,7 +58,7 @@ iPad に YouTube Music 公式アプリが入っている環境で、ログイン
 
 ### ペアリング済み PC からのログイン引き継ぎ
 
-PC の「設定 → 再生」で「iPad にログインを渡す」を押し、2 分以内に iPad のアカウント設定またはログイン画面で「PC から受け取る」を選ぶ。ペアリング鍵を使った SA01 で暗号化して 1 回だけ転送する。確認中に通信が切れた場合は、受け取ったセッションをメモリーに保持したまま「再試行」で確認し直せる。確認に失敗したセッションはコアからも削除する。前方秘匿性がないため、後からペアリング鍵が漏れると記録済み通信を解読され得る点に留意し、自分の iPad との LAN 内通信にのみ使用する。
+PC の「設定 → 再生」で「iPad にログインを渡す」を押し、2 分以内に iPad のアカウント設定またはログイン画面で「PCのログインを使う」（アカウント設定では「PCから受け取る」）を選ぶ。ペアリング鍵を使った SA01 で暗号化して 1 回だけ転送する。確認中に通信が切れた場合は、受け取ったセッションをメモリーに保持したまま「再試行」で確認し直せる。確認に失敗したセッションはコアからも削除する。前方秘匿性がないため、後からペアリング鍵が漏れると記録済み通信を解読され得る点に留意し、自分の iPad との LAN 内通信にのみ使用する。
 
 ## 歌詞
 

@@ -96,10 +96,10 @@ struct RippleButton<Label: View>: View {
                             GeometryReader { proxy in
                                 let clampedRadius = min(effectiveRadius, min(proxy.size.width, proxy.size.height) / 2)
                                 ZStack {
-                                    RoundedRectangle(cornerRadius: clampedRadius, style: .continuous)
+                                    RoundedRectangle(cornerRadius: clampedRadius, style: .circular)
                                         .fill(resolvedBackground)
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: clampedRadius, style: .continuous)
+                                            RoundedRectangle(cornerRadius: clampedRadius, style: .circular)
                                                 .strokeBorder(borderColor, lineWidth: borderWidth)
                                         )
                                         .animation(Motion.animation(Motion.fast, still: still), value: pressed)

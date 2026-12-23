@@ -95,7 +95,7 @@ struct WebSignInSheet: UIViewRepresentable {
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
             preferences: WKWebpagePreferences,
-            decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
         ) {
             preferences.preferredContentMode = .desktop
             let url = navigationAction.request.url
@@ -116,7 +116,7 @@ struct WebSignInSheet: UIViewRepresentable {
             case .reloadInPlace:
                 // Cancel the user-gesture navigation before WebKit queries
                 // LaunchServices for Universal Links, then re-load the exact
-                // request programmatically (`ShouldNotAllow` external URLs).
+                // request programmatically, which opens no app links.
                 let request = navigationAction.request
                 let ticket = attempt
                 reloadGeneration &+= 1

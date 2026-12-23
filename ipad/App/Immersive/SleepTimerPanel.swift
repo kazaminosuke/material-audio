@@ -106,7 +106,7 @@ struct SleepTimerPanel: View {
                 return tr("until playback stops")
             }()
 
-            let ringSize = min(236, max(160, ringAvailableWidth))
+            let ringSize = min(236, max(1, ringAvailableWidth))
 
             ZStack {
                 SquiggleRing(
@@ -123,7 +123,7 @@ struct SleepTimerPanel: View {
                 VStack(spacing: 6) {
                     RollingText(
                         positional(remaining),
-                        size: ringSize < 200 ? 32 : 40,
+                        size: 40,
                         weight: .bold,
                         rounded: true,
                         color: ink
@@ -132,7 +132,7 @@ struct SleepTimerPanel: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: ringSize)
+            .frame(height: 236)
             .background(
                 GeometryReader { geo in
                     Color.clear
@@ -141,17 +141,16 @@ struct SleepTimerPanel: View {
                 }
             )
 
-            TextButton(
+            wideButton(
                 tr("Cancel Timer"),
-                variant: .filled,
                 symbol: "close",
                 background: ink.opacity(0.14),
                 hoverBackground: ink.opacity(0.2),
+                ripple: ink.opacity(0.24),
                 labelColor: colors.error
             ) {
                 app.player.sleepTimer.cancel()
             }
-            .frame(maxWidth: .infinity)
         }
     }
 
@@ -163,7 +162,6 @@ struct SleepTimerPanel: View {
                     RippleButton(
                         radius: chosen ? Appearance.rounding.small : 18,
                         background: chosen ? colors.primary : ink.opacity(0.08),
-                        ripple: ink.opacity(0.24),
                         hoverBackground: chosen ? colors.primaryHover : ink.opacity(0.14)
                     ) {
                         hours = preset / 60
@@ -185,68 +183,88 @@ struct SleepTimerPanel: View {
                 }
             }
 
-            FlowLayout(spacing: 8) {
-                stepperPill(
-                    value: hours,
-                    minimum: 0,
-                    maximum: 12,
-                    label: "\(hours) " + tr("h"),
-                    labelWidth: 52
-                ) { hours = $0 }
-
-                stepperPill(
-                    value: minutes,
-                    minimum: 0,
-                    maximum: 59,
-                    label: "\(minutes) " + tr("min"),
-                    labelWidth: 52
-                ) { minutes = $0 }
-
-                if app.settings.debuggingEnabled {
-                    stepperPill(
-                        value: seconds,
-                        minimum: 0,
-                        maximum: 59,
-                        label: "\(seconds) " + tr("s"),
-                        labelWidth: 52
-                    ) { seconds = $0 }
-                }
+            // one row, or a column when the row would not fit
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { durationSteppers }
+                VStack(spacing: 8) { durationSteppers }
             }
             .frame(maxWidth: .infinity, alignment: .center)
 
-            TextButton(tr("Start Timer"), symbol: "bedtime") {
+            wideButton(
+                tr("Start Timer"),
+                symbol: "bedtime",
+                background: colors.primary,
+                hoverBackground: colors.primaryHover,
+                ripple: colors.primaryActive,
+                labelColor: colors.onPrimary
+            ) {
                 app.player.sleepTimer.start(seconds: durationSeconds, fade: app.settings.sleepTimerFade)
             }
             .disabled(durationSeconds <= 0)
-            .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private var durationSteppers: some View {
+        stepperPill(
+            value: hours,
+            minimum: 0,
+            maximum: 12,
+            label: "\(hours) " + tr("h"),
+            labelWidth: 52
+        ) { hours = $0 }
+
+        stepperPill(
+            value: minutes,
+            minimum: 0,
+            maximum: 59,
+            label: "\(minutes) " + tr("min"),
+            labelWidth: 52
+        ) { minutes = $0 }
+
+        if app.settings.debuggingEnabled {
+            stepperPill(
+                value: seconds,
+                minimum: 0,
+                maximum: 59,
+                label: "\(seconds) " + tr("s"),
+                labelWidth: 52
+            ) { seconds = $0 }
         }
     }
 
     private var songsCard: some View {
         PanelCard(title: tr("Stop when songs end")) {
-            FlowLayout(spacing: 8) {
-                stepperPill(
-                    value: songs,
-                    minimum: 1,
-                    maximum: 20,
-                    label: "\(songs)",
-                    labelWidth: 32
-                ) { songs = $0 }
-
-                TextButton(
-                    songs == 1 ? tr("End of Song") : tr("After %n Songs", n: songs),
-                    variant: .filled,
-                    symbol: "music_off",
-                    background: ink.opacity(0.14),
-                    hoverBackground: ink.opacity(0.2),
-                    labelColor: ink
-                ) {
-                    app.player.sleepTimer.startAfterSongs(songs, fade: app.settings.sleepTimerFade)
-                }
-                .disabled(!app.player.hasSong || app.player.durationMs <= 0)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { songsControls }
+                VStack(spacing: 8) { songsControls }
             }
             .frame(maxWidth: .infinity, alignment: .center)
         }
+    }
+
+    @ViewBuilder
+    private var songsControls: some View {
+        stepperPill(
+            value: songs,
+            minimum: 1,
+            maximum: 20,
+            label: "\(songs)",
+            labelWidth: 32
+        ) { songs = $0 }
+
+        TextButton(
+            songs == 1 ? tr("End of Song") : tr("After %n Songs", n: songs),
+            variant: .filled,
+            symbol: "music_off",
+            background: ink.opacity(0.14),
+            hoverBackground: ink.opacity(0.2),
+            rippleColor: ink.opacity(0.24),
+            labelColor: ink
+        ) {
+            app.player.sleepTimer.startAfterSongs(songs, fade: app.settings.sleepTimerFade)
+        }
+        .disabled(!app.player.hasSong || app.player.durationMs <= 0)
     }
 
     private var fadeCard: some View {
@@ -283,6 +301,35 @@ struct SleepTimerPanel: View {
         }
     }
 
+    /// A `TextButton` as wide as its card, which that one cannot be.
+    private func wideButton(
+        _ text: String,
+        symbol: String,
+        background: Color,
+        hoverBackground: Color,
+        ripple: Color,
+        labelColor: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        RippleButton(
+            radius: Appearance.rounding.full,
+            background: background,
+            ripple: ripple,
+            hoverBackground: hoverBackground,
+            action: action
+        ) {
+            HStack(spacing: 8) {
+                Symbol(symbol, size: 18, fill: 1, color: labelColor)
+                StyledText(text, weight: .semibold, color: labelColor, lines: 1)
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 24)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+        }
+        .accessibilityLabel(text)
+    }
+
     private func stepperPill(
         value: Int,
         minimum: Int,
@@ -298,6 +345,7 @@ struct SleepTimerPanel: View {
                 size: 36,
                 iconSize: 20,
                 color: ink,
+                hoverBackground: ink.opacity(0.1),
                 autoRepeat: true
             ) {
                 stepped(max(minimum, value - 1))
@@ -319,6 +367,7 @@ struct SleepTimerPanel: View {
                 size: 36,
                 iconSize: 20,
                 color: ink,
+                hoverBackground: ink.opacity(0.1),
                 autoRepeat: true
             ) {
                 stepped(min(maximum, value + 1))
@@ -328,7 +377,7 @@ struct SleepTimerPanel: View {
         .padding(.horizontal, 4)
         .frame(height: 44)
         .background(
-            Capsule()
+            Capsule(style: .circular)
                 .fill(ink.opacity(0.08))
         )
     }

@@ -100,6 +100,11 @@ struct SongRow: View {
             withAnimation(.easeIn(duration: 0.26)) {
                 starBurstOpacity = 0
             }
+            // back to its start while it cannot be seen, or the next pop would not move
+            try? await Task.sleep(for: .milliseconds(260))
+            guard !Task.isCancelled else { return }
+            starBurstScale = 0.3
+            starBurstAngle = -40
         }
     }
 
@@ -121,19 +126,21 @@ struct SongRow: View {
                             ArtworkImage(
                                 song.artworkURL,
                                 radius: 6,
-                                placeholder: "music_note",
-                                fallbackKey: song.id
+                                placeholder: "music_note"
                             )
                         } else {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .circular)
                                 .fill(colors.surfaceContainerHigh)
                         }
 
                         if isCurrent && app.settings.visualizersEnabled && app.settings.trackListVisualizer {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.black.opacity(0.34))
-                            CompactMeter(active: app.player.playing && !ui.immersiveOpen)
-                                .frame(width: 26, height: 22)
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6, style: .circular)
+                                    .fill(Color.black.opacity(0.34))
+                                CompactMeter(active: app.player.playing && !ui.immersiveOpen)
+                                    .frame(width: 26, height: 22)
+                            }
+                            .transition(.pageReveal(still))
                         }
                     }
                     .frame(width: 44, height: 44)
@@ -153,7 +160,7 @@ struct SongRow: View {
 
                             if song.isExplicit {
                                 ZStack {
-                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 3, style: .circular)
                                         .fill(colors.surfaceContainerHighest)
                                     StyledText(
                                         "E",
@@ -186,7 +193,7 @@ struct SongRow: View {
 
             // Star + More buttons as sibling controls (no nested Button inside Button)
             HStack(spacing: 2) {
-                if !song.isLocalFile && (song.videoID == nil || app.library.signedIn) {
+                if !song.isLocalFile {
                     let starTooltip = song.videoID != nil
                         ? (saved ? tr("Remove from Library") : tr("Save to Library"))
                         : (saved ? tr("Remove from Favourite Songs") : tr("Add to Favourite Songs"))
@@ -243,7 +250,7 @@ struct SongRow: View {
         .padding(.horizontal, 14)
         .frame(height: 58)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .circular)
                 .fill(
                     isCurrent ? colors.primary.opacity(0.07)
                         : hovered ? colors.onSurface.opacity(0.05)
@@ -273,8 +280,9 @@ struct SongRow: View {
         ZStack(alignment: .trailing) {
             if isCurrent && !hovered {
                 PlayingCookie(active: app.player.playing)
-                    .offset(x: 3)
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+                    // about the middle of the 16 pt mark on it
+                    .offset(x: 7)
+                    .transition(.pageReveal(still))
             }
 
             if hovered || isCurrent {
@@ -285,7 +293,7 @@ struct SongRow: View {
                     color: hovered ? colors.onSurface : colors.onPrimaryContainer
                 )
                 .offset(x: 3)
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             } else {
                 StyledText(
                     "\(index + 1)",
@@ -294,7 +302,7 @@ struct SongRow: View {
                     lines: 1,
                     tabular: true
                 )
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             }
         }
         .animation(still.performance ? nil : Motion.fast, value: hovered)

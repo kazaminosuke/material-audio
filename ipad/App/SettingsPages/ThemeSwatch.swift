@@ -35,10 +35,10 @@ struct ThemeSwatch: View {
                     ZStack(alignment: .topLeading) {
                         if matugen && !still.performance {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                RoundedRectangle(cornerRadius: 16, style: .circular)
                                     .fill(Color.clear)
                                     .softShadow(radius: 16, blur: 14, x: -3, y: 0, color: option.primary)
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                RoundedRectangle(cornerRadius: 16, style: .circular)
                                     .fill(Color.clear)
                                     .softShadow(radius: 16, blur: 12, x: 3, y: 0, color: option.tertiary.opacity(0.6))
                             }
@@ -47,10 +47,10 @@ struct ThemeSwatch: View {
                             .animation(still.reduceMotion ? nil : Motion.fast, value: hovered)
                         }
 
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: 16, style: .circular)
                             .fill(option.window)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                RoundedRectangle(cornerRadius: 16, style: .circular)
                                     .strokeBorder(
                                         selected
                                             ? colors.primary
@@ -65,7 +65,7 @@ struct ThemeSwatch: View {
                         // The sidebar's entries
                         VStack(alignment: .leading, spacing: 5) {
                             ForEach(0 ..< 3, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                RoundedRectangle(cornerRadius: 2, style: .circular)
                                     .fill(option.text.opacity(0.35))
                                     .frame(width: 10, height: 4)
                             }
@@ -76,15 +76,15 @@ struct ThemeSwatch: View {
                         let pageWidth: CGFloat = 124 - 34
                         let pageHeight: CGFloat = 76 - 16
                         ZStack(alignment: .topLeading) {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            RoundedRectangle(cornerRadius: 9, style: .circular)
                                 .fill(option.page)
 
-                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 2.5, style: .circular)
                                 .fill(option.text.opacity(0.85))
                                 .frame(width: pageWidth * 0.62, height: 5)
                                 .offset(x: 8, y: 9)
 
-                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 2.5, style: .circular)
                                 .fill(option.text.opacity(0.45))
                                 .frame(width: pageWidth * 0.4, height: 5)
                                 .offset(x: 8, y: 19)
@@ -115,6 +115,7 @@ struct ThemeSwatch: View {
                         MaterialShape(still.noShapes ? "circle" : "cookie9")
                             .fill(colors.primary)
                             .rotationEffect(.degrees(selected ? 0 : -90))
+                            .animation(nil, value: selected)
                         Symbol("check", size: 16, weight: 700, color: colors.onPrimary)
                     }
                     .frame(width: 26, height: 26)

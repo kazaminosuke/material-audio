@@ -54,4 +54,29 @@ final class TimingDeviceTests: XCTestCase {
         let changes = try await timing.spelling(for: ["君を爱してる", "夢が叶うまで"])
         XCTAssertEqual(changes, [SpellingChange(line: 0, text: "君を愛してる")])
     }
+
+    func testUnusedModelAndDictionaryLeaveMemory() async throws {
+        let timing = DeviceTiming(idle: 0.2)
+        _ = try await timing.readings(for: ["君は空へ"])
+        XCTAssertTrue(timing.holdsMemory)
+        for _ in 0 ..< 100 where timing.holdsMemory {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(timing.holdsMemory)
+        // and come back when they are wanted again
+        let again = try await timing.readings(for: ["君は空へ"])
+        XCTAssertEqual(again.first?.romaji, "kimi wa sora e")
+    }
+
+    func testLastJobMayOutliveItsOwner() async throws {
+        // Let go of while jobs run, so that the last one frees it on its own
+        // queue: it must not wait for that queue.
+        for _ in 0 ..< 20 {
+            var timing: DeviceTiming? = DeviceTiming(idle: 0)
+            timing?.releaseModel()
+            let job = Task { [timing] in try await timing?.readings(for: ["夜空"]) }
+            timing = nil
+            _ = try await job.value
+        }
+    }
 }

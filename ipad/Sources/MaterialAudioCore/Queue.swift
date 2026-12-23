@@ -126,24 +126,10 @@ public struct PlayQueue: Sendable {
                 order.swapAt(i, Int(nextRandom() % UInt64(i + 1)))
             }
         case .favourites:
-            var keyed: [(key: Double, index: Int)] = []
-            keyed.reserveCapacity(items.count)
-            for (index, entry) in items.enumerated() {
-                let stats = playStats[entry.trackID] ?? TrackPlayStats()
-                let freq = min(1.4, log(Double(max(0, stats.count)) + 1.0) * 0.35)
-                let recency: Double
-                if let last = stats.lastPlayedAt {
-                    let ageSec = max(0.0, now.timeIntervalSince(last))
-                    recency = 0.75 * exp(-ageSec / (30.0 * 24.0 * 60.0 * 60.0))
-                } else {
-                    recency = 0.0
-                }
-                let weight = max(1.0 + freq + recency, 0.01)
-                let unit = max(nextUnitDouble(), 1e-12)
-                keyed.append((-log(unit) / weight, index))
+            let weights = items.map {
+                WeightedShuffle.favouriteWeight(playStats[$0.trackID] ?? TrackPlayStats(), now: now)
             }
-            keyed.sort { $0.key < $1.key }
-            order = keyed.map(\.index)
+            order = WeightedShuffle.order(weights) { nextUnitDouble() }
         case .spread:
             var groups: [String: [Int]] = [:]
             var keys: [String] = []
@@ -171,10 +157,7 @@ public struct PlayQueue: Sendable {
             order = placed.map(\.index)
         }
         // Never produce the identity permutation for 2+ items.
-        if order.enumerated().allSatisfy({ $0.offset == $0.element }) {
-            order.append(order.removeFirst())
-        }
-        return order.map { items[$0] }
+        return WeightedShuffle.avoidingIdentity(order).map { items[$0] }
     }
 
     /// Play `tracks` from `start`. Songs queued by hand stay queued right after `current`.

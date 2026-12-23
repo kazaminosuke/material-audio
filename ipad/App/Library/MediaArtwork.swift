@@ -77,7 +77,7 @@ struct MediaArtwork: View {
                         if circular {
                             Circle().strokeBorder(colors.primary, lineWidth: 2)
                         } else {
-                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            RoundedRectangle(cornerRadius: radius, style: .circular)
                                 .strokeBorder(colors.primary, lineWidth: 2)
                         }
                     }

@@ -57,7 +57,7 @@ struct AppearancePage: View {
                     keywords: tr("app icon launcher"),
                     rowKey: "appIconSelection",
                     content: {
-                        HStack(spacing: 16) {
+                        HStack(alignment: .top, spacing: 16) {
                             AppIconChoice(
                                 source: "SleevePreview",
                                 selected: currentIconName == nil,

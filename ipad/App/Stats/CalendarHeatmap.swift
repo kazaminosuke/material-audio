@@ -125,7 +125,7 @@ struct CalendarHeatmap: View {
                         let countText = count == 1 ? tr("%n play", n: count) : tr("%n plays", n: count)
                         let tip = countText + " · " + shortDate(dateOf(week: w, day: d))
 
-                        RoundedRectangle(cornerRadius: cornerRadius + 1.5, style: .continuous)
+                        RoundedRectangle(cornerRadius: cornerRadius + 1.5, style: .circular)
                             .strokeBorder(colors.onSurface, lineWidth: 1.5)
                             .frame(width: cell + 3, height: cell + 3)
                             .offset(x: CGFloat(w) * step - 1.5, y: CGFloat(d) * step - 1.5)
@@ -143,7 +143,7 @@ struct CalendarHeatmap: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(
-                            RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .continuous)
+                            RoundedRectangle(cornerRadius: Appearance.rounding.verySmall, style: .circular)
                                 .fill(colors.tooltip)
                         )
                         .position(x: tipX, y: tipY)
@@ -197,14 +197,14 @@ struct CalendarHeatmap: View {
                 HStack(spacing: 4) {
                     StyledText(tr("Less"), size: Appearance.fontSize.smallest, color: colors.outline, lines: 1)
                     ForEach(0 ..< 5, id: \.self) { index in
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        RoundedRectangle(cornerRadius: 3, style: .circular)
                             .fill(squareColor(depth: index))
                             .frame(width: 11, height: 11)
                     }
                     StyledText(tr("More"), size: Appearance.fontSize.smallest, color: colors.outline, lines: 1)
                 }
-                .frame(width: max(0, dayLabelsWidth + gridWidth), alignment: .trailing)
-                .offset(y: 20 + gridHeight + 10)
+                .frame(width: max(0, dayLabelsWidth + gridWidth), height: 20 + 7 * step + 28, alignment: .bottomTrailing)
+                .allowsHitTesting(false)
             }
             .onAppear { measuredWidth = geo.size.width }
             .onChange(of: geo.size.width) { _, w in measuredWidth = w }

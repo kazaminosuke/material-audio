@@ -18,10 +18,12 @@ struct LocalTrackEditor: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
 
     private let coverEdge: CGFloat = 120
 
     @State private var title = ""
+    @State private var titleFocused = true
     @State private var artist = ""
     @State private var album = ""
     @State private var albumArtist = ""
@@ -112,13 +114,12 @@ struct LocalTrackEditor: View {
                                     .resizable()
                                     .aspectRatio(contentMode: .fill)
                                     .frame(width: coverEdge, height: coverEdge)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .circular))
                             } else {
                                 ArtworkImage(
                                     removingCover ? nil : currentCover,
                                     radius: 12,
-                                    placeholder: "music_note",
-                                    fallbackKey: track.id
+                                    placeholder: "music_note"
                                 )
                             }
                         }
@@ -153,9 +154,10 @@ struct LocalTrackEditor: View {
                             color: colors.error,
                             lines: nil
                         )
+                        .transition(.pageReveal(still))
                     }
 
-                    OutlinedTextField(text: $title, placeholder: tr("Title"), labelRises: true, accepted: save)
+                    OutlinedTextField(text: $title, placeholder: tr("Title"), labelRises: true, focus: $titleFocused, accepted: save)
                     OutlinedTextField(text: $artist, placeholder: tr("Artist"), labelRises: true, accepted: save)
                     OutlinedTextField(text: $album, placeholder: tr("Album"), labelRises: true, accepted: save)
                     OutlinedTextField(text: $albumArtist, placeholder: tr("Album Artist"), labelRises: true, accepted: save)

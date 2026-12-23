@@ -17,34 +17,34 @@ struct SidePanel: View {
             switch shown {
             case "lyrics":
                 LyricsPanel(suspended: ui.immersiveOpen)
-                    .transition(.opacity)
+                    .transition(.pageReveal(still))
             case "queue":
                 QueuePanel()
-                    .transition(.opacity)
+                    .transition(.pageReveal(still))
             case "sleep":
                 ScrollView(.vertical) {
                     SleepTimerPanel()
                         .padding(12)
                 }
                 .overscrollStretch()
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             case "sound":
                 ScrollView(.vertical) {
                     SoundPanel(immersive: false)
                         .padding(12)
                 }
                 .overscrollStretch()
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             default:
                 EmptyView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: Appearance.rounding.large)
+            RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular)
                 .fill(colors.layer1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large))
+        .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular))
         .animation(still.performance ? nil : Motion.fast, value: shown)
         .onAppear {
             if !ui.sidePanel.isEmpty {

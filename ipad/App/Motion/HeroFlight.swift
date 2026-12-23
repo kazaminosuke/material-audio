@@ -87,7 +87,6 @@ struct HeroFlight: View {
                         radius: cornerRadius / max(0.01, baseScale),
                         circular: hero.circular,
                         crop: hero.circular,
-                        squiggle: !hero.circular,
                         squiggleTurning: false,
                         fades: false
                     )
@@ -99,9 +98,7 @@ struct HeroFlight: View {
                         radius: cornerRadius / max(0.01, heroScale),
                         circular: hero.circular,
                         crop: hero.circular,
-                        squiggle: !hero.circular,
-                        squiggleTurning: false,
-                        fades: false
+                        squiggleTurning: false
                     )
                     .frame(width: heroSize, height: heroSize)
                     .scaleEffect(heroScale, anchor: .topLeading)

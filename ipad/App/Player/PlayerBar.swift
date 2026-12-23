@@ -67,10 +67,10 @@ struct PlayerBar: View {
         }
         .frame(height: barHeight)
         .background(
-            RoundedRectangle(cornerRadius: 20)
+            RoundedRectangle(cornerRadius: 20, style: .circular)
                 .fill(colors.surfaceContainerHigh)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 20)
+                    RoundedRectangle(cornerRadius: 20, style: .circular)
                         .strokeBorder(colors.outlineVariant.opacity(0.4), lineWidth: 1)
                 )
                 .softShadow(radius: 20, blur: 18, y: 6, color: Color.black.opacity(0.2))
@@ -114,6 +114,7 @@ struct PlayerBar: View {
                     size: buttonSize,
                     iconSize: tiny ? 18 : 20,
                     toggled: app.player.shuffle,
+                    fillsWhenToggled: false,
                     onSecondaryClick: { app.player.reshuffle() }
                 ) {
                     app.player.toggleShuffle()
@@ -169,7 +170,8 @@ struct PlayerBar: View {
                     toggledShape: repeatMode == .one ? "cookie4" : "cookie6",
                     size: buttonSize,
                     iconSize: tiny ? 18 : 20,
-                    toggled: repeatMode != .off
+                    toggled: repeatMode != .off,
+                    fillsWhenToggled: false
                 ) {
                     app.player.cycleRepeatMode()
                 }
@@ -200,7 +202,7 @@ struct PlayerBar: View {
                         color: Color.black.opacity(artHovered ? 0.22 : 0)
                     )
 
-                    RoundedRectangle(cornerRadius: Appearance.sizes.smallArtworkRadius)
+                    RoundedRectangle(cornerRadius: Appearance.sizes.smallArtworkRadius, style: .circular)
                         .fill(Color.black.opacity(artHovered && app.player.hasSong ? 0.25 : 0))
                         .frame(width: artSize, height: artSize)
                         .overlay {
@@ -250,11 +252,12 @@ struct PlayerBar: View {
                                 changeDistanceX: 6,
                                 changeDistanceY: 0
                             )
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .overlay(alignment: .bottom) {
                                 if app.player.loading {
                                     LoadingTitleGleam(color: colors.primary)
                                         .frame(height: 2)
-                                        .offset(y: 2)
+                                        .offset(y: 3)
                                         .transition(.opacity)
                                 }
                             }
@@ -279,6 +282,7 @@ struct PlayerBar: View {
                             ) {
                                 app.library.toggleLiked(current)
                             }
+                            .padding(.trailing, -2)
                         }
 
                         if app.player.hasSong && !compact, let current = app.player.current {
@@ -299,7 +303,7 @@ struct PlayerBar: View {
                             }
                         }
                     }
-                    .blur(radius: progressExpanded ? 8 : 0)
+                    .blur(radius: progressExpanded ? 20 : 0)
                     .saturation(progressExpanded ? 0.8 : 1.0)
                     .animation(still.performance ? nil : .easeOut(duration: 0.26), value: progressExpanded)
                     .padding(.leading, artSize + 8)
@@ -429,7 +433,7 @@ private struct LoadingTitleGleam: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: still.reduceMotion)) { timeline in
             let t = still.reduceMotion
-                ? 0.5
+                ? 0
                 : (timeline.date.timeIntervalSinceReferenceDate
                     .truncatingRemainder(dividingBy: cycleDuration) / cycleDuration)
             let position = -halfWidth + (1.0 + 2.0 * halfWidth) * t

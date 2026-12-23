@@ -11,7 +11,7 @@ struct ManualQueueBar: View {
 
     var body: some View {
         if app.player.manualQueueCount > 0 {
-            HStack(spacing: 6) {
+            HStack(spacing: 0) {
                 StyledText(
                     Format.joined(
                         [tr("Added by you"), Format.songCount(app.player.manualQueueCount)],
@@ -37,7 +37,7 @@ struct ManualQueueBar: View {
                         lines: 1
                     )
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .frame(height: 40)
                 }
                 .accessibilityLabel(tr("Clear manually added songs"))
                 .help(tr("Clear manually added songs"))

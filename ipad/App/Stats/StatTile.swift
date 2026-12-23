@@ -61,11 +61,11 @@ struct StatTile: View {
         .frame(maxWidth: .infinity)
         .frame(height: 96)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 20, style: .circular)
                 .fill(accent ? colors.primaryContainer : colors.surfaceContainer)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 20, style: .circular)
                 .strokeBorder(colors.onSurface.opacity(accent ? 0 : 0.08), lineWidth: 0.75)
         )
         .onHover { hovered = $0 }

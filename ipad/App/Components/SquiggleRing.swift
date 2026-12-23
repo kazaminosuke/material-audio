@@ -37,14 +37,14 @@ struct SquiggleRing: View {
     var body: some View {
         let strokeColor = color ?? colors.primary
         let resolvedTrack = trackColor ?? strokeColor.opacity(0.24)
-        let animate = speed != 0 && !still.reduceMotion && !still.noShapes && !still.performance
+        let animate = speed != 0 && !still.noShapes && SpinClock.shared.moving
 
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animate)) { timeline in
             Canvas { context, size in
                 let side = min(size.width, size.height)
                 let radius = max(1, side / 2 - amplitude - thickness / 2 - 0.5)
                 let waves: Double = still.noShapes ? 0 : max(5, (2 * .pi * Double(radius) / max(Double(wavelength), 1)).rounded())
-                let phase = animate ? (waves * speed * AmbientSpin.value(at: timeline.date)).truncatingRemainder(dividingBy: 2 * .pi) : 0
+                let phase = speed != 0 ? (waves * speed * AmbientSpin.value(at: timeline.date)).truncatingRemainder(dividingBy: 2 * .pi) : 0
                 let clampedProgress = min(max(progress, 0), 1)
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
                 let whole = clampedProgress >= 0.999

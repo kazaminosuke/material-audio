@@ -28,7 +28,9 @@ struct ConfigSwitch: View {
                 StyledSwitch(isOn: checked, label: text) { next in
                     toggledTo(next)
                 }
-                .disabled(!enabled)
+                // the row fades as one
+                .environment(\.isEnabled, true)
+                .allowsHitTesting(enabled)
                 .accessibilityHidden(true)
             }
         )

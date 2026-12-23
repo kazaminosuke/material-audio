@@ -12,6 +12,8 @@ struct SmartPlaylistEditor: View {
         self.playlistID = playlistID
         self.template = template
         self.onDismiss = onDismiss
+        // a new one starts at its name
+        self._nameFocused = State(initialValue: (playlistID ?? "").isEmpty)
     }
 
     @Environment(AppModel.self) private var app
@@ -26,6 +28,7 @@ struct SmartPlaylistEditor: View {
     }
 
     @State private var name = ""
+    @State private var nameFocused: Bool
     @State private var match: SmartPlaylist.Match = .all
     @State private var sort: SmartPlaylist.Sort = .plays
     @State private var limitText = "50"
@@ -34,6 +37,8 @@ struct SmartPlaylistEditor: View {
     @State private var foundNames: [String] = []
     @State private var problem = ""
     @State private var settleTask: Task<Void, Never>?
+    @State private var windowHeight: CGFloat = 700
+    @State private var rulesSize = CGSize(width: 572, height: 40)
 
     private var creating: Bool { (playlistID ?? "").isEmpty }
     private var nameIsEmpty: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -238,6 +243,7 @@ struct SmartPlaylistEditor: View {
                     text: $name,
                     placeholder: tr("Name"),
                     labelRises: true,
+                    focus: $nameFocused,
                     accepted: save
                 )
 
@@ -258,8 +264,17 @@ struct SmartPlaylistEditor: View {
                             ruleRow(index: index, rule: rule)
                         }
                     }
+                    .background {
+                        GeometryReader { geo in
+                            Color.clear
+                                .onAppear { rulesSize = geo.size }
+                                .onChange(of: geo.size) { _, size in rulesSize = size }
+                        }
+                    }
                 }
-                .frame(maxHeight: 220)
+                .scrollBounceBehavior(.basedOnSize)
+                // no taller than the rules are, however few
+                .frame(height: min(rulesSize.height, max(120, windowHeight - 480)))
 
                 TextButton(tr("Add Rule"), variant: .text, symbol: "add") {
                     addRule()
@@ -311,6 +326,13 @@ struct SmartPlaylistEditor: View {
                 dismiss()
             }
         }
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { windowHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, height in windowHeight = height }
+            }
+        }
         .onAppear(perform: loadInitial)
         .onDisappear { settleTask?.cancel() }
     }
@@ -326,47 +348,15 @@ struct SmartPlaylistEditor: View {
             }
         )
 
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                ChoiceButton(options: fieldOptions, value: rule.field.rawValue) { chosen in
-                    changeField(at: index, to: chosen)
-                }
-                .frame(width: 190)
-
-                ChoiceButton(options: opsOptions(for: rule.field), value: rule.op.rawValue) { chosen in
-                    guard rules.indices.contains(index) else { return }
-                    rules[index].op = op(from: chosen)
-                    refreshPreview()
-                }
-                .frame(width: 170)
-
-                ruleValueControl(index: index, rule: rule, kind: kind, binding: valueBinding)
-                    .frame(minWidth: 80, maxWidth: .infinity)
-
-                IconButton("close", label: tr("Remove rule"), size: 40, iconSize: 20) {
-                    guard rules.indices.contains(index) else { return }
-                    rules.remove(at: index)
-                    refreshPreview()
-                }
-            }
-            .frame(height: 40)
-
-            VStack(spacing: 8) {
+        // by the room there is, not by how long the words typed into it are
+        return Group {
+            if rulesSize.width >= 480 {
                 HStack(spacing: 8) {
                     ChoiceButton(options: fieldOptions, value: rule.field.rawValue) { chosen in
                         changeField(at: index, to: chosen)
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(width: 190)
 
-                    IconButton("close", label: tr("Remove rule"), size: 40, iconSize: 20) {
-                        guard rules.indices.contains(index) else { return }
-                        rules.remove(at: index)
-                        refreshPreview()
-                    }
-                }
-                .frame(height: 40)
-
-                HStack(spacing: 8) {
                     ChoiceButton(options: opsOptions(for: rule.field), value: rule.op.rawValue) { chosen in
                         guard rules.indices.contains(index) else { return }
                         rules[index].op = op(from: chosen)
@@ -376,10 +366,45 @@ struct SmartPlaylistEditor: View {
 
                     ruleValueControl(index: index, rule: rule, kind: kind, binding: valueBinding)
                         .frame(minWidth: 80, maxWidth: .infinity)
+
+                    IconButton("close", label: tr("Remove rule"), size: 40, iconSize: 20) {
+                        guard rules.indices.contains(index) else { return }
+                        rules.remove(at: index)
+                        refreshPreview()
+                    }
                 }
                 .frame(height: 40)
+            } else {
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ChoiceButton(options: fieldOptions, value: rule.field.rawValue) { chosen in
+                            changeField(at: index, to: chosen)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        IconButton("close", label: tr("Remove rule"), size: 40, iconSize: 20) {
+                            guard rules.indices.contains(index) else { return }
+                            rules.remove(at: index)
+                            refreshPreview()
+                        }
+                    }
+                    .frame(height: 40)
+
+                    HStack(spacing: 8) {
+                        ChoiceButton(options: opsOptions(for: rule.field), value: rule.op.rawValue) { chosen in
+                            guard rules.indices.contains(index) else { return }
+                            rules[index].op = op(from: chosen)
+                            refreshPreview()
+                        }
+                        .frame(width: 170)
+
+                        ruleValueControl(index: index, rule: rule, kind: kind, binding: valueBinding)
+                            .frame(minWidth: 80, maxWidth: .infinity)
+                    }
+                    .frame(height: 40)
+                }
+                .frame(height: 88)
             }
-            .frame(height: 88)
         }
     }
 

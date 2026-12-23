@@ -84,7 +84,7 @@ struct PCHandoffView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .continuous)
+            RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular)
                 .fill(colors.layer1)
         )
     }

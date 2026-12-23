@@ -57,16 +57,15 @@ struct EmptyState: View {
                 Stickers(title, count: 3, minimumSize: 16, maximumSize: 30, strength: 1.8)
                     .frame(width: 190, height: 120)
 
-                ZStack {
-                    MaterialShape(still.noShapes ? "circle" : shape)
-                        .fill(colors.secondaryContainer)
-                        .frame(width: 80, height: 80)
+                MaterialShape(still.noShapes ? "circle" : shape)
+                    .fill(colors.secondaryContainer)
+                    .frame(width: 80, height: 80)
 
-                    Symbol(symbol, size: 34, fill: 1, color: colors.onSecondaryContainer)
-                }
-                .scaleEffect(badgeScale)
-                .rotationEffect(.degrees(badgeRotation))
+                Symbol(symbol, size: 34, fill: 1, color: colors.onSecondaryContainer)
             }
+            // the stickers belong to the badge, and spring in with it
+            .scaleEffect(badgeScale)
+            .rotationEffect(.degrees(badgeRotation))
             .frame(height: 80)
 
             TitleText(title, size: Appearance.fontSize.larger, color: colors.onSurface, lines: nil)

@@ -17,6 +17,8 @@ struct StyledSlider: View {
     let handleColor: Color?
     let customHandleLength: CGFloat?
     let stopIndicator: Bool
+    /// the value in a bubble over the handle while it is held (`showValueTip`)
+    let showsValueTip: Bool
     let valueText: ((Double) -> String)?
     let label: String
     let ended: (() -> Void)?
@@ -36,6 +38,7 @@ struct StyledSlider: View {
         handleColor: Color? = nil,
         handleLength: CGFloat? = nil,
         stopIndicator: Bool = true,
+        showsValueTip: Bool = false,
         valueText: ((Double) -> String)? = nil,
         label: String,
         ended: (() -> Void)? = nil,
@@ -50,6 +53,7 @@ struct StyledSlider: View {
         self.handleColor = handleColor
         self.customHandleLength = handleLength
         self.stopIndicator = stopIndicator
+        self.showsValueTip = showsValueTip
         self.valueText = valueText
         self.label = label
         self.ended = ended
@@ -90,7 +94,7 @@ struct StyledSlider: View {
                         bottomLeadingRadius: outerRadius,
                         bottomTrailingRadius: innerRadius,
                         topTrailingRadius: innerRadius,
-                        style: .continuous
+                        style: .circular
                     )
                     .fill(active)
                     .frame(width: activeWidth, height: trackThickness)
@@ -104,7 +108,7 @@ struct StyledSlider: View {
                             bottomLeadingRadius: innerRadius,
                             bottomTrailingRadius: outerRadius,
                             topTrailingRadius: outerRadius,
-                            style: .continuous
+                            style: .circular
                         )
                         .fill(inactive)
 
@@ -119,19 +123,17 @@ struct StyledSlider: View {
                     .position(x: inactiveStart + inactiveWidth / 2, y: midY)
                 }
 
-                Capsule()
+                Capsule(style: .circular)
                     .fill(handle)
                     .frame(width: handleThickness, height: handleLength)
-                    .position(x: min(max(handleThickness / 2, handleAt), trackLength - handleThickness / 2), y: midY)
                     .animation(Motion.animation(Motion.fast, still: still), value: dragging)
+                    .position(x: handleAt, y: midY)
 
-                if dragging, let valueText {
-                    StyledToolTipBubble(text: valueText(shownValue))
-                        .position(
-                            x: min(max(24, handleAt), max(24, trackLength - 24)),
-                            y: midY - handleLength / 2 - 20
-                        )
-                        .allowsHitTesting(false)
+                if showsValueTip, let valueText {
+                    // 8 over the handle, and half of its own 27
+                    StyledToolTip(text: valueText(shownValue), visible: dragging)
+                        .fixedSize()
+                        .position(x: handleAt, y: midY - handleLength / 2 - 21.5)
                 }
             }
             .contentShape(Rectangle())

@@ -17,7 +17,7 @@ struct CornerCaps: View {
             guard radius > 0 else { return }
             let r = min(radius, min(size.width, size.height) / 2)
             let outer = Path(CGRect(origin: .zero, size: size))
-            let inner = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: r, style: .continuous)
+            let inner = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: r, style: .circular)
             var mask = outer
             mask.addPath(inner)
             context.fill(mask, with: .color(color), style: FillStyle(eoFill: true))

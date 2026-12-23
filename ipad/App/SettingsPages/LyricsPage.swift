@@ -30,6 +30,18 @@ struct LyricsPage: View {
         "vocadb": ProviderMeta(label: "VocaDB", wordSync: false, plain: true),
     ]
 
+    /// A source's row: its place and name, and how finely it times the words.
+    static func providerRow(_ id: String, at index: Int) -> (text: String, note: String) {
+        let meta = providerMeta[id] ?? ProviderMeta(label: id, wordSync: false)
+        let note: String
+        if meta.plain {
+            note = tr("Words only: vocal synthesizer songs")
+        } else {
+            note = meta.wordSync ? tr("Word & line sync") : tr("Line sync")
+        }
+        return ("\(index + 1).  \(tr(meta.label))", note)
+    }
+
     private let textSizes: [Double] = [0.85, 1, 1.2, 1.4]
     private let readings: [LyricsReading] = [.off, .furigana, .romaji]
     private let timingModes: [LyricsTimingMode] = [.off, .visible, .always]
@@ -194,13 +206,11 @@ struct LyricsPage: View {
 
                 ForEach(Array(settings.externalLyricsOrder.enumerated()), id: \.element) { index, providerID in
                     let meta = Self.providerMeta[providerID] ?? ProviderMeta(label: providerID, wordSync: false)
-                    let providerNote = meta.plain
-                        ? tr("Words only: vocal synthesizer songs")
-                        : meta.wordSync ? tr("Word & line sync") : tr("Line sync")
+                    let row = Self.providerRow(providerID, at: index)
 
                     SettingRow(
-                        text: "\(index + 1).  \(tr(meta.label))",
-                        note: providerNote,
+                        text: row.text,
+                        note: row.note,
                         available: settings.externalLyricsEnabled,
                         rowKey: "lyricsProviderRow_\(providerID)",
                         control: {

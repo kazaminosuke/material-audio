@@ -10,7 +10,7 @@ struct AiPage: View {
     var body: some View {
         SettingsPage {
             NoteText(
-                tr("Models run on this computer: neither songs nor lyrics leave it, and no account is needed. Only the models themselves are downloaded, from Hugging Face."),
+                tr("Models run on this iPad. When your paired PC times a song, the song and its lyrics go there over your own network, and nowhere else. No account is needed. Only the models themselves are downloaded, from Hugging Face."),
                 available: app.lyricsTools.available
             )
             NoteText(

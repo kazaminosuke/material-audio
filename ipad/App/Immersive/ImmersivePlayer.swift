@@ -9,6 +9,7 @@ struct ImmersivePlayer: View {
     @Environment(UiState.self) private var ui
     @Environment(PlayerStyle.self) private var playerStyle
     @Environment(\.stillness) private var still
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var externalArtworkFlight: Bool
     var onClose: (() -> Void)?
@@ -19,6 +20,16 @@ struct ImmersivePlayer: View {
     @State private var distractionFree = false
     @State private var controlsHidden = false
     @State private var inactivityTask: Task<Void, Never>?
+    @State private var pointerRests = false
+    @State private var restTask: Task<Void, Never>?
+    @State private var topBarHovered = false
+    @State private var lastPointer: CGPoint?
+    /// the cover on its way between the artwork (0) and the strip under a panel (1)
+    @State private var coverFlying = false
+    @State private var coverProgress: CGFloat = 0
+    @State private var coverSpots: [PlayerCoverSpot.Place: PlayerCoverSpot] = [:]
+    @State private var coverTask: Task<Void, Never>?
+    @State private var narrow = false
 
     init(externalArtworkFlight: Bool = false, onClose: (() -> Void)? = nil) {
         self.externalArtworkFlight = externalArtworkFlight
@@ -36,6 +47,11 @@ struct ImmersivePlayer: View {
     }
     private var controlsOpacity: Double {
         distractionFree && controlsHidden ? 0 : 1
+    }
+    /// The controls at the top leave a song being followed to itself once
+    /// nothing was touched for a while; a tap brings them back.
+    private var topBarShown: Bool {
+        distractionFree || !pointerRests || !app.player.playing || topBarHovered || voiceOver
     }
     private var panelDistractionFreeOpacity: Double {
         panelRetainedInDistractionFree ? 1 : controlsOpacity
@@ -67,7 +83,36 @@ struct ImmersivePlayer: View {
         return normalized
     }
 
+    private var coverInFlight: Bool { externalArtworkFlight || coverFlying }
+
+    private func landCover() {
+        coverTask?.cancel()
+        coverTask = nil
+        coverFlying = false
+    }
+
+    /// Without room for both, the cover flies between the artwork and the strip.
+    private func flyCover(toStrip: Bool) {
+        coverTask?.cancel()
+        if !coverFlying { coverProgress = toStrip ? 0 : 1 }
+        coverFlying = true
+        coverTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled else { return }
+            withAnimation(Motion.expressiveDefaultSpatial(0.44)) {
+                coverProgress = toStrip ? 1 : 0
+            }
+            try? await Task.sleep(for: .milliseconds(440))
+            guard !Task.isCancelled else { return }
+            coverFlying = false
+        }
+    }
+
     private func swapPanel(_ next: String, remembers: Bool) {
+        if narrow, !externalArtworkFlight, !controlsHidden, panel.isEmpty != next.isEmpty,
+           app.player.hasSong, !still.reduceMotion, !still.performance {
+            flyCover(toStrip: !next.isEmpty)
+        }
         if remembers {
             app.settings.immersivePlayerPanel = next.isEmpty ? "artwork" : next
         }
@@ -77,7 +122,28 @@ struct ImmersivePlayer: View {
         }
     }
 
+    private func scheduleRest() {
+        restTask?.cancel()
+        restTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(4000))
+            guard !Task.isCancelled else { return }
+            pointerRests = true
+        }
+    }
+
+    private func pointerMoved(to point: CGPoint) {
+        guard let last = lastPointer else {
+            lastPointer = point
+            return
+        }
+        guard abs(point.x - last.x) > 2 || abs(point.y - last.y) > 2 else { return }
+        lastPointer = point
+        registerActivity()
+    }
+
     private func registerActivity() {
+        if pointerRests { pointerRests = false }
+        scheduleRest()
         guard distractionFree else { return }
         withAnimation(still.performance ? nil : .easeOut(duration: 0.2)) {
             controlsHidden = false
@@ -153,10 +219,9 @@ struct ImmersivePlayer: View {
                     .ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    topBar
-                        .frame(height: topBarHeight)
+                    restingTopBar(height: topBarHeight)
                         .opacity(controlsOpacity)
-                        .allowsHitTesting(controlsOpacity > 0)
+                        .allowsHitTesting(controlsOpacity > 0 && topBarShown)
 
                     ZStack {
                         if standalonePanelWithoutSong {
@@ -172,20 +237,27 @@ struct ImmersivePlayer: View {
                                 description: tr("Choose a song to open the immersive player.")
                             )
                         } else if panelOnly {
-                            VStack(spacing: 12) {
+                            // the mini player stands at the bottom, the panel in the
+                            // middle of what is left above it
+                            VStack(spacing: 0) {
+                                Spacer(minLength: 0)
+
                                 panelView(width: panelWidth, roomForSplit: false)
                                     .id(panel)
                                     .transition(.opacity)
                                     .frame(width: panelWidth, height: panelHeight)
                                     .opacity(panelDistractionFreeOpacity)
 
+                                Spacer(minLength: 0)
+
                                 ImmersiveMiniPlayer(
-                                    coverInFlight: externalArtworkFlight,
+                                    coverInFlight: coverInFlight,
                                     onArtworkRequested: { swapPanel("", remembers: true) }
                                 )
                                 .frame(width: CGFloat(min(rowSpace, 680)))
                                 .opacity(controlsOpacity)
                                 .disabled(controlsOpacity <= 0)
+                                .padding(.top, 12)
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else {
@@ -194,7 +266,7 @@ struct ImmersivePlayer: View {
                                     layout: layout,
                                     metadataWidth: min(metadataWidth, nowPlayingWidth),
                                     playingWidth: nowPlayingWidth,
-                                    coverInFlight: externalArtworkFlight,
+                                    coverInFlight: coverInFlight,
                                     controlsOpacity: controlsOpacity
                                 )
 
@@ -241,10 +313,26 @@ struct ImmersivePlayer: View {
                 .padding(.leading, safeLeading)
                 .padding(.trailing, safeTrailing)
             }
+            .overlay {
+                if coverFlying, let artwork = coverSpots[.artwork], let strip = coverSpots[.strip] {
+                    PlayerCoverFlight(from: artwork, to: strip, progress: coverProgress)
+                }
+            }
+            .onPreferenceChange(PlayerCoverKey.self) { spots in
+                // the one that has just gone is still where the cover comes from
+                coverSpots.merge(spots) { _, new in new }
+            }
+            .onChange(of: roomForSplit, initial: true) { _, room in
+                narrow = !room
+                if room { landCover() }
+            }
             .contentShape(Rectangle())
             .simultaneousGesture(
                 TapGesture().onEnded { registerActivity() }
             )
+            .onContinuousHover { phase in
+                if case let .active(point) = phase { pointerMoved(to: point) }
+            }
         }
         .ignoresSafeArea()
         .environment(\.scheme, playerStyle.darkScheme)
@@ -252,6 +340,7 @@ struct ImmersivePlayer: View {
         .focusEffectDisabled()
         .onAppear {
             panel = resolvedPanel(app.settings.immersivePlayerPanel)
+            scheduleRest()
         }
         .onChange(of: lyricsAvailable) { _, available in
             if !available && panel == "lyrics" {
@@ -266,9 +355,16 @@ struct ImmersivePlayer: View {
                 swapPanel(next, remembers: false)
             }
         }
+        .onChange(of: externalArtworkFlight) { _, flying in
+            if flying { landCover() }
+        }
+        .onChange(of: app.player.current?.id) { _, _ in landCover() }
         .onDisappear {
+            landCover()
             inactivityTask?.cancel()
             inactivityTask = nil
+            restTask?.cancel()
+            restTask = nil
         }
         .onKeyPress(.space) {
             registerActivity()
@@ -305,8 +401,24 @@ struct ImmersivePlayer: View {
         }
     }
 
+    private var topBarFade: Animation? {
+        guard !still.performance else { return nil }
+        let seconds: Double = topBarShown ? 0.16 : 0.5
+        return .easeOut(duration: seconds)
+    }
+
+    private func restingTopBar(height: CGFloat) -> some View {
+        topBar
+            .padding(.top, 18)
+            .frame(height: height, alignment: .top)
+            .contentShape(Rectangle())
+            .onHover { topBarHovered = $0 }
+            .opacity(topBarShown ? 1 : 0)
+            .animation(topBarFade, value: topBarShown)
+    }
+
     private var topBar: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             IconButton(
                 "keyboard_arrow_down",
                 label: tr("Close Immersive Player"),
@@ -314,7 +426,9 @@ struct ImmersivePlayer: View {
                 iconSize: 22,
                 color: .white,
                 background: Color.white.opacity(0.12),
-                border: Color.white.opacity(0.14)
+                border: Color.white.opacity(0.14),
+                hoverBackground: Color.white.opacity(0.2),
+                rippleColor: Color.white.opacity(0.24)
             ) {
                 closeImmersive()
             }
@@ -326,7 +440,9 @@ struct ImmersivePlayer: View {
                 iconSize: 18,
                 color: .white,
                 background: Color.white.opacity(distractionFree ? 0.24 : 0.12),
-                border: Color.white.opacity(0.14)
+                border: Color.white.opacity(0.14),
+                hoverBackground: Color.white.opacity(0.2),
+                rippleColor: Color.white.opacity(0.24)
             ) {
                 toggleDistractionFree()
             }
@@ -350,6 +466,7 @@ struct ImmersivePlayer: View {
                 horizontalPadding: 12,
                 iconSize: 19
             ) { index in
+                registerActivity()
                 let next = panels[index]
                 if next != "lyrics" || lyricsAvailable {
                     swapPanel(next, remembers: true)

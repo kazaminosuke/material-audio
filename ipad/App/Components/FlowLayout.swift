@@ -54,3 +54,25 @@ struct FlowLayout: Layout {
         }
     }
 }
+
+/// One view as wide as it would like to be, up to `maximum`: QML's
+/// `Math.min(implicitWidth, maximum)`. A frame's `maxWidth` spreads to it.
+struct CappedWidth: Layout {
+    let maximum: CGFloat
+
+    private func size(_ proposal: ProposedViewSize, _ subviews: Subviews) -> CGSize {
+        guard let only = subviews.first else { return .zero }
+        let room = min(maximum, proposal.width ?? maximum)
+        let width = min(only.sizeThatFits(.unspecified).width, room)
+        let height = only.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        return CGSize(width: width, height: height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        size(proposal, subviews)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}

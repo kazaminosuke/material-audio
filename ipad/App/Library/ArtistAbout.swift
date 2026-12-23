@@ -19,6 +19,8 @@ struct ArtistAbout: View {
     @Environment(\.scheme) private var colors: MaterialScheme
 
     @State private var expanded = false
+    /// Whether the five lines leave some of the summary out.
+    @State private var truncated = false
 
     private var asking: Bool {
         !app.settings.artistInfo && !app.settings.artistInfoAsked
@@ -65,7 +67,7 @@ struct ArtistAbout: View {
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        RoundedRectangle(cornerRadius: 20, style: .circular)
                             .fill(colors.surfaceContainer)
                     )
                 }
@@ -110,8 +112,9 @@ struct ArtistAbout: View {
                                 lines: expanded ? 1000 : 5
                             )
                             .lineSpacing(2)
+                            .background { summaryMeasure(info.summary) }
 
-                            if info.summary.count > 260 || expanded {
+                            if truncated || expanded {
                                 TextButton(
                                     expanded ? tr("Show Less") : tr("Read More"),
                                     variant: .text
@@ -130,22 +133,26 @@ struct ArtistAbout: View {
                         .frame(maxWidth: 820, alignment: .leading)
                     }
 
-                    FlowLayout(spacing: 12) {
-                        if let signatureURL = info.signatureUrl {
-                            ArtistPlate(
-                                source: signatureURL,
-                                credit: info.signatureCredit,
-                                page: info.signaturePage,
-                                pictureHeight: 64
-                            )
-                        }
-                        if (artist.artworkURL ?? "").isEmpty, let imageURL = info.imageUrl {
-                            ArtistPlate(
-                                source: imageURL,
-                                credit: info.imageCredit,
-                                page: info.imagePage,
-                                pictureHeight: 160
-                            )
+                    // an empty row of them would still take its place in the column
+                    let showsImage = (artist.artworkURL ?? "").isEmpty && info.imageUrl != nil
+                    if info.signatureUrl != nil || showsImage {
+                        FlowLayout(spacing: 12) {
+                            if let signatureURL = info.signatureUrl {
+                                ArtistPlate(
+                                    source: signatureURL,
+                                    credit: info.signatureCredit,
+                                    page: info.signaturePage,
+                                    pictureHeight: 64
+                                )
+                            }
+                            if showsImage, let imageURL = info.imageUrl {
+                                ArtistPlate(
+                                    source: imageURL,
+                                    credit: info.imageCredit,
+                                    page: info.imagePage,
+                                    pictureHeight: 160
+                                )
+                            }
                         }
                     }
 
@@ -187,6 +194,22 @@ struct ArtistAbout: View {
         }
     }
 
+    /// The whole summary fits behind the five lines only when they hold all of it.
+    private func summaryMeasure(_ summary: String) -> some View {
+        ViewThatFits(in: .vertical) {
+            StyledText(summary, size: Appearance.fontSize.small, lines: nil)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .hidden()
+                .onAppear {
+                    if !expanded { truncated = false }
+                }
+            Color.clear
+                .onAppear { truncated = true }
+        }
+        .accessibilityHidden(true)
+    }
+
     private func linkButton(symbol: String, text: String, url: URL) -> some View {
         TextButton(text, variant: .tonal, symbol: symbol, height: 36) {
             UIApplication.shared.open(url)
@@ -217,7 +240,7 @@ private struct ArtistPlate: View {
                         UIApplication.shared.open(page)
                     }
                 } label: {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 0) {
                         Image(uiImage: image)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
@@ -234,6 +257,7 @@ private struct ArtistPlate: View {
                             )
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 10)
+                            .padding(.top, 10)
                             .padding(.bottom, 8)
                         } else {
                             Spacer().frame(height: 12)
@@ -241,7 +265,7 @@ private struct ArtistPlate: View {
                     }
                     .frame(minWidth: 160, maxWidth: plateWidth)
                     .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: 16, style: .circular)
                             .fill(Self.paperColor)
                     )
                 }

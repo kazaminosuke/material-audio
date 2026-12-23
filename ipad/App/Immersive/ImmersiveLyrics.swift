@@ -43,7 +43,7 @@ struct ImmersiveLyrics: View {
                     )
                     StyledText(tr("Loading lyrics…"), color: Color.white.opacity(0.7))
                 }
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             } else if !app.lyrics.has {
                 EmptyState(
                     symbol: "lyrics",
@@ -54,7 +54,7 @@ struct ImmersiveLyrics: View {
                 ) {
                     ui.dialog = .lyricsFinder
                 }
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             } else {
                 LyricsList(
                     grand: true,
@@ -82,7 +82,7 @@ struct ImmersiveLyrics: View {
                         endPoint: .bottom
                     )
                 }
-                .transition(.opacity)
+                .transition(.pageReveal(still))
             }
 
             VStack(spacing: 0) {

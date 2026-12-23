@@ -10,6 +10,7 @@ struct MenuButton: View {
     let size: CGFloat
     let iconSize: CGFloat
     let color: Color?
+    let hoverBackground: Color?
     let entries: () -> [MenuEntry]
 
     @State private var frameInRoot: CGRect = .zero
@@ -20,6 +21,7 @@ struct MenuButton: View {
         size: CGFloat = 40,
         iconSize: CGFloat = 24,
         color: Color? = nil,
+        hoverBackground: Color? = nil,
         entries: @escaping () -> [MenuEntry]
     ) {
         self.symbol = symbol
@@ -27,11 +29,12 @@ struct MenuButton: View {
         self.size = size
         self.iconSize = iconSize
         self.color = color
+        self.hoverBackground = hoverBackground
         self.entries = entries
     }
 
     var body: some View {
-        IconButton(symbol, label: label, size: size, iconSize: iconSize, color: color) {
+        IconButton(symbol, label: label, size: size, iconSize: iconSize, color: color, hoverBackground: hoverBackground) {
             ui.popup(entries(), at: frameInRoot)
         }
         .background(

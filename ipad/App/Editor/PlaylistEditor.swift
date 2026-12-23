@@ -23,6 +23,7 @@ struct PlaylistEditor: View {
     private let designCount = 10
 
     @State private var name = ""
+    @State private var nameFocused = true
     @State private var description = ""
     @State private var visibilityIndex = 0
     @State private var selectedDesign = -1
@@ -65,7 +66,8 @@ struct PlaylistEditor: View {
         if let playlist {
             name = playlist.title
             description = playlist.description
-            visibilityIndex = visibilityOptions.firstIndex(of: playlist.visibility) ?? 0
+            // none chosen while the service has not said, and then none is saved
+            visibilityIndex = playlist.visibility.flatMap { visibilityOptions.firstIndex(of: $0) } ?? -1
         } else {
             name = ""
             description = ""
@@ -97,7 +99,7 @@ struct PlaylistEditor: View {
 
         let visibility = visibilityOptions.indices.contains(visibilityIndex)
             ? visibilityOptions[visibilityIndex]
-            : .private
+            : nil
         let draft = PlaylistDraft(
             id: creating ? nil : playlist?.id,
             local: local,
@@ -145,7 +147,7 @@ struct PlaylistEditor: View {
                                     photoPickerPresented = true
                                 } content: {
                                     ZStack {
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 10, style: .circular)
                                             .fill(colors.surfaceContainerHighest)
 
                                         if let data = pickedCover, let uiImage = UIImage(data: data) {
@@ -153,7 +155,7 @@ struct PlaylistEditor: View {
                                                 .resizable()
                                                 .aspectRatio(contentMode: .fill)
                                                 .frame(width: tileEdge, height: tileEdge)
-                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .circular))
                                         } else {
                                             VStack(spacing: 5) {
                                                 Symbol("add_photo_alternate", size: 24, color: colors.onSurfaceVariant)
@@ -180,13 +182,13 @@ struct PlaylistEditor: View {
                                             title: name,
                                             seeds: effectiveSeeds
                                         )
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .circular))
                                     }
                                 }
                             }
                         }
                         .frame(height: tileEdge)
-                        .overscrollStretch()
+                        .overscrollStretch(horizontal: true)
                     }
 
                     if !problem.isEmpty {
@@ -196,12 +198,14 @@ struct PlaylistEditor: View {
                             color: colors.error,
                             lines: nil
                         )
+                        .transition(.pageReveal(still))
                     }
 
                     OutlinedTextField(
                         text: $name,
                         placeholder: tr("Name"),
                         labelRises: true,
+                        focus: $nameFocused,
                         accepted: save
                     )
 
@@ -296,7 +300,7 @@ struct PlaylistEditor: View {
             content()
                 .frame(width: tileEdge, height: tileEdge)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .circular)
                         .strokeBorder(colors.primary.opacity(selected ? 1 : 0), lineWidth: 3)
                         .animation(still.performance ? nil : .easeOut(duration: 0.2), value: selected)
                 )
@@ -345,10 +349,12 @@ private enum PlaylistCoverDesigner {
     }
 
     static func expandedPalette(_ seeds: [Color]) -> [Color] {
-        var palette = seeds.isEmpty ? [Color(red: 0.11, green: 0.72, blue: 0.33), Color(red: 0.84, green: 0.14, blue: 0.42)] : seeds
+        let given = seeds.isEmpty ? [Color(red: 0.11, green: 0.72, blue: 0.33), Color(red: 0.84, green: 0.14, blue: 0.42)] : seeds
+        var palette = given
         var step = 0
         while palette.count < 5 {
-            let source = palette[step % palette.count]
+            // turned from the colours it was given, not from the ones made here
+            let source = given[step % given.count]
             palette.append(hueRotated(source, by: 0.13 * Double(step + 1)))
             step += 1
         }
@@ -531,9 +537,26 @@ private enum PlaylistCoverDesigner {
             )
         }
 
-        // Bottom scrim + title
+        // The title in at most two lines, as small as 0.45 of its size before
+        // it is cut short, on a scrim as tall as it needs (titleBlock)
         let inset = edge * 0.075
-        let blockH = edge * 0.38
+        let width = edge - 2 * inset
+        let displayTitle = title.isEmpty ? "Playlist" : title
+        let endless: CGFloat = 100_000
+        var step = 0
+        var resolved = titleText(displayTitle, size: edge * 0.115, ink: design.ink, in: context)
+        var twoLines: CGFloat = 0
+        var textHeight: CGFloat = 0
+        while true {
+            twoLines = 2 * resolved.measure(in: CGSize(width: endless, height: endless)).height
+            textHeight = resolved.measure(in: CGSize(width: width, height: endless)).height
+            if textHeight <= twoLines + 1 || step >= 11 { break }
+            step += 1
+            let scale = 1 - 0.05 * CGFloat(step)
+            resolved = titleText(displayTitle, size: edge * 0.115 * scale, ink: design.ink, in: context)
+        }
+        textHeight = min(textHeight, twoLines)
+        let blockH = edge * 0.16 + textHeight + inset
         let top = edge - blockH
         context.fill(
             Path(CGRect(x: 0, y: top, width: edge, height: blockH)),
@@ -547,16 +570,20 @@ private enum PlaylistCoverDesigner {
                 endPoint: CGPoint(x: 0, y: edge)
             )
         )
-        let displayTitle = title.isEmpty ? tr("Playlist") : title
-        let resolved = context.resolve(
-            Text(displayTitle)
-                .font(.system(size: max(8, edge * 0.115), weight: .black))
-                .foregroundStyle(design.ink)
-        )
         context.draw(
             resolved,
-            in: CGRect(x: inset, y: top + edge * 0.16, width: edge - 2 * inset, height: blockH - edge * 0.16 - inset)
+            in: CGRect(x: inset, y: top + edge * 0.16, width: width, height: textHeight + 1)
         )
+    }
+
+    private static func titleText(
+        _ title: String,
+        size: CGFloat,
+        ink: Color,
+        in context: GraphicsContext
+    ) -> GraphicsContext.ResolvedText {
+        let font = Font.custom(Appearance.fontFamily, fixedSize: max(1, size.rounded())).weight(.black)
+        return context.resolve(Text(title).font(font).foregroundStyle(ink))
     }
 
     @MainActor
