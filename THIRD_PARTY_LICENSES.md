@@ -2,7 +2,7 @@
 
 Material Audio（リポジトリ名 swiftify）に含まれる第三者のもの、配布物に同梱・リンクするもの、使う外部サービス、アイデアだけを参考にしたものを、このファイル1つにまとめた。ライセンス文そのものは配布物に同梱するファイル（[`packaging/licenses/`](packaging/licenses/) ほか、各節に記載）にある。
 
-- 確認日: 2026-12-20。対象は `main` の `35c4e4d`（`00efe01` 以降の `ai/data/cmudict.txt`・`packaging/licenses/cmudict.LICENSE` 追加を含む）。
+- 確認日: 2026-12-23。`main`（`251c9f9`）時点の本体一覧に加え、iPad 版の PC UI 1:1 化とオンデバイス歌詞タイミング（`dot/ipa-pc-ui`：`ipad/timing`、`ipad/Sources/CMaterialColor`、`ShapeGeometry.swift`/`ShapeCatalog.swift`、フォント同梱）を反映。
 - 作業ブランチ `claude/material-audio-overhaul-20261214`（`cd1f1b7`、main 未マージ）は、Cargo.toml・Cargo.lock・CMake の依存関係・`third_party/` を変えていない。
 - Rust クレートの一覧は `spotify-core/Cargo.lock` と `ai/Cargo.lock` に変更がないことを確認し、`packaging/licenses/rust-crates.LICENSE`・`ai-crates.LICENSE` のクレート一覧（370件・107件、重複除き 418件）と一致することを確かめた。
 - 法的な判断を確定するものではない。判断できなかった点は「未確認」と書いた。
@@ -31,7 +31,7 @@ Material Audio（リポジトリ名 swiftify）に含まれる第三者のもの
 | 上流の Swiftify | GPL-3.0-or-later | Copyright (C) 2026 shred0s と [上流の貢献者](https://github.com/swiftify-org/swiftify/graphs/contributors) | [swiftify-org/swiftify](https://github.com/swiftify-org/swiftify)。このリポジトリはそのフォーク |
 | GPL-3.0-only の部分 | GPL-3.0-only | 移植元の表示（[4 節](#4-移植翻案したコード)） | `src/playback/WeightedShuffle.cpp`、`spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations`、研究用の `tools/pyshiro/` |
 | iPad 用レシーバー（`receiver/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。Apple の Network・CryptoKit・AVAudioEngine を直接使い、第三者のコードは含まない（`4c7b2a0` のコミットメッセージ） |
-| iPad 版アプリ（`ipad/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。IPA は `receiver/` のコード、Apple のフレームワーク、`spotify-core`（`capi` 構成、静的リンク）とその Rust クレート・AWS-LC・QuickJS・YouTube 用リゾルバー資産を含む。ライセンス文はアプリ内の `Licenses.txt` にまとめる |
+| iPad 版アプリ（`ipad/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ。IPA は `receiver/` のコード、Apple のフレームワーク、`spotify-core`（`capi,lyric-timing` 構成、静的リンク：`ipad/timing` の `rten`・`lindera`・`mecab-ipadic`・`ai/data/{cmudict.txt,kanji.txt,letters.txt}` と既存クレート・AWS-LC・QuickJS・YouTube 用リゾルバー資産を含む）、`third_party/material-color-utilities`（`ipad/Sources/CMaterialColor/scheme.cc`）、`rounded-polygon-qmljs` の Swift 移植（`ShapeGeometry.swift`・`ShapeCatalog.swift`）、Material Symbols Rounded と Google Sans Flex フォントを含む。ライセンス文はアプリ内の `Licenses.txt` と `GoogleSansFlex-OFL.txt` にまとめる |
 | YouTube Music 接続用の Firefox アドオン（`packaging/youtube-music-connect/`） | GPL-3.0-or-later | 本体と同じ | このリポジトリ |
 
 GPL-3.0-only の部分を含むため、それを含む配布物全体は実質的に GPL-3.0 として扱う（「or later」による GPL の新しい版の選択は、GPL-3.0-only の部分には及ばない）。
@@ -63,6 +63,7 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 | RPM（`packaging/rpm/swiftify.spec`） | Qt やシステムライブラリはシステムのパッケージを使い、`-DSWIFTIFY_WITH_AI=OFF` でビルドする | 「すべて」の行のみ（AI の行は含まない） |
 | Windows の zip | Qt 6.12.1 のキット、QCoro、QtKeychain、MSVC ランタイム（MSVC ビルド）または MinGW の `libstdc++-6.dll`・`libgcc_s_seh-1.dll`・`libwinpthread-1.dll`（MinGW ビルド） | 「すべて」の行、Qt・QCoro・QtKeychain の行、`qt-6.12.1-windows-msvc.sha256` |
 | macOS の dmg | Qt 6.12.1 のフレームワーク（macdeployqt）、QCoro と QtKeychain（静的リンク） | 「すべて」の行、Qt・QCoro・QtKeychain の行 |
+| iPad 版 IPA（`.github/workflows/ipad-app.yml`） | 本体（`ipad/`・`receiver/`）、`spotify-core`（`capi,lyric-timing` 静的リンク：`ipad/timing` 経由の RTen・Lindera・mecab-ipadic・OpenCC 字体表・CMUDict・`letters.txt` を含む）、`third_party/material-color-utilities`（`CMaterialColor/scheme.cc`）、`rounded-polygon-qmljs` の Swift 移植、YouTube リゾルバー資産、Material Symbols Rounded・Google Sans Flex（`ipad/fetch_fonts.py` で取得） | `Licenses.txt`（`LICENSE`、`rust-crates.LICENSE`、`ai-crates.LICENSE`、`ytmapi-rs.LICENSE`、`libbs2b.LICENSE`、`material-symbols.LICENSE`、`mecab-ipadic.NOTICE`、`cmudict.LICENSE`、`opencc.LICENSE`、`w2v-bert-lyrics.LICENSE`、`material-color-utilities/LICENSE`、`rounded-polygon-qmljs/LICENSE`、`catalogue-NOTICES.txt`、`CAYA-LICENSE.txt`、`EJS-LICENSE.txt`、`EJS-DEPENDENCIES.txt`、`QUICKJS-LICENSE.txt`、`RQUICKJS-LICENSE.txt`）および `GoogleSansFlex-OFL.txt` |
 
 ## 3. リポジトリに同梱した第三者のコード
 
@@ -86,9 +87,9 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 | --- | --- | --- | --- |
 | `native-audio/src/windows_priority.rs` と出力・デコードの呼び出し箇所 | [Swiftify #168、TheFoxyyDev、`671eaef`](https://github.com/swiftify-org/swiftify/commit/671eaef3a713a37676a955b402701c0e21b69fa2) の Windows 音声スケジューリングを共通デバイス層向けに改変 | GPL-3.0-or-later | `windows_priority.rs` 冒頭の出典・著作権表示・改変日。既存の `windows` 0.54.0 の許諾文は `rust-crates.LICENSE` |
 | `third_party/qrcodegen`（iPad 接続用 QR コード） | [Project Nayuki QR Code generator v1.8.0、C 版](https://github.com/nayuki/QR-Code-generator/tree/720f62bddb7226106071d4728c292cb1df519ceb/c) の `qrcodegen.c` と `qrcodegen.h`。2026-12-13 に行末空白のみ除去 | MIT | 各ファイル冒頭、`packaging/licenses/qrcodegen.LICENSE` |
-| `third_party/material-color-utilities` | Google Material Color Utilities | Apache-2.0 | 同梱の LICENSE |
+| `third_party/material-color-utilities`、`ipad/Sources/CMaterialColor/scheme.cc` | Google Material Color Utilities（PC・iPad 共通で Material 3 配色を生成） | Apache-2.0 | 同梱の `third_party/material-color-utilities/LICENSE`（iPad は `Licenses.txt` に収録） |
 | `qml/motion/OverscrollStretch.qml`・タッチ操作・`tests/tst_views.cpp` | [Swiftify #167、TheFoxyyDev、`70e387d`](https://github.com/swiftify-org/swiftify/commit/70e387d5c19d7c252660a2735d48f55fb9e148b6) を 2026-12-13 に改変。スクロール方向を軸ごとに限定し、端に近づいたときの速度を補正 | GPL-3.0-or-later | 元ファイルの著作権表示（2026 shred0s）、出典、改変日。比較用の上流版はテスト時にローカル Git から読み込む |
-| `third_party/rounded-polygon-qmljs` | rounded-polygon-qmljs | Apache-2.0 | 同梱の LICENSE |
+| `third_party/rounded-polygon-qmljs`、`ipad/Sources/MaterialAudioCore/{ShapeGeometry.swift,ShapeCatalog.swift}` | [end-4/rounded-polygon-qmljs `e31ec4c`](https://github.com/end-4/rounded-polygon-qmljs/tree/e31ec4cb4ebf6a46b267f5c42eabf6874916fa16)（Knugel `rounded-polygon-ts` と AndroidX `graphics-shapes` 由来）。2026-12-23 に iPad 向けに Swift へ移植 | Apache-2.0 | 同梱の `third_party/rounded-polygon-qmljs/LICENSE`、各ファイル冒頭の出典・改変日（iPad は `Licenses.txt` に収録） |
 | `spotify-core/src/youtube/catalogue.rs`（ホームの応答構造、時刻付き歌詞、プレイリスト編集） | Caya innertube-rs `8c212db`、ytmapi-rs、ytmusicapi `28e00dd` | MIT | `spotify-core/src/youtube/catalogue-NOTICES.txt`（Copyright (c) 2021 LuanRT、2026 Caya8205、2026 sigma67）、`packaging/licenses/ytmapi-rs.LICENSE`（Copyright (c) 2020 sigma67、2023 nick42d） |
 | `spotify-core/src/youtube/resolver_assets/CAYA.js`、`resolver.rs` のプレーヤー判定 | Caya innertube-rs `src/utils/decipher.rs` | MIT | `resolver_assets/NOTICE.md`、`CAYA-LICENSE.txt` |
 | `resolver_assets/yt.solver.*.min.js` | yt-dlp/ejs 0.8.0（ytm-rs `90b86ac` 経由、未改変） | Unlicense（同梱の meriyah は ISC、astring は MIT） | `resolver_assets/NOTICE.md` |
@@ -137,8 +138,8 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 
 | 名前 | 用途 | ライセンス | 著作権表示 | 出典 | ライセンス文 |
 | --- | --- | --- | --- | --- | --- |
-| Material Symbols Rounded（可変フォント） | UI のアイコン。ビルド時にダウンロードして同梱 | Apache-2.0 | Google LLC | [google/material-design-icons `737e332`](https://github.com/google/material-design-icons/tree/737e3324305806514d7909874fa1818ae1808232/variablefont) | `packaging/licenses/material-symbols.LICENSE` |
-| Google Sans Flex（可変フォント） | UI の文字。ビルド時にダウンロードして同梱 | OFL-1.1 | Google LLC（`OFL.txt` に記載） | [google/fonts `a0e3dbc` の `ofl/googlesansflex`](https://github.com/google/fonts/tree/a0e3dbcdc3a3ecfafff3f071159ae0221628922d/ofl/googlesansflex) | `GoogleSansFlex-OFL.txt`（フォントと同じフォルダー） |
+| Material Symbols Rounded（可変フォント） | UI のアイコン。ビルド時にダウンロードして同梱（PC は `CMakeLists.txt`、iPad は `ipad/fetch_fonts.py` で同一 SHA-256 を検証） | Apache-2.0 | Google LLC | [google/material-design-icons `737e332`](https://github.com/google/material-design-icons/tree/737e3324305806514d7909874fa1818ae1808232/variablefont) | `packaging/licenses/material-symbols.LICENSE` |
+| Google Sans Flex（可変フォント） | UI の文字。ビルド時にダウンロードして同梱（PC は `CMakeLists.txt`、iPad は `ipad/fetch_fonts.py` で同一 SHA-256 を検証） | OFL-1.1 | Google LLC（`OFL.txt` に記載） | [google/fonts `a0e3dbc` の `ofl/googlesansflex`](https://github.com/google/fonts/tree/a0e3dbcdc3a3ecfafff3f071159ae0221628922d/ofl/googlesansflex) | `GoogleSansFlex-OFL.txt`（フォントと同じフォルダー） |
 | Material Audio のアイコン（`packaging/icons/material-audio/`、`resources/material-audio-alternate.png`、iPad の `AppIcon`・`PulseDark` など） | アプリのアイコン | GPL-3.0-or-later（本体と同じ扱い。別の表示はない） | kazaminosuke（2026-12-14、`93287bf`・`ad1bca6`） | このリポジトリ | `LICENSE` |
 | Swiftify の旧アイコン・`resources/cameo.png`・`assets/*.png`（README のスクリーンショット） | 旧アイコン、画面の画像 | GPL-3.0-or-later（本体と同じ扱い。別の表示はない） | shred0s（上流の初期コミット） | swiftify-org/swiftify | `LICENSE` |
 
@@ -146,14 +147,14 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 
 ## 7. AI モデルとデータ
 
-モデルの重みは配布物に含めない。利用者が選んだものを配布元から取得する（`src/ai/AiModels.cpp` でリビジョンとハッシュを固定）。詳細は [docs/ai-features.md](docs/ai-features.md#モデル)。
+モデルの重みは配布物に含めない。利用者が選んだものを配布元から取得する（PC は `src/ai/AiModels.cpp`、iPad は `ipad/Sources/MaterialAudioCore/TimingModel.swift` でリビジョンとハッシュを固定）。詳細は [docs/ai-features.md](docs/ai-features.md#モデル) および [docs/ipad-app.md](docs/ipad-app.md)。
 
 | モデル・データ | 用途 | ライセンス | 作成者 | 出典 | 同梱 |
 | --- | --- | --- | --- | --- | --- |
 | Hy-MT3 1.8B（Q4_K_M） | 翻訳（軽量） | Apache-2.0 | Tencent | [tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) | しない |
 | Hy-MT3 7B（Q4_K_M） | 翻訳（高精度） | Apache-2.0 | Tencent | [tencent/Hy-MT3-7B-GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) | しない |
 | w2v-BERT 2.0 Music Lyrics（ONNX FP16） | 歌詞のタイミング（全言語） | MIT | mrfakename（ONNX 化は aurare） | [aurare/w2v-bert-music-lyrics-ctc-onnx](https://huggingface.co/aurare/w2v-bert-music-lyrics-ctc-onnx) | しない（語彙と小さな重み `letters.txt`・`ear.bin` だけ同梱、[4 節](#4-移植翻案したコード)） |
-| Japanese HuBERT v4（INT8） | 日本語の音素（CPU） | Apache-2.0 | mikasa0231（元モデルは prj-beatrice） | [mikasa0231/japanese-hubert-base-phoneme-ctc-v4-onnx `1d6391f`](https://huggingface.co/mikasa0231/japanese-hubert-base-phoneme-ctc-v4-onnx/tree/1d6391f253afc3cb43c1acf527f3018bd8d01419) | しない |
+| Japanese HuBERT v4（INT8、121,989,701 バイト、SHA-256 `bd1e2e2459528f1c33be0e8fef98754334dbbad9c4403322667e2feca3b8c177`） | 日本語の音素・単語タイミング補正（PC CPU および iPad オンデバイス推論） | Apache-2.0 | mikasa0231（元モデルは prj-beatrice） | [mikasa0231/japanese-hubert-base-phoneme-ctc-v4-onnx `1d6391f`](https://huggingface.co/mikasa0231/japanese-hubert-base-phoneme-ctc-v4-onnx/tree/1d6391f253afc3cb43c1acf527f3018bd8d01419) | しない |
 | MMS 300M forced aligner（Q8） | ラテン文字とローマ字読み（CPU） | CC BY-NC 4.0（非営利のみ。設定画面に表示） | romara-labs（元は Meta の MMS） | [romara-labs/mms-300m-1130-forced-aligner-ONNX `f515b91`](https://huggingface.co/romara-labs/mms-300m-1130-forced-aligner-ONNX/tree/f515b917cf1f4f14d12a4768940cd8b4eb3e2119) | しない |
 | TIFA 1.0-ST（ONNX、試験機能） | 日本語歌唱の境界補正 | CC BY-NC-SA 4.0（非営利のみ） | OpenVPI（ONNX パッケージは `xiaobaijunya/TextGrid2oto`） | [openvpi/TIFA v1.0.0](https://github.com/openvpi/TIFA/releases/tag/v1.0.0)、取得元は [xiaobaijunya/TextGrid2oto `v0.1.1`](https://github.com/xiaobaijunya/TextGrid2oto/releases/tag/v0.1.1) の `TIFA_model.zip`（[docs/tifa-singing.md](docs/tifa-singing.md)・[docs/singing-boundary-candidates.md](docs/singing-boundary-candidates.md)） | しない |
 | mecab-ipadic 2.7.0-20070801 | 日本語の読み | NAIST・ICOT の条件 | 奈良先端科学技術大学院大学、ICOT | Lindera 経由 | する（`swiftify-ai` に内蔵） |
@@ -194,7 +195,7 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 | `0BSD OR MIT OR Apache-2.0`（adler2） | 1 |
 | `(Apache-2.0 OR MIT) AND BSD-3-Clause`（encoding_rs） | 1 |
 
-GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apache-2.0）は `swiftify-ai` の推論に使う。
+GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apache-2.0）と Lindera 7.4.0（MIT、`embed-ipadic`）は `swiftify-ai` の推論と iPad 専用の任意機能 `spotify-core --features lyric-timing`（`ipad/timing`、`swiftify-lyric-timing` クレート）で共有する（PC ビルドでは無効）。iPad 版 IPA では `rust-crates.LICENSE` に加えて `ai-crates.LICENSE`・`mecab-ipadic.NOTICE`・`cmudict.LICENSE`・`opencc.LICENSE`・`w2v-bert-lyrics.LICENSE` を `Licenses.txt` に同梱する。
 
 直接の依存は表で「**直接**」と用途を書いた。それ以外は直接の依存が使うもの。
 
@@ -744,12 +745,12 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 | Spotify Soloist（利用者が別に入れるプログラム） | Spotify の再生（SWIFTIFY_SOLOIST 時） | `src/soloist/` |
 | 歌詞サービス: PetitLyrics、LyricsPlus（KPoe）、LRCLIB、NetEase、QQ Music、Kugou、PaxSenix（iTunes Search を含む）、BiniLyrics、lrc.red、BetterLyrics、Unison、FollowLyrics、AMLL TTML Database | 歌詞の取得 | `spotify-core/src/youtube/lrclib.rs` ほか |
 | VocaDB、UtaiteDB | 曲の別名・読み | `spotify-core/src/youtube/lrclib/vocadb.rs` |
-| Wikidata、Wikipedia、Wikimedia Commons | アーティスト情報 | `src/library/ArtistInfo.cpp` |
-| MusicBrainz | Wikidata にある ID から外部リンクを表示するだけ | `src/library/ArtistInfo.h` |
-| stats.fm | 統計画面 | `src/stats/StatsFmClient.cpp` |
-| Hugging Face | AI モデルの取得（利用者が選んだ場合） | `src/ai/AiModels.cpp` |
+| Wikidata、Wikipedia、Wikimedia Commons | アーティスト情報 | `src/library/ArtistInfo.cpp`、`ipad/Sources/MaterialAudioCore/ArtistInfo.swift` |
+| MusicBrainz | Wikidata にある ID から外部リンクを表示するだけ | `src/library/ArtistInfo.h`、`ipad/Sources/MaterialAudioCore/ArtistInfo.swift` |
+| stats.fm | 統計画面（PC のみ） | `src/stats/StatsFmClient.cpp` |
+| Hugging Face | AI モデルの取得（利用者が選んだ場合） | `src/ai/AiModels.cpp`、`ipad/Sources/MaterialAudioCore/TimingModel.swift` |
 | GitHub Releases（`xiaobaijunya/TextGrid2oto`、条件表示先 `openvpi/TIFA`） | TIFA 1.0-ST モデルの取得（利用者が同意して選んだ場合） | `src/ai/AiModels.cpp` |
-| GitHub（raw） | ビルド時のフォント取得 | `CMakeLists.txt` |
+| GitHub（raw） | ビルド時のフォント取得 | `CMakeLists.txt`、`ipad/fetch_fonts.py` |
 
 ## 11. アイデアだけを参考にしたもの（コードは含まない）
 

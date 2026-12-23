@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Observation
+import SwiftUI
+
+/// Sub-dialogs triggered from inside scrollable settings pages, hosted over the
+/// full `SettingsDialog` so they are never clipped by its scroll view.
+@MainActor
+@Observable
+final class SettingsModalHost {
+    var confirmSignOut = false
+}
+
+private struct SettingsModalHostKey: EnvironmentKey {
+    static let defaultValue: SettingsModalHost? = nil
+}
+
+extension EnvironmentValues {
+    var settingsModalHost: SettingsModalHost? {
+        get { self[SettingsModalHostKey.self] }
+        set { self[SettingsModalHostKey.self] = newValue }
+    }
+}
+
+private struct SettingsScrollOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// Settings, as a sheet over the window rather than a window of its own: the
+/// pages down the left, the chosen one beside them, and a search through them
+/// all. In a narrow window the pages shrink to their symbols
+/// (qml/settings/SettingsDialog.qml).
+struct SettingsDialog: View {
+    @Environment(AppModel.self) private var app
+    @Environment(UiState.self) private var ui
+    @Environment(\.scheme) private var colors
+    @Environment(\.stillness) private var still
+
+    var onDismiss: (() -> Void)? = nil
+
+    @State private var searchText = ""
+    @State private var searchEditing = false
+    @State private var highlight = SettingsHighlight()
+    @State private var modalHost = SettingsModalHost()
+    @State private var contentScrolledDown = false
+    @State private var appeared = false
+    @State private var closing = false
+
+    init(onDismiss: (() -> Void)? = nil) {
+        self.onDismiss = onDismiss
+    }
+
+    private var query: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var results: [SettingsSearchResult] {
+        SettingsPages.find(query, app: app)
+    }
+
+    private var currentDescriptor: SettingsPageDescriptor {
+        SettingsPages.descriptor(for: ui.settingsPage)
+    }
+
+    var body: some View {
+        GeometryReader { window in
+            let safeWidth = max(320, window.size.width - window.safeAreaInsets.leading - window.safeAreaInsets.trailing)
+            let safeHeight = max(320, window.size.height - window.safeAreaInsets.top - window.safeAreaInsets.bottom)
+            let sheetWidth = min(960, max(300, safeWidth - 48))
+            let sheetHeight = min(720, max(300, safeHeight - 48))
+            let narrow = sheetWidth < 700
+            let railWidth: CGFloat = narrow ? 56 : 216
+
+            ZStack {
+                colors.scrimOverlay
+                    .ignoresSafeArea()
+                    .opacity(appeared && !closing ? 1 : 0)
+                    .animation(still.performance ? nil : .easeOut(duration: 0.15), value: appeared)
+                    .animation(still.performance ? nil : .easeOut(duration: 0.12), value: closing)
+                    .onTapGesture {
+                        dismiss()
+                    }
+
+                sheetBody(
+                    sheetWidth: sheetWidth,
+                    sheetHeight: sheetHeight,
+                    narrow: narrow,
+                    railWidth: railWidth
+                )
+                .frame(width: sheetWidth, height: sheetHeight)
+                .background(
+                    RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .continuous)
+                        .fill(colors.layer0)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .continuous)
+                        .strokeBorder(colors.layer0Border, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.veryLarge, style: .continuous))
+                .opacity(appeared && !closing ? 1 : 0)
+                .scaleEffect(closing ? 0.97 : (appeared ? 1 : 0.94))
+                .animation(still.performance ? nil : .easeOut(duration: 0.15), value: appeared)
+                .animation(still.performance ? nil : Motion.expressiveFastSpatial(0.38), value: appeared)
+                .animation(still.performance ? nil : .easeOut(duration: 0.12), value: closing)
+                .padding(.top, window.safeAreaInsets.top)
+                .padding(.bottom, window.safeAreaInsets.bottom)
+                .padding(.leading, window.safeAreaInsets.leading)
+                .padding(.trailing, window.safeAreaInsets.trailing)
+
+                if modalHost.confirmSignOut {
+                    AccountSignOutDialog {
+                        modalHost.confirmSignOut = false
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .environment(\.settingsModalHost, modalHost)
+        .onAppear {
+            if still.performance {
+                appeared = true
+            } else {
+                appeared = true
+            }
+        }
+        .background(keyboardShortcuts)
+    }
+
+    @ViewBuilder
+    private func sheetBody(
+        sheetWidth: CGFloat,
+        sheetHeight: CGFloat,
+        narrow: Bool,
+        railWidth: CGFloat
+    ) -> some View {
+        let headerWidth = max(120, sheetWidth - 16 - railWidth - 24 - 16)
+
+        ScrollViewReader { proxy in
+            HStack(alignment: .top, spacing: 0) {
+                // Left rail: all settings pages
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !narrow {
+                            TitleText(tr("Settings"), size: Appearance.fontSize.title, lines: 1)
+                                .padding(.leading, 16)
+                                .frame(height: 44, alignment: .leading)
+                        }
+
+                        ForEach(SettingsPages.allPages) { entry in
+                            NavigationItem(
+                                entry.title,
+                                symbol: entry.symbol,
+                                selected: query.isEmpty && ui.settingsPage == entry.name,
+                                iconShape: entry.shape,
+                                compact: narrow,
+                                height: 48
+                            ) {
+                                searchText = ""
+                                ui.settingsPage = entry.name
+                            }
+                        }
+                    }
+                    .frame(width: railWidth, alignment: .leading)
+                }
+                .overscrollStretch()
+                .frame(width: railWidth, height: max(0, sheetHeight - 32))
+                .padding(.leading, 16)
+                .padding(.vertical, 16)
+
+                // Right pane: header + page or search results
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 0) {
+                        TitleText(
+                            query.isEmpty ? currentDescriptor.title : tr("Search Results"),
+                            size: Appearance.fontSize.title,
+                            lines: 1
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 12)
+
+                        SearchField(
+                            text: $searchText,
+                            placeholder: tr("Search settings"),
+                            editing: $searchEditing
+                        ) {
+                            if let first = results.first {
+                                reveal(first, proxy: proxy)
+                            }
+                        }
+                        .frame(width: min(260, headerWidth * 0.5))
+                        .padding(.trailing, 8)
+
+                        IconButton("close", label: tr("Close")) {
+                            dismiss()
+                        }
+                    }
+                    .frame(height: 44)
+                    .padding(.top, 16)
+                    .padding(.trailing, 16)
+
+                    ZStack(alignment: .top) {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Color.clear
+                                    .frame(height: 0)
+                                    .id("settingsTopAnchor")
+                                    .background(
+                                        GeometryReader { geo in
+                                            Color.clear.preference(
+                                                key: SettingsScrollOffsetKey.self,
+                                                value: geo.frame(in: .named("settingsScroller")).minY
+                                            )
+                                        }
+                                    )
+
+                                if query.isEmpty {
+                                    SettingsPages(page: ui.settingsPage)
+                                        .environment(\.settingsHighlight, highlight)
+                                        .padding(.trailing, 24)
+                                        .padding(.bottom, 32)
+                                } else {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        if !results.isEmpty {
+                                            SettingsGroup {
+                                                ForEach(results) { item in
+                                                    SettingRow(
+                                                        text: item.title,
+                                                        note: item.place,
+                                                        symbol: item.symbol,
+                                                        interactive: true,
+                                                        action: {
+                                                            reveal(item, proxy: proxy)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            StyledText(
+                                                tr("No settings match “%1”.", query),
+                                                color: colors.onSurfaceVariant,
+                                                lines: nil
+                                            )
+                                            .multilineTextAlignment(.center)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.top, 32)
+                                        }
+                                    }
+                                    .padding(.trailing, 24)
+                                    .padding(.bottom, 32)
+                                }
+                            }
+                        }
+                        .coordinateSpace(name: "settingsScroller")
+                        .overscrollStretch()
+                        .onPreferenceChange(SettingsScrollOffsetKey.self) { minY in
+                            let scrolled = minY < -1
+                            if scrolled != contentScrolledDown {
+                                contentScrolledDown = scrolled
+                            }
+                        }
+                        .onChange(of: ui.settingsPage) { _, _ in
+                            proxy.scrollTo("settingsTopAnchor", anchor: .top)
+                        }
+                        .onChange(of: query) { _, _ in
+                            proxy.scrollTo("settingsTopAnchor", anchor: .top)
+                        }
+
+                        if contentScrolledDown {
+                            LinearGradient(
+                                colors: [colors.layer0, colors.layer0.opacity(0)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 16)
+                            .padding(.trailing, 16)
+                            .allowsHitTesting(false)
+                        }
+                    }
+                    .padding(.top, 12)
+                    .padding(.bottom, 1)
+                }
+                .padding(.leading, 24)
+            }
+        }
+    }
+
+    private var keyboardShortcuts: some View {
+        Group {
+            Button("") { dismiss() }
+                .keyboardShortcut(.escape, modifiers: [])
+            Button("") { dismiss() }
+                .keyboardShortcut("w", modifiers: .command)
+            Button("") { searchEditing = true }
+                .keyboardShortcut("f", modifiers: .command)
+        }
+        .labelsHidden()
+        .opacity(0)
+        .allowsHitTesting(false)
+    }
+
+    private func reveal(_ result: SettingsSearchResult, proxy: ScrollViewProxy) {
+        ui.settingsPage = result.page
+        searchText = ""
+        searchEditing = false
+        let targetID = "\(result.page)::\(result.rowKey)"
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            withAnimation(still.performance ? nil : .easeOut(duration: 0.22)) {
+                proxy.scrollTo(targetID, anchor: UnitPoint(x: 0.5, y: 0.3))
+            }
+            highlight = SettingsHighlight(key: targetID, serial: highlight.serial + 1)
+        }
+    }
+
+    private func dismiss() {
+        guard !closing else { return }
+        if still.performance {
+            finishDismiss()
+            return
+        }
+        closing = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            finishDismiss()
+        }
+    }
+
+    private func finishDismiss() {
+        if let onDismiss {
+            onDismiss()
+        } else if ui.dialog == .settings {
+            ui.dialog = nil
+        }
+    }
+}

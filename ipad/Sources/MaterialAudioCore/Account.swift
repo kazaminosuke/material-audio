@@ -5,7 +5,7 @@
 import Foundation
 import Observation
 
-public struct BrowserCookie: Sendable {
+public struct BrowserCookie: Equatable, Sendable {
     public var name: String
     public var value: String
     public var domain: String
@@ -37,8 +37,11 @@ public struct YouTubeSession: Codable, Equatable, Sendable {
     public init?(browser cookies: [BrowserCookie], userAgent: String) {
         var kept: [String: String] = [:]
         for cookie in cookies where Self.names.contains(cookie.name) && !cookie.value.isEmpty {
-            let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
-            if domain == "youtube.com" || domain == "music.youtube.com" { kept[cookie.name] = cookie.value }
+            let lowered = cookie.domain.lowercased()
+            let domain = lowered.hasPrefix(".") ? String(lowered.dropFirst()) : lowered
+            if domain == "music.youtube.com" || (domain == "youtube.com" && kept[cookie.name] == nil) {
+                kept[cookie.name] = cookie.value
+            }
         }
         guard kept["SAPISID"] != nil || kept["__Secure-3PAPISID"] != nil, kept["LOGIN_INFO"] != nil,
               (10...250).contains(userAgent.utf8.count) else { return nil }
@@ -67,7 +70,7 @@ extension CoreBridge: SessionHost {}
 
 @MainActor
 @Observable
-public final class AccountModel {
+public final class Account {
     public enum State: Equatable, Sendable {
         case signedOut
         case checking
@@ -82,20 +85,32 @@ public final class AccountModel {
     public private(set) var state = State.signedOut
     public var isSignedIn: Bool { if case .signedIn = state { return true }; return false }
     public var info: AccountInfo? { if case let .signedIn(info) = state { return info }; return nil }
+    /// What is wrong, in words; empty when nothing is.
+    public var problem: String {
+        switch state {
+        case .signedOut, .checking, .signedIn: return ""
+        case .unreachable: return tr("Could not check the sign-in. It is kept.")
+        case .expired: return tr("Your sign-in has expired. Sign in again.")
+        case .failed: return tr("Could not sign in.")
+        }
+    }
 
     @ObservationIgnored private let host: SessionHost
-    @ObservationIgnored private let catalog: CatalogService
     @ObservationIgnored private let store: SecretStore
+    @ObservationIgnored private let whose: @Sendable () async throws -> AccountInfo
     @ObservationIgnored private var generation = 0
     /// a new sign-in that could not be checked yet, and so is not saved
     @ObservationIgnored private var unsaved: YouTubeSession?
     /// the account came or went: what it showed is stale
     @ObservationIgnored public var didChange: () -> Void = {}
+    /// what goes through the account is about to lose it
+    @ObservationIgnored public var willSignOut: () -> Void = {}
 
-    public init(host: SessionHost, catalog: CatalogService, store: SecretStore) {
+    /// `whose` asks the service, with the session the host was given.
+    public init(host: SessionHost, store: SecretStore, whose: @escaping @Sendable () async throws -> AccountInfo) {
         self.host = host
-        self.catalog = catalog
         self.store = store
+        self.whose = whose
     }
 
     /// The saved sign-in, at launch.
@@ -132,7 +147,7 @@ public final class AccountModel {
         do {
             try await host.setSession(session.json)
             taken = true
-            let info = try await catalog.account()
+            let info = try await whose()
             guard generation == ticket else { return }
             if saving { try store.write(Data(session.json.utf8)) }
             unsaved = nil
@@ -157,6 +172,7 @@ public final class AccountModel {
     }
 
     public func signOut() async {
+        willSignOut()
         generation += 1
         unsaved = nil
         state = .signedOut

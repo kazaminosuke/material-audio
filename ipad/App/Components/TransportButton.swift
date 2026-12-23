@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import SwiftUI
+
+/// Transport icon button with one-shot nudge/bounce effects and spring-in
+/// toggled/hover shapes (`qml/components/TransportButton.qml`, `contract.md` §6).
+struct TransportButton: View {
+    enum Effect {
+        case none
+        case nudgeLeft
+        case nudgeRight
+        case bounce
+    }
+
+    @Environment(\.scheme) private var colors
+    @Environment(\.stillness) private var still
+    @Environment(\.isEnabled) private var isEnabled
+
+    let symbol: String
+    let label: String
+    let effect: Effect
+    let toggledShape: String?
+    let size: CGFloat
+    let iconSize: CGFloat
+    let toggled: Bool
+    let hoverShape: String?
+    let hoverAngle: Double
+    let alwaysFilled: Bool
+    let color: Color?
+    let onSecondaryClick: (() -> Void)?
+    let action: () -> Void
+
+    @State private var hovered = false
+    @State private var pressed = false
+    @State private var shiftX: CGFloat = 0
+    @State private var popScale: CGFloat = 1
+
+    init(
+        _ symbol: String,
+        label: String,
+        effect: Effect = .none,
+        toggledShape: String? = nil,
+        size: CGFloat = 40,
+        iconSize: CGFloat = 24,
+        toggled: Bool = false,
+        hoverShape: String? = nil,
+        hoverAngle: Double = 0,
+        alwaysFilled: Bool = false,
+        color: Color? = nil,
+        onSecondaryClick: (() -> Void)? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.symbol = symbol
+        self.label = label
+        self.effect = effect
+        self.toggledShape = toggledShape
+        self.size = size
+        self.iconSize = iconSize
+        self.toggled = toggled
+        self.hoverShape = hoverShape
+        self.hoverAngle = hoverAngle
+        self.alwaysFilled = alwaysFilled
+        self.color = color
+        self.onSecondaryClick = onSecondaryClick
+        self.action = action
+    }
+
+    private var hasShape: Bool {
+        !(toggledShape ?? "").isEmpty || !(hoverShape ?? "").isEmpty
+    }
+
+    private var showsShape: Bool {
+        (toggled && !(toggledShape ?? "").isEmpty) || (hovered && isEnabled && hasShape)
+    }
+
+    private var backingShape: String {
+        if still.noShapes { return "circle" }
+        let useHover = !(hoverShape ?? "").isEmpty && !(toggled && !(toggledShape ?? "").isEmpty)
+        if useHover, let hoverShape { return hoverShape }
+        if let toggledShape, !toggledShape.isEmpty { return toggledShape }
+        return "circle"
+    }
+
+    private var backingAngle: Double {
+        let useHover = !(hoverShape ?? "").isEmpty && !(toggled && !(toggledShape ?? "").isEmpty)
+        return (useHover && !still.noShapes) ? hoverAngle : 0
+    }
+
+    private var backingColor: Color {
+        if toggled {
+            if pressed { return colors.secondaryContainerActive }
+            return hovered ? colors.secondaryContainerHover : colors.secondaryContainer
+        }
+        return pressed ? colors.surfaceContainerHighestActive : colors.surfaceContainerHighest
+    }
+
+    private var resolvedIconColor: Color {
+        if let color { return color }
+        return toggled ? colors.primary : colors.onSurfaceVariant
+    }
+
+    var body: some View {
+        let shapeSize = (size + 8) * 0.9
+        ZStack {
+            if hasShape {
+                MaterialShape(backingShape, angle: backingAngle)
+                    .fill(backingColor)
+                    .frame(width: shapeSize, height: shapeSize)
+                    .opacity(showsShape ? 1 : 0)
+                    .scaleEffect(showsShape ? 1 : 0.35)
+                    .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.140), still: still), value: showsShape)
+                    .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: showsShape)
+                    .animation(Motion.animation(Motion.fast, still: still), value: backingColor)
+                    .allowsHitTesting(false)
+            }
+
+            RippleButton(
+                radius: Appearance.rounding.full,
+                toggled: toggled,
+                background: .clear,
+                toggledBackground: .clear,
+                ripple: colors.layer1Active,
+                bounce: true,
+                hoverBackground: hasShape ? .clear : colors.layer1Hover,
+                toggledHoverBackground: hasShape ? .clear : colors.layer1Hover,
+                rippleEnabled: !hasShape
+            ) {
+                triggerEffect()
+                action()
+            } label: {
+                Symbol(symbol, size: iconSize, fill: (alwaysFilled || toggled) ? 1 : 0, color: resolvedIconColor)
+                    .frame(width: size, height: size)
+            }
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.4)
+                    .onEnded { _ in onSecondaryClick?() }
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in pressed = true }
+                    .onEnded { _ in pressed = false }
+            )
+        }
+        .frame(width: size, height: size)
+        .scaleEffect(popScale)
+        .offset(x: shiftX)
+        .onHover { hovered = $0 }
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    private func triggerEffect() {
+        guard !still.performance else { return }
+        switch effect {
+        case .none:
+            break
+        case .nudgeLeft, .nudgeRight:
+            let delta: CGFloat = effect == .nudgeLeft ? -4 : 4
+            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.090)) {
+                shiftX = delta
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(90))
+                withAnimation(Motion.expressiveFastSpatial(0.350)) {
+                    shiftX = 0
+                }
+            }
+        case .bounce:
+            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.110)) {
+                popScale = 1.15
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(110))
+                withAnimation(Motion.expressiveDefaultSpatial(0.400)) {
+                    popScale = 1
+                }
+            }
+        }
+    }
+}

@@ -27,3 +27,6 @@ target/
 *.swp
 *.swo
 *~
+
+# the iPad app's fonts, fetched by ipad/fetch_fonts.py
+ipad/App/Fonts/

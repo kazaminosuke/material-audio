@@ -108,4 +108,101 @@ public final class CoreBridge: @unchecked Sendable {
         guard let data = Data(base64Encoded: base64) else { throw CoreError("unreadable audio") }
         return data
     }
+
+    // MARK: DSP, Analysis & Spectrum
+
+    public static func equalizerFrequencies() -> [Double] {
+        var buffer = [Float](repeating: 0, count: 16)
+        let count = buffer.withUnsafeMutableBufferPointer { ptr in
+            swiftify_equalizer_frequencies(ptr.baseAddress, ptr.count)
+        }
+        guard count > 0 else { return [60, 150, 400, 1000, 2400, 15_000] }
+        return buffer.prefix(Int(count)).map(Double.init)
+    }
+
+    public func setPreampGain(_ gainDb: Float) {
+        _ = Self.take(swiftify_core_set_preamp_gain(handle, gainDb))
+    }
+
+    public func setEqualizer(_ gainsDb: [Float]) {
+        guard !gainsDb.isEmpty else { return }
+        gainsDb.withUnsafeBufferPointer { ptr in
+            _ = Self.take(swiftify_core_set_equalizer(handle, ptr.baseAddress, ptr.count))
+        }
+    }
+
+    public func setPlaybackShaping(tempo: Float, pitchSemitones: Float, preservesPitch: Bool) {
+        _ = Self.take(swiftify_core_set_playback_shaping(handle, tempo, pitchSemitones, preservesPitch))
+    }
+
+    public func setChannelMix(balance: Float, mono: Bool, swap: Bool, crossfeed: Int) {
+        let clamped = UInt32(min(max(crossfeed, 0), 3))
+        _ = Self.take(swiftify_core_set_channel_mix(handle, balance, mono, swap, clamped))
+    }
+
+    public func setVocalReduction(_ strength: Float) {
+        _ = Self.take(swiftify_core_set_vocal_reduction(handle, strength))
+    }
+
+    public func setParametricEq(preampDb: Float, filters: [ParametricFilter]) {
+        if filters.isEmpty {
+            _ = Self.take(swiftify_core_set_parametric_eq(handle, preampDb, nil, 0))
+            return
+        }
+        var bands: [Float] = []
+        bands.reserveCapacity(filters.count * 4)
+        for filter in filters {
+            bands.append(Float(filter.kind.rawValue))
+            bands.append(Float(filter.frequency))
+            bands.append(Float(filter.gainDb))
+            bands.append(Float(filter.q))
+        }
+        bands.withUnsafeBufferPointer { ptr in
+            _ = Self.take(swiftify_core_set_parametric_eq(handle, preampDb, ptr.baseAddress, filters.count))
+        }
+    }
+
+    public func setSkipSilence(_ enabled: Bool) {
+        _ = Self.take(swiftify_core_set_skip_silence(handle, enabled))
+    }
+
+    public func setAutomix(_ wanted: Bool) {
+        _ = Self.take(swiftify_core_set_automix(handle, wanted))
+    }
+
+    public func setVolumeNormalization(_ enabled: Bool) {
+        _ = Self.take(swiftify_core_set_volume_normalization(handle, enabled))
+    }
+
+    public func setReplayGain(preferAlbum: Bool, preampDb: Float, untaggedDb: Float) {
+        _ = Self.take(swiftify_core_set_replay_gain(handle, preferAlbum, preampDb, untaggedDb))
+    }
+
+    public func setAnalysis(waveform: Bool, tempo: Bool) {
+        _ = Self.take(swiftify_core_set_analysis(handle, waveform, tempo))
+    }
+
+    public func analysisJSON() -> String? {
+        Self.take(swiftify_core_analysis(handle))
+    }
+
+    public func lastSoundMs() -> Int {
+        Int(min(swiftify_core_last_sound_ms(handle), UInt64(Int.max)))
+    }
+
+    public func setSpectrumEnabled(_ enabled: Bool) {
+        swiftify_core_set_spectrum_enabled(handle, enabled)
+    }
+
+    public func spectrumLevels() -> [Float] {
+        var buffer = [Float](repeating: 0, count: 48)
+        let written = buffer.withUnsafeMutableBufferPointer { ptr in
+            swiftify_core_spectrum_levels(handle, ptr.baseAddress, ptr.count)
+        }
+        for i in 0 ..< min(Int(written), buffer.count) {
+            let v = buffer[i]
+            buffer[i] = v.isFinite ? min(max(v, 0), 1) : 0
+        }
+        return buffer
+    }
 }

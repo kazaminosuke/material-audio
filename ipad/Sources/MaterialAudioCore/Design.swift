@@ -5,7 +5,7 @@ import Foundation
 
 /// M3 Expressive's motion scheme. Spatial springs move things and may
 /// overshoot; effects springs fade and recolour and never do.
-public enum Motion: CaseIterable, Sendable {
+public enum MotionSpring: CaseIterable, Sendable {
     case fastSpatial, defaultSpatial, slowSpatial, fastEffects, defaultEffects, slowEffects
 
     public var stiffness: Double {

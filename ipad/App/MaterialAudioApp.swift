@@ -2,66 +2,204 @@
 import SwiftUI
 
 @main
+@MainActor
 struct MaterialAudioApp: App {
-    @State private var model: AppModel
+    @State private var app: AppModel
+    @State private var ui: UiState
+    @State private var theme: Theme
+    @State private var playerStyle: PlayerStyle
+    @State private var speaker: SpeakerHost
     @State private var audio: AudioController
-    @StateObject private var receiver = Receiver()
+    private let bridge: CoreBridge
 
     init() {
         // A connection iOS closed while the app was suspended is an error to
         // the one writing to it, not the end of the app.
         signal(SIGPIPE, SIG_IGN)
+
         let directory = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory).appendingPathComponent("MaterialAudio", isDirectory: true)
+        let cacheDirectory = (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory).appendingPathComponent("MaterialAudio", isDirectory: true)
+
         // Only running out of threads or memory can stop the core starting.
         guard let bridge = CoreBridge() else { fatalError("the audio core did not start") }
-        bridge.setLocale(Locale.preferredLanguages.first?.split(separator: "-").first.map(String.init) ?? "en")
-        let engine = CorePlaybackEngine(
-            bridge: bridge, musicDirectory: directory.appendingPathComponent("Music", isDirectory: true))
+        self.bridge = bridge
+
+        let settings = Settings(directory: directory)
+        Self.applyLanguage(settings.language, bridge: bridge)
+
+        let errors = Errors()
+        let localFiles = LocalFiles(directory: directory, errors: errors)
+        let engine = CorePlaybackEngine(bridge: bridge, fileURL: { [weak localFiles] in localFiles?.url(of: $0) })
+        let aligner = PCLyricsAligner { try await NetworkStream.open(host: $0, port: $1) }
+
         let model = AppModel(
-            directory: directory, catalog: YouTubeCatalog(bridge: bridge), engine: engine, session: bridge,
-            secrets: KeychainSecrets(), aligner: PCLyricsAligner { try await NetworkStream.open(host: $0, port: $1) },
-            extractor: CoreAudioExtractor(bridge: bridge), endpoint: { await pairedEndpoint() },
-            embeddedLyrics: { LocalFiles.lyrics(of: $0) })
+            directory: directory,
+            cacheDirectory: cacheDirectory,
+            settings: settings,
+            errors: errors,
+            localFiles: localFiles,
+            catalog: YouTubeCatalog(bridge: bridge),
+            engine: engine,
+            soundOutput: bridge,
+            analysisSource: bridge,
+            lyricsProvider: CoreLyricsProviderClient(bridge: bridge),
+            session: bridge,
+            secrets: KeychainSecrets(),
+            aligner: aligner,
+            pairing: KeychainPairingSource(),
+            audioSource: CoreAudioExtractor(bridge: bridge)
+        )
+
+        let ui = UiState()
+        model.search.onOpenPage = { [weak ui] page in ui?.open(page) }
+
+        let systemDark = UITraitCollection.current.userInterfaceStyle != .light
+        let theme = Theme(settings: model.settings, systemDark: systemDark)
+        let playerStyle = PlayerStyle(theme: theme)
+        theme.onSchemeChanged = { [weak playerStyle] in playerStyle?.syncTheme() }
+
+        let speaker = SpeakerHost()
         let audio = AudioController(engine: engine)
         audio.attach(model)
-        _model = State(initialValue: model)
+
+        _app = State(initialValue: model)
+        _ui = State(initialValue: ui)
+        _theme = State(initialValue: theme)
+        _playerStyle = State(initialValue: playerStyle)
+        _speaker = State(initialValue: speaker)
         _audio = State(initialValue: audio)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(receiver: receiver)
-                .environment(model)
-                .onAppear {
-                    // One thing plays at a time: the PC's audio, or this iPad's.
-                    model.player.willStartAudio = { [receiver, audio] in
-                        if receiver.active { receiver.stop() }
-                        audio.activate()
-                    }
-                    // A saved PC reconnects on launch, as the pairing option
-                    // says, unless something is already playing here.
-                    receiver.pairing.restore(onLaunch: true) { [receiver] invitation in
-                        if !model.player.isPlaying { receiver.connect(invitation) }
-                    }
-                    // not the window's task: it goes on when the window closes
-                    Task { await model.start() }
-                }
-                .onReceive(receiver.$active) { audio.isSpeaker = $0 }
+            AppRootContainer(bridge: bridge, audio: audio)
+                .environment(app)
+                .environment(ui)
+                .environment(theme)
+                .environment(playerStyle)
+                .environment(speaker)
         }
+        .commands {
+            MacMenuBar(
+                app: app,
+                ui: ui,
+                onFind: { ui.show(.search) },
+                onCatalogueSearch: { ui.show(.search) }
+            )
+        }
+    }
+
+    static func resolveLanguage(_ setting: String) -> String {
+        switch setting {
+        case "en":
+            return "en"
+        case "ja":
+            return "ja"
+        default:
+            let preferred = Locale.preferredLanguages.first?.lowercased() ?? "en"
+            return preferred.hasPrefix("ja") ? "ja" : "en"
+        }
+    }
+
+    static func applyLanguage(_ setting: String, bridge: CoreBridge) {
+        let code = resolveLanguage(setting)
+        let catalogues: [URL]
+        if code == "ja" {
+            catalogues = [
+                Bundle.main.url(forResource: "ja", withExtension: "json"),
+                Bundle.main.url(forResource: "ja-ipad", withExtension: "json"),
+            ].compactMap { $0 }
+        } else {
+            catalogues = []
+        }
+        Strings.use(language: code, catalogues: catalogues)
+        bridge.setLocale(code)
     }
 }
 
-/// The PC saved by the receiver. Lyric timing listens on the next port.
-@MainActor
-func pairedEndpoint() async -> AlignEndpoint? {
-    guard let invite = try? await PairingKeychain().read(), invite.port < UInt16.max else { return nil }
-    return AlignEndpoint(host: invite.host, port: invite.port + 1, secret: invite.secret)
-}
+/// Bridges SwiftUI environment signals (system color scheme, language reloads,
+/// artwork tinting, speaker handoff, lifecycle flush) into `MainView`.
+private struct AppRootContainer: View {
+    @Environment(AppModel.self) private var app
+    @Environment(UiState.self) private var ui
+    @Environment(Theme.self) private var theme
+    @Environment(PlayerStyle.self) private var playerStyle
+    @Environment(SpeakerHost.self) private var speaker
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
-extension AppModel {
-    /// The cover: beside an imported file, or on the service.
-    func picture(of track: Track) -> URL? {
-        track.isLocalFile ? library.pictureURL(of: track) : artworkAddress(track.artworkURL)
+    let bridge: CoreBridge
+    let audio: AudioController
+
+    @State private var languageRevision = 0
+    @State private var launched = false
+
+    private var preferredScheme: ColorScheme? {
+        switch app.settings.themeMode {
+        case .light: .light
+        case .dark: .dark
+        case .system: nil
+        }
+    }
+
+    private var stillness: Stillness {
+        Stillness(
+            reduceMotion: app.settings.reduceMotion,
+            performance: app.settings.performanceMode,
+            noShapes: app.settings.noShapes
+        )
+    }
+
+    var body: some View {
+        MainView()
+            .id(languageRevision)
+            .environment(\.scheme, theme.colors)
+            .environment(\.stillness, stillness)
+            .preferredColorScheme(preferredScheme)
+            .onAppear {
+                guard !launched else { return }
+                launched = true
+                theme.updateSystemColorScheme(colorScheme == .dark)
+                theme.reload(settings: app.settings)
+                playerStyle.updateArtwork(app.player.current?.artworkURL, crossfadeMs: 0)
+
+                // One thing plays at a time: the PC's audio, or this iPad's.
+                speaker.attach(pc: app.pc) { [audio] isSpeaker in
+                    audio.isSpeaker = isSpeaker
+                }
+                app.player.willStartAudio = { [speaker, audio] in
+                    speaker.stopIfActive()
+                    audio.activate()
+                }
+                // A saved PC reconnects on launch unless something is already playing here.
+                speaker.restoreOnLaunch { [app] in
+                    app.player.playing
+                }
+                // Not the window's task: startup continues even if a scene closes.
+                Task { await app.start() }
+            }
+            .onChange(of: colorScheme) { _, next in
+                theme.updateSystemColorScheme(next == .dark)
+            }
+            .onChange(of: app.settings.themeMode) { _, _ in
+                theme.reload(settings: app.settings)
+            }
+            .onChange(of: app.settings.themeSource) { _, _ in
+                theme.reload(settings: app.settings)
+            }
+            .onChange(of: app.settings.language) { _, next in
+                MaterialAudioApp.applyLanguage(next, bridge: bridge)
+                languageRevision += 1
+            }
+            .onChange(of: app.player.current?.artworkURL) { _, nextURL in
+                playerStyle.updateArtwork(nextURL, crossfadeMs: app.player.crossfadeMs)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    app.player.flushListen()
+                }
+            }
     }
 }

@@ -15,6 +15,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         var id: String
         var title: String
         var artist: String
+        var year: Int
         var tracks: [Track]
     }
 
@@ -27,6 +28,21 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     private var _betterAsked: [String] = []
     private var _radioDelayMs = 0
     private var _homeAsked = 0
+    private var _searchAsked: [(query: String, filter: CatalogSearchFilter, continuation: String?)] = []
+    private var _homePages: [String: HomePage] = [:]
+    private var _customPages: [CatalogRoute: [String: CollectionPage]] = [:]
+    private var _suggestions: [String: [String]] = [:]
+    private var _extraTracks: [String: Track] = [:]
+    private var _libraryPlaylists: [Card]?
+    private var _libraryAlbums: [Card]?
+    private var _libraryArtists: [Card]?
+    private var _playlistCounts: [String: Int] = [:]
+    private var _artistReleases: [String: [Card]] = [:]
+    private var _artistArtworks: [ResolvedArtistArtwork] = []
+    private var _searchArtists: [Card] = []
+    private var _searchPlaylists: [Card] = []
+    private var _actionConfirmed: Bool?
+    private var _nextPlaylistID = "PLnew"
 
     /// Every request fails with this.
     var failure: CatalogError? {
@@ -39,12 +55,76 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         set { lock.withLock { _radioDelayMs = newValue } }
     }
     var homeAsked: Int { lock.withLock { _homeAsked } }
+    var searchAsked: [(query: String, filter: CatalogSearchFilter, continuation: String?)] {
+        lock.withLock { _searchAsked }
+    }
     /// what another source has, by track ID
     var better: [String: String] {
         get { lock.withLock { _better } }
         set { lock.withLock { _better = newValue } }
     }
     var betterAsked: [String] { lock.withLock { _betterAsked } }
+
+    var suggestionsByQuery: [String: [String]] {
+        get { lock.withLock { _suggestions } }
+        set { lock.withLock { _suggestions = newValue } }
+    }
+    var extraTracks: [String: Track] {
+        get { lock.withLock { _extraTracks } }
+        set { lock.withLock { _extraTracks = newValue } }
+    }
+    var libraryPlaylists: [Card]? {
+        get { lock.withLock { _libraryPlaylists } }
+        set { lock.withLock { _libraryPlaylists = newValue } }
+    }
+    var libraryAlbums: [Card]? {
+        get { lock.withLock { _libraryAlbums } }
+        set { lock.withLock { _libraryAlbums = newValue } }
+    }
+    var libraryArtists: [Card]? {
+        get { lock.withLock { _libraryArtists } }
+        set { lock.withLock { _libraryArtists = newValue } }
+    }
+    var playlistCountsByID: [String: Int] {
+        get { lock.withLock { _playlistCounts } }
+        set { lock.withLock { _playlistCounts = newValue } }
+    }
+    var artistReleasesByKey: [String: [Card]] {
+        get { lock.withLock { _artistReleases } }
+        set { lock.withLock { _artistReleases = newValue } }
+    }
+    var resolvedArtistArtworks: [ResolvedArtistArtwork] {
+        get { lock.withLock { _artistArtworks } }
+        set { lock.withLock { _artistArtworks = newValue } }
+    }
+    var searchArtists: [Card] {
+        get { lock.withLock { _searchArtists } }
+        set { lock.withLock { _searchArtists = newValue } }
+    }
+    var searchPlaylists: [Card] {
+        get { lock.withLock { _searchPlaylists } }
+        set { lock.withLock { _searchPlaylists = newValue } }
+    }
+    var actionConfirmed: Bool? {
+        get { lock.withLock { _actionConfirmed } }
+        set { lock.withLock { _actionConfirmed = newValue } }
+    }
+    var nextPlaylistID: String {
+        get { lock.withLock { _nextPlaylistID } }
+        set { lock.withLock { _nextPlaylistID = newValue } }
+    }
+
+    func setHomePage(_ page: HomePage, forContinuation continuation: String? = nil) {
+        lock.withLock { _homePages[continuation ?? ""] = page }
+    }
+
+    func setPage(_ page: CollectionPage, for route: CatalogRoute, continuation: String? = nil) {
+        lock.withLock {
+            var pages = _customPages[route] ?? [:]
+            pages[continuation ?? ""] = page
+            _customPages[route] = pages
+        }
+    }
 
     init() {
         var albums: [Album] = []
@@ -58,13 +138,14 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
                                     durationMs: song.1 * 1000, source: .youtube(id)))
                 if let text = song.2 { lyrics[id] = text }
             }
-            albums.append(Album(id: albumID, title: seed.title, artist: seed.artist, tracks: tracks))
+            albums.append(Album(id: albumID, title: seed.title, artist: seed.artist, year: seed.year, tracks: tracks))
         }
         self.albums = albums
         lyricsByID = lyrics
     }
 
-    private var all: [Track] { albums.flatMap(\.tracks) }
+    var allTracks: [Track] { albums.flatMap(\.tracks) }
+    private var all: [Track] { allTracks }
 
     private func check() throws { if let failure { throw failure } }
 
@@ -75,19 +156,59 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     func home(continuation: String?) async throws -> HomePage {
         lock.withLock { _homeAsked += 1 }
         try check()
-        if continuation != nil {
-            return HomePage(shelves: [Shelf(id: "more", title: "More", items: [.track(all[1])])])
+        if let custom = lock.withLock({ _homePages[continuation ?? ""] }) {
+            return custom
         }
-        return HomePage(shelves: [Shelf(id: "picks", title: "Picks", items: all.prefix(3).map(CatalogItem.track)),
-                                  Shelf(id: "albums", title: "Albums", items: albums.map { .card(card($0)) })],
+        if continuation != nil {
+            return HomePage(shelves: [CatalogShelf(id: "more", title: "More", items: [.track(all[1])])])
+        }
+        return HomePage(shelves: [CatalogShelf(id: "picks", title: "Picks", items: all.prefix(3).map(CatalogItem.track)),
+                                  CatalogShelf(id: "albums", title: "Albums", items: albums.map { .card(card($0)) })],
                         continuation: "next")
     }
 
     func search(_ query: String) async throws -> SearchResults {
+        try await search(query, filter: .all, continuation: nil)
+    }
+
+    func search(_ query: String, filter: CatalogSearchFilter, continuation: String?) async throws -> SearchResults {
+        lock.withLock { _searchAsked.append((query, filter, continuation)) }
         try check()
-        return SearchResults(tracks: all.filter { matches(query, [$0.title, $0.artist, $0.album]) },
-                             albums: albums.filter { matches(query, [$0.title, $0.artist]) }.map(card),
-                             continuation: "songs")
+        let matchedTracks = all.filter { matches(query, [$0.title, $0.artist, $0.album]) }
+        let matchedAlbums = albums.filter { matches(query, [$0.title, $0.artist]) }.map(card)
+        let extraArtists = lock.withLock { _searchArtists }.filter { matches(query, [$0.title, $0.detail]) }
+        let extraPlaylists = lock.withLock { _searchPlaylists }.filter { matches(query, [$0.title, $0.detail]) }
+
+        if let continuation {
+            switch filter {
+            case .songs:
+                let more = try await moreSongs(query, continuation: continuation)
+                return SearchResults(tracks: more.tracks, continuation: more.continuation)
+            case .albums:
+                return SearchResults(albums: [card(albums.last!)], continuation: nil)
+            case .artists:
+                return SearchResults(artists: extraArtists, continuation: nil)
+            case .playlists:
+                return SearchResults(playlists: extraPlaylists, continuation: nil)
+            case .all:
+                return SearchResults()
+            }
+        }
+
+        switch filter {
+        case .all:
+            return SearchResults(tracks: matchedTracks, albums: matchedAlbums,
+                                 artists: extraArtists, playlists: extraPlaylists,
+                                 continuation: "songs")
+        case .songs:
+            return SearchResults(tracks: matchedTracks, continuation: "songs-p2")
+        case .albums:
+            return SearchResults(albums: matchedAlbums, continuation: "albums-p2")
+        case .artists:
+            return SearchResults(artists: extraArtists, continuation: nil)
+        case .playlists:
+            return SearchResults(playlists: extraPlaylists, continuation: nil)
+        }
     }
 
     func moreSongs(_ query: String, continuation: String) async throws -> (tracks: [Track], continuation: String?) {
@@ -95,12 +216,52 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         return ([all[0], all.last!], nil)
     }
 
+    func searchSuggestions(_ query: String) async throws -> [String] {
+        try check()
+        if let configured = lock.withLock({ _suggestions[query] }) {
+            return configured
+        }
+        return all.map(\.title).filter { matches(query, [$0]) }
+    }
+
+    func track(_ id: String) async throws -> Track? {
+        try check()
+        if let extra = lock.withLock({ _extraTracks[id] }) { return extra }
+        return all.first { $0.id == id || $0.videoID == id }
+    }
+
     func page(_ route: CatalogRoute, continuation: String?) async throws -> CollectionPage {
         try check()
+        if let custom = lock.withLock({ _customPages[route]?[continuation ?? ""] }) {
+            return custom
+        }
         guard case let .album(id) = route, let album = albums.first(where: { $0.id == id }) else {
             throw CatalogError.unavailable
         }
-        return CollectionPage(title: album.title, tracks: album.tracks)
+        var page = CollectionPage(title: album.title, detail: album.artist, tracks: album.tracks)
+        page.albumCategory = "album"
+        page.albumYear = String(album.year)
+        page.albumArtists = album.artist
+        page.saved = false
+        return page
+    }
+
+    func artistReleases(id: String, params: String) async throws -> [Card] {
+        try check()
+        return lock.withLock { _artistReleases["\(id):\(params)"] ?? _artistReleases[params] ?? [] }
+    }
+
+    func playlistCounts(ids: [String]) async throws -> [String: Int] {
+        try check()
+        let map = lock.withLock { _playlistCounts }
+        return ids.reduce(into: [:]) { out, id in
+            if let value = map[id] { out[id] = value }
+        }
+    }
+
+    func artistArtworks(_ artists: [(id: String, name: String)]) async throws -> [ResolvedArtistArtwork] {
+        try check()
+        return lock.withLock { _artistArtworks }
     }
 
     func radio(after track: Track, excluding: Set<String>) async throws -> [Track] {
@@ -129,15 +290,35 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     func library(_ kind: LibraryKind, continuation: String?) async throws
         -> (cards: [Card], continuation: String?) {
         try check()
-        return (albums.map(card), nil)
+        switch kind {
+        case .playlists:
+            return (lock.withLock { _libraryPlaylists } ?? albums.map(card), nil)
+        case .albums:
+            return (lock.withLock { _libraryAlbums } ?? albums.map(card), nil)
+        case .artists:
+            return (lock.withLock { _libraryArtists } ?? [], nil)
+        }
     }
 
     @discardableResult
     func perform(_ action: CatalogAction) async throws -> String? {
         try check()
-        lock.withLock { _actions.append(action) }
-        if case .createPlaylist = action { return "PLnew" }
-        return nil
+        let createdID = lock.withLock { () -> String? in
+            _actions.append(action)
+            switch action {
+            case .createPlaylist, .createYouTubePlaylist:
+                return _nextPlaylistID
+            default:
+                return nil
+            }
+        }
+        return createdID
+    }
+
+    func performAction(_ action: CatalogAction) async throws -> CatalogActionOutcome {
+        let playlistID = try await perform(action)
+        let confirmed = lock.withLock { _actionConfirmed }
+        return CatalogActionOutcome(playlistID: playlistID, confirmed: confirmed, updated: true)
     }
 
     private static let seeds: [Seed] = [

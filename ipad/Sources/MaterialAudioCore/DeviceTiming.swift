@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// On-device Japanese HuBERT v4 timing, furigana/romaji readings, and kanji
+// spelling check via the Rust `ipad/timing` library linked into `CSwiftifyCore`.
+import CSwiftifyCore
+import Foundation
+
+public struct DeviceTimingRequest: Equatable, Sendable {
+    public var modelPath: String
+    public var lines: [String]
+    public var known: [Int]?
+    public var threads: Int
+
+    public init(modelPath: String, lines: [String], known: [Int]? = nil,
+                threads: Int = DeviceTiming.defaultThreadCount()) {
+        self.modelPath = modelPath
+        self.lines = lines
+        self.known = known
+        self.threads = threads
+    }
+}
+
+public struct DeviceTimingWord: Codable, Equatable, Sendable {
+    public var at: Int
+    public var length: Int
+    public var start: Int
+    public var end: Int
+
+    public init(at: Int, length: Int, start: Int, end: Int) {
+        self.at = at
+        self.length = length
+        self.start = start
+        self.end = end
+    }
+}
+
+public struct DeviceTimingLine: Codable, Equatable, Sendable {
+    public var start: Int
+    public var end: Int
+    public var heard: Bool
+    public var confidence: Double
+    public var clarity: Double?
+    public var words: [DeviceTimingWord]
+
+    public init(start: Int, end: Int, heard: Bool, confidence: Double,
+                clarity: Double? = nil, words: [DeviceTimingWord] = []) {
+        self.start = start
+        self.end = end
+        self.heard = heard
+        self.confidence = confidence
+        self.clarity = clarity
+        self.words = words
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case start, end, heard, confidence, clarity, words
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        start = try c.decodeIfPresent(Int.self, forKey: .start) ?? 0
+        end = try c.decodeIfPresent(Int.self, forKey: .end) ?? 0
+        heard = try c.decodeIfPresent(Bool.self, forKey: .heard) ?? false
+        confidence = try c.decodeIfPresent(Double.self, forKey: .confidence) ?? 0
+        clarity = try c.decodeIfPresent(Double.self, forKey: .clarity)
+        words = try c.decodeIfPresent([DeviceTimingWord].self, forKey: .words) ?? []
+    }
+}
+
+public struct DeviceTimingOutput: Codable, Equatable, Sendable {
+    public var lines: [DeviceTimingLine]
+    public var confidence: Double
+    public var anchored: Bool
+    public var offset: Int
+    public var agreement: Double
+    public var backend: String
+
+    public init(lines: [DeviceTimingLine], confidence: Double = 0, anchored: Bool = false,
+                offset: Int = 0, agreement: Double = 0, backend: String = "rten-cpu") {
+        self.lines = lines
+        self.confidence = confidence
+        self.anchored = anchored
+        self.offset = offset
+        self.agreement = agreement
+        self.backend = backend
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case lines, confidence, anchored, offset, agreement, backend
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lines = try c.decodeIfPresent([DeviceTimingLine].self, forKey: .lines) ?? []
+        confidence = try c.decodeIfPresent(Double.self, forKey: .confidence) ?? 0
+        anchored = try c.decodeIfPresent(Bool.self, forKey: .anchored) ?? false
+        offset = try c.decodeIfPresent(Int.self, forKey: .offset) ?? 0
+        agreement = try c.decodeIfPresent(Double.self, forKey: .agreement) ?? 0
+        backend = try c.decodeIfPresent(String.self, forKey: .backend) ?? "rten-cpu"
+    }
+}
+
+public struct SpellingChange: Codable, Equatable, Hashable, Sendable {
+    public var line: Int
+    public var text: String
+
+    public init(line: Int, text: String) {
+        self.line = line
+        self.text = text
+    }
+}
+
+public enum DeviceTimingError: Error, Equatable, Sendable {
+    case cancelled
+    case tooShort
+    case tooLong
+    case noWords
+    case tooManyWords
+    case model(String)
+    case request
+    case invalidOutput
+    case failed(String)
+
+    public static func parse(_ reason: String) -> DeviceTimingError {
+        switch reason {
+        case "cancelled": return .cancelled
+        case "too-short": return .tooShort
+        case "too-long": return .tooLong
+        case "no-words": return .noWords
+        case "too-many-words": return .tooManyWords
+        case "request": return .request
+        default:
+            if reason.hasPrefix("model") { return .model(reason) }
+            return .failed(reason)
+        }
+    }
+
+    /// Maps to PC helper error codes understood by `LyricsTools`.
+    public var reasonCode: String {
+        switch self {
+        case .cancelled: return "cancelled"
+        case .tooShort: return "too-short"
+        case .tooLong: return "too-long"
+        case .noWords: return "no-words"
+        case .tooManyWords: return "too-many-words"
+        case .model: return "model"
+        case .request, .invalidOutput: return "helper"
+        case let .failed(msg): return msg.isEmpty ? "helper" : msg
+        }
+    }
+}
+
+/// On-device timing, readings, and spelling engine (real Rust FFI or mock in tests).
+public protocol DeviceTimingEngine: Sendable {
+    func time(_ request: DeviceTimingRequest, pcm: Data,
+              progress: @escaping @Sendable (Double) -> Void) async throws -> DeviceTimingOutput
+    func readings(for lines: [String]) async throws -> [SongLyrics.Reading]
+    func spelling(for lines: [String]) async throws -> [SpellingChange]
+    func releaseModel()
+}
+
+private final class TimingProgressBox {
+    let report: @Sendable (Double) -> Void
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+}
+
+private func timingProgressTrampoline(_ context: UnsafeMutableRawPointer?, _ value: Float) {
+    guard let context else { return }
+    let box = Unmanaged<TimingProgressBox>.fromOpaque(context).takeUnretainedValue()
+    box.report(min(max(Double(value), 0), 1))
+}
+
+/// Bridges Swift async tasks to `ipad/timing`'s C ABI (`swiftify_timing.h`).
+/// Keeps a dedicated dictionary handle for readings/spelling and a reusable
+/// model handle for HuBERT timing; cancelling a task cancels the Rust run at
+/// the next chunk boundary without blocking the cooperative thread pool.
+public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
+    private let lock = NSLock()
+    private let audioQueue = DispatchQueue(label: "org.swiftify.materialaudio.timing.audio", qos: .utility)
+    private let textQueue = DispatchQueue(label: "org.swiftify.materialaudio.timing.text", qos: .userInitiated)
+    private var audioHandle: OpaquePointer?
+    private var textHandle: OpaquePointer?
+
+    public init() {}
+
+    deinit {
+        audioQueue.sync {
+            if let handle = lock.withLock({ let h = audioHandle; audioHandle = nil; return h }) {
+                swiftify_timing_free(handle)
+            }
+        }
+        textQueue.sync {
+            if let handle = lock.withLock({ let h = textHandle; textHandle = nil; return h }) {
+                swiftify_timing_free(handle)
+            }
+        }
+    }
+
+    public static func defaultThreadCount() -> Int {
+        min(max(ProcessInfo.processInfo.activeProcessorCount / 2, 1), 3)
+    }
+
+    private func takeString(_ ptr: UnsafeMutablePointer<CChar>?) -> String {
+        guard let ptr else { return "" }
+        defer { swiftify_string_free(ptr) }
+        return String(cString: ptr)
+    }
+
+    private func acquireAudioHandle() -> OpaquePointer? {
+        lock.withLock {
+            if let existing = audioHandle { return existing }
+            let fresh = swiftify_timing_new()
+            audioHandle = fresh
+            return fresh
+        }
+    }
+
+    private func acquireTextHandle() -> OpaquePointer? {
+        lock.withLock {
+            if let existing = textHandle { return existing }
+            let fresh = swiftify_timing_new()
+            textHandle = fresh
+            return fresh
+        }
+    }
+
+    public func releaseModel() {
+        audioQueue.async { [self] in
+            if let handle = lock.withLock({ let h = audioHandle; audioHandle = nil; return h }) {
+                swiftify_timing_free(handle)
+            }
+        }
+    }
+
+    public func time(_ request: DeviceTimingRequest, pcm: Data,
+                     progress: @escaping @Sendable (Double) -> Void) async throws -> DeviceTimingOutput {
+        try Task.checkCancellation()
+        guard pcm.count % 2 == 0 else { throw DeviceTimingError.tooShort }
+        var body: [String: Any] = [
+            "job": "timing",
+            "model": request.modelPath,
+            "lines": request.lines,
+            "threads": max(1, min(request.threads, 8)),
+        ]
+        if let known = request.known { body["known"] = known }
+        let jsonData = try JSONSerialization.data(withJSONObject: body)
+        let json = String(decoding: jsonData, as: UTF8.self)
+
+        // Track the handle running this job so cancellation reaches it immediately.
+        final class RunState: @unchecked Sendable {
+            let lock = NSLock()
+            var handle: OpaquePointer?
+            var cancelled = false
+        }
+        let state = RunState()
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                audioQueue.async { [self] in
+                    let alreadyCancelled = state.lock.withLock { state.cancelled }
+                    if alreadyCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    guard let handle = acquireAudioHandle() else {
+                        continuation.resume(throwing: DeviceTimingError.failed("init"))
+                        return
+                    }
+                    let cancelledDuringSetup = state.lock.withLock { () -> Bool in
+                        if state.cancelled { return true }
+                        state.handle = handle
+                        return false
+                    }
+                    if cancelledDuringSetup {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+
+                    let box = TimingProgressBox(progress)
+                    let context = Unmanaged.passUnretained(box).toOpaque()
+                    var ok = false
+                    let sampleCount = pcm.count / 2
+                    let rawPtr: UnsafeMutablePointer<CChar>? = json.withCString { cJson in
+                        pcm.withUnsafeBytes { rawBytes in
+                            let samples = rawBytes.bindMemory(to: Int16.self).baseAddress
+                            return swiftify_timing_run(handle, cJson, samples, sampleCount,
+                                                       timingProgressTrampoline, context, &ok)
+                        }
+                    }
+                    let reply = takeString(rawPtr)
+                    let wasCancelled = state.lock.withLock { () -> Bool in
+                        state.handle = nil
+                        return state.cancelled
+                    }
+                    if wasCancelled {
+                        // A cancelled handle refuses every future run; drop it now that run() returned.
+                        lock.withLock {
+                            if audioHandle == handle { audioHandle = nil }
+                        }
+                        swiftify_timing_free(handle)
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    if !ok {
+                        let error = DeviceTimingError.parse(reply)
+                        if error == .cancelled {
+                            lock.withLock {
+                                if audioHandle == handle { audioHandle = nil }
+                            }
+                            swiftify_timing_free(handle)
+                            continuation.resume(throwing: CancellationError())
+                        } else {
+                            continuation.resume(throwing: error)
+                        }
+                        return
+                    }
+                    do {
+                        let decoded = try JSONDecoder().decode(DeviceTimingOutput.self, from: Data(reply.utf8))
+                        continuation.resume(returning: decoded)
+                    } catch {
+                        continuation.resume(throwing: DeviceTimingError.invalidOutput)
+                    }
+                }
+            }
+        } onCancel: {
+            let active = state.lock.withLock { () -> OpaquePointer? in
+                state.cancelled = true
+                return state.handle
+            }
+            if let active { swiftify_timing_cancel(active) }
+        }
+    }
+
+    private func runTextJob(_ payload: [String: Any]) async throws -> Data {
+        try Task.checkCancellation()
+        let jsonData = try JSONSerialization.data(withJSONObject: payload)
+        let json = String(decoding: jsonData, as: UTF8.self)
+        return try await withCheckedThrowingContinuation { continuation in
+            textQueue.async { [self] in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                guard let handle = acquireTextHandle() else {
+                    continuation.resume(throwing: DeviceTimingError.failed("init"))
+                    return
+                }
+                var ok = false
+                let rawPtr = json.withCString { cJson in
+                    swiftify_timing_run(handle, cJson, nil, 0, nil, nil, &ok)
+                }
+                let reply = takeString(rawPtr)
+                if ok {
+                    continuation.resume(returning: Data(reply.utf8))
+                } else {
+                    continuation.resume(throwing: DeviceTimingError.parse(reply))
+                }
+            }
+        }
+    }
+
+    public func readings(for lines: [String]) async throws -> [SongLyrics.Reading] {
+        guard !lines.isEmpty else { return [] }
+        struct ReadingsReply: Decodable {
+            struct Line: Decodable {
+                let romaji: String
+                let ruby: [SongLyrics.Ruby]
+            }
+            let lines: [Line]
+        }
+        let data = try await runTextJob(["job": "readings", "lines": lines])
+        guard let decoded = try? JSONDecoder().decode(ReadingsReply.self, from: data) else {
+            throw DeviceTimingError.invalidOutput
+        }
+        return decoded.lines.enumerated().map { index, line in
+            // A line of another language needs no romaji (matching PC LyricsTools::runReadings).
+            let romaji = index < lines.count && Lyrics.languageOf([lines[index]]) == "ja" ? line.romaji : ""
+            return SongLyrics.Reading(romaji: romaji, ruby: line.ruby)
+        }
+    }
+
+    public func spelling(for lines: [String]) async throws -> [SpellingChange] {
+        guard !lines.isEmpty else { return [] }
+        struct SpellingReply: Decodable {
+            let changes: [SpellingChange]
+        }
+        let data = try await runTextJob(["job": "spelling", "lines": lines])
+        guard let decoded = try? JSONDecoder().decode(SpellingReply.self, from: data) else {
+            throw DeviceTimingError.invalidOutput
+        }
+        return decoded.changes
+    }
+}

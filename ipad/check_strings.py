@@ -1,43 +1,72 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Every string the iPad app shows, including the receiver's, has Japanese."""
+"""Every text the iPad app shows has Japanese.
+
+The app's own go through tr(), whose keys are the PC app's English
+(translations/ja.json) or the iPad's (App/Strings/ja-ipad.json). The
+receiver's sources, which the app shares, use Apple's tables.
+"""
+import json
 import re
 import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
-sources = sorted((root / "App").glob("*.swift")) + [
-    root.parent / "receiver" / name for name in ("SwiftifyReceiver.swift", "Pairing.swift", "Clock.swift")]
-text = "\n".join(path.read_text(encoding="utf-8") for path in sources)
+pc = json.loads((root.parent / "translations/ja.json").read_text(encoding="utf-8"))
+sources = sorted((root / "App").rglob("*.swift")) + sorted((root / "Sources/MaterialAudioCore").glob("*.swift"))
+problems = []
 
-literal = r'"((?:[^"\\\n]|\\.|\\\([^()]*(?:\([^()]*\))?[^()]*\))*)"'
-# The first argument of views and calls that take a LocalizedStringKey.
-calls = (r"Text|Button|Label|Toggle|Picker|Section|TextField|LabeledContent|Link|Menu|DisclosureGroup|Slider"
-         r"|navigationTitle|accessibilityLabel|accessibilityHint|alert|String\(localized:")
-patterns = [
-    rf'(?:\b(?:{calls})\s*\(\s*|String\(localized:\s*){literal}',
-    rf'\b(?:title|label|detail|prompt):\s*(?:Text\()?{literal}',
-    rf'\b(?:choice|Label)\(\s*{literal}',
-    rf'(?:\breason\s*=|return|case [^:\n]+:\s*return)\s+{literal}',
-    rf'\? Text\({literal}\) : Text\(',
-]
-keys = set()
-for pattern in patterns:
-    keys.update(re.findall(pattern, text))
-# Ternaries between two shown strings.
-for first, second in re.findall(rf'\? {literal} : {literal}', text):
-    keys.update((first, second))
+own = {}
+for name, value in json.loads((root / "App/Strings/ja-ipad.json").read_text(encoding="utf-8"),
+                              object_pairs_hook=lambda pairs: pairs):
+    if name in own:
+        problems.append(f"ja-ipad.json has twice: {name}")
+    if name in pc:
+        problems.append(f"the PC app has it already: {name}")
+    own[name] = value
+
+literal = r'"((?:[^"\\\n]|\\.)*)"'
+escapes = {"n": "\n", "t": "\t", '"': '"', "\\": "\\", "'": "'", "0": "\0"}
 
 
-def is_shown(key):
-    # not a symbol name, identifier or bare interpolation
-    if not key or key.startswith("\\(") and key.endswith(")"):
-        return False
-    return bool(re.search(r"[A-Z]|\s", key)) and not re.fullmatch(r"[a-z0-9.]+", key)
+def unescape(text):
+    text = re.sub(r"\\u\{([0-9a-fA-F]+)\}", lambda m: chr(int(m[1], 16)), text)
+    return re.sub(r"\\(.)", lambda m: escapes[m[1]], text)
 
 
-def normalise(key):
-    return re.sub(r"\\\([^()]*(?:\([^()]*\))?[^()]*\)", "%@", key)
+def placeholders(text):
+    return set(re.findall(r"%(?:\d|n)", text))
+
+
+shown = set()
+for path in sources:
+    text = path.read_text(encoding="utf-8")
+    code = re.sub(r"(?m)^\s*//.*$", "", text)
+    where = path.relative_to(root)
+    # tr("…"), tr(choice ? "…" : "…") and tables of texts marked with /* tr */
+    for call in re.finditer(r"\btr\(\s*", code):
+        rest = code[call.end():]
+        first = re.match(rf"{literal}|[^\"\n]*?\?\s*{literal}\s*:\s*{literal}", rest)
+        if first:
+            shown.update(unescape(key) for key in first.groups() if key is not None)
+    for key in re.findall(rf"/\* tr \*/\s*{literal}", code):
+        shown.add(unescape(key))
+    if path.is_relative_to(root / "App"):
+        views = r"Text|Button|Label|Toggle|Picker|Section|TextField|Link|Menu|navigationTitle|accessibilityLabel|help"
+        for key in re.findall(rf"\b(?:{views})\(\s*{literal}", code):
+            if re.search(r"[A-Za-z]{2}", re.sub(r"\\\([^()]*(?:\([^()]*\))?[^()]*\)", "", key)):
+                problems.append(f'{where}: "{key}" is shown without tr()')
+
+for key in sorted(shown):
+    found = own.get(key, pc.get(key))
+    text = found[-1] if isinstance(found, list) and found else found
+    if not text:
+        problems.append(f"no Japanese: {key!r}")
+    elif not placeholders(text) <= placeholders(key):
+        problems.append(f"other placeholders in the Japanese of {key!r}")
+for key in own:
+    if key not in shown:
+        problems.append(f"ja-ipad.json has a text nothing shows: {key!r}")
 
 
 def table(path):
@@ -45,22 +74,17 @@ def table(path):
     found = {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         match = re.match(entry, line)
-        if match:
-            if match[1] in found:
-                sys.exit(f"{path}:{number}: duplicate {match[1]}")
+        if match and match[1] not in found:
             found[match[1]] = match[2]
         elif line.strip() and not line.startswith("/*"):
-            sys.exit(f"{path}:{number}: not a strings entry")
+            sys.exit(f"{path}:{number}: not an entry, or there twice")
     return found
 
 
-japanese = table(root / "App/ja.lproj/Localizable.strings")
-# An interpolated number is %lld, an interpolated string %@.
-known = {re.sub(r"%lld|%ld|%d", "%@", key) for key in japanese}
-missing = sorted({normalise(k) for k in keys if is_shown(k)} - known)
-if missing:
-    sys.exit("missing Japanese:\n" + "\n".join(f'"{key}"' for key in missing))
 receiver = table(root.parent / "receiver/ja.lproj/Localizable.strings")
-if set(receiver) - set(japanese):
-    sys.exit(f"receiver strings missing: {sorted(set(receiver) - set(japanese))}")
-print(f"{len(japanese)} Japanese strings cover {len(keys)} literals")
+if set(receiver) != set(table(root / "App/ja.lproj/Localizable.strings")):
+    problems.append("App/ja.lproj/Localizable.strings and the receiver's differ in what they hold")
+
+if problems:
+    sys.exit("\n".join(problems))
+print(f"{len(shown)} texts, {len(own)} of them the iPad's own, all have Japanese")

@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import SwiftUI
+
+/// One line of lyrics being edited: timestamp, editable words, and inline
+/// nudge/play/insert/delete controls while selected
+/// (qml/player/LyricsEditorRow.qml).
+struct LyricsEditorRow: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scheme) private var colors
+
+    var index: Int
+    var row: LyricsEditor.Row
+    var narrow: Bool
+    var selected: Bool
+    var sung: Bool
+    var stampText: String
+    var onChosen: () -> Void
+    var onDone: () -> Void
+    var onAddBelow: () -> Void
+
+    @State private var hovered = false
+    @State private var draft = ""
+    @FocusState private var editingWords: Bool
+
+    init(
+        index: Int,
+        row: LyricsEditor.Row,
+        narrow: Bool = false,
+        selected: Bool = false,
+        sung: Bool = false,
+        stampText: String,
+        onChosen: @escaping () -> Void,
+        onDone: @escaping () -> Void,
+        onAddBelow: @escaping () -> Void
+    ) {
+        self.index = index
+        self.row = row
+        self.narrow = narrow
+        self.selected = selected
+        self.sung = sung
+        self.stampText = stampText
+        self.onChosen = onChosen
+        self.onDone = onDone
+        self.onAddBelow = onAddBelow
+    }
+
+    private func commitWords() {
+        let clamped = String(draft.prefix(500))
+        if clamped != row.words {
+            app.lyricsEditor.setWords(index, clamped)
+        }
+        draft = row.words
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 0) {
+                // Active sung indicator bar
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(colors.primary)
+                    .frame(width: 4, height: 20)
+                    .opacity(sung ? 1 : 0)
+                    .padding(.leading, 4)
+
+                StyledText(
+                    stampText,
+                    size: Appearance.fontSize.smallie,
+                    color: row.early ? colors.error
+                        : (selected ? colors.onSecondaryContainer : colors.onSurfaceVariant),
+                    lines: 1,
+                    tabular: true
+                )
+                .frame(width: 62, height: 42, alignment: .leading)
+                .padding(.leading, 8)
+
+                Group {
+                    if selected {
+                        TextField("", text: $draft)
+                            .textFieldStyle(.plain)
+                            .styledFont(size: Appearance.fontSize.normal)
+                            .foregroundStyle(colors.onSecondaryContainer)
+                            .tint(colors.primary)
+                            .focused($editingWords)
+                            .accessibilityLabel(tr("Lyrics"))
+                            .onSubmit {
+                                commitWords()
+                                editingWords = false
+                                onDone()
+                            }
+                            .onChange(of: editingWords) { _, focused in
+                                if !focused { commitWords() }
+                            }
+                    } else {
+                        StyledText(
+                            row.words,
+                            size: Appearance.fontSize.normal,
+                            color: colors.onSurface,
+                            lines: 1
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                .padding(.leading, 8)
+                .padding(.trailing, selected && !narrow ? 8 : 12)
+
+                if selected && !narrow {
+                    toolsRow
+                        .padding(.trailing, 6)
+                }
+            }
+
+            if selected && narrow {
+                HStack {
+                    Spacer(minLength: 0)
+                    toolsRow
+                }
+                .padding(.trailing, 6)
+                .padding(.bottom, 4)
+            }
+        }
+        .frame(minHeight: selected && narrow ? 92 : 44)
+        .background(
+            RoundedRectangle(cornerRadius: Appearance.rounding.small)
+                .fill(
+                    selected ? colors.secondaryContainer
+                        : (hovered ? colors.layer1Hover : .clear)
+                )
+                .padding(.bottom, 2)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .onTapGesture {
+            if selected {
+                editingWords = true
+            } else {
+                onChosen()
+            }
+        }
+        .onAppear { draft = row.words }
+        .onChange(of: row.words) { _, next in
+            if !editingWords { draft = next }
+        }
+        .onChange(of: selected) { _, isSelected in
+            if !isSelected && editingWords {
+                commitWords()
+                editingWords = false
+            }
+        }
+    }
+
+    private var toolsRow: some View {
+        HStack(spacing: 0) {
+            IconButton(
+                "remove",
+                label: tr("A moment earlier"),
+                size: 36,
+                iconSize: 18,
+                autoRepeat: true
+            ) {
+                app.lyricsEditor.nudge(index, by: -50)
+            }
+            .disabled(row.timeMs < 0)
+
+            IconButton(
+                "add",
+                label: tr("A moment later"),
+                size: 36,
+                iconSize: 18,
+                autoRepeat: true
+            ) {
+                app.lyricsEditor.nudge(index, by: 50)
+            }
+            .disabled(row.timeMs < 0)
+
+            IconButton(
+                "play_arrow",
+                label: tr("Play from this line"),
+                size: 36,
+                iconSize: 20
+            ) {
+                app.lyricsEditor.playFrom(index)
+                onDone()
+            }
+            .disabled(row.timeMs < 0 || !app.lyricsEditor.playing)
+
+            IconButton(
+                "add_row_below",
+                label: tr("Add a line below"),
+                size: 36,
+                iconSize: 18
+            ) {
+                app.lyricsEditor.insertAfter(index)
+                onAddBelow()
+            }
+
+            IconButton(
+                "delete",
+                label: tr("Remove this line"),
+                size: 36,
+                iconSize: 18
+            ) {
+                app.lyricsEditor.remove(index)
+            }
+        }
+    }
+}

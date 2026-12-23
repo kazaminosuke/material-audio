@@ -12,9 +12,12 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 # executable -> (bundle identifier, display name, extra resources)
 APPS = {
     "SwiftifyReceiver": ("org.swiftify.receiver", "Material Audio Receiver", set()),
-    # Licenses.txt: the texts for the Rust libraries linked into the app.
+    # Licenses.txt: the texts for everything of others' inside the app; its
+    # shaders, its fonts and the Japanese of the PC app and of its own beside them.
     "MaterialAudio": ("org.swiftify.materialaudio", "Material Audio",
-                      {"en.lproj/Localizable.strings", "Licenses.txt"}),
+                      {"en.lproj/Localizable.strings", "Licenses.txt",
+                       "MaterialSymbolsRounded.ttf", "GoogleSansFlex.ttf", "GoogleSansFlex-OFL.txt",
+                       "ja.json", "ja-ipad.json"}),
 }
 # actool may emit compatibility PNGs alongside the compiled asset catalog.
 # Never allow arbitrary PNGs or directories into this unsigned payload.
@@ -78,7 +81,7 @@ def package(app, output):
     prefix = f"Payload/{executable}.app/"
     required = {executable, "Info.plist", "Assets.car", "ja.lproj/Localizable.strings",
                 "ja.lproj/InfoPlist.strings"} | extra
-    allowed = required | {"PkgInfo"}
+    allowed = required | {"PkgInfo"} | ({"default.metallib"} if executable == "MaterialAudio" else set())
     languages = {name.split("/")[0] for name in required if "/" in name}
     if output.suffix != ".ipa":
         raise ValueError("choose a new .ipa path")

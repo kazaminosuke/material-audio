@@ -2,6 +2,15 @@ name: Material Audio for iPad • SideStore IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner label
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
+          - xcode-27
   push:
     branches: [main, 'dot/ipa-*']
     paths:
@@ -9,6 +18,10 @@ on:
       - receiver/**
       - spotify-core/**
       - native-audio/**
+      - ai/src/**
+      - ai/data/**
+      - third_party/material-color-utilities/**
+      - translations/ja.json
       - tools/ipad-loopback.sh
       - .github/workflows/ipad-app.yml
   pull_request:
@@ -17,6 +30,10 @@ on:
       - receiver/**
       - spotify-core/**
       - native-audio/**
+      - ai/src/**
+      - ai/data/**
+      - third_party/material-color-utilities/**
+      - translations/ja.json
       - tools/ipad-loopback.sh
       - .github/workflows/ipad-app.yml
 
@@ -25,7 +42,7 @@ permissions:
 
 jobs:
   app:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,6 +54,9 @@ jobs:
           python3 -B ipad/generate_xcodeproj.py --check
           python3 -B ipad/check_strings.py
           python3 -B receiver/test_package_ipa.py
+
+      - name: Fetch the UI fonts
+        run: python3 -B ipad/fetch_fonts.py
 
       - name: Test the core against the PC's lyric timing transport
         env:
@@ -56,7 +76,7 @@ jobs:
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           for target in aarch64-apple-ios aarch64-apple-ios-sim; do
             cargo rustc --manifest-path spotify-core/Cargo.toml --locked --release \
-              --no-default-features --features capi --target "$target" --lib \
+              --no-default-features --features capi,lyric-timing --target "$target" --lib \
               -- --print native-static-libs
             test -s "spotify-core/target/$target/release/libspotify_core.a"
           done
@@ -67,6 +87,7 @@ jobs:
             -scheme MaterialAudio -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/Simulator" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 
       - name: Build the unsigned iPadOS arm64 app and verify its IPA
@@ -82,7 +103,13 @@ jobs:
           xcrun vtool -show-build "$app/MaterialAudio"
           # The licences of what is linked in travel inside the app.
           assets=spotify-core/src/youtube/resolver_assets
-          for file in LICENSE packaging/licenses/rust-crates.LICENSE packaging/licenses/ytmapi-rs.LICENSE \
+          for file in LICENSE packaging/licenses/rust-crates.LICENSE packaging/licenses/ai-crates.LICENSE \
+              packaging/licenses/ytmapi-rs.LICENSE packaging/licenses/libbs2b.LICENSE \
+              packaging/licenses/material-symbols.LICENSE packaging/licenses/mecab-ipadic.NOTICE \
+              packaging/licenses/cmudict.LICENSE packaging/licenses/opencc.LICENSE \
+              packaging/licenses/w2v-bert-lyrics.LICENSE \
+              third_party/material-color-utilities/LICENSE third_party/rounded-polygon-qmljs/LICENSE \
+              spotify-core/src/youtube/catalogue-NOTICES.txt \
               "$assets"/{CAYA-LICENSE,EJS-LICENSE,EJS-DEPENDENCIES,QUICKJS-LICENSE,RQUICKJS-LICENSE}.txt; do
             printf '\n===== %s =====\n\n' "${file##*/}"
             cat "$file"

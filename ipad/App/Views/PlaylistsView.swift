@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import SwiftUI
+
+/// My Playlists, Pinned Playlists, Local Files, or Smart Playlists: an adaptive
+/// grid of 180-240 px tiles (qml/views/PlaylistsView.qml).
+struct PlaylistsView: View {
+    var pinnedOnly: Bool
+    var local: Bool
+    var smart: Bool
+
+    init(pinnedOnly: Bool = false, local: Bool = false, smart: Bool = false) {
+        self.pinnedOnly = pinnedOnly
+        self.local = local
+        self.smart = smart
+    }
+
+    @Environment(AppModel.self) private var app
+    @Environment(UiState.self) private var ui
+    @Environment(\.scheme) private var colors: MaterialScheme
+
+    @State private var filterText = ""
+    @State private var sortIndex = 0
+    @State private var containerWidth: CGFloat = 800
+    @State private var folderPickerPresented = false
+    @State private var filePickerPresented = false
+
+    private var margin: CGFloat { Appearance.sizes.pageMargin }
+    private var available: CGFloat { max(140, containerWidth - 2 * margin + 20) }
+    private var columnCount: Int { max(1, Int(floor(available / 200))) }
+    private var tileSize: CGFloat { max(100, available / CGFloat(columnCount) - 20) }
+
+    private var showsTools: Bool { !local && !smart && !pinnedOnly && app.library.signedIn }
+
+    private var rawSource: [Card] {
+        if local { return app.localFiles.playlists }
+        if smart { return app.smartPlaylists.playlists }
+        if pinnedOnly { return app.library.pinnedPlaylists }
+        return app.library.playlists
+    }
+
+    private var displayedPlaylists: [Card] {
+        guard showsTools else { return rawSource }
+        let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var list = trimmed.isEmpty
+            ? rawSource
+            : rawSource.filter { matches(trimmed, [$0.title, $0.ownerDisplayName]) }
+        switch sortIndex {
+        case 1:
+            list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case 2:
+            list.sort {
+                let cmp = $0.ownerDisplayName.localizedStandardCompare($1.ownerDisplayName)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+        default:
+            break
+        }
+        return list
+    }
+
+    private var stickersKey: String {
+        if local { return "local" }
+        if smart { return "smart" }
+        if pinnedOnly { return "pinned" }
+        return "playlists"
+    }
+
+    private var headingTitle: String {
+        if local { return tr("Local Files") }
+        if smart { return tr("Smart Playlists") }
+        if pinnedOnly { return tr("Pinned Playlists") }
+        return tr("My Playlists")
+    }
+
+    private func canDelete(_ playlist: Card) -> Bool {
+        local || smart || playlist.isSmart || (app.library.signedIn && app.library.canEdit(playlist))
+    }
+
+    private func menuEntries(for playlist: Card) -> [MenuEntry] {
+        let pinned = app.library.isPinned(playlist.id)
+        var entries: [MenuEntry] = [
+            .item(MenuItem(
+                text: pinned ? tr("Unpin Playlist") : tr("Pin Playlist"),
+                symbol: pinned ? "keep_off" : "keep",
+                action: { app.library.togglePinned(playlist) }
+            )),
+        ]
+        if playlist.isSmart {
+            entries.append(.item(MenuItem(
+                text: tr("Edit Rules"),
+                symbol: "edit",
+                action: { ui.dialog = .smartPlaylist(id: playlist.id, template: nil) }
+            )))
+        }
+        if canDelete(playlist) {
+            entries.append(.separator)
+            entries.append(.item(MenuItem(
+                text: tr("Delete Playlist"),
+                symbol: "delete",
+                destructive: true,
+                action: { ui.dialog = .deletePlaylist(playlist) }
+            )))
+        }
+        return entries
+    }
+
+    var body: some View {
+        let playlists = displayedPlaylists
+        let asksForFolder = local && app.localFiles.sources.isEmpty
+        let asksForAccount = !local && !smart && !pinnedOnly && !app.library.signedIn && rawSource.isEmpty
+        let columns = Array(repeating: GridItem(.fixed(tileSize), spacing: 20, alignment: .top), count: columnCount)
+
+        ZStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    GeometryReader { geo in
+                        let minY = geo.frame(in: .named("playlistsScroll")).minY
+                        Color.clear
+                            .preference(key: PageScrolledKey.self, value: minY < Appearance.sizes.topBarHeight + 16)
+                    }
+                    .frame(height: 0)
+
+                    // Header with stickers behind
+                    ZStack(alignment: .topLeading) {
+                        Stickers(stickersKey, count: 4, maximumSize: 150)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: showsTools ? 168 : 112)
+                            .offset(y: -24)
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                TitleText(headingTitle, size: Appearance.fontSize.display, lines: 1)
+                                Spacer()
+                                if local && !app.localFiles.sources.isEmpty {
+                                    HStack(spacing: 4) {
+                                        IconButton(
+                                            "refresh",
+                                            label: app.localFiles.scanning ? tr("Looking…") : tr("Look Again")
+                                        ) {
+                                            app.localFiles.rescan()
+                                        }
+                                        .disabled(app.localFiles.scanning)
+
+                                        TextButton(
+                                            tr("Add Folder"),
+                                            variant: .tonal,
+                                            symbol: "create_new_folder"
+                                        ) {
+                                            folderPickerPresented = true
+                                        }
+                                    }
+                                }
+                            }
+                            .frame(height: 64)
+
+                            if showsTools {
+                                FlowLayout(spacing: 12) {
+                                    OutlinedTextField(
+                                        text: $filterText,
+                                        placeholder: tr("Filter playlists")
+                                    )
+                                    .frame(maxWidth: 320)
+
+                                    SegmentedControl(
+                                        [
+                                            Segment(text: tr("Recently Added"), symbol: "history"),
+                                            Segment(text: tr("Title"), symbol: "sort_by_alpha"),
+                                            Segment(text: tr("Owner"), symbol: "person"),
+                                        ],
+                                        current: sortIndex
+                                    ) { index in
+                                        sortIndex = index
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Adaptive tile grid
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+                        if !pinnedOnly {
+                            newPlaylistTile
+                                .frame(height: tileSize + 86, alignment: .top)
+                        }
+
+                        if local {
+                            MediaCard(
+                                artworkURL: nil,
+                                placeholderSymbol: "folder_open",
+                                title: tr("Local Tracks"),
+                                subtitle: Format.songCount(app.localFiles.songs.count),
+                                artworkSize: tileSize
+                            ) {
+                                ui.open(.localTracks)
+                            }
+                            .frame(height: tileSize + 86, alignment: .top)
+                        }
+
+                        ForEach(playlists) { playlist in
+                            let pinned = app.library.isPinned(playlist.id)
+                            MediaCard(
+                                artworkURL: playlist.artworkURL,
+                                placeholderSymbol: "queue_music",
+                                title: playlist.title,
+                                fallbackKey: playlist.id.isEmpty ? playlist.title : playlist.id,
+                                subtitle: Format.songCount(playlist.songCount),
+                                artworkSize: tileSize,
+                                cardID: playlist.id,
+                                menuEntries: { menuEntries(for: playlist) },
+                                action: { ui.open(.playlist(playlist)) }
+                            ) {
+                                if pinned {
+                                    ZStack {
+                                        Circle().fill(Color.black.opacity(0.55))
+                                        Symbol("push_pin", size: 15, fill: 1, color: .white)
+                                    }
+                                    .frame(width: 28, height: 28)
+                                    .padding(8)
+                                    .allowsHitTesting(false)
+                                }
+                            }
+                            .frame(height: tileSize + 86, alignment: .top)
+                        }
+                    }
+
+                    // Smart playlist templates footer
+                    if smart {
+                        VStack(alignment: .leading, spacing: 16) {
+                            SectionHeader(tr("Make One"), symbol: "auto_awesome", iconShape: "sunny")
+                            SmartTemplates()
+                        }
+                        .padding(.top, 12)
+                    }
+
+                    // Folder or account prompt footer
+                    if asksForFolder || asksForAccount {
+                        EmptyState(
+                            symbol: local ? "folder_open" : "account_circle",
+                            title: local ? tr("Add your music") : tr("Connect YouTube Music"),
+                            description: local
+                                ? tr("Songs in the folders you add appear here. You can also drop them onto the window.")
+                                : tr("Your saved and liked songs, albums, artists and playlists appear here once your account is connected."),
+                            actionText: local ? tr("Add Folder") : tr("Connect Account"),
+                            actionSymbol: local ? "create_new_folder" : "login"
+                        ) {
+                            if local {
+                                folderPickerPresented = true
+                            } else {
+                                ui.openSettings("account")
+                            }
+                        }
+                        .frame(maxWidth: 420)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 24)
+                    }
+                }
+                .padding(.horizontal, margin)
+                .padding(.top, Appearance.sizes.topBarHeight + 24)
+                .padding(.bottom, Appearance.sizes.playerBarClearance + 24)
+            }
+            .coordinateSpace(name: "playlistsScroll")
+            .overscrollStretch()
+
+            if pinnedOnly && app.library.pinnedPlaylists.isEmpty {
+                EmptyState(
+                    symbol: "push_pin",
+                    title: tr("No Pinned Playlists"),
+                    description: tr("Right-click a playlist to pin it here.")
+                )
+            }
+        }
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { containerWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { _, w in containerWidth = w }
+            }
+        )
+        .musicPicker(
+            folderPresented: $folderPickerPresented,
+            filesPresented: $filePickerPresented,
+            playlistID: nil
+        )
+        .onAppear {
+            if smart {
+                app.smartPlaylists.refresh()
+            }
+        }
+    }
+
+    private var newPlaylistTile: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            RippleButton(
+                radius: Appearance.sizes.artworkRadius,
+                background: colors.surfaceContainerHigh,
+                hoverBackground: colors.surfaceContainerHighest
+            ) {
+                if local {
+                    ui.dialog = .newLocalPlaylist(first: nil)
+                } else if smart {
+                    ui.dialog = .smartPlaylist(id: nil, template: nil)
+                } else {
+                    ui.beginCreatePlaylist(signedIn: app.library.signedIn)
+                }
+            } label: {
+                VStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(colors.primaryContainer)
+                            .frame(width: 44, height: 44)
+                        Symbol("add", size: 26, color: colors.onPrimaryContainer)
+                    }
+
+                    StyledText(
+                        smart ? tr("New Smart Playlist") : tr("New Playlist"),
+                        size: Appearance.fontSize.small,
+                        weight: .semibold,
+                        lines: 2
+                    )
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 8)
+                }
+                .frame(width: tileSize, height: tileSize)
+            }
+            .frame(width: tileSize, height: tileSize)
+        }
+        .frame(width: tileSize)
+    }
+}

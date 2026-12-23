@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import SwiftUI
+
+/// One row in the side panel's queue (qml/player/QueueRow.qml).
+struct QueueRow: View {
+    @Environment(AppModel.self) private var app
+    @Environment(UiState.self) private var ui
+    @Environment(\.scheme) private var colors
+
+    var track: Track
+    var entry: QueueEntry?
+    var current: Bool
+    var onTap: (() -> Void)?
+
+    @State private var hovered = false
+
+    init(
+        track: Track,
+        entry: QueueEntry? = nil,
+        current: Bool = false,
+        onTap: (() -> Void)? = nil
+    ) {
+        self.track = track
+        self.entry = entry
+        self.current = current
+        self.onTap = onTap
+    }
+
+    private func queueMenuEntries() -> [MenuEntry] {
+        guard !current else { return [] }
+        return SongMenus.entries(
+            for: track,
+            allowsPlaylistRemoval: false,
+            queueEntryID: entry?.id,
+            ui: ui,
+            app: app
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ArtworkImage(
+                track.artworkURL,
+                radius: 6,
+                fallbackKey: track.id
+            )
+            .frame(width: 42, height: 42)
+
+            VStack(alignment: .leading, spacing: 2) {
+                StyledText(
+                    track.title,
+                    size: Appearance.fontSize.smallie,
+                    weight: current ? .semibold : .regular,
+                    color: current ? colors.primary : colors.onSurface,
+                    lines: 1
+                )
+                StyledText(
+                    track.artist,
+                    size: Appearance.fontSize.smaller,
+                    color: colors.onSurfaceVariant,
+                    lines: 1
+                )
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !current {
+                MenuButton(
+                    "more_horiz",
+                    label: tr("Queue options"),
+                    size: 30,
+                    iconSize: 18,
+                    color: nil
+                ) {
+                    queueMenuEntries()
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 54)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(hovered && !current ? colors.layer1Hover : .clear)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onHover { hovered = $0 }
+        .onTapGesture {
+            if !current {
+                onTap?()
+            }
+        }
+        .onMenuRequest { queueMenuEntries() }
+    }
+}

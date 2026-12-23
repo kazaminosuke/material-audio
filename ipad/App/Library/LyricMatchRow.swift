@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import SwiftUI
+
+/// The line of a song's lyrics that a search found, under the song's row:
+/// pressed, the song plays from there (qml/library/LyricMatchRow.qml).
+struct LyricMatchRow: View {
+    let row: Int
+    let line: LyricsSearch.Line
+
+    init(row: Int, line: LyricsSearch.Line) {
+        self.row = row
+        self.line = line
+    }
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
+    @State private var hovered = false
+
+    var body: some View {
+        Button {
+            app.lyricsSearch.playLine(row)
+        } label: {
+            HStack(spacing: 8) {
+                Symbol(
+                    hovered && line.timed ? "play_arrow" : "lyrics",
+                    size: 16,
+                    fill: 1,
+                    color: colors.primary
+                )
+
+                highlightedLine
+                    .styledFont(size: Appearance.fontSize.smaller)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 14)
+            .frame(height: 32)
+        }
+        .buttonStyle(LyricMatchRowButtonStyle(hovered: hovered, colors: colors, still: still))
+        .onHover { hovered = $0 }
+        .help(line.timed ? tr("Play from this line") : "")
+        .accessibilityLabel(tr("Play from this line"))
+    }
+
+    private var highlightedLine: Text {
+        Text(line.before).foregroundStyle(colors.onSurfaceVariant)
+            + Text(line.hit).bold().foregroundStyle(colors.primary)
+            + Text(line.after).foregroundStyle(colors.onSurfaceVariant)
+    }
+}
+
+private struct LyricMatchRowButtonStyle: ButtonStyle {
+    let hovered: Bool
+    let colors: MaterialScheme
+    let still: Stillness
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill: Color = configuration.isPressed
+            ? colors.surfaceContainerHighest
+            : hovered ? colors.surfaceContainerHigh : colors.surfaceContainer
+        configuration.label
+            .background(Capsule().fill(fill))
+            .animation(still.performance ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
+    }
+}

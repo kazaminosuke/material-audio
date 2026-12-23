@@ -1,201 +1,852 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Central Library coordinator: home feed, collections, pins, ratings, playlists and radio.
 import Foundation
 import Observation
 
-/// Writes a value as JSON, replacing the file in one step.
-func save<T: Encodable>(_ value: T, to url: URL) throws {
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try JSONEncoder().encode(value).write(to: url, options: .atomic)
-}
-
-func load<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
-    guard let data = try? Data(contentsOf: url) else { return nil }
-    return try? JSONDecoder().decode(type, from: data)
-}
-
-/// Liked songs, the person's playlists and the files they brought in.
 @MainActor
 @Observable
-public final class LibraryStore {
-    private struct Saved: Codable {
-        var liked: [String] = []
-        var playlists: [Playlist] = []
-        var imports: [Track] = []
-        var recent: [String] = []
-        /// the YouTube Music songs the lists above name
-        var known: [String: Track]?
-    }
+public final class Library {
+    private enum PageKey: Hashable {
+        case likedSongs, savedSongs, history, localTracks, localFiles
+        case playlist(String)
+        case album(String)
+        case artist(String)
+        case artistSongs(String)
+        case artistVideos(String)
+        case other(Page)
 
-    private var saved: Saved
-    public private(set) var failedToSave = false
-    public let directory: URL
-    public var musicDirectory: URL { directory.appendingPathComponent("Music", isDirectory: true) }
-    private var file: URL { directory.appendingPathComponent("library.json") }
-
-    public init(directory: URL) {
-        self.directory = directory
-        let file = directory.appendingPathComponent("library.json")
-        if let saved = load(Saved.self, from: file) {
-            self.saved = saved
-        } else {
-            saved = Saved()
-            // A damaged file is kept aside, never silently overwritten.
-            if FileManager.default.fileExists(atPath: file.path) {
-                let aside = directory.appendingPathComponent("library.damaged.json")
-                try? FileManager.default.removeItem(at: aside)
-                try? FileManager.default.moveItem(at: file, to: aside)
+        init(_ page: Page) {
+            switch page {
+            case .likedSongs: self = .likedSongs
+            case .savedSongs: self = .savedSongs
+            case .history: self = .history
+            case .localTracks: self = .localTracks
+            case .localFiles: self = .localFiles
+            case let .playlist(c): self = .playlist(c.id)
+            case let .album(c): self = .album(c.id)
+            case let .artist(c): self = .artist(c.id)
+            case let .artistSongs(c): self = .artistSongs(c.id)
+            case let .artistVideos(c): self = .artistVideos(c.id)
+            default: self = .other(page)
             }
         }
     }
 
-    public var likedIDs: [String] { saved.liked }
-    public var playlists: [Playlist] { saved.playlists }
-    public var imports: [Track] { saved.imports }
-    public var recentIDs: [String] { saved.recent }
+    private enum RatingChange { case liked, disliked, saved }
 
-    /// A song on this iPad or one named by a list here.
-    public func track(_ id: String) -> Track? {
-        saved.imports.first { $0.id == id } ?? saved.known?[id]
+    public private(set) var signedIn = false
+
+    // MARK: Home Feed
+    public private(set) var recommendedSongs: [Track] = []
+    public private(set) var recommendedPlaylists: [Card] = []
+    public private(set) var recommendedAlbums: [Card] = []
+    public private(set) var recommendedArtists: [Card] = []
+    public private(set) var recentlyPlayed: [Track] = []
+    public private(set) var loadingHome = false
+    public private(set) var homeFailed = false
+    public private(set) var loadingMoreHome = false
+    public var homeHasMore: Bool { homeContinuation != nil }
+
+    // MARK: Collections & Playlists
+    public private(set) var accountPlaylists: [Card] = []
+    public private(set) var playlists: [Card] = []
+    public private(set) var pinnedPlaylists: [Card] = []
+    public private(set) var loadingPlaylists = false
+    public private(set) var libraryAlbums: [Card] = []
+    public private(set) var libraryArtists: [Card] = []
+    public private(set) var loadingLibraryAlbums = false
+    public private(set) var loadingLibraryArtists = false
+
+    /// Set on successful `save(_ draft:)` so editors/pages can navigate to the created/updated playlist.
+    public private(set) var lastSavedPlaylist: Card?
+    public private(set) var savedSongTotal = -1
+
+    // MARK: Observable Rating Revision
+    private var ratingVersion = 0
+
+    @ObservationIgnored public var onPlayRadio: (([Track], Track) -> Void)?
+
+    @ObservationIgnored private let catalog: any CatalogService
+    @ObservationIgnored private let localFiles: LocalFiles
+    @ObservationIgnored private let smartPlaylists: SmartPlaylists
+    @ObservationIgnored private let errors: Errors
+    @ObservationIgnored private let pinsURL: URL?
+
+    @ObservationIgnored private var homeContinuation: String?
+    @ObservationIgnored private var homeLoaded = false
+    @ObservationIgnored private var pinnedIDs: [String] = []
+    @ObservationIgnored private var collections: [PageKey: CollectionModel] = [:]
+    @ObservationIgnored private var knownTracks: [String: Track] = [:]
+
+    @ObservationIgnored private var likedIDs: Set<String> = []
+    @ObservationIgnored private var dislikedIDs: Set<String> = []
+    @ObservationIgnored private var savedIDs: Set<String> = []
+    @ObservationIgnored private var pendingLiked: Set<String> = []
+    @ObservationIgnored private var pendingDisliked: Set<String> = []
+    @ObservationIgnored private var pendingSaved: Set<String> = []
+
+    @ObservationIgnored private var accountGeneration = 0
+    @ObservationIgnored private var homeTask: Task<Void, Never>?
+    @ObservationIgnored private var collectionsTask: Task<Void, Never>?
+    @ObservationIgnored private var actionTasks: [Task<Void, Never>] = []
+
+    public init(catalog: any CatalogService, localFiles: LocalFiles, smartPlaylists: SmartPlaylists,
+                errors: Errors, directory: URL? = nil) {
+        self.catalog = catalog
+        self.localFiles = localFiles
+        self.smartPlaylists = smartPlaylists
+        self.errors = errors
+        self.pinsURL = directory?.appendingPathComponent("pinned-playlists.json")
+        loadPins()
+        rebuildPlaylists()
     }
 
-    public func remember(_ tracks: [Track]) {
-        var known = saved.known ?? [:]
-        for track in tracks where !track.isLocalFile { known[track.id] = track }
-        saved.known = known
+    deinit {
+        homeTask?.cancel()
+        collectionsTask?.cancel()
+        for task in actionTasks { task.cancel() }
     }
 
-    private func commit() {
-        if let known = saved.known {
-            var named = Set(saved.liked + saved.recent)
-            for list in saved.playlists { named.formUnion(list.trackIDs) }
-            saved.known = known.filter { named.contains($0.key) }
+    // MARK: - Account State
+
+    public func setSignedIn(_ signedIn: Bool) {
+        guard self.signedIn != signedIn else { return }
+        self.signedIn = signedIn
+        accountGeneration += 1
+        homeTask?.cancel()
+        collectionsTask?.cancel()
+        for task in actionTasks { task.cancel() }
+        actionTasks.removeAll()
+        pendingLiked.removeAll()
+        pendingDisliked.removeAll()
+        pendingSaved.removeAll()
+
+        if !signedIn {
+            accountPlaylists = []
+            libraryAlbums = []
+            libraryArtists = []
+            likedIDs = []
+            dislikedIDs = []
+            savedIDs = []
+            savedSongTotal = -1
+            loadingPlaylists = false
+            loadingLibraryAlbums = false
+            loadingLibraryArtists = false
+            ratingVersion += 1
+            for model in collections.values { model.resetForSignOut() }
+            rebuildPlaylists()
+            refreshHome()
+        } else {
+            refreshHome()
+            refreshCollections()
+        }
+    }
+
+    /// Notify `Library` whenever `LocalFiles` or `SmartPlaylists` changes (wire via their callbacks).
+    public func syncDeviceCollections() {
+        rebuildPlaylists()
+        for model in collections.values {
+            model.syncFromLocalFiles()
+            model.syncFromSmartPlaylists()
+        }
+    }
+
+    // MARK: - Home Feed
+
+    public func loadHomeIfNeeded() {
+        if !homeLoaded && !loadingHome { refreshHome() }
+    }
+
+    public func refreshHome() {
+        homeTask?.cancel()
+        loadingHome = true
+        loadingMoreHome = false
+        homeFailed = false
+        homeContinuation = nil
+        let gen = accountGeneration
+        homeTask = Task { [weak self] in
+            await self?.fetchHome(continuation: nil, generation: gen)
+        }
+    }
+
+    public func loadMoreHome() {
+        guard !loadingHome, !loadingMoreHome, let cursor = homeContinuation else { return }
+        loadingMoreHome = true
+        let gen = accountGeneration
+        homeTask = Task { [weak self] in
+            await self?.fetchHome(continuation: cursor, generation: gen)
+        }
+    }
+
+    // MARK: - Library Collections
+
+    public func refreshCollections() {
+        collectionsTask?.cancel()
+        rebuildPlaylists()
+        guard signedIn else { return }
+        loadingPlaylists = true
+        loadingLibraryAlbums = true
+        loadingLibraryArtists = true
+        let gen = accountGeneration
+        collectionsTask = Task { [weak self] in
+            await self?.fetchAccountCollections(generation: gen)
+        }
+    }
+
+    // MARK: - Pinned Playlists
+
+    public func isPinned(_ id: String) -> Bool {
+        pinnedIDs.contains(id)
+    }
+
+    public func togglePinned(_ card: Card) {
+        if let idx = pinnedIDs.firstIndex(of: card.id) {
+            pinnedIDs.remove(at: idx)
+        } else {
+            pinnedIDs.append(card.id)
+        }
+        savePins()
+        rebuildPinned()
+    }
+
+    // MARK: - Per-Page CollectionModel Cache
+
+    public func collection(_ page: Page) -> CollectionModel {
+        let key = PageKey(page)
+        if let existing = collections[key] {
+            if let card = page.card, !card.title.isEmpty {
+                existing.syncCard(card)
+            }
+            return existing
+        }
+        let model = CollectionModel(page: page, catalog: catalog, localFiles: localFiles,
+                                    smartPlaylists: smartPlaylists, errors: errors, library: self)
+        collections[key] = model
+        return model
+    }
+
+    // MARK: - Ratings & Library Song Saves
+
+    public func isLiked(_ track: Track) -> Bool {
+        _ = ratingVersion
+        return likedIDs.contains(track.id)
+    }
+
+    public func isDisliked(_ track: Track) -> Bool {
+        _ = ratingVersion
+        return dislikedIDs.contains(track.id)
+    }
+
+    public func isSaved(_ track: Track) -> Bool {
+        _ = ratingVersion
+        return savedIDs.contains(track.id)
+    }
+
+    public func toggleLiked(_ track: Track) {
+        guard track.isYouTubeMusic, let videoID = track.videoID else { return }
+        guard signedIn else {
+            errors.show(tr("Sign in to YouTube Music to rate songs."))
+            return
+        }
+        guard !pendingLiked.contains(track.id) else { return }
+        pendingLiked.insert(track.id)
+        let target = !likedIDs.contains(track.id)
+        runRatingToggle(track: track, videoID: videoID, kind: .liked, target: target)
+    }
+
+    public func toggleDisliked(_ track: Track) {
+        guard track.isYouTubeMusic, let videoID = track.videoID else { return }
+        guard signedIn else {
+            errors.show(tr("Sign in to YouTube Music to rate songs."))
+            return
+        }
+        guard !pendingDisliked.contains(track.id) else { return }
+        pendingDisliked.insert(track.id)
+        let target = !dislikedIDs.contains(track.id)
+        runRatingToggle(track: track, videoID: videoID, kind: .disliked, target: target)
+    }
+
+    public func toggleSaved(_ track: Track) {
+        guard track.isYouTubeMusic, let videoID = track.videoID else { return }
+        guard signedIn else {
+            errors.show(tr("Sign in to YouTube Music to save songs."))
+            return
+        }
+        guard !track.albumID.isEmpty else {
+            errors.show(tr("This song has no album information for saving."))
+            return
+        }
+        guard !pendingSaved.contains(track.id) else { return }
+        pendingSaved.insert(track.id)
+        let target = !savedIDs.contains(track.id)
+        runRatingToggle(track: track, videoID: videoID, kind: .saved, target: target)
+    }
+
+    // MARK: - Radio
+
+    public func startRadio(_ track: Track) {
+        guard track.isYouTubeMusic else { return }
+        let gen = accountGeneration
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let page = try await self.catalog.radioPage(after: track, continuation: nil)
+                guard !Task.isCancelled, self.accountGeneration == gen else { return }
+                let tracks = page.tracks.isEmpty ? [track] : page.tracks
+                self.rememberTracks(tracks)
+                self.onPlayRadio?(tracks, track)
+            } catch {
+                guard !Task.isCancelled, self.accountGeneration == gen else { return }
+                self.errors.show(tr("Could not start radio."))
+            }
+        }
+        trackAction(task)
+    }
+
+    // MARK: - Playlist Editing & CRUD
+
+    public func canEdit(_ card: Card) -> Bool {
+        guard card.kind == .playlist else { return false }
+        if card.isLocal { return true }
+        return card.isYouTube && card.owned && signedIn
+    }
+
+    public var editablePlaylists: [Card] {
+        playlists.filter { canEdit($0) }
+    }
+
+    public func editablePlaylists(for track: Track) -> [Card] {
+        editablePlaylists.filter { card in
+            card.isLocal || track.isYouTubeMusic
+        }
+    }
+
+    public func add(_ track: Track, to card: Card) {
+        guard canEdit(card) else { return }
+        rememberTracks([track])
+        if card.isLocal {
+            if localFiles.addSongs([track], to: card.id) {
+                rebuildPlaylists()
+                collections[.playlist(card.id)]?.syncFromLocalFiles()
+            }
+            return
+        }
+        guard let videoID = track.videoID else {
+            errors.show(tr("Only YouTube Music songs can be added to YouTube Music playlists."))
+            return
+        }
+        let gen = accountGeneration
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.catalog.performAction(.addToPlaylist(id: card.id, videoID: videoID))
+                guard !Task.isCancelled, self.accountGeneration == gen else { return }
+                self.collections[.playlist(card.id)]?.syncPlaylistAdded(track)
+                if let idx = self.accountPlaylists.firstIndex(where: { $0.id == card.id }),
+                   self.accountPlaylists[idx].songCount >= 0 {
+                    self.accountPlaylists[idx].songCount += 1
+                    self.rebuildPlaylists()
+                }
+            } catch {
+                guard !Task.isCancelled, self.accountGeneration == gen else { return }
+                self.errors.show(tr("Could not add to the playlist."))
+            }
+        }
+        trackAction(task)
+    }
+
+    public func remove(_ track: Track, from card: Card) {
+        guard canEdit(card) else { return }
+        if card.isLocal {
+            if localFiles.removeSong(track.id, from: card.id) {
+                rebuildPlaylists()
+                collections[.playlist(card.id)]?.syncFromLocalFiles()
+            }
+            return
+        }
+        if let model = collections[.playlist(card.id)] {
+            model.remove(track)
+            return
+        }
+        guard let videoID = track.videoID, let itemID = track.playlistItemID, !itemID.isEmpty else { return }
+        let gen = accountGeneration
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.catalog.performAction(.removeFromPlaylist(id: card.id, videoID: videoID, itemID: itemID))
+                guard !Task.isCancelled, self.accountGeneration == gen else { return }
+                self.collections[.playlist(card.id)]?.syncPlaylistRemoved(track.id)
+            } catch {
+                guard !Task.isCancelled, self.accountGeneration == gen else { return }
+                self.errors.show(tr("Could not remove from the playlist."))
+            }
+        }
+        trackAction(task)
+    }
+
+    /// Creates or updates a local or YouTube Music playlist.
+    /// Returns an error message on failure, or `nil` on success (updating `lastSavedPlaylist`).
+    public func save(_ draft: PlaylistDraft) async -> String? {
+        let name = draft.name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !name.isEmpty else { return tr("Enter a playlist name.") }
+        let isLocal = draft.local || (draft.id?.hasPrefix("local:") ?? false)
+
+        if isLocal {
+            let savedCard: Card?
+            if let id = draft.id, !id.isEmpty {
+                savedCard = localFiles.updatePlaylist(
+                    id: id, name: name, description: draft.description,
+                    coverJPEG: draft.coverJPEG, removesCover: draft.removesCover
+                )
+            } else {
+                savedCard = localFiles.createPlaylist(
+                    name: name, description: draft.description,
+                    coverJPEG: draft.coverJPEG, first: draft.first
+                )
+            }
+            guard let savedCard else { return tr("Could not save the playlist.") }
+            lastSavedPlaylist = savedCard
+            rebuildPlaylists()
+            collections[.playlist(savedCard.id)]?.syncFromLocalFiles()
+            return nil
+        }
+
+        guard signedIn else {
+            return tr("Sign in to YouTube Music to edit playlists.")
         }
         do {
-            try save(saved, to: file)
-            failedToSave = false
+            if let id = draft.id, !id.isEmpty {
+                _ = try await catalog.performAction(
+                    .updatePlaylist(id: id, title: name, description: draft.description, visibility: draft.visibility)
+                )
+                let existing = accountPlaylists.first { $0.id == id }
+                let updated = Card(
+                    kind: .playlist, id: id, title: name, detail: existing?.detail ?? "",
+                    artworkURL: existing?.artworkURL, owned: true, description: draft.description,
+                    songCount: existing?.songCount ?? -1, visibility: draft.visibility
+                )
+                if let idx = accountPlaylists.firstIndex(where: { $0.id == id }) {
+                    accountPlaylists[idx] = updated
+                }
+                lastSavedPlaylist = updated
+                rebuildPlaylists()
+                collections[.playlist(id)]?.syncCard(updated)
+                return nil
+            } else {
+                let outcome = try await catalog.performAction(
+                    .createYouTubePlaylist(title: name, description: draft.description, visibility: draft.visibility)
+                )
+                guard let newID = outcome.playlistID, !newID.isEmpty else {
+                    return tr("Could not confirm playlist creation. Check your library before trying again.")
+                }
+                var songCount = 0
+                var artworkURL: String?
+                if let first = draft.first, let videoID = first.videoID {
+                    _ = try? await catalog.performAction(.addToPlaylist(id: newID, videoID: videoID))
+                    songCount = 1
+                    artworkURL = first.artworkURL
+                    rememberTracks([first])
+                }
+                let created = Card(
+                    kind: .playlist, id: newID, title: name, detail: "",
+                    artworkURL: artworkURL, owned: true, description: draft.description,
+                    songCount: songCount, visibility: draft.visibility
+                )
+                accountPlaylists.insert(created, at: 0)
+                lastSavedPlaylist = created
+                rebuildPlaylists()
+                return nil
+            }
         } catch {
-            failedToSave = true
+            return tr("Could not save the playlist.")
         }
     }
 
-    public func isLiked(_ id: String) -> Bool { saved.liked.contains(id) }
-
-    public func setLiked(_ track: Track, _ on: Bool) {
-        remember([track])
-        saved.liked.removeAll { $0 == track.id }
-        if on { saved.liked.insert(track.id, at: 0) }
-        commit()
-    }
-
-    public func played(_ track: Track) {
-        remember([track])
-        saved.recent.removeAll { $0 == track.id }
-        saved.recent.insert(track.id, at: 0)
-        saved.recent = Array(saved.recent.prefix(30))
-        commit()
-    }
-
-    @discardableResult
-    public func createPlaylist(_ title: String, tracks: [Track] = []) -> Playlist? {
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return nil }
-        remember(tracks)
-        let list = Playlist(id: "user-" + UUID().uuidString, title: String(name.prefix(100)),
-                            trackIDs: tracks.map(\.id))
-        saved.playlists.append(list)
-        commit()
-        return list
-    }
-
-    private func edit(_ id: String, _ change: (inout Playlist) -> Void) {
-        guard let index = saved.playlists.firstIndex(where: { $0.id == id }) else { return }
-        change(&saved.playlists[index])
-        commit()
-    }
-
-    public func rename(_ id: String, to title: String) {
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !name.isEmpty { edit(id) { $0.title = String(name.prefix(100)) } }
-    }
-
-    public func deletePlaylist(_ id: String) {
-        saved.playlists.removeAll { $0.id == id }
-        commit()
-    }
-
-    /// A song is in a playlist once.
-    public func add(_ track: Track, to id: String) {
-        remember([track])
-        edit(id) { if !$0.trackIDs.contains(track.id) { $0.trackIDs.append(track.id) } }
-    }
-
-    public func remove(_ track: String, from id: String) {
-        edit(id) { $0.trackIDs.removeAll { $0 == track } }
-    }
-
-    public func move(in id: String, from source: IndexSet, to destination: Int) {
-        edit(id) { list in
-            let valid = source.filter { list.trackIDs.indices.contains($0) }
-            guard !valid.isEmpty, (0...list.trackIDs.count).contains(destination) else { return }
-            let moved = valid.map { list.trackIDs[$0] }
-            let before = valid.filter { $0 < destination }.count
-            for index in valid.reversed() { list.trackIDs.remove(at: index) }
-            list.trackIDs.insert(contentsOf: moved, at: destination - before)
+    public func delete(_ card: Card) async {
+        guard card.kind == .playlist else { return }
+        if card.isLocal {
+            if localFiles.deletePlaylist(card.id) {
+                removePlaylistReferences(card.id)
+            }
+            return
+        }
+        if card.isSmart {
+            if smartPlaylists.remove(card.id) {
+                removePlaylistReferences(card.id)
+            }
+            return
+        }
+        guard card.owned, signedIn else { return }
+        do {
+            _ = try await catalog.performAction(.deletePlaylist(id: card.id))
+            accountPlaylists.removeAll { $0.id == card.id }
+            removePlaylistReferences(card.id)
+        } catch {
+            errors.show(tr("Could not delete the playlist."))
         }
     }
 
-    /// Copy a chosen file into the app. The original is left alone.
-    public func importFile(at source: URL, title: String?, artist: String?, album: String?,
-                           durationMs: Int) throws -> Track {
-        let track = try Self.copyIn(source, to: musicDirectory, title: title, artist: artist, album: album,
-                                    durationMs: durationMs)
-        add(track)
-        return track
-    }
+    // MARK: - Lookup & Share Links
 
-    func add(_ track: Track) {
-        saved.imports.append(track)
-        commit()
-    }
-
-    /// The part of an import that takes time, for any thread.
-    nonisolated static func copyIn(_ source: URL, to musicDirectory: URL, title: String?, artist: String?,
-                                   album: String?, durationMs: Int) throws -> Track {
-        guard durationMs > 0 else { throw CocoaError(.fileReadCorruptFile) }
-        let uuid = UUID().uuidString
-        let kind = source.pathExtension.lowercased()
-        let name = kind.isEmpty ? uuid : "\(uuid).\(kind)"
-        try FileManager.default.createDirectory(at: musicDirectory, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: source, to: musicDirectory.appendingPathComponent(name))
-        func text(_ value: String?, or fallback: String) -> String {
-            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmed.isEmpty ? fallback : trimmed
+    public func track(_ id: String) -> Track? {
+        if let local = localFiles.allSongs.first(where: { $0.id == id }) { return local }
+        if let remembered = knownTracks[id] { return remembered }
+        if let rec = recommendedSongs.first(where: { $0.id == id }) { return rec }
+        if let recent = recentlyPlayed.first(where: { $0.id == id }) { return recent }
+        for model in collections.values {
+            if let found = model.songs.first(where: { $0.id == id }) { return found }
         }
-        let albumName = text(album, or: "")
-        return Track(id: "file-" + uuid,
-                     title: text(title, or: source.deletingPathExtension().lastPathComponent),
-                     artist: text(artist, or: ""), album: albumName,
-                     albumID: albumName.isEmpty ? "" : "local-" + String(stableHash(albumName)),
-                     durationMs: durationMs, source: .file(name: name))
+        return nil
     }
 
-    public func url(of track: Track) -> URL? { Self.url(of: track, in: musicDirectory) }
-
-    nonisolated static func url(of track: Track, in musicDirectory: URL) -> URL? {
-        guard case let .file(name) = track.source, !name.contains("/"), name != ".." else { return nil }
-        return musicDirectory.appendingPathComponent(name)
+    public func shareLink(for card: Card) -> URL? {
+        YouTubeMusicLink.shareURL(for: card)
     }
 
-    public func deleteImport(_ id: String) {
-        guard let track = saved.imports.first(where: { $0.id == id }) else { return }
-        if let url = url(of: track) {
-            // and the picture kept beside it
-            for file in [url, url.appendingPathExtension("picture")] { try? FileManager.default.removeItem(at: file) }
+    public func shareLink(for track: Track) -> URL? {
+        YouTubeMusicLink.shareURL(for: track)
+    }
+
+    public func url(of track: Track) -> URL? {
+        localFiles.url(of: track)
+    }
+
+    public func recordAccountHistory(for track: Track) {
+        guard signedIn, let videoID = track.videoID else { return }
+        let task = Task { [catalog] in
+            _ = try? await catalog.performAction(.recordHistory(videoID: videoID))
         }
-        saved.imports.removeAll { $0.id == id }
-        saved.liked.removeAll { $0 == id }
-        saved.recent.removeAll { $0 == id }
-        for index in saved.playlists.indices { saved.playlists[index].trackIDs.removeAll { $0 == id } }
-        commit()
+        trackAction(task)
+    }
+
+    /// Filter a card list (albums, artists, playlists) with `SongQuery` semantics.
+    public func filteredCards(_ cards: [Card], query: String) -> [Card] {
+        let parsed = SongQuery(query)
+        guard !parsed.isEmpty else { return cards }
+        let cache = TextMatch.FoldCache()
+        return cards.filter { parsed.matchesAny([$0.title, $0.detail, $0.description], cache: cache) }
+    }
+
+    // MARK: - Test Waiters
+
+    public func waitForHome() async {
+        if let task = homeTask { await task.value }
+    }
+
+    public func waitForCollections() async {
+        if let task = collectionsTask { await task.value }
+    }
+
+    public func waitForActions() async {
+        let current = actionTasks
+        for task in current { await task.value }
+    }
+
+    // MARK: - Internal Coordination with CollectionModel
+
+    func rememberTracks(_ tracks: [Track]) {
+        for track in tracks { knownTracks[track.id] = track }
+    }
+
+    func syncRatings(from tracks: [Track]) {
+        var changed = false
+        for track in tracks where track.isYouTubeMusic {
+            if let liked = track.liked {
+                if liked { changed = likedIDs.insert(track.id).inserted || changed }
+                else { changed = (likedIDs.remove(track.id) != nil) || changed }
+            }
+            if let disliked = track.disliked {
+                if disliked { changed = dislikedIDs.insert(track.id).inserted || changed }
+                else { changed = (dislikedIDs.remove(track.id) != nil) || changed }
+            }
+            if let saved = track.saved {
+                if saved { changed = savedIDs.insert(track.id).inserted || changed }
+                else { changed = (savedIDs.remove(track.id) != nil) || changed }
+            }
+        }
+        if changed { ratingVersion += 1 }
+    }
+
+    func updateSavedSongs(_ tracks: [Track]) {
+        savedIDs = Set(tracks.map(\.id))
+        savedSongTotal = tracks.count
+        ratingVersion += 1
+    }
+
+    func updateLikedSongs(_ tracks: [Track]) {
+        likedIDs = Set(tracks.map(\.id))
+        ratingVersion += 1
+    }
+
+    func applyAlbumSaved(_ card: Card, saved: Bool) {
+        if saved {
+            if !libraryAlbums.contains(where: { $0.id == card.id }) {
+                libraryAlbums.insert(card, at: 0)
+            }
+        } else {
+            libraryAlbums.removeAll { $0.id == card.id }
+        }
+    }
+
+    func applyPlaylistSaved(_ card: Card, saved: Bool) {
+        if saved {
+            if !accountPlaylists.contains(where: { $0.id == card.id }) {
+                accountPlaylists.insert(card, at: 0)
+                rebuildPlaylists()
+            }
+        } else {
+            accountPlaylists.removeAll { $0.id == card.id }
+            rebuildPlaylists()
+        }
+    }
+
+    func applyArtistSubscribed(_ card: Card, subscribed: Bool) {
+        if subscribed {
+            if !libraryArtists.contains(where: { $0.id == card.id }) {
+                libraryArtists.insert(card, at: 0)
+            }
+        } else {
+            libraryArtists.removeAll { $0.id == card.id }
+        }
+    }
+
+    func cachedArtistSongsPlaylistID(for artistID: String) -> String? {
+        collections[.artist(artistID)]?.cachedSongsPlaylistID
+    }
+
+    func cachedArtistVideosPlaylistID(for artistID: String) -> String? {
+        collections[.artist(artistID)]?.cachedVideosPlaylistID
+    }
+
+    // MARK: - Private Fetching & State Updates
+
+    private func fetchHome(continuation cursor: String?, generation: Int) async {
+        let more = cursor != nil
+        do {
+            let page = try await catalog.home(continuation: cursor)
+            guard !Task.isCancelled, accountGeneration == generation else { return }
+            let next = page.continuation
+            homeContinuation = (next != nil && next != cursor) ? next : nil
+            applyHomeShelves(page.shelves, append: more)
+            loadingHome = false
+            loadingMoreHome = false
+            homeFailed = false
+            homeLoaded = true
+        } catch {
+            guard !Task.isCancelled, accountGeneration == generation else { return }
+            loadingHome = false
+            loadingMoreHome = false
+            if !more { homeFailed = true }
+            errors.show(tr("Could not load Home."))
+        }
+    }
+
+    private func applyHomeShelves(_ shelves: [CatalogShelf], append: Bool) {
+        var newSongs: [Track] = append ? recommendedSongs : []
+        var newRecent: [Track] = append ? recentlyPlayed : []
+        var newPlaylists: [Card] = append ? recommendedPlaylists : []
+        var newAlbums: [Card] = append ? recommendedAlbums : []
+        var newArtists: [Card] = append ? recommendedArtists : []
+
+        var seenSongs = Set(newSongs.map(\.id))
+        var seenRecent = Set(newRecent.map(\.id))
+        var seenPlaylists = Set(newPlaylists.map(\.id))
+        var seenAlbums = Set(newAlbums.map(\.id))
+        var seenArtists = Set(newArtists.map(\.id))
+
+        for shelf in shelves {
+            let isListenAgain = Self.isRecentShelf(shelf.title)
+            for item in shelf.items {
+                switch item {
+                case let .track(track):
+                    knownTracks[track.id] = track
+                    if isListenAgain {
+                        if seenRecent.insert(track.id).inserted { newRecent.append(track) }
+                    } else {
+                        if seenSongs.insert(track.id).inserted { newSongs.append(track) }
+                    }
+                case let .card(card):
+                    switch card.kind {
+                    case .playlist:
+                        if seenPlaylists.insert(card.id).inserted { newPlaylists.append(card) }
+                    case .album:
+                        if seenAlbums.insert(card.id).inserted { newAlbums.append(card) }
+                    case .artist:
+                        if seenArtists.insert(card.id).inserted { newArtists.append(card) }
+                    }
+                }
+            }
+        }
+
+        recommendedSongs = newSongs
+        recentlyPlayed = newRecent
+        recommendedPlaylists = newPlaylists
+        recommendedAlbums = newAlbums
+        recommendedArtists = newArtists
+        syncRatings(from: newSongs + newRecent)
+    }
+
+    private static func isRecentShelf(_ title: String) -> Bool {
+        let lower = title.lowercased()
+        return lower.contains("listen again")
+            || lower.contains("recently played")
+            || lower.contains("replay")
+            || title.contains("もう一度聴く")
+            || title.contains("最近再生")
+    }
+
+    private func fetchAccountCollections(generation: Int) async {
+        async let playlistsResult: Result<[Card], Error> = {
+            do { return .success(try await self.loadAllLibrary(.playlists)) } catch { return .failure(error) }
+        }()
+        async let albumsResult: Result<[Card], Error> = {
+            do { return .success(try await self.loadAllLibrary(.albums)) } catch { return .failure(error) }
+        }()
+        async let artistsResult: Result<[Card], Error> = {
+            do { return .success(try await self.loadAllLibrary(.artists)) } catch { return .failure(error) }
+        }()
+
+        let (pRes, alRes, arRes) = await (playlistsResult, albumsResult, artistsResult)
+        guard !Task.isCancelled, accountGeneration == generation else { return }
+
+        if case let .success(loadedPlaylists) = pRes {
+            accountPlaylists = loadedPlaylists
+            rebuildPlaylists()
+            let missingCountIDs = loadedPlaylists.filter { $0.songCount < 0 }.map(\.id)
+            if !missingCountIDs.isEmpty,
+               let counts = try? await catalog.playlistCounts(ids: missingCountIDs),
+               !Task.isCancelled, accountGeneration == generation {
+                for i in accountPlaylists.indices {
+                    if let count = counts[accountPlaylists[i].id] {
+                        accountPlaylists[i].songCount = count
+                    }
+                }
+                rebuildPlaylists()
+            }
+        }
+        loadingPlaylists = false
+
+        if case let .success(loadedAlbums) = alRes { libraryAlbums = loadedAlbums }
+        loadingLibraryAlbums = false
+
+        if case let .success(loadedArtists) = arRes { libraryArtists = loadedArtists }
+        loadingLibraryArtists = false
+    }
+
+    private func loadAllLibrary(_ kind: LibraryKind) async throws -> [Card] {
+        var collected: [Card] = []
+        var seen = Set<String>()
+        var cursor: String?
+        for _ in 0..<25 {
+            let page = try await catalog.library(kind, continuation: cursor)
+            for card in page.cards where seen.insert(card.id).inserted {
+                collected.append(card)
+            }
+            guard let next = page.continuation, next != cursor else { break }
+            cursor = next
+        }
+        return collected
+    }
+
+    private func runRatingToggle(track: Track, videoID: String, kind: RatingChange, target: Bool) {
+        let gen = accountGeneration
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                switch kind {
+                case .liked: self.pendingLiked.remove(track.id)
+                case .disliked: self.pendingDisliked.remove(track.id)
+                case .saved: self.pendingSaved.remove(track.id)
+                }
+            }
+            let action: CatalogAction
+            switch kind {
+            case .liked: action = .like(videoID: videoID, target)
+            case .disliked: action = .dislike(videoID: videoID, target)
+            case .saved: action = .saveSong(videoID: videoID, albumID: track.albumID, target)
+            }
+            do {
+                let outcome = try await self.catalog.performAction(action)
+                guard !Task.isCancelled, self.accountGeneration == gen else { return }
+                let confirmed = outcome.confirmed ?? target
+                switch kind {
+                case .liked:
+                    if confirmed {
+                        self.likedIDs.insert(track.id)
+                        self.dislikedIDs.remove(track.id)
+                    } else {
+                        self.likedIDs.remove(track.id)
+                    }
+                    self.collections[.likedSongs]?.syncLikedChange(track, liked: confirmed)
+                case .disliked:
+                    if confirmed {
+                        self.dislikedIDs.insert(track.id)
+                        self.likedIDs.remove(track.id)
+                        self.collections[.likedSongs]?.syncLikedChange(track, liked: false)
+                    } else {
+                        self.dislikedIDs.remove(track.id)
+                    }
+                case .saved:
+                    if confirmed {
+                        if self.savedIDs.insert(track.id).inserted {
+                            self.savedSongTotal = self.savedSongTotal < 0 ? self.savedIDs.count : self.savedSongTotal + 1
+                        }
+                    } else {
+                        if self.savedIDs.remove(track.id) != nil, self.savedSongTotal > 0 {
+                            self.savedSongTotal -= 1
+                        }
+                    }
+                    self.collections[.savedSongs]?.syncSavedChange(track, saved: confirmed)
+                }
+                self.ratingVersion += 1
+            } catch {
+                guard !Task.isCancelled, self.accountGeneration == gen else { return }
+                switch kind {
+                case .liked: self.errors.show(tr("Could not update liked status."))
+                case .disliked: self.errors.show(tr("Could not update song rating."))
+                case .saved: self.errors.show(tr("Could not update saved songs."))
+                }
+            }
+        }
+        trackAction(task)
+    }
+
+    private func rebuildPlaylists() {
+        var combined: [Card] = []
+        var seen = Set<String>()
+        for card in accountPlaylists + localFiles.playlists + smartPlaylists.playlists {
+            if seen.insert(card.id).inserted { combined.append(card) }
+        }
+        playlists = combined
+        rebuildPinned()
+    }
+
+    private func rebuildPinned() {
+        let byID = Dictionary(uniqueKeysWithValues: playlists.map { ($0.id, $0) })
+        pinnedPlaylists = pinnedIDs.compactMap { byID[$0] }
+    }
+
+    private func removePlaylistReferences(_ id: String) {
+        collections.removeValue(forKey: .playlist(id))
+        if pinnedIDs.contains(id) {
+            pinnedIDs.removeAll { $0 == id }
+            savePins()
+        }
+        rebuildPlaylists()
+    }
+
+    private func trackAction(_ task: Task<Void, Never>) {
+        actionTasks.removeAll { $0.isCancelled }
+        actionTasks.append(task)
+    }
+
+    private func loadPins() {
+        guard let pinsURL, let loaded = loadJSON([String].self, from: pinsURL) else { return }
+        pinnedIDs = loaded
+    }
+
+    private func savePins() {
+        guard let pinsURL else { return }
+        try? saveJSON(pinnedIDs, to: pinsURL)
     }
 }

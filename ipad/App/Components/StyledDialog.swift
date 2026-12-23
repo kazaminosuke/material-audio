@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import SwiftUI
+
+/// Material 3 modal dialog over a scrim (`qml/components/StyledDialog.qml`, `contract.md` §6):
+/// headline with optional `ShapeIcon`, body, extra content, and right-aligned
+/// buttons where the first button in `buttons` is right-most.
+struct StyledDialog<Content: View, Buttons: View>: View {
+    @Environment(\.scheme) private var colors
+    @Environment(\.stillness) private var still
+
+    let headline: String
+    let symbol: String
+    let iconShape: String
+    let bodyText: String
+    let width: CGFloat
+    let onDismiss: () -> Void
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let buttons: () -> Buttons
+
+    @State private var shown = false
+
+    init(
+        _ headline: String,
+        symbol: String = "",
+        iconShape: String = "cookie9",
+        body: String = "",
+        width: CGFloat = 440,
+        onDismiss: @escaping () -> Void,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder buttons: @escaping () -> Buttons
+    ) {
+        self.headline = headline
+        self.symbol = symbol
+        self.iconShape = iconShape
+        self.bodyText = body
+        self.width = width
+        self.onDismiss = onDismiss
+        self.content = content
+        self.buttons = buttons
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let maxDialogWidth = min(width, max(240, proxy.size.width - 48))
+            ZStack {
+                colors.scrimOverlay
+                    .ignoresSafeArea()
+                    .opacity(shown ? 1 : 0)
+                    .animation(Motion.animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.150), still: still), value: shown)
+                    .onTapGesture { dismiss() }
+
+                VStack(alignment: .leading, spacing: 16) {
+                    if !headline.isEmpty {
+                        HStack(alignment: .center, spacing: 12) {
+                            if !symbol.isEmpty {
+                                ShapeIcon(symbol, shape: iconShape, size: 40, iconSize: 21)
+                            }
+                            TitleText(headline, size: Appearance.fontSize.huge, color: colors.onSurface, lines: nil)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+
+                    if !bodyText.isEmpty {
+                        StyledText(bodyText, color: colors.onSurfaceVariant, lines: nil)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if Content.self != EmptyView.self {
+                        VStack(alignment: .leading, spacing: 12) {
+                            content()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    RightToLeftRow(spacing: 8) {
+                        buttons()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.top, 8)
+                }
+                .padding(24)
+                .frame(width: maxDialogWidth)
+                .background(
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .fill(colors.surfaceContainerHigh)
+                )
+                .opacity(shown ? 1 : 0)
+                .scaleEffect(shown ? 1 : 0.9)
+                .animation(Motion.animation(.linear(duration: shown ? 0.150 : 0.120), still: still), value: shown)
+                .animation(Motion.animation(Motion.expressiveFastSpatial(0.350), still: still), value: shown)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .onAppear {
+            if still.performance {
+                shown = true
+            } else {
+                shown = true
+            }
+        }
+        .onKeyPress(.escape) {
+            dismiss()
+            return .handled
+        }
+    }
+
+    private func dismiss() {
+        onDismiss()
+    }
+}
+
+extension StyledDialog where Content == EmptyView {
+    init(
+        _ headline: String,
+        symbol: String = "",
+        iconShape: String = "cookie9",
+        body: String = "",
+        width: CGFloat = 440,
+        onDismiss: @escaping () -> Void,
+        @ViewBuilder buttons: @escaping () -> Buttons
+    ) {
+        self.init(
+            headline,
+            symbol: symbol,
+            iconShape: iconShape,
+            body: body,
+            width: width,
+            onDismiss: onDismiss,
+            content: { EmptyView() },
+            buttons: buttons
+        )
+    }
+}
+
+/// Places children from right to left (first child right-most) without flipping
+/// their internal text or icon layout direction, matching `StyledDialog.qml`.
+private struct RightToLeftRow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        var totalWidth: CGFloat = 0
+        var maxHeight: CGFloat = 0
+        for (idx, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.unspecified)
+            if idx > 0 { totalWidth += spacing }
+            totalWidth += size.width
+            maxHeight = max(maxHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? totalWidth, height: maxHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var rightEdge = bounds.maxX
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            let x = rightEdge - size.width
+            let y = bounds.midY - size.height / 2
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            rightEdge = x - spacing
+        }
+    }
+}

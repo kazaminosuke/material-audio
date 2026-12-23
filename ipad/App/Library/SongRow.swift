@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import SwiftUI
+
+/// One song in a list: number or play glyph, artwork, title and artists, the
+/// star and more buttons, and the time. Hovered, the card grows a little on a
+/// spring, and it stays grown while its song is the one playing (qml/library/SongRow.qml).
+struct SongRow: View {
+    let index: Int
+    let song: Track
+    let songs: [Track]
+    var context: PlayContext?
+    var showsNumber: Bool
+    var fromSearch: Bool
+    var allowsPlaylistRemoval: Bool
+    var removalPlaylist: Card?
+    var artworkWanted: Bool
+
+    init(
+        index: Int,
+        song: Track,
+        songs: [Track],
+        context: PlayContext? = nil,
+        showsNumber: Bool = true,
+        fromSearch: Bool = false,
+        allowsPlaylistRemoval: Bool = false,
+        removalPlaylist: Card? = nil,
+        artworkWanted: Bool = true
+    ) {
+        self.index = index
+        self.song = song
+        self.songs = songs
+        self.context = context
+        self.showsNumber = showsNumber
+        self.fromSearch = fromSearch
+        self.allowsPlaylistRemoval = allowsPlaylistRemoval
+        self.removalPlaylist = removalPlaylist
+        self.artworkWanted = artworkWanted
+    }
+
+    @Environment(AppModel.self) private var app
+    @Environment(UiState.self) private var ui
+    @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
+    @State private var hovered = false
+    @State private var rowWidth: CGFloat = 600
+    @State private var starBurstScale: CGFloat = 0.3
+    @State private var starBurstAngle: Double = -40
+    @State private var starBurstOpacity: Double = 0
+    @State private var starPopTask: Task<Void, Never>?
+
+    private var isCurrent: Bool {
+        app.player.hasSong && app.player.current?.id == song.id
+    }
+
+    private var saved: Bool {
+        app.library.isSaved(song)
+    }
+
+    private var expanded: Bool {
+        hovered || isCurrent
+    }
+
+    private func menuEntries() -> [MenuEntry] {
+        SongOptionsMenu.entries(
+            for: song,
+            allowsPlaylistRemoval: allowsPlaylistRemoval,
+            removalPlaylist: removalPlaylist,
+            app: app,
+            ui: ui
+        )
+    }
+
+    private func playRow() {
+        if fromSearch {
+            app.search.played(song)
+        }
+        app.player.play(songs, at: index, from: context)
+    }
+
+    private func triggerStarPop() {
+        guard !still.performance else { return }
+        starPopTask?.cancel()
+        starBurstScale = 0.3
+        starBurstAngle = -40
+        starBurstOpacity = 0
+        starPopTask = Task { @MainActor in
+            withAnimation(Motion.outBack(0.42, overshoot: 2)) {
+                starBurstScale = 1.15
+            }
+            withAnimation(.easeOut(duration: 0.52)) {
+                starBurstAngle = 40
+            }
+            withAnimation(.linear(duration: 0.09)) {
+                starBurstOpacity = 1
+            }
+            try? await Task.sleep(for: .milliseconds(90))
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.26)) {
+                starBurstOpacity = 0
+            }
+        }
+    }
+
+    var body: some View {
+        Button(action: playRow) {
+            HStack(spacing: 0) {
+                if showsNumber {
+                    numberSlot
+                        .frame(width: 22, height: 58)
+                }
+
+                // Artwork 44x44 with optional live CompactMeter overlay
+                ZStack {
+                    if artworkWanted {
+                        ArtworkImage(
+                            song.artworkURL,
+                            radius: 6,
+                            placeholder: "music_note",
+                            fallbackKey: song.id
+                        )
+                    } else {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(colors.surfaceContainerHigh)
+                    }
+
+                    if isCurrent && app.settings.visualizersEnabled && app.settings.trackListVisualizer {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.black.opacity(0.34))
+                        CompactMeter(active: app.player.playing)
+                            .frame(width: 26, height: 22)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .opacity(song.isPlayable ? 1 : 0.38)
+                .padding(.leading, showsNumber ? 12 : 0)
+
+                // Title & subtitle
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        StyledText(
+                            song.title,
+                            size: Appearance.fontSize.small,
+                            weight: isCurrent ? .semibold : .regular,
+                            color: isCurrent ? colors.primary : colors.onSurface,
+                            lines: 1
+                        )
+
+                        if song.isExplicit {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(colors.surfaceContainerHighest)
+                                StyledText(
+                                    "E",
+                                    size: 9,
+                                    weight: .bold,
+                                    color: colors.onSurfaceVariant,
+                                    lines: 1
+                                )
+                            }
+                            .frame(width: 14, height: 14)
+                        }
+                    }
+                    StyledText(
+                        Format.joined([song.artist, song.album], " — "),
+                        size: Appearance.fontSize.smaller,
+                        color: colors.onSurfaceVariant,
+                        lines: 1
+                    )
+                }
+                .opacity(song.isPlayable ? 1 : 0.38)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 12)
+                .padding(.trailing, 8)
+
+                // Star + More buttons
+                HStack(spacing: 2) {
+                    if !song.isLocalFile {
+                        let starTooltip = song.videoID != nil
+                            ? (saved ? tr("Remove from Library") : tr("Save to Library"))
+                            : (saved ? tr("Remove from Favourite Songs") : tr("Add to Favourite Songs"))
+                        ZStack {
+                            MaterialShape(still.noShapes ? "circle" : "sunny")
+                                .fill(colors.primaryContainer)
+                                .frame(width: 40, height: 40)
+                                .scaleEffect(starBurstScale)
+                                .rotationEffect(.degrees(starBurstAngle))
+                                .opacity(starBurstOpacity)
+                                .allowsHitTesting(false)
+
+                            IconButton(
+                                "star",
+                                label: starTooltip,
+                                size: 28,
+                                iconSize: 18,
+                                toggled: saved,
+                                color: saved ? colors.primary : colors.onSurfaceVariant,
+                                burst: saved ? nil : "hearts"
+                            ) {
+                                if !saved {
+                                    triggerStarPop()
+                                }
+                                app.library.toggleSaved(song)
+                            }
+                        }
+                        .frame(width: 28, height: 28)
+                    }
+
+                    MenuButton(
+                        "more_horiz",
+                        label: tr("More"),
+                        size: 28,
+                        iconSize: 18,
+                        entries: menuEntries
+                    )
+                }
+                .padding(.trailing, song.durationMs > 0 ? 12 : 0)
+
+                if song.durationMs > 0 {
+                    StyledText(
+                        Format.playbackTime(song.durationMs),
+                        size: Appearance.fontSize.smaller,
+                        color: colors.onSurfaceVariant,
+                        lines: 1,
+                        tabular: true
+                    )
+                    .frame(width: 42, alignment: .trailing)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 58)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isCurrent ? colors.primary.opacity(0.07)
+                            : hovered ? colors.onSurface.opacity(0.05)
+                            : colors.onSurface.opacity(0)
+                    )
+                    .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
+                    .animation(still.performance ? nil : .easeOut(duration: 0.12), value: isCurrent)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(SongRowButtonStyle(expanded: expanded, rowWidth: rowWidth, still: still))
+        .zIndex(expanded ? 2 : 1)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { rowWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { _, w in rowWidth = w }
+            }
+        )
+        .onHover { hovered = $0 }
+        .onMenuRequest(menuEntries)
+        .onDisappear { starPopTask?.cancel() }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Format.joined([song.title, song.artist], ", "))
+    }
+
+    @ViewBuilder
+    private var numberSlot: some View {
+        ZStack(alignment: .trailing) {
+            if isCurrent && !hovered {
+                PlayingCookie(active: app.player.playing)
+                    .offset(x: 3)
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+            }
+
+            if hovered || isCurrent {
+                Symbol(
+                    hovered ? "play_arrow" : "volume_up",
+                    size: 16,
+                    fill: 1,
+                    color: hovered ? colors.onSurface : colors.onPrimaryContainer
+                )
+                .offset(x: 3)
+                .transition(.opacity)
+            } else {
+                StyledText(
+                    "\(index + 1)",
+                    size: Appearance.fontSize.smaller,
+                    color: colors.onSurfaceVariant,
+                    lines: 1,
+                    tabular: true
+                )
+                .transition(.opacity)
+            }
+        }
+        .animation(still.performance ? nil : Motion.fast, value: hovered)
+        .animation(still.performance ? nil : Motion.fast, value: isCurrent)
+    }
+}
+
+private struct PlayingCookie: View {
+    let active: Bool
+
+    @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
+
+    var body: some View {
+        if active && !still.reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                let t = context.date.timeIntervalSinceReferenceDate
+                let angle = (t * 30).truncatingRemainder(dividingBy: 360)
+                let pulse = 1 + 0.12 * sin(t * 0.9 * 7)
+                MaterialShape(still.noShapes ? "circle" : "cookie6")
+                    .fill(colors.primaryContainer)
+                    .frame(width: 24, height: 24)
+                    .rotationEffect(.degrees(angle))
+                    .scaleEffect(pulse)
+            }
+        } else {
+            MaterialShape(still.noShapes ? "circle" : "cookie6")
+                .fill(colors.primaryContainer)
+                .frame(width: 24, height: 24)
+        }
+    }
+}
+
+private struct SongRowButtonStyle: ButtonStyle {
+    let expanded: Bool
+    let rowWidth: CGFloat
+    let still: Stillness
+
+    func makeBody(configuration: Configuration) -> some View {
+        let baseScale = expanded ? 1 + min(0.025, 10 / max(rowWidth, 1)) : 1
+        let scale = baseScale - (configuration.isPressed ? 0.012 : 0)
+        configuration.label
+            .scaleEffect(scale)
+            .animation(still.performance ? nil : Motion.bounce, value: scale)
+    }
+}

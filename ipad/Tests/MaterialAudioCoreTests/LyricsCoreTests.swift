@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
+import XCTest
+@testable import MaterialAudioCore
+
+private final class StubLyricsProvider: LyricsProviderClient, @unchecked Sendable {
+    var youtube: [String: String] = [:]
+    var external: [String: String] = [:]
+    var candidates: String = #"{"items":[],"unreachable":[]}"#
+    var externalQueries: [ExternalLyricsQuery] = []
+
+    func youtubeLyrics(videoID: String) async throws -> String {
+        guard let reply = youtube[videoID] else { throw URLError(.resourceUnavailable) }
+        return reply
+    }
+
+    func externalLyrics(query: ExternalLyricsQuery) async throws -> String {
+        externalQueries.append(query)
+        guard let reply = external[query.videoID ?? query.title] else {
+            throw URLError(.resourceUnavailable)
+        }
+        return reply
+    }
+
+    func lyricsCandidates(query: ExternalLyricsQuery) async throws -> String {
+        candidates
+    }
+}
+
+private func makeCoreTempDir() -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("ma-lyrics-" + UUID().uuidString)
+    try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+final class LyricsCoreTests: XCTestCase {
+    func testTTMLRoundTripPreservesWordsBackingDuetAndProvider() {
+        let original = Lyrics(lines: [
+            LyricLine(
+                startMs: 1000, endMs: 4000, text: "Hello world",
+                words: [
+                    LyricWord(startMs: 1000, endMs: 2200, at: 0, length: 5),
+                    LyricWord(startMs: 2300, endMs: 4000, at: 6, length: 5),
+                ],
+                hasKnownEnd: true,
+                background: "oh yeah",
+                backgroundWords: [
+                    LyricWord(startMs: 3000, endMs: 3600, at: 0, length: 2),
+                    LyricWord(startMs: 3600, endMs: 4200, at: 3, length: 4),
+                ],
+                alternate: false
+            ),
+            LyricLine(startMs: 5000, endMs: 7000, text: "Answer back", hasKnownEnd: true, alternate: true),
+        ], synchronized: true, provider: "AMLL")
+
+        let data = original.toTtml()!
+        let parsed = Lyrics.fromTtml(String(decoding: data, as: UTF8.self))!
+        XCTAssertTrue(parsed.synchronized)
+        XCTAssertEqual(parsed.provider, "AMLL")
+        XCTAssertEqual(parsed.lines.count, 2)
+        XCTAssertEqual(parsed.lines[0].text, "Hello world")
+        XCTAssertEqual(parsed.lines[0].words.count, 2)
+        XCTAssertEqual(parsed.lines[0].background, "oh yeah")
+        XCTAssertEqual(parsed.lines[0].backgroundWords.count, 2)
+        XCTAssertFalse(parsed.lines[0].alternate)
+        XCTAssertTrue(parsed.lines[1].alternate)
+    }
+
+    func testTTMLRejectsDTDAndSequentialTimeContainer() {
+        XCTAssertNil(Lyrics.fromTtml("<!DOCTYPE tt><tt><body><div><p>hi</p></div></body></tt>"))
+        XCTAssertNil(Lyrics.fromTtml(#"<tt xmlns="http://www.w3.org/ns/ttml"><body timeContainer="seq"><div><p begin="1s">hi</p></div></body></tt>"#))
+    }
+
+    func testDropCreditsMarkRestsAndLanguageDetection() {
+        var lyrics = Lyrics(lines: [
+            LyricLine(startMs: 0, endMs: 1000, text: "Song - Singer"),
+            LyricLine(startMs: 1000, endMs: 2000, text: "作詞：誰か"),
+            LyricLine(startMs: 8000, endMs: 10_000, text: "君は空を見上げた", hasKnownEnd: true),
+            LyricLine(startMs: 20_000, endMs: 23_000, text: "星が光る夜", hasKnownEnd: true),
+            LyricLine(startMs: 24_000, endMs: 25_000, text: "Mixed by Someone"),
+        ], synchronized: true)
+        lyrics.dropCredits(title: "Song", artists: "Singer")
+        XCTAssertEqual(lyrics.lines.map(\.text), ["君は空を見上げた", "星が光る夜"])
+        XCTAssertEqual(Lyrics.languageOf(lyrics.lines.map(\.text)), "ja")
+
+        lyrics.markRests(durationMs: 35_000)
+        // Intro rest (0..8000), interlude rest (10000..20000), outro rest (23000..35000).
+        XCTAssertEqual(lyrics.lines.filter(\.rest).count, 3)
+
+        XCTAssertEqual(Lyrics.languageOf(["the night is young and you are my star"]), "en")
+        XCTAssertEqual(Lyrics.languageOf(["사랑해 나의 별"]), "ko")
+        XCTAssertEqual(Lyrics.languageOf(["Привет мир"]), "ru")
+    }
+
+    func testCoincidentLinesSungRangeWordIndexAndNextChange() {
+        let lyrics = Lyrics(lines: [
+            LyricLine(startMs: 1000, endMs: 5000, text: "First", words: [
+                LyricWord(startMs: 1000, endMs: 2500, at: 0, length: 5),
+            ], hasKnownEnd: true),
+            LyricLine(startMs: 3000, endMs: 6000, text: "Second", hasKnownEnd: true),
+            LyricLine(startMs: 3000, endMs: 6000, text: "Harmony", hasKnownEnd: true, alternate: true),
+        ], synchronized: true)
+
+        XCTAssertEqual(lyrics.lineIndex(at: 3500), 1)
+        // Line 0 still overlaps by >= 700 ms past line 1's start, and line 2 is coincident with line 1.
+        XCTAssertEqual(lyrics.sungLines(index: 1, at: 3500), 0 ... 2)
+        XCTAssertEqual(lyrics.wordIndex(line: 0, at: 1500), 0)
+        XCTAssertNil(lyrics.wordIndex(line: 0, at: 2600))
+        XCTAssertEqual(lyrics.nextChange(index: 0, at: 1500), 2500)
+    }
+
+    @MainActor
+    func testSongLyricsLoadingDelayAttachDetachAndPreview() async throws {
+        let dir = makeCoreTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = Settings(directory: dir)
+        let store = LyricsStore(directory: dir.appendingPathComponent("Lyrics", isDirectory: true))
+        let client = StubLyricsProvider()
+        let track = Track(id: "yt1", title: "Star", artist: "Miku", durationMs: 30_000, source: .youtube("yt1"))
+
+        client.youtube["yt1"] = #"{"source":"YouTube Music","timed":true,"lines":[{"startMs":1000,"endMs":4000,"text":"君は空へ"},{"startMs":5000,"endMs":8000,"text":"星を見る"}]}"#
+        client.external["yt1"] = #"{"provider":"AMLL","syncedLyrics":"[00:01.00]<00:01.00>君は <00:02.00>空へ<00:04.00>\n[00:05.00]<00:05.00>星を <00:06.00>見る<00:08.00>"}"#
+
+        var sought: [Int] = []
+        var exactPos = 2500.0
+        var errors: [String] = []
+        let songLyrics = SongLyrics(
+            settings: settings, store: store, providerClient: client,
+            exactPositionMs: { exactPos },
+            seek: { sought.append($0) },
+            reportError: { errors.append($0) }
+        )
+
+        songLyrics.trackChanged(to: track, durationMs: 30_000)
+        await songLyrics.waitForLoad()
+
+        XCTAssertTrue(songLyrics.has)
+        XCTAssertTrue(songLyrics.synchronized)
+        XCTAssertEqual(songLyrics.provider, "AMLL")
+        XCTAssertEqual(songLyrics.shown?.timing, .word)
+
+        // Per-song delay + global offset affect playheadMs, activeIndex, lineText, and seek.
+        songLyrics.delayMs = 500
+        settings.lyricsGlobalOffsetMs = 200
+        XCTAssertEqual(songLyrics.offsetMs, 700)
+        XCTAssertEqual(songLyrics.playheadMs(), 1800)
+        XCTAssertEqual(songLyrics.lineText(atMs: 2500), "君は 空へ")
+        songLyrics.seek(toLine: 1)
+        XCTAssertEqual(sought, [5700])
+
+        // Automatic preview is overridden when user sets a non-zero manual delay.
+        let autoLyrics = Lyrics(lines: [LyricLine(startMs: 500, endMs: 3500, text: "auto")], synchronized: true)
+        songLyrics.preview(autoLyrics, origin: .automatic)
+        XCTAssertTrue(songLyrics.previewing)
+        XCTAssertEqual(songLyrics.delayMs, 0)
+        songLyrics.delayMs = 300
+        XCTAssertFalse(songLyrics.previewing)
+        XCTAssertEqual(songLyrics.delayMs, 300)
+
+        // Attach local LRC file and detach back to remote.
+        let lrcURL = dir.appendingPathComponent("custom.lrc")
+        try Data("[00:02.00]添付された歌詞".utf8).write(to: lrcURL)
+        XCTAssertTrue(songLyrics.attach(file: lrcURL))
+        await songLyrics.waitForLoad()
+        XCTAssertTrue(songLyrics.hasLocal)
+        XCTAssertEqual(songLyrics.lines.first?.text, "添付された歌詞")
+
+        let badURL = dir.appendingPathComponent("empty.lrc")
+        try Data("   ".utf8).write(to: badURL)
+        XCTAssertFalse(songLyrics.attach(file: badURL))
+        XCTAssertFalse(errors.isEmpty)
+
+        songLyrics.detachLocal()
+        await songLyrics.waitForLoad()
+        XCTAssertFalse(songLyrics.hasLocal)
+        XCTAssertEqual(songLyrics.provider, "AMLL")
+
+        exactPos = 6000
+        songLyrics.playbackUpdated(positionMs: 6000, durationMs: 30_000, playing: true, loading: false)
+        XCTAssertEqual(songLyrics.activeIndex, 1)
+    }
+}

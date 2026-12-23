@@ -1,0 +1,4 @@
+module CMaterialColor {
+    header "CMaterialColor.h"
+    export *
+}

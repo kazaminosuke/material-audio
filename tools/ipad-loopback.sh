@@ -14,7 +14,7 @@ trap '[[ -z $server ]] || { pkill -P "$server"; kill "$server"; } 2>/dev/null ||
 core=(cargo test --manifest-path "$root/spotify-core/Cargo.toml" --locked --no-default-features --features capi --lib)
 "${core[@]}" --no-run
 # the Swift package links the release library
-cargo build --manifest-path "$root/spotify-core/Cargo.toml" --locked --release --no-default-features --features capi
+cargo build --manifest-path "$root/spotify-core/Cargo.toml" --locked --release --no-default-features --features capi,lyric-timing
 SA01_ADDRESS_FILE="$work/address" "${core[@]}" -- --ignored --exact ai_offload::tests::serve_for_the_ipad_client &
 server=$!
 for _ in $(seq 300); do

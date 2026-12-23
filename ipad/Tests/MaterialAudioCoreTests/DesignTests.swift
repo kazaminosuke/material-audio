@@ -4,8 +4,8 @@ import XCTest
 
 final class DesignTests: XCTestCase {
     func testSixSpringsAndReducedMotion() {
-        XCTAssertEqual(Motion.allCases.count, 6)
-        for motion in Motion.allCases {
+        XCTAssertEqual(MotionSpring.allCases.count, 6)
+        for motion in MotionSpring.allCases {
             XCTAssertEqual(motion.dampingRatio(reduced: true), 1)
             XCTAssertEqual(motion.dampingRatio(reduced: false) < 1, motion.isSpatial)
             XCTAssertGreaterThan(motion.damping(reduced: false), 0)

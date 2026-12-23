@@ -8,19 +8,31 @@ again after adding or removing a file; `--check` fails when that was missed.
 """
 import hashlib
 import sys
+from collections import Counter
 from pathlib import Path
+
+from fetch_fonts import FONTS
 
 root = Path(__file__).resolve().parent
 project = root / "MaterialAudio.xcodeproj"
+KINDS = {".swift": "sourcecode.swift", ".metal": "sourcecode.metal", ".c": "sourcecode.c.c",
+         ".cc": "sourcecode.cpp.cpp", ".ttf": "file", ".txt": "text", ".json": "text.json"}
 
 
 def ident(name):
     return hashlib.sha256(name.encode()).hexdigest()[:24].upper()
 
 
-sources = [f"App/{p.name}" for p in sorted((root / "App").glob("*.swift"))]
-sources += [f"Sources/MaterialAudioCore/{p.name}" for p in sorted((root / "Sources/MaterialAudioCore").glob("*.swift"))]
+def found(folder, *kinds):
+    return [path.relative_to(root).as_posix() for path in sorted((root / folder).rglob("*")) if path.suffix in kinds]
+
+
+sources = found("App", ".swift", ".metal") + found("Sources", ".swift", ".c", ".cc")
 sources += [f"../receiver/{name}" for name in ("Clock.swift", "Pairing.swift", "SwiftifyReceiver.swift")]
+twice = [name for name, count in Counter(Path(path).name for path in sources).items() if count > 1]
+if twice:
+    sys.exit(f"a module cannot have two files of one name: {twice}")
+resources = [f"App/Fonts/{name}" for name in FONTS] + ["../translations/ja.json", "App/Strings/ja-ipad.json"]
 assets = "../receiver/Assets.xcassets"
 strings = {"Localizable.strings": ["en", "ja"], "InfoPlist.strings": ["ja"]}
 
@@ -37,10 +49,13 @@ def listed(items):
 
 
 children, compiled, copied = [], [], []
-for path in sources:
-    ref = add("file:" + path, f'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "{Path(path).name}"; path = "{path}"; sourceTree = SOURCE_ROOT;')
-    children.append(ref)
-    compiled.append(add("build:" + path, f"isa = PBXBuildFile; fileRef = {ref};"))
+folders = {}
+for path in sources + resources:
+    ref = add("file:" + path, f'isa = PBXFileReference; lastKnownFileType = {KINDS[Path(path).suffix]}; name = "{Path(path).name}"; path = "{path}"; sourceTree = SOURCE_ROOT;')
+    folders.setdefault(Path(path).parent.as_posix(), []).append(ref)
+    (compiled if path in sources else copied).append(add("build:" + path, f"isa = PBXBuildFile; fileRef = {ref};"))
+for folder, files in folders.items():
+    children.append(add("folder:" + folder, f'isa = PBXGroup; children = {listed(files)}; name = "{folder}"; sourceTree = "<group>";'))
 ref = add("file:assets", f'isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = "{assets}"; sourceTree = SOURCE_ROOT;')
 children.append(ref)
 copied.append(add("build:assets", f"isa = PBXBuildFile; fileRef = {ref};"))
@@ -67,7 +82,7 @@ def configurations(owner, settings):
     return add(f"list:{owner}", f"isa = XCConfigurationList; buildConfigurations = {listed(ids)}; defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;")
 
 
-base = "SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0;"
+base = "ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0;"
 target_settings = base + (" ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = PulseDark;"
                           " CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = App/Info.plist; PRODUCT_NAME = MaterialAudio;"
                           " PRODUCT_BUNDLE_IDENTIFIER = org.swiftify.materialaudio; TARGETED_DEVICE_FAMILY = 2;")
@@ -75,11 +90,14 @@ target_settings = base + (" ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; ASSETC
 # and for an Apple silicon simulator; its C header comes in as a module.
 core = "$(SRCROOT)/../spotify-core/target"
 target_settings += (
-    ' SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CSwiftifyCore";'
+    ' CLANG_CXX_LANGUAGE_STANDARD = "c++20";'
+    ' CLANG_CXX_LIBRARY = "libc++";'
+    ' HEADER_SEARCH_PATHS = ("$(SRCROOT)/Sources/CMaterialColor/include", "$(SRCROOT)/../third_party/material-color-utilities", );'
+    ' SWIFT_INCLUDE_PATHS = ("$(SRCROOT)/Sources/CSwiftifyCore", "$(SRCROOT)/Sources/CMaterialColor/include", );'
     f' "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "{core}/aarch64-apple-ios/release";'
     f' "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "{core}/aarch64-apple-ios-sim/release";'
     ' "ARCHS[sdk=iphonesimulator*]" = arm64;'
-    ' OTHER_LDFLAGS = "-lspotify_core -framework AudioToolbox -framework CoreAudio'
+    ' OTHER_LDFLAGS = "-lspotify_core -lc++ -framework AudioToolbox -framework CoreAudio'
     ' -framework CoreFoundation -framework Security -framework SystemConfiguration";')
 target = ident("target")
 project_list = configurations("project", base)

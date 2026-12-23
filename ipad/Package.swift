@@ -7,6 +7,7 @@
 import PackageDescription
 
 let core = Context.packageDirectory + "/../spotify-core/target/release"
+let mcu = Context.packageDirectory + "/../third_party/material-color-utilities"
 
 let package = Package(
     name: "MaterialAudioCore",
@@ -18,8 +19,15 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CSwiftifyCore"),
+        .target(
+            name: "CMaterialColor",
+            cxxSettings: [
+                .unsafeFlags(["-I", mcu]),
+            ]
+        ),
         .target(name: "MaterialAudioCore", dependencies: [
             "CSwiftifyCore",
+            "CMaterialColor",
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ], linkerSettings: [
             .unsafeFlags(["-L", core]),
@@ -33,5 +41,6 @@ let package = Package(
             .linkedFramework("SystemConfiguration", .when(platforms: [.macOS])),
         ]),
         .testTarget(name: "MaterialAudioCoreTests", dependencies: ["MaterialAudioCore"]),
-    ]
+    ],
+    cxxLanguageStandard: .cxx20
 )

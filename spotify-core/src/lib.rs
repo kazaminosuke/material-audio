@@ -45,6 +45,10 @@ use tokio::sync::watch;
 #[cfg(feature = "spotify")]
 use tokio::time::timeout;
 
+// Its C interface (ipad/timing/include) goes into this static library.
+#[cfg(feature = "lyric-timing")]
+extern crate swiftify_lyric_timing as _;
+
 mod analysis;
 #[cfg(feature = "spotify")]
 mod artist;

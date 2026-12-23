@@ -1,62 +1,96 @@
 # iPad 版 Material Audio
 
-`ipad/` の SwiftUI アプリ（iPadOS 17 以降）。PC 版と同じ Rust の `spotify-core` を静的ライブラリとしてリンクし、YouTube Music の閲覧・再生と、ファイルの読み取り・再生を iPad だけで行う。PC は次の 2 つにだけ使う（なくても動く）。
+`ipad/` の SwiftUI アプリ（iPadOS 17 以降）。PC 版 Material Audio の Material 3 Expressive UI を 1:1 で再現しつつ、PC 版と同じ Rust の `spotify-core`（およびオンデバイス歌詞タイミング `ipad/timing`）を静的ライブラリとしてリンクし、YouTube Music の閲覧・再生、ローカルファイルの取り込み・タグ編集・再生、オンデバイスでの日本語歌詞タイミング補正・ふりがな／ローマ字・漢字表記チェックを iPad 単体で完結させる。
 
-- **PC スピーカー**: 既存の [Material Audio Receiver](../receiver/README.md) と同じコードを、アプリの 1 つの画面として使う。
-- **歌詞タイミングの補正**: PC の AI モデルで推定し、結果だけを受け取る。
+PC との連携（どちらも任意、PC なしでも単体で動作）は次の 3 つ。
 
-## 画面
+- **PC スピーカー**: 既存の [Material Audio Receiver](../receiver/README.md) と同じコードをアプリの 1 つの画面（`SpeakerHost` / `SpeakerDialog`）として統合。ローカル再生と PC スピーカー受信は排他制御。
+- **ログインの暗号化引き継ぎ**: パスキー・ハードウェアキー等でアプリ内ログインが通らない場合、ペアリング済み PC から SA01 経由で 1 回だけセッションを受け取る。
+- **PC での歌詞タイミング補正（SA01）**: PC の AI モデル（全言語・GPU 含む）で推定し、結果だけを受け取る。
 
-- ホーム、検索、アルバム・アーティスト・プレイリスト（YouTube Music の実データ、続きの読み込み）
-- ライブラリ: この iPad のプレイリストと高評価、アカウントのプレイリスト・アルバム・アーティスト、取り込んだ曲、最近の再生
-- ミニプレーヤーと全画面プレーヤー。横長では曲と歌詞・キューを2列に並べる
-- キュー（次に再生、追加、削除、並べ替え、似た曲の自動追加）、シャッフル、リピート
-- 同期歌詞（行・単語の強調、追従、タップで移動、曲ごとの遅延、表示方法、編集と取り込み）
-- 設定（ログイン、外観、視差効果、アプリアイコン、自動再生、音質、歌詞の取得元、PC での補正）
+## PC 版 1:1 UI と画面構成
+
+- **デザインシステム・コンポーネント・モーション**: PC 版の `qml/`（全 179 ファイル）と同じトークン・配色（`third_party/material-color-utilities` による 49+47 ロール、16 テーマ＋アートワーク連動配色）、37 種類の Material 3 図形（`rounded-polygon-qmljs` 移植）、Google Sans Flex・Material Symbols Rounded フォント、ばねモーション、波形シークバー、48 バンドスペクトラムを iPad 向けに忠実に再現（Safe Area のクリップ防止のみ調整）。
+- **ブラウズ・ライブラリ**: ホーム、検索（インクリメンタル検索・候補・履歴・YouTube Music URL 認識）、アルバム・アーティスト（Wikidata/Wikipedia/Wikimedia Commons アーティスト情報対応）・プレイリスト、高評価・保存済み楽曲、再生履歴・履歴の一時停止、ローカルファイル（ソース管理・タグ編集・カバー設定）、スマートプレイリスト（12 項目ルール・6 テンプレート）、ローカル統計（期間切替・時間帯・曜日・年間ヒートマップ・CSV エクスポート）。
+- **プレーヤー・イマーシブ表示**: フローティングプレーヤーバー、サイドパネル（歌詞・キュー）、全画面イマーシブプレーヤー（`LiquidBackdrop`、ダーク配色自動適用、手動優先キューとドラッグ並び替え、A-B ループ、クロスフェード／Automix、スリープタイマー、10 バンド EQ・AutoEq/Equalizer APO パラメトリック EQ・速度／ピッチ・クロスフィード・カラオケボーカル抑制、曲・コレクション別の再生プロファイル）。
+- **設定**: PC 版と同じ構成（外観・言語・アイコン切替・再生・サウンド・プレーヤー・歌詞・AI・ライブラリ・プライバシー・アカウント・PC 連携・アプリ情報）＋横断検索。
 
 ## 再生
 
-- ストリームの解決、範囲読み込み、デコード、シーク、次の曲の先読みは PC 版と同じコード。出力は Core Audio。
-- バックグラウンド再生、ロック画面とコントロールセンターの操作、割り込み後の復帰、イヤホンを抜いたときの一時停止は iOS 側（`ipad/App/Platform.swift`）が行う。
-- 通信が切れた曲は 2・4・8・16 秒後に同じ位置から読み直す。再生できない曲は飛ばす。ログインの切り替えや出力の作り直しで読み込んだ曲がコアから消えた場合は、同じ位置から読み直す。YouTube Music が拒否した場合は読み直さず、未ログインならログインを案内する（未ログインでは曲の冒頭しか再生させないことがある。回避はしない）。
+- ストリームの解決、範囲読み込み、デコード、シーク、クロスフェード、DSP/EQ、波形・テンポ解析、次の曲の先読みは PC 版と同じ Rust コア。出力は Core Audio。
+- バックグラウンド再生、ロック画面とコントロールセンター（`MPRemoteCommandCenter` / `MPNowPlayingInfoCenter`）、割り込み復帰、イヤホン抜去時の一時停止、PC スピーカー受信との排他切替は `ipad/App/System/AudioController.swift` が担当する。
+- 通信が切れた曲は 2・4・8・16 秒後に同じ位置から読み直す。再生できない曲は飛ばす。YouTube Music が拒否した場合は読み直さず、未ログインならログインを案内する（アクセス制御の回避はしない）。
 
-## ログイン
+## オンデバイス AI（日本語歌詞タイミング・読みがな・漢字表記チェック）
 
-設定の「ログイン」で Google のログインページを開く。iPad だけで完了し、ログイン後のクッキー（PC 版が使うものと同じ名前だけ）をキーチェーン（この端末のみ）に保存する。ページのデータは残さない。ログアウトでキーチェーンから消す。
+`ipad/timing`（`swiftify-lyric-timing`）は、PC 版補助プログラム `ai/src` のモジュールをコピー・改変せずそのまま `#[path]` で参照する Rust 静的ライブラリで、`spotify-core` の `--features capi,lyric-timing` により `libspotify_core.a` へ直接リンクされる（iPadOS では子プロセスを起動できないため同一プロセス内 FFI として実行）。
 
-Google がアプリ内ブラウザでのログインを拒否する場合がある。ブラウザを偽装して通すことはしない。そのときは、ペアリング済みの PC から受け取れる。確認中に通信が切れた場合は、受け取ったログインをメモリーに持ったまま「再試行」で確認し直せる。確認に失敗したログインはコアからも消す。PC の「設定 → 再生」で「iPadにログインを渡す」を押し、2 分以内に iPad で「PC のログインを使う」を選ぶ。1 回だけ、下の SA01 で暗号化して送る。自分の iPad にだけ使う。前方秘匿性がないため、後からペアリングの鍵を知られると、記録された通信を解読される。
+- **モデル**: `mikasa0231` Japanese HuBERT v4（INT8 量子化、121,989,701 バイト、Apache-2.0、リビジョン `1d6391f253afc3cb43c1acf527f3018bd8d01419`、SHA-256 `bd1e2e2459528f1c33be0e8fef98754334dbbad9c4403322667e2feca3b8c177`）。
+- **取得と管理**: IPA にはモデルを同梱しない。「設定 → AI」または歌詞ツールからワンタップで Hugging Face から取得でき、進捗表示・中断（Range 再開対応）・HTTPS リダイレクト検証・空き容量確認・ストリーミング SHA-256 検証・削除を備える。
+- **機能**:
+  - 単語単位の歌詞タイミング補正（RTen CPU 推論 + Lindera IPADIC + CMUDict、PC と同じ信頼度・境界判定・+10 ms 再確認）。
+  - ふりがな（ルビ）・ローマ字の自動付与（Lindera IPADIC）。
+  - 日本語歌詞の旧字体／簡体字などの漢字表記チェックと一括適用（OpenCC 字体表）。
+  - 実行先の切替（**自動** / **この iPad** / **ペアリング済み PC**）。自動設定ではオンデバイスモデルが準備済みなら iPad で、未準備ならペアリング済み PC（SA01）へフォールバックする。
+
+## ログイン（Universal Links 修正・パスキー評価・PC 引き継ぎ）
+
+設定の「アカウント」またはログイン画面から非永続 `WKWebView` で Google / YouTube Music のログインページを開く。ログイン完了後、PC 版が使うクッキー名（`SAPISID` / `__Secure-3PAPISID` / `LOGIN_INFO` 等）だけをこの端末限定のキーチェーン（`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`）に保存し、WebView のデータは残さない。ログアウト時はキーチェーンとコアのセッションを消去し、再生中の YouTube Music 曲を一時停止する。
+
+### Universal Links による YouTube Music アプリへの意図しない遷移の修正
+
+iPad に YouTube Music 公式アプリが入っている環境で、ログイン途中に「次へ」を押すと iOS の Universal Links によって外部アプリへ飛ばされる問題を、**iOS 公開 SDK のみ**で修正した（`SignInFlow.swift`・`WebSignInSheet.swift`）。
+
+- `WKNavigationDelegate.webView(_:decidePolicyFor:preferences:decisionHandler:)` で常に `.desktop` コンテンツモードを指定し、`WKUIDelegate.createWebViewWith` で `target="_blank"` / `window.open` を同一 `WKWebView` 内に取り込み、`allowsLinkPreview = false` を設定する。
+- `SignInFlow.decideNavigation(...)` は非 Web スキーム（`youtubemusic://`、`youtube://`、`vnd.youtube://`、`googleapp://`、`intent://` 等）を遮断し、Universal Links 対象ホスト（`music.youtube.com`、`youtube.com`、`www.youtube.com`、`m.youtube.com`、`youtu.be`、ユーザー操作後の Google 遷移・ポップアップ・リンクタップ）への GET 遷移を `.cancel` してプログラム的 `WKWebView.load(request)` で再発行する。WebKit はプログラム的読み込みに `ShouldOpenExternalURLsPolicy::ShouldNotAllow` を適用するため、POST 本文や 302 `Set-Cookie` 連鎖（`accounts.youtube.com/accounts/SetSID`）を壊さず、User-Agent 偽装も使わずに外部アプリ起動を確実に防ぐ。
+
+### `ASWebAuthenticationSession` に関する技術評価（パスキー対応の制約）
+
+パスキー／WebAuthn に対応させる目的で `ASWebAuthenticationSession` の採用可否を検証した結果、次の 2 つの技術的制約により採用できないことを確認した。
+
+1. **OS によるクッキー隔離**: `ASWebAuthenticationSession` は別プロセス（`SafariViewService`）で動作し、クッキーストアの読み出し API を一切持たない。InnerTube（`spotify-core`）が再生・ライブラリ操作に必須とする `SAPISID` / `__Secure-3PAPISID` 等のセッションクッキーをアプリへ取り出す手段が存在しない。
+2. **コールバック URL の制限と OAuth 禁止方針**: `ASWebAuthenticationSession` がアプリに返せるのはカスタムスキーム／Associated Domains のリダイレクト URL のみである。Google の Web ログイン（`ServiceLogin`）は任意の `continue=` 先への遷移を拒否し、URL にクッキーを含めることもない。カスタムスキームコールバックを得るには Google Cloud OAuth クライアントが必要となるが、本プロジェクト方針（`AGENTS.md`）で禁止されており、OAuth トークンからは InnerTube の再生用クッキーも得られない。
+
+**対処方針**: パスワードおよび通常の 2 段階認証は `WKWebView` 単体で完結する。パスキー（`/challenge/pk`・`/challenge/webauthn`）・ハードウェアセキュリティキー（`/challenge/sk`）・Google 側のアプリ内ブラウザ拒否に遭遇した場合は、`SignInFlow` が URL 変化を検知して即座に案内を出し、ワンタップで下記の **PC から暗号化引き継ぎ（SA01）** へ移行できる。
+
+### ペアリング済み PC からのログイン引き継ぎ
+
+PC の「設定 → 再生」で「iPad にログインを渡す」を押し、2 分以内に iPad のアカウント設定またはログイン画面で「PC から受け取る」を選ぶ。ペアリング鍵を使った SA01 で暗号化して 1 回だけ転送する。確認中に通信が切れた場合は、受け取ったセッションをメモリーに保持したまま「再試行」で確認し直せる。確認に失敗したセッションはコアからも削除する。前方秘匿性がないため、後からペアリング鍵が漏れると記録済み通信を解読され得る点に留意し、自分の iPad との LAN 内通信にのみ使用する。
 
 ## 歌詞
 
-ファイルは曲内の歌詞、YouTube Music の曲はサービスの歌詞を先に表示する。単語単位でなければ、PC 版と同じ外部の歌詞サービスにも問い合わせる（設定で切れる。自分のファイルは既定で問い合わせない）。LRC、Enhanced LRC、TTML、テキストを読む。
+ファイルは曲内の歌詞、YouTube Music の曲はサービスの歌詞を先に表示する。単語単位でなければ、PC 版と同じ 15 の外部歌詞サービス（設定で順序・有効／無効を変更可能、ローカルファイルは既定オフ）にも問い合わせる。LRC、Enhanced LRC、TTML、テキストを読み、手動編集・別候補検索・曲別遅延（±5000 ms）・歌詞内検索・ファイル添付に対応する。
 
 ## SideStore で入れる
 
 GitHub Actions の [`ipad-app.yml`](../.github/workflows/ipad-app.yml) の成果物 `MaterialAudio-ipad-arm64-unsigned` を取得し、中の `MaterialAudio.ipa` を SideStore に渡す。受信専用アプリ（`org.swiftify.receiver`）とは別のアプリ（`org.swiftify.materialaudio`）として入る。無料の Apple ID では同時に入れられるアプリの数に限りがある。受信アプリに保存したペアリングは引き継がれないため、このアプリでもう一度ペアリングする。
 
-## PC で歌詞タイミングを補正する
+## PC で歌詞タイミングを補正する（SA01）
 
-1. PC の「設定 → 再生 → iPadをスピーカーにする」でペアリングし、PC 側で「ペアリングを保存」する。iPad 側は接続前に「このPCを保存して次回の起動時に自動で接続」をオンにする。
-2. 同じ画面の「iPad用の歌詞タイミング」で **開始** を押す。PC アプリの起動時には自動で開始しない。
+1. PC の「設定 → 再生 → iPad をスピーカーにする」でペアリングし、PC 側で「ペアリングを保存」する。iPad 側は設定の「PC 連携」から QR コードを読み取るか手動入力してペアリングを保存する。
+2. PC 側の「iPad 用の歌詞タイミング」で **開始** を押す（自動開始はしない）。
 3. PC の「設定 → AI」で同期モデルを入れておく。
-4. iPad で歌詞の操作から「PCでタイミングを補正」を選ぶ。設定で自動にもできる。
+4. iPad の「設定 → AI」で実行先を「自動」または「ペアリング済み PC」にし、歌詞ツールからタイミング補正を実行する。
 
 待ち受けは保存したスピーカーのポートの次の番号（既定 **24864**）。ファイアウォールは自動では変更しないので、必要なら iPad の IP からこのポートへの通信を許可する。
 
-音声は再生している曲を iPad のコアがデコードしたもの（16 kHz モノラル、最長 15 分）を送る。YouTube Music の曲も同じ。PC は受け取った音声と歌詞を、手元の曲と同じ判定（[AI 機能](ai-features.md)のタイミング補正）にかける。信頼できない結果は返さず、PC には何も保存しない。結果は iPad に曲ごとに保存し、元の歌詞は変えない。歌詞を編集すると古い結果は使わない。単語単位の時刻がある歌詞は送らない。
+音声は再生している曲を iPad のコアがデコードしたもの（16 kHz モノラル、最長 15 分）を送る。PC は受け取った音声と歌詞を本体と同じ判定（[AI 機能](ai-features.md)）にかけ、信頼できない結果は返さず PC には何も保存しない。
 
 ### 通信（SA01）
 
-スピーカーと同じ招待の 128 bit の鍵を使う。PC が `SA01` と 16 バイトの乱数を送り、iPad は 16 バイトの乱数と `HMAC-SHA256(鍵, "ai-client" ‖ hello ‖ nonce)` を返す。PC も `"ai-server"` で自分を証明する。以後は方向ごとの鍵 `HMAC(鍵, "ai-c2s" / "ai-s2c" ‖ hello ‖ nonce)` で AES-256-GCM のレコードを送る（4 バイトの長さ、nonce は連番）。本文の先頭は `J`（JSON）か `P`（16 kHz モノラル 16 bit の音声）。レコードは 96 KiB（要求の JSON も 1 レコードに収める）、音声は 15 分まで。同時に受けるのは 1 件で、切断や中止で PC の推論も止まる。前方秘匿性はない。
+スピーカーと同じ招待の 128 bit の鍵を使う。PC が `SA01` と 16 バイトの乱数を送り、iPad は 16 バイトの乱数と `HMAC-SHA256(鍵, "ai-client" ‖ hello ‖ nonce)` を返す。PC も `"ai-server"` で自分を証明する。以後は方向ごとの鍵 `HMAC(鍵, "ai-c2s" / "ai-s2c" ‖ hello ‖ nonce)` で AES-256-GCM のレコードを送る（4 バイトの長さ、nonce は連番）。本文の先頭は `J`（JSON）か `P`（16 kHz モノラル 16 bit の音声）。レコードは 96 KiB、音声は 15 分まで。同時に受けるのは 1 件で、切断や中止で PC の推論も止まる。前方秘匿性はない。
 
 ## 開発
 
 ```sh
-tools/ipad-loopback.sh             # コアをビルドし、全テストを実行。PC の通信実装とも 127.0.0.1 で接続し、Linux では実コアの再生も無音の ALSA デバイスで試す
-python3 -I ipad/check_strings.py   # 日本語の漏れ
-python3 ipad/generate_xcodeproj.py # ファイルを足したり消したりしたら実行する
+tools/ipad-loopback.sh                 # コアを capi,lyric-timing でビルドし、SA01 ループバック含む全 Swift テストを実行
+python3 -I ipad/check_strings.py       # 日本語翻訳漏れ・未使用キー・直書き UI 文字列の検証
+python3 ipad/generate_xcodeproj.py     # ファイル追加・削除後に MaterialAudio.xcodeproj を再生成（--check で差分検証）
+python3 ipad/tools/parity.py           # PC 版 QML 179 ファイルとの値・ロール・シンボル・図形・文字列の 1:1 比較
+python3 ipad/fetch_fonts.py            # CMakeLists.txt 固定 SHA-256 でフォントを ipad/App/Fonts/ へ取得
+python3 -B receiver/test_package_ipa.py # IPA パッケージ検証の単体テスト
 ```
 
-`swift test --package-path ipad` だけを実行する場合は、先に `AWS_LC_SYS_USE_SYSTEM=0 cargo build --release --no-default-features --features capi` を `spotify-core/` で実行する（ライブラリを作り直したら `ipad/.build` のテストの再リンクが必要）。`SWIFTIFY_LIVE_YOUTUBE=1` を付けると、未ログインで実際の YouTube Music に問い合わせる試験も実行する。
+`swift test --package-path ipad` だけを実行する場合は、先に `AWS_LC_SYS_USE_SYSTEM=0 cargo build --release --no-default-features --features capi,lyric-timing` を `spotify-core/` で実行する（ライブラリを作り直したら `ipad/.build` のテスト再リンクが必要）。`SWIFTIFY_LIVE_YOUTUBE=1` を付けると、未ログインで実際の YouTube Music に問い合わせる試験も実行する。
 
-画面（SwiftUI）と iOS 向けの Rust のビルドは macOS が必要で、CI が行う。
+画面（SwiftUI）のビルドと iOS 向け Rust クロスコンパイルは macOS が必要で、CI（`.github/workflows/ipad-app.yml`）が自動検証と unsigned IPA 生成を行う。
