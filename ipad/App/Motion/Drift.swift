@@ -11,6 +11,8 @@ final class DriftClock {
     var period: Double
     private(set) var value: Double = 0
     private var rate: Double = 0
+    private var target: Double = 0
+    private var eased: (from: Double, since: TimeInterval) = (0, 0)
     private var lastTime: TimeInterval?
 
     init(speed: Double = 1, period: Double = 2 * .pi) {
@@ -30,11 +32,12 @@ final class DriftClock {
         }
         lastTime = now
         let targetRate = (active && !reduceMotion) ? speed : 0
-        let blend = min(1.0, dt / (Self.easeDurationMs / 1000.0))
-        rate += (targetRate - rate) * blend
-        if abs(rate - targetRate) < Self.threshold {
-            rate = targetRate
+        if targetRate != target {
+            target = targetRate
+            eased = (rate, now)
         }
+        let share = min(1, max(0, (now - eased.since) / (Self.easeDurationMs / 1000)))
+        rate = eased.from + (target - eased.from) * 0.5 * (1 - cos(.pi * share))
         if abs(rate) > Self.threshold, period > 0 {
             value = (value + rate * dt).truncatingRemainder(dividingBy: period)
             if value < 0 { value += period }
