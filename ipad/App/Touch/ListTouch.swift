@@ -76,7 +76,7 @@ private final class HoldDragView: InScrollView, UIGestureRecognizerDelegate {
         !(other.view is UIScrollView)
     }
 
-    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         let point = hold.location(in: self)
         return !TouchTracker.shared.consumed && bounds.contains(point) && begins(point)
     }

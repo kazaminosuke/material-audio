@@ -57,7 +57,7 @@ private final class SwipeView: WindowRecognizerView, UIGestureRecognizerDelegate
         !(other.view is UIScrollView)
     }
 
-    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         guard enabled(), let pan = recognizer as? UIPanGestureRecognizer else { return false }
         let speed = pan.velocity(in: window)
         if abs(speed.x) > abs(speed.y) * 1.3 {
