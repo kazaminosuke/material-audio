@@ -179,48 +179,45 @@ ContentSection {
             }
         }
     }
-    SettingRow {
-        objectName: "tabletLyricTiming"
-        available: TabletSpeaker.lyricTimingAvailable
-        text: qsTr("Lyric timing for the iPad")
-        note: {
-            if (TabletSpeaker.lyricTiming === 2) return qsTr("Timing lyrics for the iPad…")
-            if (TabletSpeaker.lyricTiming === 1) return qsTr("Waiting for requests on %1. The iPad plays by itself. Only its song and lyrics come here.").arg(TabletSpeaker.lyricTimingAddress)
-            switch (TabletSpeaker.lyricTimingResult) {
-            case -1: return qsTr("Could not access the system keyring. Unlock it and try again.")
-            case -2: return qsTr("Pair the iPad and save the pairing first.")
-            case -3: return qsTr("The saved address is not this computer’s now. Pair again.")
-            case -4: return qsTr("The port after the pairing port is in use.")
-            default: return qsTr("The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing.")
-            }
-        }
-        TextButton {
-            objectName: "tabletLyricTimingToggle"
-            variant: TextButton.Tonal
-            enabled: !TabletSpeaker.pairingBusy
-            text: TabletSpeaker.lyricTiming > 0 ? qsTr("Stop") : qsTr("Start")
-            onClicked: TabletSpeaker.setLyricTiming(TabletSpeaker.lyricTiming === 0)
-        }
+    ConfigSwitch {
+        objectName: "tabletRequests"
+        available: TabletSpeaker.canSavePairing
+        text: qsTr("Let the paired iPad ask this PC")
+        note: qsTr("The iPad can ask for this PC’s YouTube Music sign-in and for lyric timing. You are asked here before anything is given.")
+        checked: TabletSpeaker.requests
+        onToggledTo: checked => TabletSpeaker.requests = checked
     }
     SettingRow {
-        objectName: "tabletShareSignIn"
-        available: TabletSpeaker.canSavePairing
-        text: qsTr("YouTube Music sign-in for the iPad")
+        objectName: "tabletRequestState"
+        available: TabletSpeaker.canSavePairing && TabletSpeaker.requests
+        text: qsTr("Requests from the iPad")
         note: {
-            switch (TabletSpeaker.signInShare) {
-            case 1: return qsTr("On the iPad, choose “Use the PC's sign-in” within two minutes.")
-            case 2: return qsTr("Handed to the iPad.")
-            case -1: return qsTr("Sign in to YouTube Music on this computer first.")
-            default: return qsTr("Hands this computer’s sign-in to the paired iPad, once, over your network. Only do this with your own iPad.")
+            if (TabletSpeaker.requestState === 2) return qsTr("Timing lyrics for the iPad…")
+            if (TabletSpeaker.requestState === 1) return qsTr("Listening on %1/tcp. If the iPad cannot connect, allow this port in the firewall.").arg(TabletSpeaker.requestAddress)
+            switch (TabletSpeaker.requestResult) {
+            case -1: return qsTr("Could not access the system keyring. Unlock it and try again.")
+            case -2: return qsTr("Pair the iPad and save the pairing first.")
+            case -3: return qsTr("This PC does not have the saved address now. It listens again when the address is back. Otherwise pair again.")
+            case -4: return qsTr("The port after the pairing port is in use. It is tried again shortly.")
+            default: return qsTr("Not listening. Pair the iPad and save the pairing first.")
             }
         }
         TextButton {
-            objectName: "tabletShareSignInButton"
+            objectName: "tabletRequestRetry"
+            visible: TabletSpeaker.requestState === 0 && TabletSpeaker.requestResult !== 0 && TabletSpeaker.requestResult !== -2
+            enabled: !TabletSpeaker.pairingBusy
             variant: TextButton.Tonal
-            enabled: !TabletSpeaker.pairingBusy && TabletSpeaker.signInShare !== 1
-            text: qsTr("Share sign-in with the iPad")
-            onClicked: TabletSpeaker.shareSignIn()
+            text: qsTr("Try Again")
+            onClicked: TabletSpeaker.listenForRequests()
         }
+    }
+    ConfigSwitch {
+        objectName: "tabletTimingAllowed"
+        available: TabletSpeaker.canSavePairing && TabletSpeaker.requests
+        text: qsTr("Time lyrics for the iPad without asking")
+        note: qsTr("Only for the saved pairing. The sign-in is always asked about.")
+        checked: TabletSpeaker.timingAllowed
+        onToggledTo: checked => TabletSpeaker.timingAllowed = checked
     }
     ConfigSelection {
         objectName: "tabletSpeakerMode"

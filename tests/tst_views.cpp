@@ -26,6 +26,8 @@
 #include "app/Settings.h"
 #include "artwork/ArtworkCache.h"
 #include "audio/AudioShaping.h"
+#include "audio/RemoteApproval.h"
+#include "audio/TabletSpeaker.h"
 #include "library/CollectionModels.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
@@ -4908,6 +4910,73 @@ private slots:
         QVERIFY(skip);
         QVERIFY(skip->property("checked").toBool());
         QVERIFY(!skip->isEnabled());
+    }
+
+    // what the paired iPad asks for is only given by the button that says so
+    void theIPadIsAnsweredInItsDialog()
+    {
+        Rig rig;
+        auto *speaker = rig.engine.singletonInstance<TabletSpeaker *>("Swiftify", "TabletSpeaker");
+        QVERIFY(speaker);
+        auto *approval = speaker->findChild<RemoteApproval *>();
+        QVERIFY(approval);
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swiftify\nItem { id: host; width: 1280; height: 780\n"
+                          "    property alias dialog: request\n"
+                          "    TabletRequestDialog { id: request; parent: host } }",
+                          QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        qobject_cast<QQuickItem *>(object.get())->setParentItem(rig.window->contentItem());
+        auto *dialog = object->property("dialog").value<QObject *>();
+        QVERIFY(dialog);
+        QString said;
+        const auto ask = [&](RemoteApproval::Kind kind) {
+            said.clear();
+            approval->reset();
+            const auto answer = approval->ask(kind, [&](bool allowed) { said = allowed ? "yes" : "no"; });
+            QMetaObject::invokeMethod(dialog, "ask");
+            return answer == RemoteApproval::Answer::Waiting && QTest::qWaitFor([&] {
+                return dialog->property("opened").toBool();
+            });
+        };
+        const auto closed = [&] { return QTest::qWaitFor([&] { return !dialog->property("visible").toBool(); }); };
+
+        QVERIFY(ask(RemoteApproval::SignIn));
+        QCOMPARE(speaker->pendingRequest(), 1);
+        auto *allow = dialog->findChild<QQuickItem *>(QStringLiteral("tabletRequestAllow"));
+        auto *always = dialog->findChild<QQuickItem *>(QStringLiteral("tabletRequestAlways"));
+        auto *deny = dialog->findChild<QQuickItem *>(QStringLiteral("tabletRequestDeny"));
+        QVERIFY(allow && always && deny);
+        // the sign-in is never allowed for good, nor by a click already on its way
+        QVERIFY(!always->isVisible());
+        QVERIFY(!allow->isEnabled());
+        QTRY_VERIFY(allow->isEnabled());
+        rig.render();
+        if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
+        QVERIFY(QMetaObject::invokeMethod(allow, "clicked"));
+        QCOMPARE(said, QStringLiteral("yes"));
+        QVERIFY(closed());
+        QVERIFY(!speaker->timingAllowed());
+
+        // closing it is a no
+        QVERIFY(ask(RemoteApproval::SignIn));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_COMPARE(said, QStringLiteral("no"));
+
+        // and it goes away when the iPad takes the request back
+        QVERIFY(ask(RemoteApproval::LyricTiming));
+        QVERIFY(always->isVisible());
+        approval->withdraw();
+        QVERIFY(closed());
+        QVERIFY(said.isEmpty());
+
+        QVERIFY(ask(RemoteApproval::LyricTiming));
+        QTRY_VERIFY(always->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(always, "clicked"));
+        QCOMPARE(said, QStringLiteral("yes"));
+        QVERIFY(speaker->timingAllowed());
+        speaker->setTimingAllowed(false);
     }
 
     // the artist page offers Wikipedia's About section once, and shows what

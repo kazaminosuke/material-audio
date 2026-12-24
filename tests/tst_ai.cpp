@@ -26,6 +26,7 @@
 #include "ai/AiModels.h"
 #include "ai/LyricsTools.h"
 #include "ai/RemoteAlignServer.h"
+#include "audio/RemoteApproval.h"
 #include "playback/LyricsEditor.h"
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
@@ -310,6 +311,23 @@ struct Rig {
     QVariant shown(int row, LyricsModel::Role role) const
     {
         return player.lyrics()->data(player.lyrics()->index(row), role);
+    }
+};
+
+/// The PC's end of SA01 without its socket: what it is asked is given to it,
+/// and what it says is kept.
+class RemoteDesk : public RemoteAlignServer {
+public:
+    using RemoteAlignServer::RemoteAlignServer;
+    using RemoteAlignServer::cancel;
+    using RemoteAlignServer::handle;
+    QList<QJsonObject> sent;
+
+protected:
+    bool send(quint64, const QJsonObject &message) override
+    {
+        sent.append(message);
+        return true;
     }
 };
 
@@ -1854,22 +1872,138 @@ private slots:
         QCOMPARE(QCoro::waitFor(rig.tools.alignRemote(good.song, good.lyrics, sound, {})).failure, u"unsupported"_s);
     }
 
-    void iPadTakesTheSignInOnceAndOnlyWhenArmed()
+    void iPadGetsTheSignInOnlyWhenAllowedEveryTime()
     {
-        QByteArray session = R"({"cookies":{"SAPISID":"x"},"userAgent":"Test"})";
-        const auto reply = RemoteAlignServer::handOver(session);
-        QCOMPARE(reply.value(u"type"_s).toString(), u"result"_s);
-        QCOMPARE(reply.value(u"session"_s).toObject().value(u"userAgent"_s).toString(), u"Test"_s);
-        QVERIFY(session.isEmpty());
-        QCOMPARE(RemoteAlignServer::handOver(session).value(u"reason"_s).toString(), u"notArmed"_s);
+        RemoteApproval approval(RemoteApproval::Waits {}, nullptr);
+        int read = 0;
+        QByteArray stored = R"({"cookies":{"SAPISID":"x"},"userAgent":"Test"})";
+        RemoteDesk desk(nullptr, &approval, [&]() -> QCoro::Task<QByteArray> {
+            ++read;
+            // a copy: GCC would move out of what is captured
+            co_return QByteArray(stored);
+        });
+        // allowing lyric timing for good says nothing about the sign-in
+        approval.setTimingAllowed(true);
+        const QJsonObject request {{u"type"_s, u"session"_s}, {u"approval"_s, true}};
+        for (quint64 id : {1, 2}) {
+            desk.sent.clear();
+            desk.handle(id, request);
+            QCOMPARE(approval.pending(), RemoteApproval::SignIn);
+            QCOMPARE(desk.sent, (QList<QJsonObject> {{{u"type"_s, u"approval"_s}}}));
+            QCOMPARE(read, int(id) - 1);
+            approval.decide(true);
+            QTRY_COMPARE(desk.sent.size(), 2);
+            QCOMPARE(desk.sent.last().value(u"type"_s).toString(), u"result"_s);
+            QCOMPARE(desk.sent.last().value(u"session"_s).toObject().value(u"userAgent"_s).toString(), u"Test"_s);
+            QCOMPARE(read, int(id));
+        }
+        // an older receiver is not sent a message it does not know
+        desk.sent.clear();
+        desk.handle(3, {{u"type"_s, u"session"_s}});
+        QCOMPARE(approval.pending(), RemoteApproval::SignIn);
+        QVERIFY(desk.sent.isEmpty());
+        stored.clear();
+        approval.decide(true);
+        QTRY_COMPARE(desk.sent.size(), 1);
+        QCOMPARE(desk.sent.last().value(u"reason"_s).toString(), u"noSignIn"_s);
 
-        RemoteAlignServer server(nullptr);
-        server.armSession("{}", 20);
-        QVERIFY(server.sessionArmed());
-        QTRY_VERIFY(!server.sessionArmed());
-        server.armSession("{}");
-        server.stop();
-        QVERIFY(!server.sessionArmed());
+        // refused, and then not asked about again for a while
+        read = 0;
+        desk.sent.clear();
+        desk.handle(4, request);
+        approval.decide(false);
+        QCOMPARE(desk.sent.last().value(u"reason"_s).toString(), u"denied"_s);
+        desk.sent.clear();
+        desk.handle(5, request);
+        QCOMPARE(approval.pending(), RemoteApproval::None);
+        QCOMPARE(desk.sent, (QList<QJsonObject> {{{u"type"_s, u"error"_s}, {u"reason"_s, u"denied"_s}}}));
+
+        // taken back while the question is up: a late yes gives nothing
+        approval.reset();
+        desk.sent.clear();
+        desk.handle(6, request);
+        desk.cancel(6);
+        QCOMPARE(approval.pending(), RemoteApproval::None);
+        approval.decide(true);
+        QTest::qWait(20);
+        QCOMPARE(desk.sent.size(), 1);
+        QCOMPARE(read, 0);
+
+        // and so does one that stops while the sign-in is being read
+        QByteArray wiped = "{}";
+        QCOMPARE(RemoteAlignServer::signInAnswer(wiped).value(u"reason"_s).toString(), u"noSignIn"_s);
+        QVERIFY(wiped.isEmpty());
+        desk.handle(7, request);
+        desk.stop();
+        QCOMPARE(approval.pending(), RemoteApproval::None);
+    }
+
+    void aRemoteTimingRequestWaitsForItsAnswerToo()
+    {
+        Rig rig;
+        rig.tools.ready = true;
+        RemoteApproval approval(RemoteApproval::Waits {}, nullptr);
+        RemoteDesk desk(&rig.tools, &approval, {});
+        const QJsonObject good {{u"type"_s, u"align"_s}, {u"uri"_s, u"youtube:track:abcdefghijk"_s},
+                                {u"lines"_s, QJsonArray {u"hello"_s}}, {u"samples"_s, 0}, {u"durationMs"_s, 8'000}};
+        // what is no request at all is not asked about
+        desk.handle(1, {{u"type"_s, u"align"_s}});
+        QCOMPARE(approval.pending(), RemoteApproval::None);
+        QCOMPARE(desk.sent.last().value(u"reason"_s).toString(), u"unsupported"_s);
+        desk.handle(2, good);
+        QCOMPARE(approval.pending(), RemoteApproval::LyricTiming);
+        QVERIFY(!desk.isWorking());
+        QVERIFY(rig.core.heard.isEmpty());
+        // a second one meanwhile is refused, and the first still waits
+        desk.handle(3, good);
+        QCOMPARE(desk.sent.last().value(u"reason"_s).toString(), u"denied"_s);
+        QCOMPARE(approval.pending(), RemoteApproval::LyricTiming);
+        approval.decide(true);
+        QTRY_VERIFY(!desk.isWorking());
+        QTRY_VERIFY(desk.sent.last().value(u"reason"_s).toString() != u"denied"_s);
+        QCOMPARE(approval.pending(), RemoteApproval::None);
+        // once was once
+        desk.handle(4, good);
+        QCOMPARE(approval.pending(), RemoteApproval::LyricTiming);
+        desk.cancel(4);
+        approval.setTimingAllowed(true);
+        const auto before = desk.sent.size();
+        desk.handle(5, good);
+        QCOMPARE(approval.pending(), RemoteApproval::None);
+        QTRY_VERIFY(desk.sent.size() > before);
+        QVERIFY(desk.sent.last().value(u"reason"_s).toString() != u"denied"_s);
+    }
+
+    void nobodyIsAskedOverAndOver()
+    {
+        RemoteApproval approval({.answerMs = 30, .signInMs = 60, .timingMs = 5000, .withdrawnMs = 5000}, nullptr);
+        QSignalSpy changed(&approval, &RemoteApproval::changed);
+        int told = -1;
+        const auto decided = [&](bool allowed) { told = allowed; };
+        using Answer = RemoteApproval::Answer;
+        // no answer is a no, which lasts a while
+        QCOMPARE(approval.ask(RemoteApproval::SignIn, decided), Answer::Waiting);
+        QTRY_COMPARE(told, 0);
+        QCOMPARE(changed.size(), 2);
+        QCOMPARE(approval.ask(RemoteApproval::SignIn, decided), Answer::Refused);
+        // one kind's refusal is not the other's
+        QCOMPARE(approval.ask(RemoteApproval::LyricTiming, decided), Answer::Waiting);
+        approval.decide(true);
+        QCOMPARE(told, 1);
+        QTest::qWait(80);
+        QCOMPARE(approval.ask(RemoteApproval::SignIn, decided), Answer::Waiting);
+        told = -1;
+        approval.withdraw();
+        QCOMPARE(told, -1);
+        // asking and taking it back again and again counts as a refusal
+        for (int i = 1; i < RemoteApproval::kMostWithdrawn; ++i) {
+            QCOMPARE(approval.ask(RemoteApproval::SignIn, decided), Answer::Waiting);
+            approval.withdraw();
+        }
+        QCOMPARE(approval.ask(RemoteApproval::SignIn, decided), Answer::Refused);
+        QCOMPARE(told, -1);
+        approval.reset();
+        QCOMPARE(approval.ask(RemoteApproval::SignIn, decided), Answer::Waiting);
     }
 
     void aNewPairingListensOnTheSamePortAtOnce()
@@ -1882,22 +2016,21 @@ private slots:
         const auto invitation = [&](char digit) {
             return (address + u":38471/"_s).toLatin1() + QByteArray(32, digit);
         };
-        RemoteAlignServer server(nullptr);
+        RemoteApproval approval;
+        RemoteAlignServer server(nullptr, &approval, {});
         bool busy = false;
         if (!server.start(invitation('1'), busy)) QSKIP("the test's port is taken");
         QTcpSocket ipad;
         for (char digit : {'2', '3', '4'}) {
-            // someone is connected, and what was armed for the old code goes with it
+            // someone is connected with the old code
             ipad.connectToHost(address, 38472);
             QVERIFY(ipad.waitForReadyRead(3000));
-            server.armSession("{}");
             QVERIFY(server.start(invitation(digit), busy));
             QVERIFY(!busy);
-            QVERIFY(!server.sessionArmed());
             QVERIFY(ipad.state() == QAbstractSocket::UnconnectedState || ipad.waitForDisconnected(3000));
             ipad.abort();
         }
-        RemoteAlignServer other(nullptr);
+        RemoteAlignServer other(nullptr, &approval, {});
         QVERIFY(!other.start(invitation('5'), busy));
         QVERIFY(busy);
         QVERIFY(!other.isListening());

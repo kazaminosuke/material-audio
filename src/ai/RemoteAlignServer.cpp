@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ai/RemoteAlignServer.h"
 
+#include "audio/RemoteApproval.h"
 #include "swiftify_core.h"
 
 #include <QCryptographicHash>
@@ -31,38 +32,18 @@ QString take(char *value)
 
 } // namespace
 
-RemoteAlignServer::RemoteAlignServer(LyricsTools *tools, QObject *parent)
-    : QObject(parent), m_tools(tools)
+RemoteAlignServer::RemoteAlignServer(LyricsTools *tools, RemoteApproval *approval, SignInSource signIn, QObject *parent)
+    : QObject(parent), m_tools(tools), m_approval(approval), m_signIn(std::move(signIn))
 {
     connect(&m_poll, &QTimer::timeout, this, &RemoteAlignServer::poll);
-    m_armed.setSingleShot(true);
-    connect(&m_armed, &QTimer::timeout, this, [this] {
-        disarm();
-        emit changed();
-    });
 }
 
-void RemoteAlignServer::armSession(QByteArray session, int forMs)
-{
-    disarm();
-    m_session = std::move(session);
-    m_armed.start(forMs);
-    emit changed();
-}
-
-void RemoteAlignServer::disarm()
-{
-    m_armed.stop();
-    m_session.fill('\0');
-    m_session.clear();
-}
-
-QJsonObject RemoteAlignServer::handOver(QByteArray &session)
+QJsonObject RemoteAlignServer::signInAnswer(QByteArray &session)
 {
     const auto object = QJsonDocument::fromJson(session).object();
     session.fill('\0');
     session.clear();
-    if (object.isEmpty()) return {{u"type"_s, u"error"_s}, {u"reason"_s, u"notArmed"_s}};
+    if (object.isEmpty()) return {{u"type"_s, u"error"_s}, {u"reason"_s, u"noSignIn"_s}};
     return {{u"type"_s, u"result"_s}, {u"session"_s, object}};
 }
 
@@ -78,8 +59,6 @@ bool RemoteAlignServer::start(const QByteArray &invitation, bool &busy)
     m_offload = swiftify_offload_start(invitation.constData(), &busy);
     if (!m_offload) return false;
     m_address = take(swiftify_offload_address(m_offload));
-    m_answered = 0;
-    m_handedOver = 0;
     m_poll.start(100);
     emit changed();
     return true;
@@ -87,10 +66,11 @@ bool RemoteAlignServer::start(const QByteArray &invitation, bool &busy)
 
 void RemoteAlignServer::stop()
 {
-    disarm();
+    for (const auto &token : std::exchange(m_tokens, {})) token->cancel();
+    m_working = 0;
+    if (std::exchange(m_asking, 0) && m_approval) m_approval->withdraw();
     if (!m_offload) return;
     m_poll.stop();
-    for (const auto &token : std::exchange(m_tokens, {})) token->cancel();
     swiftify_offload_stop(std::exchange(m_offload, nullptr));
     m_address.clear();
     emit changed();
@@ -103,36 +83,85 @@ void RemoteAlignServer::poll()
         if (text.isEmpty()) return;
         const auto event = QJsonDocument::fromJson(text.toUtf8()).object();
         const auto id = quint64(event.value("id"_L1).toInteger());
-        if (event.value("type"_L1).toString() == "cancel"_L1) {
-            if (const auto token = m_tokens.take(id)) token->cancel();
-            emit changed();
-            continue;
-        }
-        if (event.value("request"_L1).toObject().value("type"_L1).toString() == "session"_L1) {
-            const auto answer = handOver(m_session);
-            m_armed.stop();
-            // given up once even if the iPad has just gone: it is asked for again
-            if (send(id, answer) && answer.contains("session"_L1)) ++m_handedOver;
-            emit changed();
-            continue;
-        }
-        auto request = parse(event.value("request"_L1).toObject());
-        if (!request) {
-            send(id, {{u"type"_s, u"error"_s}, {u"reason"_s, u"unsupported"_s}});
-            continue;
-        }
-        QByteArray heard(request->samples * 2, Qt::Uninitialized);
-        if (heard.size()
-            && swiftify_offload_take_audio(m_offload, id, reinterpret_cast<uint8_t *>(heard.data()),
-                                           size_t(heard.size())) != size_t(heard.size())) {
-            send(id, {{u"type"_s, u"error"_s}, {u"reason"_s, u"audioFailed"_s}});
-            continue;
-        }
-        const auto token = std::make_shared<Cancellation>();
-        m_tokens.insert(id, token);
-        emit changed();
-        detach(serve(id, std::move(*request), std::move(heard), token));
+        if (event.value("type"_L1).toString() == "cancel"_L1) cancel(id);
+        else handle(id, event.value("request"_L1).toObject());
     }
+}
+
+void RemoteAlignServer::cancel(quint64 id)
+{
+    if (const auto token = m_tokens.take(id)) token->cancel();
+    if (m_working == id) m_working = 0;
+    if (m_asking == id) {
+        m_asking = 0;
+        if (m_approval) m_approval->withdraw();
+    }
+    emit changed();
+}
+
+void RemoteAlignServer::refuse(quint64 id, const QString &reason)
+{
+    m_tokens.remove(id);
+    send(id, {{u"type"_s, u"error"_s}, {u"reason"_s, reason}});
+}
+
+void RemoteAlignServer::handle(quint64 id, const QJsonObject &request)
+{
+    const bool signIn = request.value("type"_L1).toString() == "session"_L1;
+    auto timing = signIn ? std::nullopt : parse(request);
+    if (!signIn && !timing) {
+        refuse(id, u"unsupported"_s);
+        return;
+    }
+    const auto token = std::make_shared<Cancellation>();
+    m_tokens.insert(id, token);
+    // Nothing is read, run or said of this computer before this is told yes.
+    const auto decided = [this, id, token, timing = std::move(timing)](bool allowed) {
+        if (isCancelled(token)) return;
+        if (m_asking == id) m_asking = 0;
+        if (!allowed) refuse(id, u"denied"_s);
+        else if (timing) begin(id, *timing, token);
+        else detach(handOver(id, token));
+    };
+    const auto before = std::exchange(m_asking, id);
+    const auto answer = m_approval
+        ? m_approval->ask(signIn ? RemoteApproval::SignIn : RemoteApproval::LyricTiming, decided)
+        : RemoteApproval::Answer::Refused;
+    if (answer != RemoteApproval::Answer::Waiting) {
+        m_asking = before;
+        decided(answer == RemoteApproval::Answer::Allowed);
+        return;
+    }
+    // Older receivers take any other message for a broken connection.
+    if (m_asking == id && request.value("approval"_L1).toBool()) send(id, {{u"type"_s, u"approval"_s}});
+}
+
+void RemoteAlignServer::begin(quint64 id, Request request, CancelToken token)
+{
+    QByteArray heard(request.samples * 2, Qt::Uninitialized);
+    if (heard.size()
+        && (!m_offload || swiftify_offload_take_audio(m_offload, id, reinterpret_cast<uint8_t *>(heard.data()),
+                                                      size_t(heard.size())) != size_t(heard.size()))) {
+        refuse(id, u"audioFailed"_s);
+        return;
+    }
+    m_working = id;
+    emit changed();
+    detach(serve(id, std::move(request), std::move(heard), std::move(token)));
+}
+
+QCoro::Task<> RemoteAlignServer::handOver(quint64 id, CancelToken token)
+{
+    const QPointer<RemoteAlignServer> self(this);
+    QByteArray session;
+    if (m_signIn) session = co_await m_signIn();
+    // Taken back, or no longer listening: it is not kept for later.
+    if (!self || isCancelled(token)) {
+        session.fill('\0');
+        co_return;
+    }
+    send(id, signInAnswer(session));
+    m_tokens.remove(id);
 }
 
 bool RemoteAlignServer::send(quint64 id, const QJsonObject &message)
@@ -157,9 +186,9 @@ QCoro::Task<> RemoteAlignServer::serve(quint64 id, Request request, QByteArray h
     }
     // stop(), a cancel or a vanished connection already ended this request.
     if (!self || isCancelled(token)) co_return;
-    if (timing.failure.isEmpty()) ++m_answered;
     send(id, answer(timing));
     m_tokens.remove(id);
+    m_working = 0;
     emit changed();
 }
 

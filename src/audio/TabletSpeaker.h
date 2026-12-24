@@ -9,9 +9,14 @@ namespace swiftify {
 class RustCore;
 class LyricsTools;
 class RemoteAlignServer;
+class RemoteApproval;
+class RequestNotifier;
 
-/// Session-only by default. Saving and reopening a private endpoint both
-/// require consent; never contact the keyring or start listening on launch.
+/// Sound for the iPad is session-only by default: saving its private endpoint
+/// and reopening it both require consent. Once a pairing is saved, the paired
+/// iPad may also ask this computer for its YouTube Music sign-in and for lyric
+/// timing, on the port after the pairing's. Every such request waits for the
+/// person here (RemoteApproval). Without a saved pairing nothing listens.
 class TabletSpeaker : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -31,30 +36,34 @@ class TabletSpeaker : public QObject {
     Q_PROPERTY(int pcVolume READ pcVolume NOTIFY changed FINAL)
     Q_PROPERTY(int tabletVolume READ tabletVolume NOTIFY changed FINAL)
     Q_PROPERTY(int offset READ offset NOTIFY changed FINAL)
-    /// lyric timing for the iPad's own playback: 0 off, 1 waiting, 2 working
-    Q_PROPERTY(bool lyricTimingAvailable READ lyricTimingAvailable CONSTANT FINAL)
-    Q_PROPERTY(int lyricTiming READ lyricTiming NOTIFY changed FINAL)
-    /// why it did not start: 0 fine, -1 keyring, -2 no pairing, -3 address, -4 port
-    Q_PROPERTY(int lyricTimingResult READ lyricTimingResult NOTIFY changed FINAL)
-    Q_PROPERTY(QString lyricTimingAddress READ lyricTimingAddress NOTIFY changed FINAL)
-    Q_PROPERTY(int lyricTimingAnswered READ lyricTimingAnswered NOTIFY changed FINAL)
-    /// 0 nothing, 1 waiting for the iPad to ask, 2 handed over, -1 no sign-in
-    Q_PROPERTY(int signInShare READ signInShare NOTIFY changed FINAL)
+    /// the paired iPad may ask this computer for something
+    Q_PROPERTY(bool requests READ requests WRITE setRequests NOTIFY changed FINAL)
+    /// 0 not listening, 1 waiting for the iPad to ask, 2 timing lyrics for it
+    Q_PROPERTY(int requestState READ requestState NOTIFY changed FINAL)
+    /// why it does not listen: 0 fine, -1 keyring, -2 no saved pairing, -3 address, -4 port
+    Q_PROPERTY(int requestResult READ requestResult NOTIFY changed FINAL)
+    Q_PROPERTY(QString requestAddress READ requestAddress NOTIFY changed FINAL)
+    /// what waits for an answer: 0 nothing, 1 the sign-in, 2 lyric timing
+    Q_PROPERTY(int pendingRequest READ pendingRequest NOTIFY requestChanged FINAL)
+    /// lyric timing is given without asking
+    Q_PROPERTY(bool timingAllowed READ timingAllowed WRITE setTimingAllowed NOTIFY changed FINAL)
 public:
     explicit TabletSpeaker(QObject *parent = nullptr);
     static void attach(RustCore *core);
     static void attachLyricTiming(LyricsTools *tools);
-    bool lyricTimingAvailable() const;
-    int signInShare() const;
-    /// Let the paired iPad take this computer's YouTube Music sign-in, once,
-    /// within two minutes. Starts listening for it if need be.
-    Q_INVOKABLE void shareSignIn();
-    int lyricTiming() const;
-    int lyricTimingResult() const { return m_timingResult; }
-    QString lyricTimingAddress() const;
-    int lyricTimingAnswered() const;
-    /// Listens with the current pairing, else the saved one. Never on launch.
-    Q_INVOKABLE void setLyricTiming(bool on);
+    bool requests() const;
+    void setRequests(bool on);
+    int requestState() const;
+    int requestResult() const { return m_requestResult; }
+    QString requestAddress() const;
+    int pendingRequest() const;
+    bool timingAllowed() const;
+    void setTimingAllowed(bool allowed);
+    /// Listens for the paired iPad when that is on and a pairing is saved.
+    /// Called once the window is up to ask in, and to try again.
+    Q_INVOKABLE void listenForRequests();
+    /// The answer to pendingRequest. `always` is kept for lyric timing only.
+    Q_INVOKABLE void answerRequest(bool allow, bool always = false);
     bool available() const;
     int port() const { return m_port; }
     int activePort() const;
@@ -84,25 +93,32 @@ signals:
     void changed();
     void addressesChanged();
     void portChanged();
+    void requestChanged();
+    /// the person chose the notification about a request
+    void raiseRequested();
 protected:
     void updateAddresses(const QStringList &addresses);
 private:
-    enum class PairingAction { Save, Resume, Forget, Share };
-    void listenForTiming(const QByteArray &invitation);
-    void stopTiming();
+    enum class PairingAction { Save, Resume, Forget, Listen };
+    /// Listens with the pairing in m_offer, and tries again later when its
+    /// address or port is not to be had.
+    void openRequests();
+    void stopRequests();
+    void setPairingSaved(bool saved);
+    void announceRequest();
     void runPairing(PairingAction action);
     void activate(bool resuming);
     void stop(bool keepMuted);
 
-    void armPendingSignIn();
-    void dropSignIn();
-    QByteArray m_signIn;
-    /// what stopTiming() counts up, so nothing asked for before it starts after it
-    int m_timingTurn = 0;
-    bool m_noSignIn = false;
-    bool m_sharing = false;
-    RemoteAlignServer *m_timing = nullptr;
-    int m_timingResult = 0;
+    RemoteApproval *m_approval;
+    RemoteAlignServer *m_server = nullptr;
+    RequestNotifier *m_notifier = nullptr;
+    /// the saved pairing while requests are listened for
+    QByteArray m_offer;
+    QTimer m_retry;
+    /// what stopRequests() counts up, so nothing asked for before it starts after it
+    int m_requestTurn = 0;
+    int m_requestResult = 0;
     bool m_authenticated = false;
     bool m_pairingBusy = false;
     bool m_pendingResume = false;
