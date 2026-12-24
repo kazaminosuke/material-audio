@@ -113,6 +113,25 @@ final class AccountTests: XCTestCase {
         XCTAssertEqual(merged?.cookies, ["SAPISID": "music", "LOGIN_INFO": "li"])
     }
 
+    func testWebViewIsNamedAsTheBrowserYouTubeMusicAccepts() {
+        let cookies = [
+            BrowserCookie(name: "SAPISID", value: "v", domain: ".youtube.com"),
+            BrowserCookie(name: "LOGIN_INFO", value: "v", domain: ".youtube.com"),
+        ]
+        func kept(_ agent: String) -> String? { YouTubeSession(browser: cookies, userAgent: agent)?.userAgent }
+
+        // What a WKWebView calls itself in desktop mode gets the "not supported" page.
+        let bare = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+        XCTAssertEqual(kept(bare), bare + " Version/18.5 Safari/605.1.15")
+        // A browser's own name stays as it is.
+        let safari = bare + " Version/26.0 Safari/605.1.15"
+        XCTAssertEqual(kept(safari), safari)
+        let mobile = "Mozilla/5.0 (iPad; CPU OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+        XCTAssertEqual(kept(mobile), mobile)
+        let firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:134.0) Gecko/20100101 Firefox/134.0"
+        XCTAssertEqual(kept(firefox), firefox)
+    }
+
     func testSignInIsKeptRestoredAndSignedOut() async throws {
         let host = StubSessionHost()
         let secrets = StubSecretStore()

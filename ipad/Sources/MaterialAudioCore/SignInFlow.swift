@@ -255,9 +255,23 @@ public final class SignInFlow {
         if step == .arriving { step = .signedOut }
     }
 
-    /// The session, once, as soon as YouTube is reached and its cookies are complete.
+    /// How long the page is awaited once the cookies of a session are there.
+    public static let settling: Duration = .seconds(6)
+
+    /// Whether these cookies would do, though the page is still coming in. It
+    /// may bring more: the short-lived ones are set on the way.
+    public func awaitsPage(with cookies: [BrowserCookie], userAgent: String) -> Bool {
+        step == .arriving && !loaded && YouTubeSession(browser: cookies, userAgent: userAgent) != nil
+    }
+
+    /// The page takes too long; what is there has to do.
+    public func settle() {
+        if step == .arriving { loaded = true }
+    }
+
+    /// The session, once, when YouTube's page is there and its cookies are complete.
     public func session(in cookies: [BrowserCookie], userAgent: String) -> YouTubeSession? {
-        guard step == .arriving, let session = YouTubeSession(browser: cookies, userAgent: userAgent) else { return nil }
+        guard step == .arriving, loaded, let session = YouTubeSession(browser: cookies, userAgent: userAgent) else { return nil }
         step = .finished
         inProvisionalProgrammaticChain = false
         pendingProgrammaticURL = nil

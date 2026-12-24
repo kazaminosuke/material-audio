@@ -45,7 +45,16 @@ public struct YouTubeSession: Codable, Equatable, Sendable {
         }
         guard kept["SAPISID"] != nil || kept["__Secure-3PAPISID"] != nil, kept["LOGIN_INFO"] != nil,
               (10...250).contains(userAgent.utf8.count) else { return nil }
-        self.init(cookies: kept, userAgent: userAgent)
+        self.init(cookies: kept, userAgent: Self.completed(userAgent))
+    }
+
+    /// A web view that stands in for a desktop names WebKit but no browser, and
+    /// YouTube Music answers that with its "browser not supported" page, which
+    /// carries no account: every fresh sign-in then looked expired. Safari's own
+    /// name on the same engine ends with these two words.
+    static func completed(_ userAgent: String) -> String {
+        guard userAgent.contains("AppleWebKit/"), userAgent.hasSuffix("(KHTML, like Gecko)") else { return userAgent }
+        return userAgent + " Version/18.5 Safari/605.1.15"
     }
 
     var json: String {

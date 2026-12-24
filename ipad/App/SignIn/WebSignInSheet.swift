@@ -60,6 +60,8 @@ struct WebSignInSheet: UIViewRepresentable {
         private var reloadGeneration = 0
         private var looking = false
         private var changed = false
+        /// the cookies are there and the page is not
+        private var settling: Task<Void, Never>?
 
         init(flow: SignInFlow, finished: @escaping (YouTubeSession) -> Void) {
             self.flow = flow
@@ -86,6 +88,8 @@ struct WebSignInSheet: UIViewRepresentable {
             urlObservation?.invalidate()
             urlObservation = nil
             finished = nil
+            settling?.cancel()
+            settling = nil
             if view === webView { view = nil }
         }
 
@@ -218,6 +222,14 @@ struct WebSignInSheet: UIViewRepresentable {
                     self.finished = nil
                     webView.stopLoading()
                     callback?(session)
+                } else if self.settling == nil, self.flow.awaitsPage(with: cookies, userAgent: agent) {
+                    self.settling = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: SignInFlow.settling)
+                        guard !Task.isCancelled, let self else { return }
+                        self.settling = nil
+                        self.flow.settle()
+                        self.look()
+                    }
                 }
             }
         }

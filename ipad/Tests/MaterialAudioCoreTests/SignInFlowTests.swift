@@ -187,6 +187,7 @@ final class SignInFlowTests: XCTestCase {
 
         flow.begin()
         flow.moved(to: URL(string: "https://music.youtube.com/"))
+        flow.finishedLoading()
         XCTAssertNotNil(flow.session(in: validCookies, userAgent: userAgent))
         XCTAssertEqual(flow.step, .finished)
         XCTAssertEqual(flow.decideNavigation(url: URL(string: "https://music.youtube.com/")), .cancel)
@@ -245,14 +246,31 @@ final class SignInFlowTests: XCTestCase {
         XCTAssertEqual(flow.step, .page)
         XCTAssertNil(flow.patience)
 
-        // Returning to YouTube and receiving complete cookies finishes once.
+        // Returning to YouTube, the cookies wait for the page, which may bring more of them.
         flow.moved(to: URL(string: "https://music.youtube.com/"))
         XCTAssertEqual(flow.step, .arriving)
+        XCTAssertFalse(flow.awaitsPage(with: [], userAgent: userAgent))
+        XCTAssertTrue(flow.awaitsPage(with: validCookies, userAgent: userAgent))
+        XCTAssertNil(flow.session(in: validCookies, userAgent: userAgent))
+        flow.finishedLoading()
+        XCTAssertFalse(flow.awaitsPage(with: validCookies, userAgent: userAgent))
         let first = flow.session(in: validCookies, userAgent: userAgent)
         XCTAssertEqual(first?.cookies["SAPISID"], "sapi")
         XCTAssertEqual(flow.step, .finished)
         XCTAssertNil(flow.patience)
         XCTAssertNil(flow.session(in: validCookies, userAgent: userAgent))
+    }
+
+    func testSessionIsTakenWithoutAPageThatNeverFinishes() {
+        let flow = SignInFlow()
+        flow.settle()
+        XCTAssertEqual(flow.step, .choice)
+        flow.begin()
+        flow.moved(to: URL(string: "https://music.youtube.com/"))
+        XCTAssertNil(flow.session(in: validCookies, userAgent: userAgent))
+        flow.settle()
+        XCTAssertNotNil(flow.session(in: validCookies, userAgent: userAgent))
+        XCTAssertEqual(flow.step, .finished)
     }
 
     func testTimeoutErrorCancellationAndRetry() {
