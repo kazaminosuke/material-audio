@@ -3,7 +3,8 @@
 """Write MaterialAudio.xcodeproj from the source folders.
 
 The app compiles the core sources directly (no package resolution on the
-build machine) and the receiver's sources except its own entry point. Run
+build machine) and the receiver's sources except its own entry point. Two test
+bundles go with it: AppTests inside the app, AppUITests from outside. Run
 again after adding or removing a file; `--check` fails when that was missed.
 """
 import hashlib
@@ -66,8 +67,24 @@ for name, languages in strings.items():
     children.append(group)
     copied.append(add("build:" + name, f"isa = PBXBuildFile; fileRef = {group};"))
 
+# The tests: AppTests runs inside the app, AppUITests uses it from outside.
+test_phases = {}
+for name in ("AppTests", "AppUITests"):
+    refs, builds = [], []
+    for path in found(name, ".swift"):
+        ref = add("file:" + path, f'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "{Path(path).name}"; path = "{path}"; sourceTree = SOURCE_ROOT;')
+        refs.append(ref)
+        builds.append(add("build:" + path, f"isa = PBXBuildFile; fileRef = {ref};"))
+    children.append(add("folder:" + name, f'isa = PBXGroup; children = {listed(refs)}; name = "{name}"; sourceTree = "<group>";'))
+    test_phases[name] = [
+        add(f"phase:sources:{name}", f"isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = {listed(builds)}; runOnlyForDeploymentPostprocessing = 0;"),
+        add(f"phase:frameworks:{name}", "isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;"),
+    ]
+
 product = add("product", "isa = PBXFileReference; explicitFileType = wrapper.application; path = MaterialAudio.app; sourceTree = BUILT_PRODUCTS_DIR;")
-products = add("products", f'isa = PBXGroup; children = {listed([product])}; name = Products; sourceTree = "<group>";')
+tested = {name: add(f"product:{name}", f'isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = {name}.xctest; sourceTree = BUILT_PRODUCTS_DIR;')
+          for name in ("AppTests", "AppUITests")}
+products = add("products", f'isa = PBXGroup; children = {listed([product, *tested.values()])}; name = Products; sourceTree = "<group>";')
 main = add("main", f'isa = PBXGroup; children = {listed(children + [products])}; sourceTree = "<group>";')
 phases = [
     add("phase:sources", f"isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = {listed(compiled)}; runOnlyForDeploymentPostprocessing = 0;"),
@@ -77,8 +94,9 @@ phases = [
 
 
 def configurations(owner, settings):
-    ids = [add(f"{owner}:{mode}", f"isa = XCBuildConfiguration; buildSettings = {{{settings} SWIFT_OPTIMIZATION_LEVEL = \"{level}\"; }}; name = {mode};")
-           for mode, level in (("Debug", "-Onone"), ("Release", "-O"))]
+    ids = [add(f"{owner}:{mode}", f"isa = XCBuildConfiguration; buildSettings = {{{settings}{more} SWIFT_OPTIMIZATION_LEVEL = \"{level}\"; }}; name = {mode};")
+           for mode, level, more in (("Debug", "-Onone", " ENABLE_TESTABILITY = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;"),
+                                     ("Release", "-O", ""))]
     return add(f"list:{owner}", f"isa = XCConfigurationList; buildConfigurations = {listed(ids)}; defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;")
 
 
@@ -103,7 +121,23 @@ target = ident("target")
 project_list = configurations("project", base)
 target_list = configurations("target", target_settings)
 add("target", f"isa = PBXNativeTarget; buildConfigurationList = {target_list}; buildPhases = {listed(phases)}; buildRules = (); dependencies = (); name = MaterialAudio; productName = MaterialAudio; productReference = {product}; productType = \"com.apple.product-type.application\";")
-root_object = add("project", f"isa = PBXProject; attributes = {{}}; buildConfigurationList = {project_list}; compatibilityVersion = \"Xcode 14.0\"; developmentRegion = en; knownRegions = (en, ja, Base, ); mainGroup = {main}; productRefGroup = {products}; projectDirPath = \"\"; projectRoot = \"\"; targets = ({target}, );")
+test_base = base + (" CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; PRODUCT_NAME = \"$(TARGET_NAME)\"; TARGETED_DEVICE_FAMILY = 2;"
+                    ' "ARCHS[sdk=iphonesimulator*]" = arm64;')
+test_settings = {
+    "AppTests": test_base + (' PRODUCT_BUNDLE_IDENTIFIER = org.swiftify.materialaudio.tests; BUNDLE_LOADER = "$(TEST_HOST)";'
+                             ' TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MaterialAudio.app/MaterialAudio";'
+                             # what the app's module was built from
+                             ' SWIFT_INCLUDE_PATHS = ("$(SRCROOT)/Sources/CSwiftifyCore", "$(SRCROOT)/Sources/CMaterialColor/include", );'),
+    "AppUITests": test_base + " PRODUCT_BUNDLE_IDENTIFIER = org.swiftify.materialaudio.uitests; TEST_TARGET_NAME = MaterialAudio;",
+}
+kinds = {"AppTests": "bundle.unit-test", "AppUITests": "bundle.ui-testing"}
+targets = [target]
+for name, reference in tested.items():
+    proxy = add(f"proxy:{name}", f"isa = PBXContainerItemProxy; containerPortal = {ident('project')}; proxyType = 1; remoteGlobalIDString = {target}; remoteInfo = MaterialAudio;")
+    dependency = add(f"dependency:{name}", f"isa = PBXTargetDependency; target = {target}; targetProxy = {proxy};")
+    configuration_list = configurations(f"target:{name}", test_settings[name])
+    targets.append(add(f"target:{name}", f"isa = PBXNativeTarget; buildConfigurationList = {configuration_list}; buildPhases = {listed(test_phases[name])}; buildRules = (); dependencies = {listed([dependency])}; name = {name}; productName = {name}; productReference = {reference}; productType = \"com.apple.product-type.{kinds[name]}\";"))
+root_object = add("project", f"isa = PBXProject; attributes = {{}}; buildConfigurationList = {project_list}; compatibilityVersion = \"Xcode 14.0\"; developmentRegion = en; knownRegions = (en, ja, Base, ); mainGroup = {main}; productRefGroup = {products}; projectDirPath = \"\"; projectRoot = \"\"; targets = {listed(targets)};")
 
 pbxproj = ("// !$*UTF8*$!\n{\n  archiveVersion = 1;\n  classes = {};\n  objectVersion = 56;\n  objects = {\n"
            + "\n".join(objects) + f"\n  }};\n  rootObject = {root_object};\n}}\n")
@@ -111,6 +145,11 @@ pbxproj = ("// !$*UTF8*$!\n{\n  archiveVersion = 1;\n  classes = {};\n  objectVe
 reference = f'''<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}"
             BuildableName="MaterialAudio.app" BlueprintName="MaterialAudio"
             ReferencedContainer="container:MaterialAudio.xcodeproj"/>'''
+testables = "\n".join(f'''         <TestableReference skipped="NO">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{ident(f"target:{name}")}"
+               BuildableName="{name}.xctest" BlueprintName="{name}"
+               ReferencedContainer="container:MaterialAudio.xcodeproj"/>
+         </TestableReference>''' for name in tested)
 scheme = f'''<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="1600" version="1.7">
    <BuildAction parallelizeBuildables="NO" buildImplicitDependencies="NO">
@@ -120,6 +159,11 @@ scheme = f'''<?xml version="1.0" encoding="UTF-8"?>
          </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
+   <TestAction buildConfiguration="Debug" shouldUseLaunchSchemeArgsEnv="YES">
+      <Testables>
+{testables}
+      </Testables>
+   </TestAction>
    <LaunchAction buildConfiguration="Debug">
       <BuildableProductRunnable runnableDebuggingMode="0">
          {reference}

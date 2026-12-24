@@ -17,16 +17,26 @@ struct MaterialAudioApp: App {
         // the one writing to it, not the end of the app.
         signal(SIGPIPE, SIG_IGN)
 
-        let directory = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        var directory = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory).appendingPathComponent("MaterialAudio", isDirectory: true)
         let cacheDirectory = (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory).appendingPathComponent("MaterialAudio", isDirectory: true)
+
+        #if DEBUG
+        if DemoLibrary.wanted { directory = DemoLibrary.directory() }
+        #endif
 
         // Only running out of threads or memory can stop the core starting.
         guard let bridge = CoreBridge() else { fatalError("the audio core did not start") }
         self.bridge = bridge
 
         let settings = Settings(directory: directory)
+        // The app has no volume of its own to turn up again any more, so one
+        // that was turned down before must not stay.
+        settings.volume = 1
+        #if DEBUG
+        if DemoLibrary.wanted { DemoLibrary.prepare(settings) }
+        #endif
         Self.applyLanguage(settings.language, bridge: bridge)
 
         let errors = Errors()
@@ -63,6 +73,13 @@ struct MaterialAudioApp: App {
         let speaker = SpeakerHost()
         let audio = AudioController(engine: engine)
         audio.attach(model)
+
+        #if DEBUG
+        if DemoLibrary.wanted {
+            let songs = directory
+            Task { await DemoLibrary.fill(model, ui, in: songs) }
+        }
+        #endif
 
         _app = State(initialValue: model)
         _ui = State(initialValue: ui)

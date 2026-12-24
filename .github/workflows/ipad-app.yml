@@ -82,14 +82,14 @@ jobs:
           done
 
       # Keeps going after an error, so that one run reports them all.
-      - name: Compile for the iPad simulator
+      - name: Compile the app and its tests for the iPad simulator
         run: |
           xcodebuild -IDEBuildingContinueBuildingAfterErrors=YES -project ipad/MaterialAudio.xcodeproj \
             -scheme MaterialAudio -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/Simulator" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build-for-testing
 
       - name: Build the unsigned iPadOS arm64 app and verify its IPA
         run: |
@@ -154,6 +154,7 @@ jobs:
           version, name, udid = max(found)
           print(name, version, file=sys.stderr)
           print(udid)')
+          echo "device=$device" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$app"
           pid=$(xcrun simctl launch "$device" org.swiftify.materialaudio | sed 's/.*: //')
@@ -176,3 +177,28 @@ jobs:
           name: MaterialAudio-ipad-simulator-screenshot
           path: ${{ runner.temp }}/simulator.png
           if-no-files-found: error
+
+      # What lyrics leave on the screen, the backdrop against the PC's shaders,
+      # and the app used with fingers: scrolling, pills, swipes, both orientations.
+      - name: Test the app in the iPad simulator
+        timeout-minutes: 40
+        run: |
+          xcodebuild -project ipad/MaterialAudio.xcodeproj -scheme MaterialAudio -configuration Debug \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/Simulator" -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            -parallel-testing-enabled NO ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            test-without-building
+
+      - name: Take the pictures out of the test results
+        if: always() && github.event_name != 'pull_request'
+        run: |
+          [ -d "$RUNNER_TEMP/Tests.xcresult" ] || exit 0
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Tests.xcresult" --output-path "$RUNNER_TEMP/Pictures"
+
+      - name: Upload the pictures
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MaterialAudio-ipad-test-pictures
+          path: ${{ runner.temp }}/Pictures
+          if-no-files-found: ignore

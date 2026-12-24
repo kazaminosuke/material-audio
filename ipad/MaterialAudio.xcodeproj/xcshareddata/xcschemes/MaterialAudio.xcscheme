@@ -9,6 +9,20 @@
          </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
+   <TestAction buildConfiguration="Debug" shouldUseLaunchSchemeArgsEnv="YES">
+      <Testables>
+         <TestableReference skipped="NO">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="41BDB426880855639FD9EAAD"
+               BuildableName="AppTests.xctest" BlueprintName="AppTests"
+               ReferencedContainer="container:MaterialAudio.xcodeproj"/>
+         </TestableReference>
+         <TestableReference skipped="NO">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="5F87B16525B8B2FD931D2C2B"
+               BuildableName="AppUITests.xctest" BlueprintName="AppUITests"
+               ReferencedContainer="container:MaterialAudio.xcodeproj"/>
+         </TestableReference>
+      </Testables>
+   </TestAction>
    <LaunchAction buildConfiguration="Debug">
       <BuildableProductRunnable runnableDebuggingMode="0">
          <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="34A04005BCAF206EEC990BD9"
