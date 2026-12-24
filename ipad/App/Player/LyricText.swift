@@ -405,27 +405,61 @@ struct LyricText: View {
         ) {
             TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !clockRunning)) { _ in
                 let playhead = wordHighlight ? (clockRunning ? app.lyrics.playheadMs() : staticPosition) : 0
-                Canvas { context, size in
-                    guard size.width > 0, size.height > 0 else { return }
-                    let shaped = LyricShapeCache.shared.shaped(
-                        text: text,
-                        fontSize: fontSize,
-                        weight: weight,
-                        alignment: alignment,
-                        ruby: ruby,
-                        words: wordHighlight ? words : [],
-                        width: size.width
-                    )
-                    draw(shaped: shaped, positionMs: playhead, in: &context, size: size)
-                }
+                LyricCanvas(
+                    text: text,
+                    fontSize: fontSize,
+                    weight: weight,
+                    alignment: alignment,
+                    color: color,
+                    upcomingColor: upcomingColor,
+                    words: wordHighlight ? words : [],
+                    ruby: ruby,
+                    positionMs: playhead
+                )
             }
         }
         .accessibilityLabel(text)
     }
+}
+
+/// A lyric line as it stands at one moment; with `words`, what is sung by then
+/// is in `color` and the rest in `upcomingColor`.
+struct LyricCanvas: View {
+    var text: String
+    var fontSize: CGFloat
+    var weight: Font.Weight
+    var alignment: HorizontalAlignment
+    var color: Color
+    var upcomingColor: Color
+    var words: [LyricWord]
+    var ruby: [SongLyrics.Ruby]
+    var positionMs: Double
+
+    /// The same line as tall as it wants to be, for the tests.
+    var measured: some View {
+        LyricMeasuredLayout(text: text, fontSize: fontSize, weight: weight, alignment: alignment,
+                            ruby: ruby, words: words) { self }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let shaped = LyricShapeCache.shared.shaped(
+                text: text,
+                fontSize: fontSize,
+                weight: weight,
+                alignment: alignment,
+                ruby: ruby,
+                words: words,
+                width: size.width
+            )
+            draw(shaped: shaped, positionMs: positionMs, in: &context, size: size)
+        }
+    }
 
     private func draw(shaped: LyricShapedLine, positionMs: Double, in context: inout GraphicsContext, size: CGSize) {
         guard !shaped.rows.isEmpty else { return }
-        let timed = wordHighlight && !shaped.runs.isEmpty
+        let timed = !shaped.runs.isEmpty
         let sungUI = UIColor(color)
         let upcomingUI = UIColor(upcomingColor)
 
@@ -513,46 +547,43 @@ struct LyricText: View {
         }
     }
 
+    /// The context's y runs down, CoreText's up. Each line is drawn in a space
+    /// of its own that is turned over about its baseline, so the glyphs stand
+    /// upright and marks above it (dakuten, accents) stay above it.
     private func drawCTLine(_ ctLine: CTLine, at baselineOrigin: CGPoint, color: UIColor, in cg: CGContext) {
-        let runs = CTLineGetGlyphRuns(ctLine) as NSArray
         let cgColor = color.cgColor
-        let a = cgColor.alpha
 
         cg.saveGState()
+        defer { cg.restoreGState() }
+        cg.translateBy(x: baselineOrigin.x, y: baselineOrigin.y)
+        cg.scaleBy(x: 1, y: -1)
+        cg.textMatrix = .identity
+        cg.textPosition = .zero
+        cg.setTextDrawingMode(.fill)
         cg.setFillColor(cgColor)
-        cg.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        cg.textPosition = baselineOrigin
-        for case let run as CTRun in runs {
-            let cfAttributes = CTRunGetAttributes(run) as CFDictionary
-            guard let rawFont = CFDictionaryGetValue(
-                cfAttributes,
-                Unmanaged.passUnretained(kCTFontAttributeName).toOpaque()
-            ) else { continue }
-            let font = Unmanaged<CTFont>.fromOpaque(rawFont).takeUnretainedValue()
-            let traits = CTFontGetSymbolicTraits(font)
-            if traits.contains(.traitColorGlyphs) {
-                // Keep color emoji intact, only applying alpha modulation
+
+        for run in CTLineGetGlyphRuns(ctLine) as! [CTRun] {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            guard let value = attributes[kCTFontAttributeName as String] else { continue }
+            let font = value as! CTFont
+            if CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
+                // An emoji keeps its colours and takes only the transparency.
                 cg.saveGState()
-                cg.setAlpha(a)
+                cg.setAlpha(cgColor.alpha)
                 CTRunDraw(run, cg, CFRange(location: 0, length: 0))
                 cg.restoreGState()
+                cg.textPosition = .zero
             } else {
-                let count = CTRunGetGlyphCount(run)
-                guard count > 0 else { continue }
                 var glyphs = [CGGlyph](repeating: 0, count: count)
                 var positions = [CGPoint](repeating: .zero, count: count)
                 CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
                 CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
-                let cgFont = CTFontCopyGraphicsFont(font, nil)
-                cg.setFont(cgFont)
-                cg.setFontSize(CTFontGetSize(font))
-                for i in 0 ..< count {
-                    positions[i].x += baselineOrigin.x
-                    positions[i].y = baselineOrigin.y - positions[i].y
-                }
-                cg.showGlyphs(glyphs, at: positions)
+                // Unlike CGContext.showGlyphs with a CGFont, this keeps the
+                // weight of a variable font.
+                CTFontDrawGlyphs(font, glyphs, positions, count, cg)
             }
         }
-        cg.restoreGState()
     }
 }
