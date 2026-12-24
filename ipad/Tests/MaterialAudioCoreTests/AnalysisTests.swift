@@ -49,6 +49,7 @@ final class AnalysisTests: XCTestCase {
 
     func testPollsSnapshotDecodesPeaksBpmAndRejectsStaleGeneration() {
         let settings = Settings(directory: directory)
+        settings.waveform = true
         let source = FakeAnalysisSource()
         let analysis = Analysis(source: source, settings: settings, cacheDirectory: cacheDir, autoPoll: false)
 
@@ -71,10 +72,16 @@ final class AnalysisTests: XCTestCase {
         XCTAssertEqual(analysis.bucketMs, 50)
         XCTAssertEqual(analysis.peaks, peaks)
         XCTAssertEqual(analysis.bpm, 128.5, accuracy: 0.01)
+
+        // The waveform, off at first, is only not shown; the tempo is worked out all the same.
+        settings.waveform = false
+        XCTAssertFalse(analysis.available)
+        XCTAssertEqual(analysis.bpm, 128.5, accuracy: 0.01)
     }
 
     func testRejectsInvalidBucketMismatchedDurationAndAllZeroPeaks() {
         let settings = Settings(directory: directory)
+        settings.waveform = true
         let source = FakeAnalysisSource()
         let analysis = Analysis(source: source, settings: settings, cacheDirectory: cacheDir, autoPoll: false)
 
@@ -102,6 +109,7 @@ final class AnalysisTests: XCTestCase {
 
     func testBinarySWP1CacheReloadsAndReportsKeptTempo() {
         let settings = Settings(directory: directory)
+        settings.waveform = true
         let source = FakeAnalysisSource()
         let analysis = Analysis(source: source, settings: settings, cacheDirectory: cacheDir, autoPoll: false)
 
