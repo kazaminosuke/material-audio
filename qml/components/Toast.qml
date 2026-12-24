@@ -25,6 +25,7 @@ Item {
     id: root
 
     property string text
+    property MaterialScheme scheme: UiState.immersiveOpen ? PlayerStyle.darkScheme : Appearance.colors
     function show(message: string) {
         root.text = message
         root.opacity = 1
@@ -57,7 +58,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: Appearance.colors.inverseSurface
+        color: root.scheme.inverseSurface
     }
 
     Row {
@@ -71,14 +72,14 @@ Item {
             iconSize: 17
             shape: "softBurst"
             symbol: "auto_awesome"
-            color: Appearance.colors.inversePrimary
-            iconColor: Appearance.colors.inverseSurface
+            color: root.scheme.inversePrimary
+            iconColor: root.scheme.inverseSurface
         }
 
         StyledText {
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
-            color: Appearance.colors.inverseOnSurface
+            color: root.scheme.inverseOnSurface
             font.pixelSize: Appearance.fontSize.normal
             font.weight: Font.DemiBold
         }

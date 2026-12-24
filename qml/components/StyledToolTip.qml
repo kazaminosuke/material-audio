@@ -28,6 +28,8 @@ import Swiftify
 T.ToolTip {
     id: root
 
+    property MaterialScheme scheme: UiState.immersiveOpen ? PlayerStyle.darkScheme : Appearance.colors
+
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: -height - 8
     delay: 600
@@ -54,13 +56,13 @@ T.ToolTip {
 
     contentItem: StyledText {
         text: root.text
-        color: Appearance.colors.onTooltip
+        color: root.scheme.onTooltip
         font.pixelSize: Appearance.fontSize.smaller
         wrapMode: Text.Wrap
     }
 
     background: Rectangle {
         radius: Appearance.rounding.verySmall
-        color: Appearance.colors.tooltip
+        color: root.scheme.tooltip
     }
 }
