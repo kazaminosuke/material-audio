@@ -82,7 +82,7 @@ jobs:
           done
 
       # Keeps going after an error, so that one run reports them all.
-      - name: Compile for the iPad simulator without starting it
+      - name: Compile for the iPad simulator
         run: |
           xcodebuild -IDEBuildingContinueBuildingAfterErrors=YES -project ipad/MaterialAudio.xcodeproj \
             -scheme MaterialAudio -configuration Debug \
@@ -137,4 +137,42 @@ jobs:
             ${{ runner.temp }}/IPA/LICENSE
             ${{ runner.temp }}/IPA/SOURCE.txt
           compression-level: 0
+          if-no-files-found: error
+
+      # After the upload, so that a simulator in trouble does not cost the IPA.
+      - name: Start the app in the iPad simulator
+        timeout-minutes: 20
+        run: |
+          app="$RUNNER_TEMP/Simulator/Build/Products/Debug-iphonesimulator/MaterialAudio.app"
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          found = [([int(n) for n in re.findall(r"\d+", runtime)], device["name"], device["udid"])
+                   for runtime, devices in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime
+                   for device in devices if device["name"].startswith("iPad")]
+          if not found:
+              sys.exit("no iPad simulator is installed")
+          version, name, udid = max(found)
+          print(name, version, file=sys.stderr)
+          print(udid)')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          pid=$(xcrun simctl launch "$device" org.swiftify.materialaudio | sed 's/.*: //')
+          echo "started as process $pid"
+          for _ in $(seq 30); do
+            sleep 1
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo '::error::the app ended by itself after starting'
+              sleep 10
+              cat "$HOME"/Library/Logs/DiagnosticReports/MaterialAudio*.ips 2>/dev/null | head -c 60000 || true
+              exit 1
+            fi
+          done
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/simulator.png"
+
+      - name: Upload the simulator's screenshot
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MaterialAudio-ipad-simulator-screenshot
+          path: ${{ runner.temp }}/simulator.png
           if-no-files-found: error
