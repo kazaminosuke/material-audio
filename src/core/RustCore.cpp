@@ -387,6 +387,14 @@ QCoro::Task<> RustCore::setYoutubeSession(QByteArray payload)
     });
 }
 
+QCoro::Task<QByteArray> RustCore::lastfmRequest(QByteArray json)
+{
+    co_return co_await requestBytes([&](quint64 id) {
+        swiftify_core_lastfm_request(m_core, id, json.constData());
+        json.fill('\0');
+    }, {});
+}
+
 QCoro::Task<QString> RustCore::lyricsJson(QString spotifyUri)
 {
     const QByteArray uri = spotifyUri.toUtf8();

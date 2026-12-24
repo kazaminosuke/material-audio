@@ -101,63 +101,6 @@ Flickable {
         Library.showSearch()
     }
 
-    // a part of the page in a card of its own, a heading over what it holds
-    component Card: Rectangle {
-        id: card
-
-        property string title
-        property string symbol
-        property string iconShape: "cookie9"
-        property string note
-        default property alias content: body.data
-
-        width: parent ? parent.width : 0
-        implicitHeight: body.y + body.implicitHeight + 20
-        radius: 24
-        color: Appearance.colors.surfaceContainer
-        border.width: 0.75
-        border.color: Qt.alpha(Appearance.colors.onSurface, 0.08)
-
-        Row {
-            id: heading
-            x: 20
-            y: 18
-            spacing: 12
-
-            ShapeIcon {
-                anchors.verticalCenter: parent.verticalCenter
-                size: 32
-                iconSize: 18
-                shape: card.iconShape
-                symbol: card.symbol
-            }
-            StyledText {
-                anchors.verticalCenter: parent.verticalCenter
-                text: card.title
-                font.pixelSize: Appearance.fontSize.larger
-                font.weight: Font.Bold
-            }
-        }
-        StyledText {
-            anchors.right: parent.right
-            anchors.rightMargin: 20
-            anchors.verticalCenter: heading.verticalCenter
-            width: Math.min(implicitWidth, card.width - heading.width - 60)
-            text: card.note
-            elide: Text.ElideRight
-            horizontalAlignment: Text.AlignRight
-            font.pixelSize: Appearance.fontSize.smaller
-            color: Appearance.colors.onSurfaceVariant
-        }
-        Column {
-            id: body
-            x: 20
-            y: heading.y + heading.height + 16
-            width: card.width - 40
-            spacing: 4
-        }
-    }
-
     Stickers {
         width: root.width
         height: 260
@@ -240,6 +183,15 @@ Flickable {
                 ]
                 onActivated: (index) => Stats.rankByTime = index === 1
             }
+            TextButton {
+                objectName: "lastFmJump"
+                visible: lastFm.visible
+                variant: TextButton.Tonal
+                symbol: "graphic_eq"
+                text: "Last.fm"
+                onClicked: root.contentY = Math.max(0, Math.min(column.y + lastFm.y - Appearance.sizes.topBarHeight - 12,
+                                                                 root.contentHeight - root.height))
+            }
             IconButton {
                 symbol: "refresh"
                 tooltip: qsTr("Refresh")
@@ -258,7 +210,7 @@ Flickable {
         }
 
         // --- connecting stats.fm ----------------------------------------------------------
-        Card {
+        StatCard {
             x: root.margin
             width: Math.min(root.innerWidth, 640)
             visible: root.usesStatsFm && (root.needsUsername || Stats.errorMessage.length > 0)
@@ -404,7 +356,7 @@ Flickable {
         }
 
         // --- top songs ------------------------------------------------------------------------
-        Card {
+        StatCard {
             x: root.margin
             width: root.innerWidth
             visible: Stats.topTracks.count > 0
@@ -501,7 +453,7 @@ Flickable {
         }
 
         // --- genres ----------------------------------------------------------------------------
-        Card {
+        StatCard {
             x: root.margin
             width: root.innerWidth
             visible: Stats.topGenres.count > 0 || (!root.usesStatsFm && Stats.hasData)
@@ -581,7 +533,7 @@ Flickable {
 
             readonly property real cardWidth: root.wide ? (width - spacing) / 2 : width
 
-            Card {
+            StatCard {
                 width: activity.cardWidth
                 title: qsTr("By Hour")
                 symbol: "schedule"
@@ -596,7 +548,7 @@ Flickable {
                     unit: qsTr("plays")
                 }
             }
-            Card {
+            StatCard {
                 width: activity.cardWidth
                 title: qsTr("By Weekday")
                 symbol: "calendar_month"
@@ -623,7 +575,7 @@ Flickable {
         }
 
         // --- the year ------------------------------------------------------------------------
-        Card {
+        StatCard {
             x: root.margin
             width: root.innerWidth
             visible: Stats.calendarTotal > 0
@@ -641,7 +593,7 @@ Flickable {
         }
 
         // --- recently --------------------------------------------------------------------------
-        Card {
+        StatCard {
             x: root.margin
             width: root.innerWidth
             visible: Stats.recent.count > 0
@@ -668,6 +620,17 @@ Flickable {
                     onSecondaryClicked: SongMenus.open(model.song, false)
                 }
             }
+        }
+
+        // --- the Last.fm account --------------------------------------------------------------
+        Loader {
+            id: lastFm
+            objectName: "lastFmSection"
+            x: root.margin
+            width: root.innerWidth
+            active: LastFm.connected
+            visible: active
+            sourceComponent: LastFmSection {}
         }
     }
 }

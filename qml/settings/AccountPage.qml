@@ -171,6 +171,10 @@ SettingsPage {
         }
     }
 
+    LastFmSettings {
+        available: LastFm.available
+    }
+
     ContentSection {
         title: "Discord Rich Presence"
         symbol: "share"
