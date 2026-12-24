@@ -154,9 +154,17 @@ private struct RipplePressStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .contentShape(Rectangle())
+            .contentShape(TouchRoom())
             .onChange(of: configuration.isPressed) { _, down in
                 pressed = down
             }
+    }
+}
+
+/// A button is drawn as small as on the PC, but a finger finds it in 40 points
+/// each way. Beside another button the later one wins what they share.
+struct TouchRoom: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: min(0, (rect.width - 40) / 2), dy: min(0, (rect.height - 40) / 2)))
     }
 }
