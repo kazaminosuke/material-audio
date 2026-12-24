@@ -133,7 +133,12 @@ final class UseTests: XCTestCase {
     }
 
     func testPlacesInBothOrientations() {
-        for place in ["home", "search", "songs", "settings:pclink", "settings:about", "immersive:audio", "immersive:queue"] {
+        for place in [
+            "home", "search", "songs", "local", "stats", "smart", "rules", "panel:queue", "panel:sound",
+            "settings:account", "settings:playback", "settings:sound", "settings:ai", "settings:library", "settings:privacy",
+            "settings:pclink", "settings:about",
+            "immersive:audio", "immersive:queue", "immersive:sleep", "immersive:lyrics:tools", "immersive:artwork:settings",
+        ] {
             open(place)
             RunLoop.current.run(until: Date().addingTimeInterval(6))
             let name = place.replacingOccurrences(of: ":", with: "-")

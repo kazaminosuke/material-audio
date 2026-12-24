@@ -16,7 +16,18 @@ enum DemoLibrary {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Demo", isDirectory: true)
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        listen(PlayHistory(directory: folder))
         return folder
+    }
+
+    /// A year of plays, for the statistics.
+    private static func listen(_ history: PlayHistory) {
+        for play in (0 ..< 160).reversed() {
+            let number = play * play % 17 + 1
+            let track = Track(id: "demo\(number)", title: number == 1 ? firstTitle : "見本の曲 \(number)",
+                              artist: "見本のアーティスト \(number % 5 + 1)", durationMs: 200_000, source: .youtube("demo\(number)"))
+            history.record(track, startedAt: Date().addingTimeInterval(-Double(play) * 187_000 - 3600), listenedMs: 180_000)
+        }
     }
 
     static func prepare(_ settings: Settings) {
@@ -42,9 +53,20 @@ enum DemoLibrary {
         let parts = (environment["MATERIAL_AUDIO_DEMO"] ?? "").split(separator: ":").map(String.init)
         switch parts.first {
         case "songs": ui.show(.localTracks)
+        case "local": ui.show(.localFiles)
+        case "stats": ui.show(.stats)
+        case "smart": ui.show(.smartPlaylists)
+        case "panel": ui.openPanel(parts.count > 1 ? parts[1] : "queue", settings: app.settings)
+        case "rules": ui.dialog = .smartPlaylist(id: nil, template: nil)
         case "search": ui.show(.search)
         case "settings": ui.openSettings(parts.count > 1 ? parts[1] : nil)
-        case "immersive": ui.openImmersive(parts.count > 1 ? parts[1] : "artwork", settings: app.settings)
+        case "immersive":
+            ui.openImmersive(parts.count > 1 ? parts[1] : "artwork", settings: app.settings)
+            // a dialog over it, in the artwork's colours
+            if parts.count > 2 {
+                try? await Task.sleep(for: .seconds(2))
+                ui.dialog = parts[2] == "tools" ? .lyricsTools : .settings
+            }
         default: break
         }
     }
