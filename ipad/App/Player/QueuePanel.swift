@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
-import UIKit
 
 /// Playing Next in the side panel: the current song, then what follows, with
 /// total remaining time, manual queue bar, and drag reordering
@@ -10,7 +9,6 @@ struct QueuePanel: View {
     @Environment(\.scheme) private var colors
 
     @State private var dragState = QueueDragState()
-    @GestureState private var reordering = false
 
     init() {}
 
@@ -131,38 +129,15 @@ struct QueuePanel: View {
                                         )
                                     }
                                 )
-                                .simultaneousGesture(
-                                    LongPressGesture(minimumDuration: 0.22)
-                                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("queueList")))
-                                        .updating($reordering) { value, state, _ in
-                                            if case .second(true, _) = value {
-                                                state = true
-                                            }
-                                        }
-                                        .onChanged { value in
-                                            guard app.player.upNext.count > 1 else { return }
-                                            guard case let .second(true, drag) = value else { return }
-                                            if dragState.fromIndex < 0 {
-                                                dragState.startDrag(index: index, entryID: entry.id)
-                                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                            }
-                                            if let drag {
-                                                dragState.updateDrag(
-                                                    pointerY: drag.location.y,
-                                                    count: app.player.upNext.count
-                                                )
-                                            }
-                                        }
-                                        .onEnded { _ in
-                                            dragState.finishDrag(player: app.player)
-                                        }
-                                )
                             }
                         }
 
                         QueueDropMarker(state: dragState, color: colors.primary)
                     }
                     .coordinateSpace(name: "queueList")
+                    .onHoldDrag(begins: { dragState.row(at: $0) != nil }) { event in
+                        dragState.held(event, player: app.player)
+                    }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 20)
                 }
@@ -170,11 +145,6 @@ struct QueuePanel: View {
                 .overscrollStretch()
                 .onPreferenceChange(QueueRowFramePreferenceKey.self) { frames in
                     dragState.rowFrames = frames
-                }
-                .onChange(of: reordering) { _, active in
-                    if !active && dragState.active {
-                        dragState.finishDrag(player: app.player)
-                    }
                 }
                 .onDisappear {
                     dragState.finishDrag(player: app.player)

@@ -144,10 +144,23 @@ enum StyledFontFactory {
 
     @MainActor
     static func font(size: CGFloat, weight: Font.Weight, rounded: Bool) -> Font {
+        Font(uiFont(size: size, weight: weight, rounded: rounded))
+    }
+
+    /// How wide `text` is on one line.
+    @MainActor
+    static func width(of text: String, size: CGFloat, weight: Font.Weight, rounded: Bool) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let font = uiFont(size: size, weight: weight, rounded: rounded)
+        return ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width) + 1
+    }
+
+    @MainActor
+    static func uiFont(size: CGFloat, weight: Font.Weight, rounded: Bool) -> UIFont {
         let w = rounded ? max(numericWeight(weight), 720) : numericWeight(weight)
         let key = Key(sizeTenths: Int((size * 10).rounded()), weight: w, rounded: rounded)
         if let hit = cache[key] {
-            return Font(hit)
+            return hit
         }
         var variations: [NSNumber: NSNumber] = [wghtAxis: NSNumber(value: w)]
         if rounded {
@@ -161,12 +174,13 @@ enum StyledFontFactory {
         let ctFont = CTFontCreateWithFontDescriptor(descriptor, size, nil)
         let uiFont = ctFont as UIFont
         cache[key] = uiFont
-        return Font(uiFont)
+        return uiFont
     }
     #else
     static func font(size: CGFloat, weight: Font.Weight, rounded: Bool) -> Font {
         .custom(Appearance.fontFamily, fixedSize: size).weight(weight)
     }
+    static func width(of text: String, size: CGFloat, weight: Font.Weight, rounded: Bool) -> CGFloat { 0 }
     #endif
 }
 

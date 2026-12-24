@@ -31,7 +31,7 @@ struct HomeShortcut: View {
     @State private var hovered = false
 
     var body: some View {
-        Button(action: action) {
+        Button { TouchTracker.shared.press(action) } label: {
             WavyClip(radius: 16, wavy: hovered, depth: 2.5, wavelength: 18) {
                 HStack(spacing: 12) {
                     ShapeIcon(

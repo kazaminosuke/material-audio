@@ -113,7 +113,7 @@ struct SongRow: View {
         let scale = baseScale - (pressed ? 0.012 : 0)
 
         HStack(spacing: 0) {
-            Button(action: playRow) {
+            Button { TouchTracker.shared.press(playRow) } label: {
                 HStack(spacing: 0) {
                     if showsNumber {
                         numberSlot
@@ -188,7 +188,7 @@ struct SongRow: View {
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(SongRowPressStyle(pressed: $pressed))
+            .buttonStyle(PlainPressStyle(pressed: $pressed, menu: menuEntries))
             .accessibilityLabel(Format.joined([song.title, song.artist], ", "))
 
             // Star + More buttons as sibling controls (no nested Button inside Button)
@@ -244,7 +244,7 @@ struct SongRow: View {
                 )
                 .frame(width: 42, alignment: .trailing)
                 .contentShape(Rectangle())
-                .onTapGesture { playRow() }
+                .onTapGesture { TouchTracker.shared.press(playRow) }
             }
         }
         .padding(.horizontal, 14)
@@ -270,7 +270,6 @@ struct SongRow: View {
             }
         )
         .onHover { hovered = $0 }
-        .onMenuRequest(menuEntries)
         .onDisappear { starPopTask?.cancel() }
         .accessibilityElement(children: .contain)
     }
@@ -333,16 +332,5 @@ private struct PlayingCookie: View {
                 .fill(colors.primaryContainer)
                 .frame(width: 24, height: 24)
         }
-    }
-}
-
-private struct SongRowPressStyle: ButtonStyle {
-    @Binding var pressed: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .onChange(of: configuration.isPressed) { _, down in
-                pressed = down
-            }
     }
 }

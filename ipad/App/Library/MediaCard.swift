@@ -88,7 +88,7 @@ struct MediaCard<BadgeOverlay: View>: View {
     }
 
     var body: some View {
-        Button(action: triggerAction) {
+        Button { TouchTracker.shared.press(triggerAction) } label: {
             VStack(alignment: circular ? .center : .leading, spacing: 8) {
                 ZStack(alignment: .topTrailing) {
                     MediaArtwork(
@@ -143,7 +143,7 @@ struct MediaCard<BadgeOverlay: View>: View {
             .frame(width: artworkSize)
             .contentShape(Rectangle())
         }
-        .buttonStyle(MediaCardButtonStyle(hovered: hovered, still: still))
+        .buttonStyle(MediaCardButtonStyle(hovered: hovered, still: still, menu: menuEntries))
         .rotation3DEffect(.degrees(tiltAcross), axis: (x: 0, y: 1, z: 0))
         .rotation3DEffect(.degrees(tiltDown), axis: (x: 1, y: 0, z: 0))
         .animation(still.performance ? nil : Motion.defaultSpatial, value: tiltAcross)
@@ -163,7 +163,6 @@ struct MediaCard<BadgeOverlay: View>: View {
                 tiltDown = 0
             }
         }
-        .modifier(MediaCardMenuModifier(entries: menuEntries))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Format.joined([title, subtitle], ", "))
     }
@@ -212,6 +211,7 @@ extension MediaCard where BadgeOverlay == EmptyView {
 private struct MediaCardButtonStyle: ButtonStyle {
     let hovered: Bool
     let still: Stillness
+    let menu: (() -> [MenuEntry])?
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -219,17 +219,6 @@ private struct MediaCardButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.86 : 1)
             .animation(still.performance ? nil : Motion.bounce, value: configuration.isPressed)
             .animation(still.performance ? nil : Motion.bounce, value: hovered)
-    }
-}
-
-private struct MediaCardMenuModifier: ViewModifier {
-    let entries: (() -> [MenuEntry])?
-
-    func body(content: Content) -> some View {
-        if let entries {
-            content.onMenuRequest(entries)
-        } else {
-            content
-        }
+            .menuOnHold(pressed: configuration.isPressed, menu)
     }
 }

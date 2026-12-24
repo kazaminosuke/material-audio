@@ -31,6 +31,7 @@ struct IconButton: View {
     let action: () -> Void
 
     @State private var centerInRoot: CGPoint = .zero
+    @State private var pressed = false
 
     init(
         _ symbol: String,
@@ -128,7 +129,8 @@ struct IconButton: View {
             toggledHoverBackground: (variant == .standard || variant == .outlined) ? colors.layer1Hover : restHoverBackground,
             toggledRipple: pressRippleColor,
             borderWidth: hasBorder ? 1 : 0,
-            borderColor: customBorder ?? (variant == .outlined ? colors.outlineVariant : colors.secondary)
+            borderColor: customBorder ?? (variant == .outlined ? colors.outlineVariant : colors.secondary),
+            onPress: autoRepeat ? { pressed = $0 } : nil
         ) {
             if let burst, !burst.isEmpty {
                 ui.burst(burst, at: centerInRoot)
@@ -149,54 +151,36 @@ struct IconButton: View {
                     }
             }
         )
-        .modifier(AutoRepeatModifier(enabled: autoRepeat, action: action))
+        .modifier(AutoRepeatModifier(pressed: pressed, enabled: autoRepeat, action: action))
         .accessibilityLabel(label)
         .help(label)
     }
 }
 
+/// Held, the button goes on pressing itself, and its release is not one more.
 private struct AutoRepeatModifier: ViewModifier {
+    let pressed: Bool
     let enabled: Bool
     let action: () -> Void
 
     @State private var repeatTask: Task<Void, Never>?
-    @GestureState private var isPressing = false
 
     func body(content: Content) -> some View {
-        if enabled {
-            content
-                .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.35)
-                        .onEnded { _ in
-                            if isPressing { startRepeating() }
-                        }
-                )
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
-                        .updating($isPressing) { _, state, _ in state = true }
-                        .onEnded { _ in stopRepeating() }
-                )
-                .onChange(of: isPressing) { _, pressing in
-                    if !pressing { stopRepeating() }
+        content
+            .onChange(of: pressed) { _, down in
+                repeatTask?.cancel()
+                repeatTask = nil
+                guard down, enabled else { return }
+                repeatTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled, !TouchTracker.shared.consumed else { return }
+                    TouchTracker.shared.consume()
+                    while !Task.isCancelled {
+                        action()
+                        try? await Task.sleep(for: .milliseconds(90))
+                    }
                 }
-                .onDisappear { stopRepeating() }
-        } else {
-            content
-        }
-    }
-
-    private func startRepeating() {
-        repeatTask?.cancel()
-        repeatTask = Task { @MainActor in
-            while !Task.isCancelled {
-                action()
-                try? await Task.sleep(for: .milliseconds(90))
             }
-        }
-    }
-
-    private func stopRepeating() {
-        repeatTask?.cancel()
-        repeatTask = nil
+            .onDisappear { repeatTask?.cancel() }
     }
 }

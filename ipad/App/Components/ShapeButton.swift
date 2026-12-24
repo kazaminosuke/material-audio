@@ -53,7 +53,7 @@ struct ShapeButton<Content: View>: View {
         let room = (size * 0.16).rounded()
         let extent = size / max(1, size + 2 * room)
 
-        Button(action: action) {
+        Button { TouchTracker.shared.press(action) } label: {
             ZStack {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !spinning)) { timeline in
                     let turn = turns

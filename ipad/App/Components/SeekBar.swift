@@ -23,7 +23,6 @@ struct SeekBar: View {
     @State private var hoverX: CGFloat = 0
     @State private var tooltipWidth: CGFloat = 88
     @State private var dragging = false
-    @GestureState private var gestureDragging = false
     @State private var dragSongID: String?
     @State private var dragPositionMs: Double = -1
     @State private var lastSongID: String = ""
@@ -159,6 +158,13 @@ struct SeekBar: View {
         .allowsHitTesting(false)
     }
 
+    private func letGo() {
+        dragging = false
+        dragSongID = nil
+        dragPositionMs = -1
+        scrubbing = nil
+    }
+
     var body: some View {
         let player = app.player
         let durationMs = Double(player.durationMs)
@@ -237,39 +243,33 @@ struct SeekBar: View {
                     hoverDelayTask = nil
                 }
             }
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($gestureDragging) { _, state, _ in state = true }
-                    .onChanged { gesture in
+            .overlay {
+                TouchPad(immediate: true) { event in
+                    switch event {
+                    case let .began(point), let .moved(point):
                         guard enabled else { return }
                         if !dragging {
                             dragging = true
                             dragSongID = player.current?.id
                         }
                         guard dragSongID == player.current?.id else { return }
-                        let ms = min(1, max(0, Double(gesture.location.x / width))) * durationMs
+                        let ms = min(1, max(0, Double(point.x / width))) * durationMs
                         dragPositionMs = ms
                         scrubbing = ms
-                    }
-                    .onEnded { gesture in
-                        let commit = dragging && dragSongID == player.current?.id
-                        let target = min(1, max(0, Double(gesture.location.x / width))) * durationMs
-                        dragging = false
-                        dragSongID = nil
-                        dragPositionMs = -1
-                        scrubbing = nil
-                        if commit {
-                            player.seek(ms: Int(target.rounded()))
+                    case let .ended(point), let .tapped(point):
+                        let sameSong = dragging ? dragSongID == player.current?.id : enabled
+                        letGo()
+                        if sameSong {
+                            player.seek(ms: Int((min(1, max(0, Double(point.x / width))) * durationMs).rounded()))
                         }
+                    case .cancelled:
+                        letGo()
+                    case .pressed:
+                        break
                     }
-            )
-            .onChange(of: gestureDragging) { _, activeNow in
-                if !activeNow && dragging {
-                    dragging = false
-                    dragSongID = nil
-                    dragPositionMs = -1
-                    scrubbing = nil
                 }
+                // a finger needs more than the line's own height
+                .padding(.vertical, -4)
             }
         }
         .frame(height: 24)

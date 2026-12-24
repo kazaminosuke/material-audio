@@ -197,6 +197,7 @@ struct LyricsList: View {
                 .padding(.bottom, bottomMargin + 56)
                 .padding(.horizontal, horizontalMargin)
                 .id("lyricsTop")
+                .onScrollDrag { beginManualBrowse() }
             }
             .background(
                 GeometryReader { geo in
@@ -206,10 +207,6 @@ struct LyricsList: View {
                 }
             )
             .overscrollStretch()
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 6)
-                    .onChanged { _ in beginManualBrowse() }
-            )
             .onAppear {
                 follow(proxy: proxy, animated: false)
             }

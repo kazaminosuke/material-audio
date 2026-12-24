@@ -11,8 +11,8 @@ struct Ripple: View {
     let cornerRadius: CGFloat
     let topRadius: CGFloat?
     let bottomRadius: CGFloat?
-    let triggerPoint: CGPoint?
-    let triggerSerial: Int
+    /// one more: a press too short to be seen as one
+    let taps: Int
     let pressed: Bool
 
     @State private var center: CGPoint = .zero
@@ -25,16 +25,14 @@ struct Ripple: View {
         cornerRadius: CGFloat = 0,
         topRadius: CGFloat? = nil,
         bottomRadius: CGFloat? = nil,
-        triggerPoint: CGPoint? = nil,
-        triggerSerial: Int = 0,
+        taps: Int = 0,
         pressed: Bool = false
     ) {
         self.color = color
         self.cornerRadius = cornerRadius
         self.topRadius = topRadius
         self.bottomRadius = bottomRadius
-        self.triggerPoint = triggerPoint
-        self.triggerSerial = triggerSerial
+        self.taps = taps
         self.pressed = pressed
     }
 
@@ -75,10 +73,16 @@ struct Ripple: View {
             )
             .onAppear { boxSize = size }
             .onChange(of: size) { _, newSize in boxSize = newSize }
-            .onChange(of: triggerSerial) { _, _ in start(in: size) }
+            .onChange(of: taps) { _, _ in
+                start(in: proxy)
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(60))
+                    release()
+                }
+            }
             .onChange(of: pressed) { _, isPressed in
                 if isPressed {
-                    start(in: size)
+                    start(in: proxy)
                 } else {
                     release()
                 }
@@ -87,9 +91,25 @@ struct Ripple: View {
         .allowsHitTesting(false)
     }
 
-    private func start(in size: CGSize) {
+    /// Under the finger, or in the middle for a press that came without one.
+    private func origin(in proxy: GeometryProxy) -> CGPoint {
+        let size = proxy.size
+        let frame = proxy.frame(in: .global)
+        let touch = TouchTracker.shared
+        guard touch.touching, frame.width > 0, frame.height > 0,
+              frame.insetBy(dx: -8, dy: -8).contains(touch.start) else {
+            return CGPoint(x: size.width / 2, y: size.height / 2)
+        }
+        return CGPoint(
+            x: (touch.start.x - frame.minX) * size.width / frame.width,
+            y: (touch.start.y - frame.minY) * size.height / frame.height
+        )
+    }
+
+    private func start(in proxy: GeometryProxy) {
         guard !still.performance else { return }
-        let pt = triggerPoint ?? CGPoint(x: size.width / 2, y: size.height / 2)
+        let size = proxy.size
+        let pt = origin(in: proxy)
         center = pt
         let dx = max(pt.x, size.width - pt.x)
         let dy = max(pt.y, size.height - pt.y)

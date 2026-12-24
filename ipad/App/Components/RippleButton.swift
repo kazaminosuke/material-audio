@@ -3,6 +3,9 @@ import SwiftUI
 
 /// State-layer button with hover tint, press ripple, corner squaring and
 /// spring squish (`qml/components/RippleButton.qml`, `contract.md` §6).
+///
+/// The press is the `ButtonStyle`'s own, which gives way to a list that scrolls;
+/// a gesture on the button beside it would not.
 struct RippleButton<Label: View>: View {
     @Environment(\.scheme) private var colors
     @Environment(\.stillness) private var still
@@ -22,15 +25,16 @@ struct RippleButton<Label: View>: View {
     let borderWidth: CGFloat
     let borderColor: Color
     let showBackground: Bool
+    let onPress: ((Bool) -> Void)?
+    let onHold: (() -> Bool)?
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
     @State private var hovered = false
     @State private var pressed = false
-    @State private var pressLocation: CGPoint?
-    @State private var pressSerial = 0
+    @State private var pressSeen = false
+    @State private var unseenTaps = 0
     @State private var width: CGFloat = 40
-    @GestureState private var gestureDown = false
 
     init(
         radius: CGFloat = Appearance.rounding.small,
@@ -47,6 +51,8 @@ struct RippleButton<Label: View>: View {
         borderWidth: CGFloat = 0,
         borderColor: Color = .clear,
         showBackground: Bool = true,
+        onPress: ((Bool) -> Void)? = nil,
+        onHold: (() -> Bool)? = nil,
         action: @escaping () -> Void,
         @ViewBuilder label: @escaping () -> Label
     ) {
@@ -64,6 +70,8 @@ struct RippleButton<Label: View>: View {
         self.borderWidth = borderWidth
         self.borderColor = borderColor
         self.showBackground = showBackground
+        self.onPress = onPress
+        self.onHold = onHold
         self.action = action
         self.label = label
     }
@@ -88,7 +96,13 @@ struct RippleButton<Label: View>: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            TouchTracker.shared.press {
+                if !pressSeen { unseenTaps += 1 }
+                pressSeen = false
+                action()
+            }
+        } label: {
             label()
                 .background(
                     Group {
@@ -107,8 +121,7 @@ struct RippleButton<Label: View>: View {
                                         Ripple(
                                             color: resolvedRipple,
                                             cornerRadius: clampedRadius,
-                                            triggerPoint: pressLocation,
-                                            triggerSerial: pressSerial,
+                                            taps: unseenTaps,
                                             pressed: pressed
                                         )
                                     }
@@ -121,32 +134,15 @@ struct RippleButton<Label: View>: View {
                 )
         }
         .buttonStyle(RipplePressStyle(pressed: $pressed))
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .updating($gestureDown) { _, state, _ in state = true }
-                .onChanged { value in
-                    if pressLocation == nil {
-                        pressLocation = value.startLocation
-                        pressSerial += 1
-                    }
-                }
-                .onEnded { _ in
-                    pressLocation = nil
-                }
-        )
+        .modifier(HoldModifier(pressed: pressed, enabled: onHold != nil) { onHold?() ?? false })
         .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still)) { content in
             content.scaleEffect(pressScale)
         }
         .opacity(isEnabled ? 1 : 0.38)
         .onHover { hovered = $0 }
         .onChange(of: pressed) { _, down in
-            if !down { pressLocation = nil }
-        }
-        .onChange(of: gestureDown) { _, down in
-            if !down {
-                pressLocation = nil
-                pressed = false
-            }
+            if down { pressSeen = true }
+            onPress?(down)
         }
         .animation(Motion.animation(Motion.fast, still: still), value: hovered)
         .animation(Motion.animation(Motion.fast, still: still), value: toggled)

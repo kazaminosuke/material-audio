@@ -13,7 +13,7 @@ struct ThemeSwatch: View {
     let action: () -> Void
 
     @State private var hovered = false
-    @GestureState private var pressed = false
+    @State private var pressed = false
 
     init(option: ThemeOption, selected: Bool = false, action: @escaping () -> Void) {
         self.option = option
@@ -28,6 +28,7 @@ struct ThemeSwatch: View {
             radius: Appearance.rounding.normal,
             background: .clear,
             bounce: false,
+            onPress: { pressed = $0 },
             action: action
         ) {
             VStack(spacing: 6) {
@@ -120,7 +121,7 @@ struct ThemeSwatch: View {
                     }
                     .frame(width: 26, height: 26)
                     .scaleEffect(selected ? 1 : 0.005)
-                    .opacity(selected ? 1 : 0.01 > 0.01 ? 1 : 0)
+                    .opacity(selected ? 1 : 0)
                     .offset(x: 6, y: -6)
                     .animation(still.performance ? nil : Motion.bounce, value: selected)
                 }
@@ -139,10 +140,6 @@ struct ThemeSwatch: View {
         .scaleEffect(pressed ? 0.94 : (hovered ? 1.04 : 1))
         .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: pressed)
         .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: hovered)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .updating($pressed) { _, state, _ in state = true }
-        )
         .onHover { hovered = $0 }
         .accessibilityLabel(tr(option.name))
         .accessibilityAddTraits(selected ? [.isSelected] : [])

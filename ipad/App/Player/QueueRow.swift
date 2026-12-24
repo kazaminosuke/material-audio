@@ -39,6 +39,38 @@ struct QueueRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            Button {
+                TouchTracker.shared.press { if !current { onTap?() } }
+            } label: {
+                song
+            }
+            .buttonStyle(PlainPressStyle())
+            .allowsHitTesting(!current)
+
+            if !current {
+                MenuButton(
+                    "more_horiz",
+                    label: tr("Queue options"),
+                    size: 30,
+                    iconSize: 18,
+                    color: nil
+                ) {
+                    queueMenuEntries()
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 54)
+        .opacity(track.isPlayable ? 1 : 0.38)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .circular)
+                .fill(hovered && !current ? colors.layer1Hover : .clear)
+        )
+        .onHover { hovered = $0 }
+    }
+
+    private var song: some View {
+        HStack(spacing: 0) {
             ArtworkImage(
                 track.artworkURL,
                 radius: 6,
@@ -64,33 +96,8 @@ struct QueueRow: View {
             .padding(.leading, 10)
             .padding(.trailing, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            if !current {
-                MenuButton(
-                    "more_horiz",
-                    label: tr("Queue options"),
-                    size: 30,
-                    iconSize: 18,
-                    color: nil
-                ) {
-                    queueMenuEntries()
-                }
-            }
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 10)
-        .frame(minHeight: 54)
-        .opacity(track.isPlayable ? 1 : 0.38)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .circular)
-                .fill(hovered && !current ? colors.layer1Hover : .clear)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .circular))
-        .onHover { hovered = $0 }
-        .onTapGesture {
-            if !current {
-                onTap?()
-            }
-        }
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
     }
 }

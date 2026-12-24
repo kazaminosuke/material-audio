@@ -26,7 +26,6 @@ struct StyledSlider: View {
 
     @State private var dragging = false
     @State private var dragValue: Double?
-    @GestureState private var gestureActive = false
 
     init(
         value: Double,
@@ -136,37 +135,27 @@ struct StyledSlider: View {
                         .position(x: handleAt, y: midY - handleLength / 2 - 21.5)
                 }
             }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($gestureActive) { _, state, _ in
-                        state = true
-                    }
-                    .onChanged { gesture in
-                        guard isEnabled else { return }
+            .overlay {
+                TouchPad(immediate: true) { event in
+                    switch event {
+                    case let .began(point), let .moved(point):
                         dragging = true
-                        let rawFrac = min(max(Double(gesture.location.x / trackLength), 0), 1)
-                        let next = snapped(range.lowerBound + rawFrac * (range.upperBound - range.lowerBound))
-                        dragValue = next
-                        moved(next)
-                    }
-                    .onEnded { gesture in
-                        guard isEnabled else { return }
-                        let rawFrac = min(max(Double(gesture.location.x / trackLength), 0), 1)
-                        let next = snapped(range.lowerBound + rawFrac * (range.upperBound - range.lowerBound))
-                        moved(next)
+                        slide(to: point.x, of: trackLength)
+                    case let .ended(point), let .tapped(point):
+                        slide(to: point.x, of: trackLength)
                         dragging = false
                         dragValue = nil
                         ended?()
+                    case .cancelled:
+                        dragging = false
+                        dragValue = nil
+                        ended?()
+                    case .pressed:
+                        break
                     }
-            )
-            .onChange(of: gestureActive) { _, activeNow in
-                // Recover cleanly if a parent ScrollView cancels the drag before `onEnded`.
-                if !activeNow && (dragging || dragValue != nil) {
-                    dragging = false
-                    dragValue = nil
-                    ended?()
                 }
+                // a finger needs more than the slider's own height
+                .padding(.vertical, min(0, (handleLength - 40) / 2))
             }
         }
         .frame(height: handleLength)
@@ -180,6 +169,13 @@ struct StyledSlider: View {
             moved(next)
             ended?()
         }
+    }
+
+    private func slide(to x: CGFloat, of length: CGFloat) {
+        let along = min(max(Double(x / length), 0), 1)
+        let next = snapped(range.lowerBound + along * (range.upperBound - range.lowerBound))
+        dragValue = next
+        moved(next)
     }
 
     private func snapped(_ candidate: Double) -> Double {

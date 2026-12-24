@@ -81,7 +81,7 @@ struct RankRow: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        Button { TouchTracker.shared.press(action) } label: {
             ZStack(alignment: .leading) {
                 // Background + share wash from the left
                 RoundedRectangle(cornerRadius: 12, style: .circular)
@@ -173,20 +173,7 @@ struct RankRow: View {
             .frame(height: 60)
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .circular))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainPressStyle(menu: menuEntries))
         .onHover { hovered = $0 }
-        .modifier(OptionalMenuModifier(entries: menuEntries))
-    }
-}
-
-private struct OptionalMenuModifier: ViewModifier {
-    let entries: (() -> [MenuEntry])?
-
-    func body(content: Content) -> some View {
-        if let entries {
-            content.onMenuRequest(entries)
-        } else {
-            content
-        }
     }
 }

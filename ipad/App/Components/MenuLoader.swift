@@ -2,54 +2,66 @@
 import SwiftUI
 import UIKit
 
-/// Lazy menu trigger helper (`qml/components/MenuLoader.qml`) and
-/// `View.onMenuRequest` modifier (`contract.md` §6: 0.4 s long press or
-/// secondary click opening `StyledMenu` at the pointer/finger).
-private struct MenuRequestModifier: ViewModifier {
+/// Lazy menu trigger helper (`qml/components/MenuLoader.qml`): a button that is
+/// held opens a `StyledMenu` at the finger. It goes by the button's own press,
+/// which ends as soon as the list under it scrolls.
+private struct HoldMenuModifier: ViewModifier {
     @Environment(UiState.self) private var ui
 
-    let entries: () -> [MenuEntry]
-    @State private var frameInRoot: CGRect = .zero
-    @State private var openedForCurrentPress = false
-    @GestureState private var pressing = false
+    let pressed: Bool
+    let entries: (() -> [MenuEntry])?
+
+    func body(content: Content) -> some View {
+        content.modifier(HoldModifier(pressed: pressed, enabled: entries != nil) {
+            guard let shown = entries?(), !shown.isEmpty else { return false }
+            ui.popup(shown, at: CGRect(origin: TouchTracker.shared.locationInRoot, size: .zero))
+            return true
+        })
+    }
+}
+
+/// `action` once the button is held for 0.4 s, instead of its press; it says
+/// whether there was anything to do.
+struct HoldModifier: ViewModifier {
+    let pressed: Bool
+    var enabled = true
+    let action: () -> Bool
+
+    @State private var holding: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
-            .background(
-                GeometryReader { proxy in
-                    Color.clear
-                        .onAppear { frameInRoot = proxy.frame(in: UiState.space) }
-                        .onChange(of: proxy.frame(in: UiState.space)) { _, rect in frameInRoot = rect }
+            .onChange(of: pressed) { _, down in
+                holding?.cancel()
+                holding = nil
+                guard down, enabled else { return }
+                holding = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    let touch = TouchTracker.shared
+                    guard !Task.isCancelled, touch.touching, !touch.consumed, touch.travel < 12, action() else { return }
+                    touch.consume()
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 }
-            )
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.4)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: UiState.space))
-                    .updating($pressing) { value, state, _ in
-                        if case .second(true, _) = value {
-                            state = true
-                        }
-                    }
-                    .onChanged { value in
-                        guard !openedForCurrentPress, case .second(true, let drag) = value else { return }
-                        openedForCurrentPress = true
-                        let point = drag?.location ?? CGPoint(x: frameInRoot.midX, y: frameInRoot.midY)
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        ui.popup(entries(), at: CGRect(origin: point, size: .zero))
-                    }
-                    .onEnded { _ in
-                        openedForCurrentPress = false
-                    }
-            )
-            .onChange(of: pressing) { _, active in
-                if !active { openedForCurrentPress = false }
             }
+            .onDisappear { holding?.cancel() }
     }
 }
 
 extension View {
-    /// Opens a `StyledMenu` on long press (0.4 s) at the touch point (`contract.md` §6).
-    func onMenuRequest(_ entries: @escaping () -> [MenuEntry]) -> some View {
-        modifier(MenuRequestModifier(entries: entries))
+    /// For the label in a `ButtonStyle`: held, the button opens this menu.
+    func menuOnHold(pressed: Bool, _ entries: (() -> [MenuEntry])?) -> some View {
+        modifier(HoldMenuModifier(pressed: pressed, entries: entries))
+    }
+}
+
+/// A button that is only its label, and may open a menu when held.
+struct PlainPressStyle: ButtonStyle {
+    var pressed: Binding<Bool>?
+    var menu: (() -> [MenuEntry])?
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onChange(of: configuration.isPressed) { _, down in pressed?.wrappedValue = down }
+            .menuOnHold(pressed: configuration.isPressed, menu)
     }
 }

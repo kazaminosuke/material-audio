@@ -107,7 +107,28 @@ struct LyricLineView: View {
         app.lyricsTools.reading == .furigana ? ruby : []
     }
 
+    private func press() {
+        guard synchronized else { return }
+        highlighted = true
+        flashTask?.cancel()
+        flashTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(80))
+            if !Task.isCancelled { highlighted = false }
+        }
+        onSeek()
+    }
+
     var body: some View {
+        Button { TouchTracker.shared.press(press) } label: { drawnLine }
+            .buttonStyle(PlainPressStyle(menu: menuEntries))
+            .onHover { hovered = $0 }
+            .onDisappear {
+                flashTask?.cancel()
+                rippleTask?.cancel()
+            }
+    }
+
+    private var drawnLine: some View {
         ZStack(alignment: Alignment(horizontal: alignment, vertical: .center)) {
             if grand {
                 GeometryReader { geo in
@@ -221,21 +242,5 @@ struct LyricLineView: View {
             }
         }
         .contentShape(Rectangle())
-        .onHover { hovered = $0 }
-        .onTapGesture {
-            guard synchronized else { return }
-            highlighted = true
-            flashTask?.cancel()
-            flashTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(80))
-                if !Task.isCancelled { highlighted = false }
-            }
-            onSeek()
-        }
-        .onMenuRequest { menuEntries() }
-        .onDisappear {
-            flashTask?.cancel()
-            rippleTask?.cancel()
-        }
     }
 }

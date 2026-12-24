@@ -48,6 +48,23 @@ final class QueueDragState {
         markerY = pastHalf ? item.maxY : item.minY
     }
 
+    func row(at point: CGPoint) -> Int? {
+        rowFrames.first { point.y >= $0.value.minY && point.y <= $0.value.maxY }?.key
+    }
+
+    /// A finger that rested on a row, and where it goes with it.
+    func held(_ event: HoldDragEvent, player: Player) {
+        switch event {
+        case let .began(point):
+            guard player.upNext.count > 1, let index = row(at: point), player.upNext.indices.contains(index) else { return }
+            startDrag(index: index, entryID: player.upNext[index].id)
+        case let .moved(point):
+            updateDrag(pointerY: point.y, count: player.upNext.count)
+        case .ended:
+            finishDrag(player: player)
+        }
+    }
+
     func finishDrag(player: Player) {
         guard fromIndex >= 0 else { return }
         let slot = toSlot

@@ -18,7 +18,6 @@ struct CalendarHeatmap: View {
     @State private var pointedWeek: Int?
     @State private var pointedDay: Int?
     @State private var measuredWidth: CGFloat = 540
-    @GestureState private var touchInspecting = false
 
     private let dayLabelsWidth: CGFloat = 30
     private let gap: CGFloat = 3
@@ -169,26 +168,32 @@ struct CalendarHeatmap: View {
                         pointedDay = nil
                     }
                 }
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .updating($touchInspecting) { _, state, _ in state = true }
-                        .onChanged { value in
-                            let w = Int(floor(value.location.x / step))
-                            let d = Int(floor(value.location.y / step))
-                            if weeks.indices.contains(w), weeks[w].indices.contains(d), weeks[w][d] >= 0 {
-                                pointedWeek = w
-                                pointedDay = d
-                            }
+                .overlay {
+                    // a tap marks a day until the next one, a finger that slides shows each
+                    TouchPad { event in
+                        func point(at location: CGPoint) {
+                            let w = Int(floor(location.x / step))
+                            let d = Int(floor(location.y / step))
+                            guard weeks.indices.contains(w), weeks[w].indices.contains(d), weeks[w][d] >= 0 else { return }
+                            pointedWeek = w
+                            pointedDay = d
                         }
-                        .onEnded { _ in
+                        switch event {
+                        case let .tapped(location):
+                            let before = (pointedWeek, pointedDay)
+                            point(at: location)
+                            if before == (pointedWeek, pointedDay) {
+                                pointedWeek = nil
+                                pointedDay = nil
+                            }
+                        case let .began(location), let .moved(location):
+                            point(at: location)
+                        case .ended, .cancelled:
                             pointedWeek = nil
                             pointedDay = nil
+                        case .pressed:
+                            break
                         }
-                )
-                .onChange(of: touchInspecting) { _, active in
-                    if !active {
-                        pointedWeek = nil
-                        pointedDay = nil
                     }
                 }
                 .offset(x: dayLabelsWidth, y: 20)

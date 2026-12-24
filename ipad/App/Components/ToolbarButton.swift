@@ -78,8 +78,10 @@ struct ToolbarButton: View {
     var body: some View {
         let drifting = turnsOnHover && hovered && !still.reduceMotion && !still.noShapes && !still.performance
         Button {
-            triggerEffect()
-            action()
+            TouchTracker.shared.press {
+                triggerEffect()
+                action()
+            }
         } label: {
             ZStack {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !drifting && !drift.isMoving)) { timeline in

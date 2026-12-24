@@ -33,8 +33,7 @@ struct TransportButton: View {
     let action: () -> Void
 
     @State private var hovered = false
-    @GestureState private var pressed = false
-    @State private var suppressNextTap = false
+    @State private var pressed = false
     @State private var shiftX: CGFloat = 0
     @State private var popScale: CGFloat = 1
 
@@ -137,35 +136,16 @@ struct TransportButton: View {
                 hoverBackground: hasShape ? .clear : restHover,
                 toggledHoverBackground: hasShape ? .clear : restHover,
                 toggledRipple: colors.layer1Active,
-                rippleEnabled: !hasShape
+                rippleEnabled: !hasShape,
+                onPress: { pressed = $0 },
+                onHold: onSecondaryClick.map { held in { held(); return true } }
             ) {
-                if suppressNextTap {
-                    suppressNextTap = false
-                    return
-                }
                 triggerEffect()
                 action()
             } label: {
                 Symbol(symbol, size: iconSize, fill: glyphFill, color: resolvedIconColor)
                     .frame(width: size, height: size)
             }
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.4)
-                    .onEnded { _ in
-                        guard let onSecondaryClick else { return }
-                        suppressNextTap = true
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        onSecondaryClick()
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(350))
-                            suppressNextTap = false
-                        }
-                    }
-            )
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($pressed) { _, state, _ in state = true }
-            )
         }
         .frame(width: size, height: size)
         .scaleEffect(popScale)

@@ -33,7 +33,7 @@ struct TextButton: View {
     let action: () -> Void
 
     @State private var hovered = false
-    @GestureState private var pressed = false
+    @State private var pressed = false
     @State private var centerInRoot: CGPoint = .zero
 
     init(
@@ -126,7 +126,8 @@ struct TextButton: View {
             rippleEnabled: !showsWavy,
             borderWidth: variant == .outlined ? 1 : 0,
             borderColor: variant == .outlined ? colors.outlineVariant : colors.secondary,
-            showBackground: !showsWavy
+            showBackground: !showsWavy,
+            onPress: { pressed = $0 }
         ) {
             if let burst, !burst.isEmpty {
                 ui.burst(burst, at: centerInRoot)
@@ -170,10 +171,6 @@ struct TextButton: View {
             .frame(minWidth: iconOnly ? compactSize : nil, minHeight: buttonHeight, maxHeight: buttonHeight)
             .frame(width: iconOnly ? compactSize : nil)
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .updating($pressed) { _, state, _ in state = true }
-        )
         .onHover { hovered = $0 }
         .background(
             GeometryReader { proxy in
