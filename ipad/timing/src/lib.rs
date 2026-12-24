@@ -2,8 +2,9 @@
 //! The PC helper's lyric timing (`ai/src`) as a library, so that an iPad runs
 //! the very same reading, listening and laying out. The modules are compiled
 //! from where they are: nothing of them is copied or changed here. Only the
-//! Japanese HuBERT path is reached; it needs no graphics card, no llama.cpp
-//! and no other process, which iPadOS would not allow.
+//! models that RTen runs are reached, Japanese HuBERT and MMS; they need no
+//! graphics card, no llama.cpp and no other process, which iPadOS would not
+//! allow.
 //!
 //! The C interface is in `include/swiftify_timing.h`.
 
@@ -59,6 +60,9 @@ use serde_json::{Value, json};
 #[derive(Deserialize)]
 struct TimingRequest {
     model: PathBuf,
+    /// which one that is, by the PC's names; Japanese HuBERT when left out
+    #[serde(rename = "modelId")]
+    model_id: Option<String>,
     lines: Vec<String>,
     /// when each line starts by the lyrics' own account, in milliseconds
     known: Option<Vec<u32>>,
@@ -141,6 +145,11 @@ impl Timing {
             }
             "timing" => {
                 let request: TimingRequest = serde_json::from_value(envelope).map_err(|_| "request".to_owned())?;
+                let voice = match request.model_id.as_deref() {
+                    None | Some("hubert-ja") => speech::Voice::Hubert,
+                    Some("mms-300m") => speech::Voice::Mms,
+                    Some(_) => return Err("model: unknown timing model".to_owned()),
+                };
                 if pcm.len() > timing::LONGEST {
                     return Err("too-long".to_owned());
                 }
@@ -152,7 +161,7 @@ impl Timing {
                     let scores = speech::listen(
                         &mut engine.model,
                         &request.model,
-                        speech::Voice::Hubert,
+                        voice,
                         pcm,
                         threads,
                         |part| {
@@ -162,6 +171,10 @@ impl Timing {
                             progress(0.1 + 0.85 * part);
                         },
                     )?;
+                    // as on the PC: only the small model waits for the next song
+                    if !engine.model.can_retain() {
+                        engine.model = speech_cache::Cache::default();
+                    }
                     let reader = engine.reader()?;
                     self.check()?;
                     let timed = timing::lay(reader, &scores, &request.lines, request.known.as_deref())?;
@@ -203,6 +216,12 @@ mod library {
         assert_eq!(run("{}", 16_000), "request");
         assert_eq!(run(&request("missing", json!({})), 100), "too-short");
         assert_eq!(run(&request("missing", json!({})), timing::LONGEST + 1), "too-long");
+        for id in ["hubert-ja", "mms-300m", "w2v-bert-lyrics", "tifa-ja-st"] {
+            let refused = run(&request("missing", json!({"modelId": id})), 16_000);
+            assert!(refused.starts_with("model"), "{refused}");
+            let known = matches!(id, "hubert-ja" | "mms-300m");
+            assert_eq!(refused != "model: unknown timing model", known, "{id}");
+        }
         assert!(run(&request("missing", json!({})), 16_000).starts_with("model"));
         timing.cancel();
         assert_eq!(run(&request("missing", json!({})), 16_000), "cancelled");
@@ -237,10 +256,11 @@ mod library {
         assert_eq!(changes[0]["text"].as_str(), Some("君を愛してる"));
     }
 
-    /// With SWIFTIFY_HUBERT_MODEL (the file the app downloads),
+    /// With SWIFTIFY_TIMING_MODEL (a file the app downloads),
     /// SWIFTIFY_TIMING_PCM (16 kHz mono s16le) and SWIFTIFY_TIMING_REQUEST
-    /// (JSON `lines`, optional `known`): prints what the PC helper would say,
-    /// for comparing the two.
+    /// (JSON `lines`, optional `known` and `modelId`): prints what the PC helper
+    /// would say, for comparing the two, how long it took and, on Linux, the
+    /// most memory the process has had by then.
     #[test]
     #[ignore = "needs a model and a song"]
     fn times_a_song() {
@@ -248,15 +268,19 @@ mod library {
         let pcm: Vec<i16> = std::fs::read(env("SWIFTIFY_TIMING_PCM")).unwrap()
             .chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect();
         let mut asked: Value = serde_json::from_str(&std::fs::read_to_string(env("SWIFTIFY_TIMING_REQUEST")).unwrap()).unwrap();
-        asked["model"] = json!(env("SWIFTIFY_HUBERT_MODEL"));
+        asked["model"] = json!(env("SWIFTIFY_TIMING_MODEL"));
         asked["threads"] = json!(3);
         let timing = Timing::default();
         let mut last = 0.0;
+        let began = std::time::Instant::now();
         let result = timing.run(&asked.to_string(), &pcm, |value| {
             assert!(value >= last);
             last = value;
         }).unwrap();
         println!("TIMED {result}");
+        let peak = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let peak = peak.lines().find(|line| line.starts_with("VmHWM")).unwrap_or("VmHWM: unknown").to_owned();
+        println!("TOOK {:.1} s for {:.1} s of song, {peak}", began.elapsed().as_secs_f64(), pcm.len() as f64 / 16_000.0);
         // stopped part way, it says so and can be asked nothing more
         let mut seen = 0;
         let stopped = timing.run(&asked.to_string(), &pcm, |_| {

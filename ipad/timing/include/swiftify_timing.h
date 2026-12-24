@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Lyric timing on the device itself: the PC helper's Japanese HuBERT path
-// (ai/src), linked into the core by its `lyric-timing` feature.
+// Lyric timing on the device itself: the PC helper's Japanese HuBERT and
+// MMS paths (ai/src), linked into the core by its `lyric-timing` feature.
 #ifndef SWIFTIFY_TIMING_H
 #define SWIFTIFY_TIMING_H
 
@@ -20,7 +20,8 @@ SwiftifyTiming *swiftify_timing_new(void);
 
 /// Listens to `count` samples of 16 kHz mono sound and blocks until done, so
 /// call it off the main thread. `request` is JSON:
-/// - Timing (default or `"job":"timing"`): `model` (a path), `lines`, `known`
+/// - Timing (default or `"job":"timing"`): `model` (a path), `modelId`
+///   ("hubert-ja", also when left out, or "mms-300m"), `lines`, `known`
 ///   (each line's start in ms, or left out) and `threads`.
 /// - Readings (`"job":"readings"`, `samples` may be NULL and `count` 0): `lines`.
 /// - Spelling (`"job":"spelling"`, `samples` may be NULL and `count` 0): `lines`.
