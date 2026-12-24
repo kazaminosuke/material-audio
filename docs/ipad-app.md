@@ -13,8 +13,26 @@ PC との連携（どちらも任意、PC なしでも単体で動作）は次�
 - **デザインシステム・コンポーネント・モーション**: PC 版の `qml/`（全 179 ファイル）と同じトークン・配色（`third_party/material-color-utilities` による 49+47 ロール、16 テーマ＋アートワーク連動配色）、37 種類の Material 3 図形（`rounded-polygon-qmljs` 移植）、Google Sans Flex・Material Symbols Rounded フォント、ばねモーション、波形シークバー、48 バンドスペクトラムを iPad 向けに忠実に再現（Safe Area のクリップ防止のみ調整）。
 - **ブラウズ・ライブラリ**: ホーム、検索（インクリメンタル検索・候補・履歴・YouTube Music URL 認識）、アルバム・アーティスト（Wikidata/Wikipedia/Wikimedia Commons アーティスト情報対応）・プレイリスト、高評価・保存済み楽曲、再生履歴・履歴の一時停止、ローカルファイル（ソース管理・タグ編集・カバー設定）、スマートプレイリスト（12 項目ルール・6 テンプレート）、ローカル統計（期間切替・時間帯・曜日・年間ヒートマップ・CSV エクスポート）。
 - **プレーヤー・イマーシブ表示**: フローティングプレーヤーバー、サイドパネル（歌詞・キュー）、全画面イマーシブプレーヤー（`LiquidBackdrop`、ダーク配色自動適用、手動優先キューとドラッグ並び替え、A-B ループ、クロスフェード／Automix、スリープタイマー、10 バンド EQ・AutoEq/Equalizer APO パラメトリック EQ・速度／ピッチ・クロスフィード・カラオケボーカル抑制、曲・コレクション別の再生プロファイル）。
-- **設定**: PC 版と同じ構成（外観・言語・アイコン切替・再生・サウンド・プレーヤー・歌詞・AI・ライブラリ・プライバシー・アカウント・PC 連携・アプリ情報）＋横断検索。
-- **PC 版と意図して変えている点**: リスト端の伸びは iPadOS 標準のバウンス（iOS 17 の SwiftUI では引き量を取得できない）、ダイアログは外側のタップでも閉じる、サブメニューは同じメニュー内で切り替わる、キューの長押しは並べ替えの開始（メニューは「その他」から開く）。Spotify・stats.fm とデスクトップ専用の項目は表示しない。
+- **設定**: PC 版と同じ構成（外観・言語・アイコン切替・再生・サウンド・プレーヤー・歌詞・AI・ライブラリ・プライバシー・アカウント・アプリ情報）に、iPad だけの「PC 連携」（ペアリング、PC スピーカー、PC での歌詞補正）と「設定をリセット」（確認あり。ログイン、ペアリング、履歴、音楽、歌詞は残る）を加えたもの＋横断検索。
+- **背景**: イマーシブの `LiquidBackdrop` は PC の 4 段の描画（場、縦横のぼかし、合成）を Metal に移したもの（`BackdropRenderer.swift`）。PC のシェーダーが描いた画像との差を `BackdropTests` が確かめる。
+- **PC 版と意図して変えている点**:
+  - イマーシブは音量と全画面の切り替えを持たず、上のメニューを常に表示する。シークバーの上の波形は初期設定でオフ。長い曲名は 2 行にし、それでも入らなければ流す。
+  - プレーヤーバーは曲名・アーティスト名を優先し、歌詞、キュー、スリープタイマー、サウンド、音量のボタンを置かない（右上の「再生」メニューとイマーシブから開く）。
+  - ダイアログは外側のタップでも閉じ、サブメニューは同じメニュー内で切り替わる。キューの長押しは並べ替えの開始（メニューは「その他」から開く）。
+  - リスト端の伸びは PC と同じ量だが、戻る速さは iPadOS のバウンスに従う。
+  - Spotify・stats.fm とデスクトップ専用の項目は表示しない。
+
+### 指での操作
+
+| 操作 | 動き |
+|---|---|
+| プレーヤーバーを上へスワイプ、またはカバーをタップ | イマーシブを開く |
+| イマーシブを下へスワイプ | 指に付いて下がり、離した位置か速さで閉じる |
+| プレーヤーバー・イマーシブのカバーを左右へスワイプ | 左で次の曲、右で前の曲 |
+| 選択ピル（セグメント）・スイッチを押したまま左右へ | 選択が指に付いて動き、離した所に決まる |
+| 曲やカードを長押し | メニュー |
+
+iOS 18 以降は、`ScrollView` の中の `DragGesture(minimumDistance: 0)` がスクロールを止める。ボタンは `ButtonStyle` の `isPressed`、つまみ・スワイプ・並べ替えは縦スクロールに譲る UIKit の認識器（`ipad/App/Touch/`）で作り、`ScrollView` の中で距離 0 のドラッグは使わない。
 
 ## 再生
 
@@ -45,7 +63,11 @@ PC との連携（どちらも任意、PC なしでも単体で動作）は次�
 iPad に YouTube Music 公式アプリが入っている環境で、ログイン途中に「次へ」を押すと iOS の Universal Links によって外部アプリへ飛ばされる問題を、**iOS 公開 SDK のみ**で修正した（`SignInFlow.swift`・`WebSignInSheet.swift`）。
 
 - `WKNavigationDelegate.webView(_:decidePolicyFor:preferences:decisionHandler:)` で常に `.desktop` コンテンツモードを指定し、`WKUIDelegate.createWebViewWith` で `target="_blank"` / `window.open` を同一 `WKWebView` 内に取り込み、`allowsLinkPreview = false` を設定する。
-- `SignInFlow.decideNavigation(...)` は非 Web スキーム（`youtubemusic://`、`youtube://`、`vnd.youtube://`、`googleapp://`、`intent://` 等）を遮断し、Universal Links 対象ホスト（`music.youtube.com`、`youtube.com`、`www.youtube.com`、`m.youtube.com`、`youtu.be`、ユーザー操作後の Google 遷移・ポップアップ・リンクタップ）への GET 遷移を `.cancel` してプログラム的 `WKWebView.load(request)` で再発行する。WebKit はプログラム的読み込みに `ShouldOpenExternalURLsPolicy::ShouldAllowExternalSchemesButNotAppLinks` を適用し、App Link を開くのは `ShouldAllow` のときだけなので（[`WebPageProxy.cpp`](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/WebPageProxy.cpp)、[`APINavigationAction.h`](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/APINavigationAction.h)）、POST 本文や 302 `Set-Cookie` 連鎖（`accounts.youtube.com/accounts/SetSID`）を壊さず、User-Agent 偽装も使わずに外部アプリ起動を防ぐ。リダイレクトの途中（`didCommit` 前）と POST は作り直さずに通す。
+- `SignInFlow.decideNavigation(...)` は非 Web スキーム（`youtubemusic://`、`youtube://`、`vnd.youtube://`、`googleapp://`、`intent://` 等）を遮断し、Universal Links 対象ホスト（`music.youtube.com`、`youtube.com`、`www.youtube.com`、`m.youtube.com`、`youtu.be`、ユーザー操作後の Google 遷移・ポップアップ・リンクタップ）への GET 遷移を `.cancel` してプログラム的 `WKWebView.load(request)` で再発行する。WebKit はプログラム的読み込みに `ShouldOpenExternalURLsPolicy::ShouldAllowExternalSchemesButNotAppLinks` を適用し、App Link を開くのは `ShouldAllow` のときだけなので（[`WebPageProxy.cpp`](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/WebPageProxy.cpp)、[`APINavigationAction.h`](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/APINavigationAction.h)）、POST 本文や 302 `Set-Cookie` 連鎖（`accounts.youtube.com/accounts/SetSID`）を壊さず、外部アプリの起動を防ぐ。リダイレクトの途中（`didCommit` 前）と POST は作り直さずに通す。
+
+### ログイン直後に「期限切れ」になる問題
+
+`WKWebView` の User-Agent は WebKit の名前だけで終わり、ブラウザーの名前がない。YouTube Music はこれに「対応していないブラウザー」のページを返し、そこにはログイン状態がないため、取り込んだばかりのセッションが期限切れと判定されていた。保存するセッションの User-Agent に、同じエンジンの Safari が名乗る版数（`Version/… Safari/…`）を補う。また、クッキーがそろった時点ではなく YouTube Music のページが届いてから（最長 6 秒待って）取り込む。
 
 ### `ASWebAuthenticationSession` に関する技術評価（パスキー対応の制約）
 
@@ -96,4 +118,7 @@ python3 -B receiver/test_package_ipa.py # IPA パッケージ検証の単体テ�
 
 `swift test --package-path ipad` だけを実行する場合は、先に `AWS_LC_SYS_USE_SYSTEM=0 cargo build --release --no-default-features --features capi,lyric-timing` を `spotify-core/` で実行する（ライブラリを作り直したら `ipad/.build` のテスト再リンクが必要）。`SWIFTIFY_LIVE_YOUTUBE=1` を付けると、未ログインで実際の YouTube Music に問い合わせる試験も実行する。
 
-画面（SwiftUI）のビルドと iOS 向け Rust クロスコンパイルは macOS が必要で、CI（`.github/workflows/ipad-app.yml`）が自動検証と unsigned IPA 生成を行う。
+画面（SwiftUI）のビルドと iOS 向け Rust クロスコンパイルは macOS が必要で、CI（`.github/workflows/ipad-app.yml`）が自動検証と unsigned IPA 生成を行う。CI は iPad シミュレーターで次の試験も実行する。
+
+- `ipad/AppTests`: アプリの中で動く単体試験。歌詞の描画（改行、ルビ、ローマ字、単語のハイライト）を画素で確かめ、背景を PC のシェーダーの画像と比べ、リスト端の伸びを確かめる。
+- `ipad/AppUITests`: 指の操作を再現する試験。行の上からのスクロール、選択ピルのドラッグ、イマーシブの開閉など。Debug 版だけにある作り物の曲（`App/Debug/DemoLibrary.swift`、環境変数 `MATERIAL_AUDIO_DEMO`）を使い、ネットワークやアカウントは使わない。撮った画面は成果物 `MaterialAudio-ipad-test-pictures` に入る。
