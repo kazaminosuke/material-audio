@@ -136,7 +136,6 @@ private struct SettingHeadLayout: Layout {
             return
         }
         guard let only = subviews.first else { return }
-        let size = only.sizeThatFits(onlyProposal(only, width: width))
         only.place(
             at: CGPoint(x: bounds.minX, y: bounds.midY),
             anchor: .leading,
