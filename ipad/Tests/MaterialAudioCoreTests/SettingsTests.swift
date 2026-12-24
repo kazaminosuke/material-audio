@@ -49,6 +49,27 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(Settings(directory: directory).externalLyricsOrder, Settings.lyricsProviders)
     }
 
+    func testResetIsANewAppAndIsKept() {
+        let settings = Settings(directory: directory)
+        XCTAssertFalse(settings.waveform)
+        settings.language = "ja"
+        settings.waveform = true
+        settings.backdropBlur = 40
+        settings.themeMode = .dark
+        settings.externalLyricsOrder = Settings.lyricsProviders.reversed()
+        settings.historyPausedUntil = -1
+        settings.reset()
+        for one in [settings, Settings(directory: directory)] {
+            XCTAssertEqual(one.language, "")
+            XCTAssertFalse(one.waveform)
+            XCTAssertEqual(one.backdropBlur, 16)
+            XCTAssertEqual(one.themeMode, .system)
+            XCTAssertEqual(one.externalLyricsOrder, Settings.lyricsProviders)
+            XCTAssertEqual(one.historyPausedUntil, -1, "a pause is no setting")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["settings.json"])
+    }
+
     func testReadsTheEarlierAppsChoicesAndIgnoresNonsense() throws {
         try write(#"{"appearance":"dark","autoplay":false,"quality":2,"lyricsMode":"lines","externalLyrics":false,"#
             + #""automaticPCTiming":true,"backdropBlur":900,"shuffleMode":"nonsense","volume":"loud","#

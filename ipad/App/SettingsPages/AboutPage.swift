@@ -9,6 +9,7 @@ struct AboutPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scheme) private var colors
     @Environment(\.stillness) private var still
+    @Environment(\.settingsModalHost) private var modalHost
 
     @State private var revealed = false
     @State private var alternateIcon = false
@@ -81,6 +82,19 @@ struct AboutPage: View {
                     interactive: true,
                     rowKey: "playLoadingTest",
                     action: { app.player.playLoadingTest() }
+                )
+            }
+
+            ContentSection(title: tr("Reset"), symbol: "restart_alt") {
+                SettingRow(
+                    text: tr("Reset all settings"),
+                    note: tr("Your account, pairing, library, history, equalizer and edited lyrics stay."),
+                    rowKey: "resetSettings",
+                    control: {
+                        TextButton(tr("Reset…"), variant: .outlined) {
+                            modalHost?.confirmReset = true
+                        }
+                    }
                 )
             }
         }

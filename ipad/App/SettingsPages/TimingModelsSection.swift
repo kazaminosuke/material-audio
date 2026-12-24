@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-/// Lyrics timing placement, on-device Japanese HuBERT v4 model download, paired
-/// PC SA01 status, last inference diagnostics, and preparation queue
+/// Lyrics timing placement, the on-device models, the way to the paired PC,
+/// last inference diagnostics, and preparation queue
 /// (qml/settings/TimingModelsSection.qml).
 struct TimingModelsSection: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
+    @Environment(\.scheme) private var colors
 
     var available: Bool = true
 
@@ -77,41 +78,14 @@ struct TimingModelsSection: View {
                 rowKey: "modelTimingJapanese"
             )
 
-            StatusRow(
+            SettingRow(
                 text: tr("Paired PC"),
-                note: app.pc.paired
-                    ? tr("The paired PC’s models can time lyrics in any language. Press Start under “Lyric timing for the iPad” on it first.")
-                    : tr("Pair this iPad with the PC first."),
+                note: app.pc.paired ? app.pc.name : tr("Pair this iPad with the PC first."),
+                interactive: true,
                 rowKey: "pairedPCTiming",
-                value: app.pc.paired ? app.pc.name : tr("Not paired"),
-                good: app.pc.paired
-            ) {
-                FlowLayout(spacing: 8) {
-                    TextButton(
-                        app.pc.paired ? tr("Open PC speaker") : tr("Pair with PC"),
-                        variant: .tonal,
-                        symbol: app.pc.paired ? "speaker_group" : "qr_code_scanner"
-                    ) {
-                        ui.pushDialog(app.pc.paired ? .speaker : .pairPC)
-                    }
-                    if app.pc.paired {
-                        TextButton(
-                            tr("Pair again"),
-                            variant: .text,
-                            symbol: "qr_code_scanner"
-                        ) {
-                            ui.pushDialog(.pairPC)
-                        }
-                        TextButton(
-                            tr("Stop and forget"),
-                            variant: .outlined
-                        ) {
-                            _ = app.pc.forget()
-                        }
-                    }
-                }
-                .padding(.top, 4)
-            }
+                action: { ui.settingsPage = "pclink" },
+                control: { Symbol("chevron_right", size: 24, color: colors.onSurfaceVariant) }
+            )
 
             SettingRow(
                 text: tr("Last completed timing inference"),

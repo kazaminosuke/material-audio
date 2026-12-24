@@ -34,9 +34,9 @@ final class ImmersiveLayoutTests: XCTestCase {
         XCTAssertEqual(layout.scale, 1)
         XCTAssertEqual(layout.titleHeight, 72)
         XCTAssertEqual(layout.titleFontSize, 30)
-        XCTAssertEqual(layout.artworkSize, 258.6, accuracy: 0.001)
+        XCTAssertEqual(layout.artworkSize, 308.6, accuracy: 0.001)
         layout.showsPanel = true
-        XCTAssertEqual(layout.artworkSize, 258.6, accuracy: 0.001)
+        XCTAssertEqual(layout.artworkSize, 308.6, accuracy: 0.001)
         layout.showsSpectrum = false
         layout.circular = true
         XCTAssertEqual(layout.contentHeight, 732)
@@ -49,7 +49,7 @@ final class ImmersiveLayoutTests: XCTestCase {
         XCTAssertEqual(layout.contentSpacing, 12)
         XCTAssertEqual(layout.titleHeight, 64)
         XCTAssertEqual(layout.titleFontSize, 26)
-        XCTAssertEqual(layout.chromeHeight, 274)
+        XCTAssertEqual(layout.chromeHeight, 232)
     }
 
     func testALargeWindowDrawsEverythingLarger() {

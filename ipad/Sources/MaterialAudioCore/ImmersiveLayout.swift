@@ -26,8 +26,9 @@ struct ImmersiveLayout: Equatable {
     var titleHeight: Double { compactSpacing ? 64 : 72 * scale }
     var titleFontSize: Double { compactSpacing ? 26 : 30 * scale }
     /// What goes under the artwork: two title lines, artist and album,
-    /// progress, transport, the volume, and their gaps.
-    var chromeHeight: Double { compactSpacing ? 274 : 246 + titleHeight }
+    /// progress, transport, and their gaps. The PC has its volume there as
+    /// well, 30 tall and one more gap.
+    var chromeHeight: Double { compactSpacing ? 274 - 42 : 246 - 50 + titleHeight }
 
     var artworkSize: Double {
         let (widthShare, heightShare) = switch (showsPanel, circular) {

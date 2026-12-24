@@ -63,7 +63,8 @@ public final class Settings {
         didSet { keep("visualizerSensitivity", visualizerSensitivity, in: 0.6 ... 1.8) { visualizerSensitivity = $0 } }
     }
     public var roundArtwork: Bool = false { didSet { keep("roundArtwork", roundArtwork) } }
-    public var waveform: Bool = true { didSet { keep("waveform", waveform) } }
+    /// The PC starts with this on.
+    public var waveform: Bool = false { didSet { keep("waveform", waveform) } }
     public var tempoAnalysis: Bool = true { didSet { keep("tempoAnalysis", tempoAnalysis) } }
     public var livingBackdrop: Bool = true { didSet { keep("livingBackdrop", livingBackdrop) } }
     public var backdropBlur: Double = 16 {
@@ -147,67 +148,7 @@ public final class Settings {
         url = directory.appendingPathComponent("settings.json")
         stored = (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
         adoptOldNames()
-        language = read("language") ?? language
-        themeMode = read("themeMode") ?? themeMode
-        themeSource = read("themeSource") ?? themeSource
-        reduceMotion = read("reduceMotion") ?? reduceMotion
-        performanceMode = read("performanceMode") ?? performanceMode
-        noShapes = read("noShapes") ?? noShapes
-        sidebarWidth = clamped(read("sidebarWidth") ?? sidebarWidth, to: 0 ... 270)
-        lyricsPanelWidth = clamped(read("lyricsPanelWidth") ?? lyricsPanelWidth, to: Settings.minimumLyricsPanelWidth ... Settings.maximumLyricsPanelWidth)
-        pinnedPlaylistsExpanded = read("pinnedPlaylistsExpanded") ?? pinnedPlaylistsExpanded
-        allPlaylistsExpanded = read("allPlaylistsExpanded") ?? allPlaylistsExpanded
-        visualizersEnabled = read("visualizersEnabled") ?? visualizersEnabled
-        playerBarVisualizer = read("playerBarVisualizer") ?? playerBarVisualizer
-        trackListVisualizer = read("trackListVisualizer") ?? trackListVisualizer
-        immersiveVisualizer = read("immersiveVisualizer") ?? immersiveVisualizer
-        circularVisualizer = read("circularVisualizer") ?? circularVisualizer
-        continuousVisualizer = read("continuousVisualizer") ?? continuousVisualizer
-        visualizerShape = read("visualizerShape") ?? visualizerShape
-        visualizerSensitivity = clamped(read("visualizerSensitivity") ?? visualizerSensitivity, to: 0.6 ... 1.8)
-        roundArtwork = read("roundArtwork") ?? roundArtwork
-        waveform = read("waveform") ?? waveform
-        tempoAnalysis = read("tempoAnalysis") ?? tempoAnalysis
-        livingBackdrop = read("livingBackdrop") ?? livingBackdrop
-        backdropBlur = clamped(read("backdropBlur") ?? backdropBlur, to: 0 ... 60)
-        backdropReactivity = clamped(read("backdropReactivity") ?? backdropReactivity, to: 0 ... 3)
-        immersivePlayerPanel = read("immersivePlayerPanel") ?? immersivePlayerPanel
-        volume = clamped(read("volume") ?? volume, to: 0 ... 1)
-        youtubeAudioQuality = read("youtubeAudioQuality") ?? youtubeAudioQuality
-        youtubeAutoplay = read("youtubeAutoplay") ?? youtubeAutoplay
-        shuffleMode = read("shuffleMode") ?? shuffleMode
-        resumeLongSongs = read("resumeLongSongs") ?? resumeLongSongs
-        skipSilence = read("skipSilence") ?? skipSilence
-        crossfadeEnabled = read("crossfadeEnabled") ?? crossfadeEnabled
-        crossfadeDurationSeconds = clamped(read("crossfadeDurationSeconds") ?? crossfadeDurationSeconds, to: 1 ... 12)
-        crossfadeWithinAlbums = read("crossfadeWithinAlbums") ?? crossfadeWithinAlbums
-        automix = read("automix") ?? automix
-        normalizeVolume = read("normalizeVolume") ?? normalizeVolume
-        replayGainMode = read("replayGainMode") ?? replayGainMode
-        replayGainPreampDb = clamped(read("replayGainPreampDb") ?? replayGainPreampDb, to: -15 ... 15)
-        replayGainUntaggedDb = clamped(read("replayGainUntaggedDb") ?? replayGainUntaggedDb, to: -15 ... 15)
-        songCacheMegabytes = clamped(read("songCacheMegabytes") ?? songCacheMegabytes, to: 500 ... 2000)
-        sleepTimerFade = read("sleepTimerFade") ?? sleepTimerFade
-        debuggingEnabled = read("debuggingEnabled") ?? debuggingEnabled
-        wordLyrics = read("wordLyrics") ?? wordLyrics
-        smoothLyrics = read("smoothLyrics") ?? smoothLyrics
-        lyricsTextScale = clamped(read("lyricsTextScale") ?? lyricsTextScale, to: 0.7 ... 2)
-        lyricsGlobalOffsetMs = clamped(read("lyricsGlobalOffsetMs") ?? lyricsGlobalOffsetMs, to: -2000 ... 2000)
-        lyricsReading = read("lyricsReading") ?? lyricsReading
-        externalLyricsEnabled = read("externalLyricsEnabled") ?? externalLyricsEnabled
-        externalLyricsForFiles = read("externalLyricsForFiles") ?? externalLyricsForFiles
-        externalLyricsOrder = read("externalLyricsOrder") ?? externalLyricsOrder
-        externalLyricsEnabledProviders = read("externalLyricsEnabledProviders") ?? externalLyricsEnabledProviders
-        lyricsLookahead = clamped(read("lyricsLookahead") ?? lyricsLookahead, to: 0 ... 3)
-        lyricsTimingMode = read("lyricsTimingMode") ?? lyricsTimingMode
-        lyricsTimingScope = read("lyricsTimingScope") ?? lyricsTimingScope
-        lyricsTimingPlace = read("lyricsTimingPlace") ?? lyricsTimingPlace
-        saveSearchHistory = read("saveSearchHistory") ?? saveSearchHistory
-        youtubeHistory = read("youtubeHistory") ?? youtubeHistory
-        trackListening = read("trackListening") ?? trackListening
-        historyPausedUntil = read("historyPausedUntil") ?? historyPausedUntil
-        artistInfo = read("artistInfo") ?? artistInfo
-        artistInfoAsked = read("artistInfoAsked") ?? artistInfoAsked
+        for choice in Self.choices { choice.read(self) }
         externalLyricsOrder = Self.completed(externalLyricsOrder)
         loading = false
     }
@@ -249,6 +190,97 @@ public final class Settings {
     }
 
     // MARK: Storage
+
+    /// One of the properties above, under its own name. A number out of its
+    /// range is put back into it by the property itself.
+    private struct Choice {
+        let read: (Settings) -> Void
+        let copy: (Settings, Settings) -> Void
+        /// not chosen in the settings: a state that a reset leaves alone
+        let isState: Bool
+    }
+
+    private static func choice<Value>(_ name: String, _ path: ReferenceWritableKeyPath<Settings, Value>,
+                                      isState: Bool = false) -> Choice {
+        Choice(
+            read: { settings in
+                if let value: Value = settings.read(name) { settings[keyPath: path] = value }
+            },
+            copy: { $0[keyPath: path] = $1[keyPath: path] },
+            isState: isState
+        )
+    }
+
+    private static let choices: [Choice] = [
+        choice("language", \.language),
+        choice("themeMode", \.themeMode),
+        choice("themeSource", \.themeSource),
+        choice("reduceMotion", \.reduceMotion),
+        choice("performanceMode", \.performanceMode),
+        choice("noShapes", \.noShapes),
+        choice("sidebarWidth", \.sidebarWidth),
+        choice("lyricsPanelWidth", \.lyricsPanelWidth),
+        choice("pinnedPlaylistsExpanded", \.pinnedPlaylistsExpanded),
+        choice("allPlaylistsExpanded", \.allPlaylistsExpanded),
+        choice("visualizersEnabled", \.visualizersEnabled),
+        choice("playerBarVisualizer", \.playerBarVisualizer),
+        choice("trackListVisualizer", \.trackListVisualizer),
+        choice("immersiveVisualizer", \.immersiveVisualizer),
+        choice("circularVisualizer", \.circularVisualizer),
+        choice("continuousVisualizer", \.continuousVisualizer),
+        choice("visualizerShape", \.visualizerShape),
+        choice("visualizerSensitivity", \.visualizerSensitivity),
+        choice("roundArtwork", \.roundArtwork),
+        choice("waveform", \.waveform),
+        choice("tempoAnalysis", \.tempoAnalysis),
+        choice("livingBackdrop", \.livingBackdrop),
+        choice("backdropBlur", \.backdropBlur),
+        choice("backdropReactivity", \.backdropReactivity),
+        choice("immersivePlayerPanel", \.immersivePlayerPanel),
+        choice("volume", \.volume),
+        choice("youtubeAudioQuality", \.youtubeAudioQuality),
+        choice("youtubeAutoplay", \.youtubeAutoplay),
+        choice("shuffleMode", \.shuffleMode),
+        choice("resumeLongSongs", \.resumeLongSongs),
+        choice("skipSilence", \.skipSilence),
+        choice("crossfadeEnabled", \.crossfadeEnabled),
+        choice("crossfadeDurationSeconds", \.crossfadeDurationSeconds),
+        choice("crossfadeWithinAlbums", \.crossfadeWithinAlbums),
+        choice("automix", \.automix),
+        choice("normalizeVolume", \.normalizeVolume),
+        choice("replayGainMode", \.replayGainMode),
+        choice("replayGainPreampDb", \.replayGainPreampDb),
+        choice("replayGainUntaggedDb", \.replayGainUntaggedDb),
+        choice("songCacheMegabytes", \.songCacheMegabytes),
+        choice("sleepTimerFade", \.sleepTimerFade),
+        choice("debuggingEnabled", \.debuggingEnabled),
+        choice("wordLyrics", \.wordLyrics),
+        choice("smoothLyrics", \.smoothLyrics),
+        choice("lyricsTextScale", \.lyricsTextScale),
+        choice("lyricsGlobalOffsetMs", \.lyricsGlobalOffsetMs),
+        choice("lyricsReading", \.lyricsReading),
+        choice("externalLyricsEnabled", \.externalLyricsEnabled),
+        choice("externalLyricsForFiles", \.externalLyricsForFiles),
+        choice("externalLyricsOrder", \.externalLyricsOrder),
+        choice("externalLyricsEnabledProviders", \.externalLyricsEnabledProviders),
+        choice("lyricsLookahead", \.lyricsLookahead),
+        choice("lyricsTimingMode", \.lyricsTimingMode),
+        choice("lyricsTimingScope", \.lyricsTimingScope),
+        choice("lyricsTimingPlace", \.lyricsTimingPlace),
+        choice("saveSearchHistory", \.saveSearchHistory),
+        choice("youtubeHistory", \.youtubeHistory),
+        choice("trackListening", \.trackListening),
+        choice("historyPausedUntil", \.historyPausedUntil, isState: true),
+        choice("artistInfo", \.artistInfo),
+        choice("artistInfoAsked", \.artistInfoAsked, isState: true),
+    ]
+
+    /// Everything as in a new app. What is no choice of its own, such as the
+    /// sign-in, the pairing, the library and the history, is kept elsewhere.
+    public func reset() {
+        let usual = Settings(directory: url.deletingLastPathComponent().appendingPathComponent("usual-settings", isDirectory: true))
+        for choice in Self.choices where !choice.isState { choice.copy(self, usual) }
+    }
 
     private func read<Value>(_ name: String) -> Value? {
         if let type = Value.self as? any RawRepresentable<String>.Type {

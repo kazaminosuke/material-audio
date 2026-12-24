@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-/// How one song leads to the next, queue behaviour, and PC speaker output
+/// How one song leads to the next, and queue behaviour
 /// (qml/settings/PlaybackPage.qml).
 struct PlaybackPage: View {
     @Environment(AppModel.self) private var app
@@ -108,8 +108,6 @@ struct PlaybackPage: View {
                     settings.resumeLongSongs = checked
                 }
             }
-
-            TabletOutput()
         }
     }
 }

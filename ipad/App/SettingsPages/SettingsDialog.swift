@@ -8,6 +8,7 @@ import SwiftUI
 @Observable
 final class SettingsModalHost {
     var confirmSignOut = false
+    var confirmReset = false
 }
 
 private struct SettingsModalHostKey: EnvironmentKey {
@@ -66,10 +67,9 @@ struct SettingsDialog: View {
 
     var body: some View {
         GeometryReader { window in
-            let safeWidth = max(320, window.size.width - window.safeAreaInsets.leading - window.safeAreaInsets.trailing)
-            let safeHeight = max(320, window.size.height - window.safeAreaInsets.top - window.safeAreaInsets.bottom)
-            let sheetWidth = min(960, max(300, safeWidth - 48))
-            let sheetHeight = min(720, max(300, safeHeight - 48))
+            // the reader's size is what the safe area leaves
+            let sheetWidth = min(960, max(280, window.size.width - 48))
+            let sheetHeight = min(720, max(280, window.size.height - 48))
             let narrow = sheetWidth < 700
             let railWidth: CGFloat = narrow ? 56 : 216
 
@@ -105,18 +105,19 @@ struct SettingsDialog: View {
                 .animation(still.performance ? nil : (closing ? .linear(duration: 0.12) : Motion.expressiveFastSpatial(0.38))) { view in
                     view.scaleEffect(closing ? 0.97 : (appeared ? 1 : 0.94))
                 }
-                .padding(.top, window.safeAreaInsets.top)
-                .padding(.bottom, window.safeAreaInsets.bottom)
-                .padding(.leading, window.safeAreaInsets.leading)
-                .padding(.trailing, window.safeAreaInsets.trailing)
 
                 if modalHost.confirmSignOut {
                     AccountSignOutDialog {
                         modalHost.confirmSignOut = false
                     }
                 }
+                if modalHost.confirmReset {
+                    ResetSettingsDialog {
+                        modalHost.confirmReset = false
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: window.size.width, height: window.size.height)
         }
         .environment(\.settingsModalHost, modalHost)
         .onAppear {
@@ -139,7 +140,10 @@ struct SettingsDialog: View {
         narrow: Bool,
         railWidth: CGFloat
     ) -> some View {
-        let headerWidth = max(120, sheetWidth - 16 - railWidth - 24 - 16)
+        // each part's width is said outright: a row that would like more than
+        // there is has to fold, and never pushes the others past the edge
+        let paneWidth = max(120, sheetWidth - 16 - railWidth - 24)
+        let headerWidth = paneWidth - 16
 
         ScrollViewReader { proxy in
             HStack(alignment: .top, spacing: 0) {
@@ -222,7 +226,7 @@ struct SettingsDialog: View {
                                 if query.isEmpty {
                                     SettingsPages(page: ui.settingsPage)
                                         .environment(\.settingsHighlight, highlight)
-                                        .padding(.trailing, 24)
+                                        .frame(width: paneWidth - 24, alignment: .leading)
                                         .padding(.bottom, 32)
                                 } else {
                                     VStack(alignment: .leading, spacing: 8) {
@@ -251,10 +255,11 @@ struct SettingsDialog: View {
                                             .padding(.top, 32)
                                         }
                                     }
-                                    .padding(.trailing, 24)
+                                    .frame(width: paneWidth - 24, alignment: .leading)
                                     .padding(.bottom, 32)
                                 }
                             }
+                            .frame(width: paneWidth, alignment: .leading)
                         }
                         .coordinateSpace(name: "settingsScroller")
                         .overscrollStretch()
@@ -285,8 +290,10 @@ struct SettingsDialog: View {
                     .padding(.top, 12)
                     .padding(.bottom, 1)
                 }
+                .frame(width: paneWidth, alignment: .leading)
                 .padding(.leading, 24)
             }
+            .frame(width: sheetWidth, height: sheetHeight, alignment: .topLeading)
         }
     }
 
@@ -295,6 +302,8 @@ struct SettingsDialog: View {
             Button("") {
                 if modalHost.confirmSignOut {
                     modalHost.confirmSignOut = false
+                } else if modalHost.confirmReset {
+                    modalHost.confirmReset = false
                 } else {
                     dismiss()
                 }

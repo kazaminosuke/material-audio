@@ -43,6 +43,7 @@ struct SettingsPages: View {
             SettingsPageDescriptor(name: "sound", title: tr("Sound"), shape: "sunny", symbol: "equalizer"),
             SettingsPageDescriptor(name: "lyrics", title: tr("Lyrics"), shape: "clover4", symbol: "lyrics"),
             SettingsPageDescriptor(name: "ai", title: tr("AI"), shape: "burst", symbol: "auto_awesome"),
+            SettingsPageDescriptor(name: "pclink", title: tr("PC Link"), shape: "pentagon", symbol: "devices"),
             SettingsPageDescriptor(name: "player", title: tr("Player Screen"), shape: "flower", symbol: "graphic_eq"),
             SettingsPageDescriptor(name: "appearance", title: tr("Appearance"), shape: "softBoom", symbol: "palette"),
             SettingsPageDescriptor(name: "library", title: tr("Library"), shape: "gem", symbol: "folder"),
@@ -126,6 +127,7 @@ struct SettingsPages: View {
             case "sound": SoundPage()
             case "lyrics": LyricsPage()
             case "ai": AiPage()
+            case "pclink": PCLinkPage()
             case "player": PlayerPage()
             case "appearance": AppearancePage()
             case "library": LibraryPage()
@@ -272,18 +274,6 @@ struct SettingsPages: View {
                 title: tr("Continue long songs where you left off"),
                 note: tr("Songs of 15 minutes or more, such as mixes and live sets, start again where they were left. Previous starts one over."),
                 rowKey: "resumeLongSongsSwitch"
-            ),
-            SearchEntry(
-                page: "playback", section: tr("iPad speaker (experimental)"),
-                title: tr("Paired PC"),
-                keywords: "\(tr("Speaker output")) \(tr("Saved pairing"))",
-                rowKey: "tabletConnectionStatus"
-            ),
-            SearchEntry(
-                page: "playback", section: tr("iPad speaker (experimental)"),
-                title: tr("Lyric timing for the iPad"),
-                note: tr("The iPad can ask this computer’s models when lyrics are sung. Uses the saved pairing."),
-                rowKey: "tabletLyricTiming"
             ),
 
             // Sound
@@ -434,6 +424,27 @@ struct SettingsPages: View {
                 title: tr("Last completed timing inference"),
                 rowKey: "lastTimingBackend",
                 available: aiAvailable && app.lyricsTools.timingBackend != nil
+            ),
+
+            // PC Link
+            SearchEntry(
+                page: "pclink", section: tr("Paired PC"),
+                title: tr("Paired PC"),
+                keywords: "\(tr("Speaker output")) \(tr("Saved pairing"))",
+                rowKey: "tabletConnectionStatus"
+            ),
+            SearchEntry(
+                page: "pclink", section: tr("Used together"),
+                title: tr("iPad speaker (experimental)"),
+                note: tr("Plays your PC’s audio through this iPad."),
+                keywords: tr("Speaker output"),
+                rowKey: "pcSpeaker"
+            ),
+            SearchEntry(
+                page: "pclink", section: tr("Used together"),
+                title: tr("Lyrics timed by the PC"),
+                note: tr("The paired PC’s models can time lyrics in any language. Where lyrics are timed is chosen under AI."),
+                rowKey: "tabletLyricTiming"
             ),
 
             // Player Screen
@@ -625,6 +636,12 @@ struct SettingsPages: View {
                 note: tr("plays a song that never finishes loading, so the visualizers loading animation can be watched"),
                 rowKey: "playLoadingTest",
                 available: s.debuggingEnabled
+            ),
+            SearchEntry(
+                page: "about", section: tr("Reset"),
+                title: tr("Reset all settings"),
+                note: tr("Your account, pairing, library, history, equalizer and edited lyrics stay."),
+                rowKey: "resetSettings"
             ),
         ]
     }
