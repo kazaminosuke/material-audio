@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-/// Lyrics timing placement, the on-device models, the way to the paired PC,
-/// last inference diagnostics, and preparation queue
+/// Lyrics timing placement, the on-device models' download (Japanese HuBERT v4,
+/// and MMS 300M when asked for), the way to the paired PC, last inference
+/// diagnostics, and preparation queue
 /// (qml/settings/TimingModelsSection.qml).
 struct TimingModelsSection: View {
     @Environment(AppModel.self) private var app
@@ -77,6 +78,18 @@ struct TimingModelsSection: View {
                     : app.timingModel.about,
                 rowKey: "modelTimingJapanese"
             )
+
+            ModelRow(model: app.latinTimingModel, rowKey: "modelTimingLatin")
+
+            ConfigSwitch(
+                text: tr("Use %1 for lyrics in Latin letters", app.latinTimingModel.name),
+                note: tr("Never chosen on its own. It only corrects lyrics that already have line times; the paired PC times the others."),
+                available: app.latinTimingModel.isReady,
+                rowKey: "useLatinTimingModel",
+                checked: app.settings.latinTimingModel
+            ) { on in
+                app.settings.latinTimingModel = on
+            }
 
             SettingRow(
                 text: tr("Paired PC"),

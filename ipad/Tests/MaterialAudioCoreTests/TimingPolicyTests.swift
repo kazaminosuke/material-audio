@@ -30,6 +30,19 @@ final class TimingPolicyTests: XCTestCase {
         XCTAssertTrue(TimingPolicy.supportsDeviceJapanese(jaTag))
     }
 
+    func testSupportsDeviceLatinTakesLatinLettersOnly() {
+        func latin(_ lines: LyricLine...) -> Bool {
+            TimingPolicy.supportsDeviceLatin(Lyrics(lines: lines, synchronized: true))
+        }
+        XCTAssertTrue(latin(LyricLine(text: "Hello world, 2026!")))
+        XCTAssertTrue(latin(LyricLine(text: "Où est l’été ?"), LyricLine(text: "straßen")))
+        XCTAssertFalse(latin(LyricLine(text: "Hello"), LyricLine(text: "君は空へ")))
+        XCTAssertFalse(latin(LyricLine(text: "Привет")))
+        XCTAssertFalse(latin(LyricLine(text: "안녕 hello")))
+        XCTAssertFalse(latin(LyricLine(text: "♪ 123")))
+        XCTAssertFalse(latin())
+    }
+
     func testApplyTimedUpdatesLinesWordsAndRests() {
         let source = Lyrics(lines: [
             LyricLine(startMs: 1000, endMs: 3000, text: "君は空"),

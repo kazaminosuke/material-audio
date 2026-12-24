@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
-description = "The PC helper's Japanese HuBERT lyric timing as a library, for the iPad app"
+description = "The PC helper's CPU lyric timing (Japanese HuBERT, MMS) as a library, for the iPad app"
 
 # What those modules of ai/ need, at the versions ai/Cargo.toml pins.
 [dependencies]

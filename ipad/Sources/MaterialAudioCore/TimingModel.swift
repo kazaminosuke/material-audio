@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// On-device lyric timing model manager: downloads mikasa0231 Japanese HuBERT v4
-// from Hugging Face with resume support, cancellation, deletion, and SHA-256 verification.
+// On-device lyric timing model manager: downloads a model (Japanese HuBERT v4
+// or MMS 300M) from Hugging Face with resume support, cancellation, deletion, and SHA-256 verification.
 import Foundation
 import Observation
 #if canImport(CryptoKit)
@@ -275,7 +275,7 @@ public struct URLSessionTimingModelDownloader: TimingModelDownloader {
     }
 }
 
-/// A downloadable on-device lyric timing model (mikasa0231 Japanese HuBERT v4).
+/// A downloadable on-device lyric timing model.
 /// Matches PC `AiModel` (src/ai/AiModels.h/.cpp) and `contract.md` §4.
 @MainActor
 @Observable
@@ -296,6 +296,8 @@ public final class TimingModel {
         public var file: String
         public var size: Int64
         public var sha256: String
+        /// Bytes the app must still be allowed to take for a run; 0 asks nothing.
+        public var freeMemory: Int64
 
         public var page: URL {
             URL(string: "https://huggingface.co/\(repository)")!
@@ -306,7 +308,8 @@ public final class TimingModel {
         }
 
         public init(id: String, name: String, license: String, repository: String,
-                    revision: String, file: String, size: Int64, sha256: String) {
+                    revision: String, file: String, size: Int64, sha256: String,
+                    freeMemory: Int64 = 0) {
             self.id = id
             self.name = name
             self.license = license
@@ -315,6 +318,7 @@ public final class TimingModel {
             self.file = file
             self.size = size
             self.sha256 = sha256.lowercased()
+            self.freeMemory = freeMemory
         }
 
         /// Exact verified spec from PC `src/ai/AiModels.cpp` (lines 258-261):
@@ -329,6 +333,20 @@ public final class TimingModel {
             size: 121_989_701,
             sha256: "bd1e2e2459528f1c33be0e8fef98754334dbbad9c4403322667e2feca3b8c177"
         )
+
+        /// As in PC `src/ai/AiModels.cpp`: MMS 300M (Q8 ONNX, ~356 MB), for
+        /// non-commercial use only. Its run took up to 704 MiB on a PC.
+        public static let mms300m = Spec(
+            id: "mms-300m",
+            name: "MMS 300M",
+            license: "CC BY-NC 4.0",
+            repository: "romara-labs/mms-300m-1130-forced-aligner-ONNX",
+            revision: "f515b917cf1f4f14d12a4768940cd8b4eb3e2119",
+            file: "model.q8.onnx",
+            size: 356_289_622,
+            sha256: "bef3271b8f4496fd173da1d2392c4bc7d496e0245cf1e8700481f812795b4abe",
+            freeMemory: 900 * 1024 * 1024
+        )
     }
 
     /// Room left on disk after downloading (matches PC `kSpare = 256 MiB`).
@@ -337,12 +355,17 @@ public final class TimingModel {
     public let id: String
     public var modelId: String { id }
     public let name: String
-    public var about: String { tr("Compact model for Japanese phonemes. Runs on the CPU.") }
+    public var about: String {
+        id == Spec.mms300m.id
+            ? tr("Corrects lyrics in Latin letters that already have line times. Runs on the CPU. For non-commercial use only.")
+            : tr("Compact model for Japanese phonemes. Runs on the CPU.")
+    }
     public let license: String
     public let page: URL
     public let downloadURL: URL
     public let size: Int64
     public let sha256: String
+    public let freeMemory: Int64
 
     public private(set) var state: State = .absent
     public var isReady: Bool { state == .ready }
@@ -372,6 +395,7 @@ public final class TimingModel {
         self.downloadURL = spec.downloadURL
         self.size = spec.size
         self.sha256 = spec.sha256
+        self.freeMemory = spec.freeMemory
         self.directory = directory
         let ext = (spec.file as NSString).pathExtension
         let filename = ext.isEmpty ? spec.id : "\(spec.id).\(ext)"

@@ -130,6 +130,9 @@ public final class Settings {
     public var lyricsTimingScope: LyricsTimingScope = .untimedOnly { didSet { keep("lyricsTimingScope", lyricsTimingScope) } }
     /// What does the timing: this iPad or the paired PC.
     public var lyricsTimingPlace: LyricsTimingPlace = .automatic { didSet { keep("lyricsTimingPlace", lyricsTimingPlace) } }
+    /// Whether this iPad's MMS model may correct lyrics in Latin letters. As on
+    /// the PC it is never chosen without being asked for.
+    public var latinTimingModel: Bool = false { didSet { keep("latinTimingModel", latinTimingModel) } }
 
     // MARK: Privacy
     public var saveSearchHistory: Bool = true { didSet { keep("saveSearchHistory", saveSearchHistory) } }
@@ -267,6 +270,7 @@ public final class Settings {
         choice("lyricsTimingMode", \.lyricsTimingMode),
         choice("lyricsTimingScope", \.lyricsTimingScope),
         choice("lyricsTimingPlace", \.lyricsTimingPlace),
+        choice("latinTimingModel", \.latinTimingModel),
         choice("saveSearchHistory", \.saveSearchHistory),
         choice("youtubeHistory", \.youtubeHistory),
         choice("trackListening", \.trackListening),

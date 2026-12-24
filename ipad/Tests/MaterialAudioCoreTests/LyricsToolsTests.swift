@@ -95,6 +95,16 @@ private func makeToolsTempDir() -> URL {
 }
 
 @MainActor
+private func makeReadyLatinModel(in dir: URL) -> TimingModel {
+    let spec = TimingModel.Spec(id: "mms-300m", name: "MMS 300M", license: "CC BY-NC 4.0",
+                                repository: "romara-labs/test", revision: "rev", file: "model.q8.onnx",
+                                size: 64, sha256: "", freeMemory: 900)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try? Data(count: 64).write(to: dir.appendingPathComponent("mms-300m.onnx"))
+    return TimingModel(directory: dir, spec: spec, spareBytes: 0, availableSpace: { _ in 1_000_000 })
+}
+
+@MainActor
 private func makeReadyModel(in dir: URL) -> TimingModel {
     let payload = Data(repeating: 0x55, count: 64)
     let digest = SHA256.hash(data: payload).map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()
@@ -199,6 +209,84 @@ final class LyricsToolsTests: XCTestCase {
         XCTAssertFalse(toolsWithModel.canTime)
         XCTAssertTrue(toolsWithModel.timingAbstained)
         XCTAssertFalse(toolsWithModel.placeProblem.isEmpty)
+    }
+
+    /// MMS is used only when turned on, only for Latin letters and only to
+    /// correct times that are there already.
+    func testLatinModelOnlyCorrectsAndOnlyWhenTurnedOn() async {
+        let dir = makeToolsTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = Settings(directory: dir)
+        settings.externalLyricsEnabled = false
+        let store = LyricsStore(directory: dir.appendingPathComponent("Lyrics", isDirectory: true))
+        let provider = ToolsStubProvider()
+        provider.youtube["timed"] = #"{"source":"YTM","timed":true,"lines":[{"startMs":1000,"endMs":3000,"text":"Hello world"},{"startMs":4000,"endMs":6000,"text":"tonight we sing"}]}"#
+        provider.youtube["plain"] = #"{"source":"YTM","timed":false,"lines":[{"text":"Hello world tonight"}]}"#
+        provider.youtube["jp"] = #"{"source":"YTM","timed":true,"lines":[{"startMs":1000,"endMs":3000,"text":"君は空へ"}]}"#
+
+        let songLyrics = SongLyrics(settings: settings, store: store, providerClient: provider)
+        let models = dir.appendingPathComponent("Models", isDirectory: true)
+        let latin = makeReadyLatinModel(in: models)
+        let device = MockDeviceEngine()
+        var pcPaired = false
+        let endpoint = AlignEndpoint(host: "192.168.1.5", port: 24864, secret: Data(count: 16))
+        let tools = LyricsTools(
+            lyrics: songLyrics, settings: settings, timingModel: makeReadyModel(in: models),
+            latinTimingModel: latin, deviceTiming: device, pcAligner: MockRemoteAligner(),
+            audioSource: ClosureTimingAudioSource { _, _ in Data(count: 64_000) },
+            isPCPaired: { pcPaired },
+            pcEndpoint: { pcPaired ? endpoint : nil },
+            prepareDebounceMs: 0
+        )
+        func play(_ id: String) async {
+            songLyrics.trackChanged(to: Track(id: id, title: id, artist: "A", durationMs: 20_000, source: .youtube(id)),
+                                    durationMs: 20_000)
+            await songLyrics.waitForLoad()
+        }
+
+        // There, but not asked for.
+        await play("timed")
+        XCTAssertNil(tools.place)
+        XCTAssertTrue(tools.placeProblem.contains("MMS 300M"))
+        pcPaired = true
+        tools.pcLinkChanged()
+        XCTAssertEqual(tools.place, .pc)
+
+        settings.latinTimingModel = true
+        tools.settingsChanged()
+        XCTAssertEqual(tools.place, .device)
+        XCTAssertEqual(tools.deviceModelName, "MMS 300M")
+        tools.timeLyrics()
+        await tools.waitForWork()
+        XCTAssertEqual(device.recordedTimingCalls.count, 1)
+        XCTAssertEqual(device.recordedTimingCalls.last?.modelId, "mms-300m")
+        XCTAssertEqual(device.recordedTimingCalls.last?.modelPath, latin.path.path)
+        XCTAssertEqual(device.recordedTimingCalls.last?.freeMemory, 900)
+        XCTAssertEqual(device.recordedTimingCalls.last?.known, [1000, 4000])
+        XCTAssertEqual(tools.timingBackend?.model, "mms-300m")
+        tools.discard()
+
+        // From scratch is for the PC, and for nobody without one.
+        XCTAssertTrue(tools.canTimeAnew)
+        tools.timeAnew()
+        await tools.waitForWork()
+        XCTAssertEqual(tools.timingBackend?.place, .pc)
+        XCTAssertEqual(device.recordedTimingCalls.count, 1)
+        tools.discard()
+        pcPaired = false
+        tools.pcLinkChanged()
+        XCTAssertFalse(tools.canTimeAnew)
+        XCTAssertTrue(tools.canTime)
+
+        await play("plain")
+        XCTAssertNil(tools.place)
+        XCTAssertFalse(tools.canTime)
+
+        // Japanese stays with its own model.
+        await play("jp")
+        XCTAssertEqual(tools.place, .device)
+        XCTAssertEqual(tools.deviceModelName, "Japanese HuBERT v4")
+        XCTAssertTrue(tools.canTimeAnew)
     }
 
     func testManualTimingPreviewKeepDiscardAndUndoOnDeviceAndPC() async {

@@ -68,6 +68,20 @@ public enum TimingPolicy {
         return kana && okGreek
     }
 
+    /// Whether every letter sung in `lyrics` is Latin, which is what MMS 300M
+    /// spells songs with. That it may only correct times already there is for
+    /// the caller: from scratch it put lines of whole songs half a minute off.
+    public static func supportsDeviceLatin(_ lyrics: Lyrics) -> Bool {
+        var latin = false
+        for line in lyrics.lines where !line.rest {
+            for unit in line.text.utf16 where Letters.isLetter(unit) && !isIgnoredMark(unit) {
+                guard Letters.script(unit) == .latin else { return false }
+                latin = true
+            }
+        }
+        return latin
+    }
+
     // MARK: Duration & bounds helpers (LyricsPreparation.cpp)
 
     public static func closeDuration(_ from: Int, _ to: Int) -> Bool {

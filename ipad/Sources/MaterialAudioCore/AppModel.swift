@@ -32,6 +32,7 @@ public final class AppModel {
     public let lyrics: SongLyrics
     public let lyricsTools: LyricsTools
     public let timingModel: TimingModel
+    public let latinTimingModel: TimingModel
     public let lyricsFinder: LyricsFinder
     public let lyricsSearch: LyricsSearch
     public let lyricsEditor: LyricsEditor
@@ -174,10 +175,12 @@ public final class AppModel {
         let timingModel = timingModel ?? TimingModel(
             directory: directory.appendingPathComponent("Models", isDirectory: true)
         )
+        let latinTimingModel = TimingModel(directory: timingModel.directory, spec: .mms300m)
         let lyricsTools = LyricsTools(
             lyrics: lyrics,
             settings: settings,
             timingModel: timingModel,
+            latinTimingModel: latinTimingModel,
             deviceTiming: deviceTiming,
             pcAligner: aligner,
             audioSource: audioSource,
@@ -228,6 +231,7 @@ public final class AppModel {
         self.lyricsStore = lyricsStore
         self.lyrics = lyrics
         self.timingModel = timingModel
+        self.latinTimingModel = latinTimingModel
         self.lyricsTools = lyricsTools
         self.lyricsFinder = lyricsFinder
         self.lyricsSearch = lyricsSearch
@@ -399,6 +403,7 @@ public final class AppModel {
             _ = settings.lyricsTimingMode
             _ = settings.lyricsTimingScope
             _ = settings.lyricsTimingPlace
+            _ = settings.latinTimingModel
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.alive else { return }

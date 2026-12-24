@@ -59,7 +59,7 @@ struct LyricsToolsDialog: View {
         case .pc:
             return app.pc.name.isEmpty ? tr("Paired PC") : app.pc.name
         case .device:
-            return app.timingModel.name
+            return app.lyricsTools.deviceModelName
         case .automatic, .none:
             return app.timingModel.name
         }
@@ -229,7 +229,7 @@ struct LyricsToolsDialog: View {
                         SettingRow(
                             text: tr("Time from scratch by AI"),
                             note: tr("For lyrics timed to another version of the song. Their own times are not used."),
-                            available: canRunTimingNow && app.lyrics.synchronized,
+                            available: app.lyricsTools.canTimeAnew && app.lyrics.synchronized,
                             control: {
                                 TextButton(tr("Start"), variant: .tonal) {
                                     app.lyricsTools.timeAnew()
