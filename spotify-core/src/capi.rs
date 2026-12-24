@@ -47,7 +47,7 @@ use tokio::{runtime::{Builder, Runtime}, sync::{oneshot, watch}};
 
 use swiftify_native_audio::media::MediaCancellation;
 
-use crate::{SpotifyCore, equalizer_frequencies, file_playback::PlaybackMedia, youtube::{self, YoutubeMusic}};
+use crate::{SpotifyCore, equalizer_frequencies, file_playback::PlaybackMedia, lastfm::{LastFm, LastFmError}, youtube::{self, YoutubeMusic}};
 
 /// two workers are plenty for one session's network traffic, and keep the
 /// process from starting a thread per core for a music player.
@@ -155,6 +155,7 @@ pub struct SwiftifyCore {
     completions: Arc<CompletionQueue>,
     closing: watch::Sender<bool>,
     youtube_requests: Arc<Mutex<YoutubeRequests>>,
+    lastfm: Arc<LastFm>,
 }
 
 type YoutubeRequests = HashMap<u64, Option<oneshot::Sender<()>>>;
@@ -281,6 +282,7 @@ pub extern "C" fn swiftify_core_new() -> *mut SwiftifyCore {
         completions: Arc::new(completions),
         closing: watch::Sender::new(false),
         youtube_requests: Arc::new(Mutex::new(HashMap::new())),
+        lastfm: Arc::default(),
     }))
 }
 
@@ -656,6 +658,27 @@ pub unsafe extern "C" fn swiftify_core_youtube_request(
             _ = cancelled => Err("YouTube Music read request cancelled.".to_owned()),
             result = operation => result,
         }
+    });
+}
+
+/// Runs one Last.fm operation (lastfm.rs) and returns its JSON. An error is one
+/// of its words, never a sentence.
+///
+/// # Safety
+/// `core` is null or live; `json` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_lastfm_request(
+    core: *const SwiftifyCore, request_id: u64, json: *const c_char,
+) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let body = unsafe { read_str(json) }.ok().filter(|input| input.len() <= 32_768)
+        .and_then(|input| serde_json::from_str::<serde_json::Value>(&input).ok());
+    let Some(body) = body else {
+        return handle.completions.push(request_id, Err(LastFmError::InvalidRequest.code().to_owned()));
+    };
+    let lastfm = Arc::clone(&handle.lastfm);
+    handle.spawn(request_id, |_| async move {
+        lastfm.run(body).await.map(|result| result.to_string()).map_err(|error| error.code().to_owned())
     });
 }
 

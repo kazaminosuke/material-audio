@@ -26,6 +26,8 @@ rodio = { version = "=0.21.1", default-features = false, features = ["playback"]
 # writes a local file's tags and cover art, and reads the tags Symphonia
 # 0.6.1 drops (a wav's LIST INFO)
 lofty = "=0.25.5"
+# what Last.fm signs its requests with
+md5 = { version = "=0.8.1", optional = true }
 protobuf = { version = "=3.7.2", optional = true }
 quick-xml = { version = "0.42", optional = true }
 regex = { version = "1", optional = true }
@@ -61,7 +63,7 @@ spotify = ["dep:librespot", "dep:http", "dep:protobuf"]
 capi = ["youtube-music", "dep:aws-lc-rs", "dep:rtrb"]
 # the iPad app's timing of lyrics on the device (ipad/timing); off on the PC
 lyric-timing = ["dep:swiftify-lyric-timing"]
-youtube-music = ["dep:base64", "dep:flate2", "dep:futures-util", "dep:httpdate", "dep:libc", "dep:quick-xml", "dep:regex", "dep:reqwest", "dep:rquickjs", "dep:sha1", "dep:sha2", "dep:ytmapi-rs"]
+youtube-music = ["dep:base64", "dep:flate2", "dep:futures-util", "dep:httpdate", "dep:libc", "dep:md5", "dep:quick-xml", "dep:regex", "dep:reqwest", "dep:rquickjs", "dep:sha1", "dep:sha2", "dep:ytmapi-rs"]
 
 [lib]
 crate-type = ["staticlib"]
