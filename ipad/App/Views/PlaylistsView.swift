@@ -41,11 +41,11 @@ struct PlaylistsView: View {
 
     private var displayedPlaylists: [Card] {
         guard showsTools else { return rawSource }
-        let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = tools.filter.trimmingCharacters(in: .whitespacesAndNewlines)
         var list = trimmed.isEmpty
             ? rawSource
             : rawSource.filter { matches(trimmed, [$0.title, $0.ownerDisplayName]) }
-        switch sortIndex {
+        switch tools.sort {
         case 1:
             list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case 2:
@@ -168,7 +168,7 @@ struct PlaylistsView: View {
                                         Segment(text: tr("Title"), symbol: "sort_by_alpha"),
                                         Segment(text: tr("Owner"), symbol: "person"),
                                     ],
-                                    current: sortIndex
+                                    current: tools.sort
                                 ) { index in
                                     tools.sort = index
                                 }

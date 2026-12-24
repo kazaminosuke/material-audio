@@ -81,9 +81,10 @@ jobs:
             test -s "spotify-core/target/$target/release/libspotify_core.a"
           done
 
+      # Keeps going after an error, so that one run reports them all.
       - name: Compile for the iPad simulator without starting it
         run: |
-          xcodebuild -project ipad/MaterialAudio.xcodeproj \
+          xcodebuild -IDEBuildingContinueBuildingAfterErrors=YES -project ipad/MaterialAudio.xcodeproj \
             -scheme MaterialAudio -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/Simulator" \
