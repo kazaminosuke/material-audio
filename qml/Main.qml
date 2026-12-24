@@ -1099,6 +1099,12 @@ ApplicationWindow {
         value: window.onScreen
     }
 
+    Binding {
+        target: UiState
+        property: "immersiveCovers"
+        value: UiState.immersiveOpen && window.immersiveReveal >= 1
+    }
+
     // the squiggles and shapes that turn do so while music plays somewhere seen
     Binding {
         target: UiState

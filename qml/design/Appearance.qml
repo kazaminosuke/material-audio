@@ -26,7 +26,9 @@ import Swiftify
 QtObject {
     id: root
 
-    final readonly property MaterialScheme colors: Theme.colors
+    /// the artwork's while a dialog is open over the immersive player, which
+    /// then hides everything else that has them
+    final readonly property MaterialScheme colors: UiState.dialogOverImmersive ? PlayerStyle.darkScheme : Theme.colors
     /// nothing moves of its own accord, over and over: the shapes that turn
     /// with the music, the edges that run while hovered, the seek line's wave
     /// and the backdrop's flow hold still (Settings.reduceMotion). what

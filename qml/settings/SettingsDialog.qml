@@ -51,6 +51,8 @@ T.Popup {
         })
     }
 
+    readonly property DialogCount openCount: DialogCount { shown: root.visible }
+
     parent: T.Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(960, parent ? parent.width - 48 : 960)

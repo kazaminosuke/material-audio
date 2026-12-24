@@ -859,6 +859,30 @@ private slots:
         QTRY_COMPARE(window->property("immersiveReveal").toReal(), 1.0);
         QCOMPARE(window->property("barProgress").toReal(), 1.0);
         QTRY_VERIFY(!flight->property("flying").toBool());
+
+        // A dialog over the player has the artwork's colours, and gives the
+        // app's back when it goes, also when it is let go while open.
+        auto *design = rig.engine.singletonInstance<QObject *>("Swiftify", "Appearance");
+        auto *playerStyle = rig.engine.singletonInstance<QObject *>("Swiftify", "PlayerStyle");
+        QVERIFY(design && playerStyle);
+        const auto colors = [design] { return design->property("colors").value<QObject *>(); };
+        auto *own = colors();
+        auto *artworks = playerStyle->property("darkScheme").value<QObject *>();
+        QVERIFY(own && artworks && own != artworks);
+        QQmlComponent dialogs(&rig.engine);
+        dialogs.setData("import Swiftify\nStyledDialog { headline: \"Sound\" }", QUrl());
+        std::unique_ptr<QObject> dialog(dialogs.createWithInitialProperties(
+            {{QStringLiteral("parent"), QVariant::fromValue(window->contentItem())}}));
+        QVERIFY2(dialog, qPrintable(dialogs.errorString()));
+        QVERIFY(QMetaObject::invokeMethod(dialog.get(), "open"));
+        QCOMPARE(colors(), artworks);
+        QVERIFY(QMetaObject::invokeMethod(dialog.get(), "close"));
+        QTRY_COMPARE(colors(), own);
+        QVERIFY(QMetaObject::invokeMethod(dialog.get(), "open"));
+        QCOMPARE(colors(), artworks);
+        dialog.reset();
+        QCOMPARE(colors(), own);
+
         QVERIFY(state->setProperty("immersiveOpen", false));
         QVERIFY(flight->property("flying").toBool());
         QCOMPARE(flight->property("destination").value<QQuickItem *>(), cover);

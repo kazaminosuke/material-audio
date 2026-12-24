@@ -28,6 +28,11 @@ QtObject {
     id: root
 
     property bool immersiveOpen: false
+    /// it has opened all the way, and hides the window under it
+    property bool immersiveCovers: false
+    /// the dialogs open now, which count themselves (DialogCount)
+    property int openDialogs: 0
+    readonly property bool dialogOverImmersive: immersiveCovers && openDialogs > 0
 
     /// whether the main window is currently on screen; off-screen windows snap
     /// spinSpeed directly to 0 rather than animating while minimized.

@@ -42,6 +42,8 @@ T.Popup {
         close()
     }
 
+    readonly property DialogCount openCount: DialogCount { shown: root.visible }
+
     parent: T.Overlay.overlay
     anchors.centerIn: parent
     modal: true
