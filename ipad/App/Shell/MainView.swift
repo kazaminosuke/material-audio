@@ -505,6 +505,10 @@ struct MainView: View {
                         }
                         return true
                     }
+                    // the keyboard comes over the pages and the player's bar, as
+                    // over any list, and goes when the list is scrolled
+                    .scrollDismissesKeyboard(.immediately)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
                     .opacity(immersiveReveal >= 1 ? 0 : 1)
                     .allowsHitTesting(immersiveReveal < 1)
                     .accessibilityHidden(immersiveReveal >= 1)
