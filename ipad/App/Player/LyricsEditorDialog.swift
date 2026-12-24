@@ -95,7 +95,7 @@ struct LyricsEditorDialog: View {
                 n: app.lyricsEditor.untimed
             )
         }
-        return tr("Press Space as each line begins. ← → moves its time, Enter plays from it.")
+        return tr("Tap “%1” as each line begins.", tr("This Line Is Sung Now"))
     }
 
     private var canSave: Bool {

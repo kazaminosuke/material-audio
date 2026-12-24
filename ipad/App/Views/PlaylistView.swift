@@ -47,7 +47,7 @@ struct PlaylistView: View {
                     emptyDescription: !allSongs.isEmpty
                         ? tr("Check the spelling or try a new search.")
                         : card.isLocal
-                        ? tr("Add tracks from anywhere on your computer, or drop them here.")
+                        ? tr("Add tracks from the Files app, or drag them here.")
                         : card.isSmart
                         ? tr("No songs meet its rules yet. Songs you play here are added as you listen.")
                         : tr("Add songs from Search using the More menu."),

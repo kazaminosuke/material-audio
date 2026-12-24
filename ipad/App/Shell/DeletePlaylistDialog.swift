@@ -21,7 +21,7 @@ struct DeletePlaylistDialog: View {
 
     private var bodyText: String {
         if playlist.isLocal {
-            return tr("This deletes the playlist from this computer. Its music files stay where they are.")
+            return tr("This deletes the playlist from this iPad. Its music files stay where they are.")
         } else if playlist.isSmart {
             return tr("This deletes the playlist and its rules. The songs in it stay where they are.")
         } else {

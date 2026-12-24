@@ -578,13 +578,13 @@ struct SettingsPages: View {
                 page: "library", section: tr("Local Files"),
                 title: tr("Add your music"),
                 note: tr("each songs title, artists, album and cover come from its own tags, and a .lrc file ")
-                    + tr("beside a song gives its lyrics. you can also drop files or folders onto the window"),
+                    + tr("beside a song gives its lyrics. files and folders can also be dragged in from another app"),
                 rowKey: "addYourMusic"
             ),
             SearchEntry(
                 page: "library", section: tr("Artist Information"),
                 title: tr("Biography, logo and signature from Wikipedia"),
-                note: tr("The artist's name and YouTube channel are sent to Wikidata, Wikipedia and Wikimedia Commons. What they return is kept on this computer for up to 30 days."),
+                note: tr("The artist's name and YouTube channel are sent to Wikidata, Wikipedia and Wikimedia Commons. What they return is kept on this iPad for up to 30 days."),
                 rowKey: "artistInfoSwitch"
             ),
             SearchEntry(
@@ -603,7 +603,7 @@ struct SettingsPages: View {
             SearchEntry(
                 page: "privacy", section: tr("What Is Remembered"),
                 title: tr("Keep track of what I listen to"),
-                note: tr("Songs count after 30 seconds (%1 so far) and stay on this computer.", app.stats.historyCount),
+                note: tr("Songs count after 30 seconds (%1 so far) and stay on this iPad.", app.stats.historyCount),
                 rowKey: "statsTrackingSwitch"
             ),
             SearchEntry(
@@ -614,7 +614,7 @@ struct SettingsPages: View {
             SearchEntry(
                 page: "privacy", section: tr("What Is Remembered"),
                 title: tr("Remember searches"),
-                note: tr("Searches you confirm with Enter, or play a result from, are kept on this computer only. Turning this off forgets them."),
+                note: tr("Searches you confirm, or play a result from, are kept on this iPad only. Turning this off forgets them."),
                 rowKey: "rememberSearches"
             ),
             SearchEntry(

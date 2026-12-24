@@ -35,7 +35,7 @@ struct LocalTracksView: View {
             emptySymbol: "folder_open",
             emptyTitle: sources.isEmpty ? tr("No Local Files Yet") : tr("No Music Found"),
             emptyDescription: sources.isEmpty
-                ? tr("Add a folder of music, or drop files onto the window.")
+                ? tr("Add a folder of music, or drag files in from another app.")
                 : tr("The folders you added hold no music Material Audio can play.")
         ) {
             CollectionHero(

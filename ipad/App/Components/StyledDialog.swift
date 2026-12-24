@@ -20,6 +20,8 @@ struct StyledDialog<Content: View, Buttons: View>: View {
 
     @State private var shown = false
     @State private var dismissing = false
+    @State private var contentHeight: CGFloat = .infinity
+    @State private var contentRoom: CGFloat = .infinity
 
     init(
         _ headline: String,
@@ -71,10 +73,18 @@ struct StyledDialog<Content: View, Buttons: View>: View {
                     }
 
                     if Content.self != EmptyView.self {
-                        VStack(alignment: .leading, spacing: 12) {
-                            content()
+                        // over a keyboard there may be less room than it needs
+                        ScrollView(.vertical) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                content()
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(heightReader($contentHeight))
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .scrollBounceBehavior(.basedOnSize)
+                        .scrollClipDisabled(contentRoom >= contentHeight - 0.5)
+                        .frame(maxHeight: contentHeight)
+                        .background(heightReader($contentRoom))
                     }
 
                     RightToLeftRow(spacing: 8) {
@@ -113,6 +123,14 @@ struct StyledDialog<Content: View, Buttons: View>: View {
         .onKeyPress(.escape) {
             dismiss()
             return .handled
+        }
+    }
+
+    private func heightReader(_ height: Binding<CGFloat>) -> some View {
+        GeometryReader { geo in
+            Color.clear
+                .onAppear { height.wrappedValue = geo.size.height }
+                .onChange(of: geo.size.height) { _, next in height.wrappedValue = next }
         }
     }
 

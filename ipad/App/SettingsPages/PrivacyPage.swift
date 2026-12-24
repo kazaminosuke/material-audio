@@ -68,7 +68,7 @@ struct PrivacyPage: View {
             ContentSection(title: tr("What Is Remembered"), symbol: "history") {
                 ConfigSwitch(
                     text: tr("Keep track of what I listen to"),
-                    note: tr("Songs count after 30 seconds (%1 so far) and stay on this computer.", app.stats.historyCount),
+                    note: tr("Songs count after 30 seconds (%1 so far) and stay on this iPad.", app.stats.historyCount),
                     rowKey: "statsTrackingSwitch",
                     checked: app.stats.tracking
                 ) { checked in
@@ -85,7 +85,7 @@ struct PrivacyPage: View {
 
                 ConfigSwitch(
                     text: tr("Remember searches"),
-                    note: tr("Searches you confirm with Enter, or play a result from, are kept on this computer only. Turning this off forgets them."),
+                    note: tr("Searches you confirm, or play a result from, are kept on this iPad only. Turning this off forgets them."),
                     rowKey: "rememberSearches",
                     checked: settings.saveSearchHistory
                 ) { checked in

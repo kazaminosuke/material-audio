@@ -131,7 +131,7 @@ struct SearchView: View {
                     // Link hint
                     if search.isLink && !search.hasResults && !search.searching {
                         StyledText(
-                            tr("Press Enter to open a YouTube Music link."),
+                            tr("Press Search on the keyboard to open a YouTube Music link."),
                             size: Appearance.fontSize.small,
                             color: colors.onSurfaceVariant,
                             lines: nil

@@ -405,7 +405,7 @@ struct HomeView: View {
         HomeShortcut(
             title: signedOut ? tr("Local Files") : tr("Your Playlists"),
             subtitle: signedOut
-                ? tr("Music on this computer")
+                ? tr("Music on this iPad")
                 : tr("Collections to explore: %1", app.library.playlists.count),
             symbol: signedOut ? "folder_open" : "library_music",
             iconShape: "bun"

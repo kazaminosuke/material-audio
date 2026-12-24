@@ -42,7 +42,7 @@ struct LibraryPage: View {
                 SettingRow(
                     text: tr("Add your music"),
                     note: tr("each songs title, artists, album and cover come from its own tags, and a .lrc file ")
-                        + tr("beside a song gives its lyrics. you can also drop files or folders onto the window"),
+                        + tr("beside a song gives its lyrics. files and folders can also be dragged in from another app"),
                     rowKey: "addYourMusic",
                     content: {
                         FlowLayout(spacing: 8) {
@@ -81,7 +81,7 @@ struct LibraryPage: View {
             ContentSection(title: tr("Artist Information"), symbol: "person_book") {
                 ConfigSwitch(
                     text: tr("Biography, logo and signature from Wikipedia"),
-                    note: tr("The artist's name and YouTube channel are sent to Wikidata, Wikipedia and Wikimedia Commons. What they return is kept on this computer for up to 30 days."),
+                    note: tr("The artist's name and YouTube channel are sent to Wikidata, Wikipedia and Wikimedia Commons. What they return is kept on this iPad for up to 30 days."),
                     rowKey: "artistInfoSwitch",
                     checked: settings.artistInfo
                 ) { checked in

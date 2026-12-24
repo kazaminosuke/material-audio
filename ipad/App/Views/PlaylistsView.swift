@@ -246,7 +246,7 @@ struct PlaylistsView: View {
                             symbol: local ? "folder_open" : "account_circle",
                             title: local ? tr("Add your music") : tr("Connect YouTube Music"),
                             description: local
-                                ? tr("Songs in the folders you add appear here. You can also drop them onto the window.")
+                                ? tr("Songs in the folders you add appear here. You can also drag them in from another app.")
                                 : tr("Your saved and liked songs, albums, artists and playlists appear here once your account is connected."),
                             actionText: local ? tr("Add Folder") : tr("Connect Account"),
                             actionSymbol: local ? "create_new_folder" : "login"
@@ -273,7 +273,7 @@ struct PlaylistsView: View {
                 EmptyState(
                     symbol: "push_pin",
                     title: tr("No Pinned Playlists"),
-                    description: tr("Right-click a playlist to pin it here.")
+                    description: tr("Touch and hold a playlist to pin it here.")
                 )
                 .transition(.pageReveal(still))
             }
