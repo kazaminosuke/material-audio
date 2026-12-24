@@ -12,6 +12,7 @@ struct MainView: View {
     @Environment(PlayerStyle.self) private var playerStyle
     @Environment(\.scheme) private var colors: MaterialScheme
     @Environment(\.stillness) private var still
+    @Environment(\.colorScheme) private var systemScheme
 
     @State private var pageScrolled = false
     @State private var heroDestination: HeroDestination?
@@ -38,6 +39,12 @@ struct MainView: View {
     @State private var coverSong: String?
     @State private var coverSpots: [PlayerCoverSpot.Place: PlayerCoverSpot] = [:]
 
+    /// How far down a finger has the open player, and whether it has it.
+    @State private var immersivePull: CGFloat = 0
+    @State private var immersivePulled = false
+    /// Let go low enough, it goes the rest of the way by itself.
+    @State private var immersiveGoing = false
+
     // Drag resize anchors
     @State private var sidebarDragStartWidth: CGFloat?
     @State private var inspectorDragStartWidth: Int?
@@ -58,8 +65,66 @@ struct MainView: View {
         return false
     }
 
+    /// The open player follows a finger down, and goes when it is let go low
+    /// enough or flung; the window behind it is there from the start.
+    private func pullImmersive(_ event: SwipeEvent, height: CGFloat) {
+        switch event {
+        case let .moved(by):
+            if !immersivePulled {
+                immersiveMotionTask?.cancel()
+                coverFlying = false
+                immersivePulled = true
+                immersiveReveal = 0.99
+            }
+            immersivePull = max(0, by.height)
+        case let .ended(by, flung):
+            guard immersivePulled else { return }
+            if by.height > 0, flung.height > min(260, height * 0.28) {
+                immersiveGoing = true
+                let left = max(0, height - immersivePull)
+                let seconds = still.reduceMotion || still.performance ? 0 : min(0.32, max(0.16, Double(left) / 2600))
+                immersiveMotionTask = Task { @MainActor in
+                    if seconds > 0 {
+                        withAnimation(.easeOut(duration: seconds)) { immersivePull = height }
+                        try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
+                    }
+                    ui.immersiveOpen = false
+                }
+            } else {
+                returnImmersive()
+            }
+        case .cancelled:
+            returnImmersive()
+        }
+    }
+
+    private func returnImmersive() {
+        guard immersivePulled, !immersiveGoing else { return }
+        withAnimation(Motion.animation(Motion.expressiveFastSpatial(0.35), still: still)) { immersivePull = 0 }
+        immersiveMotionTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(still.performance ? 0 : 350))
+            guard !Task.isCancelled else { return }
+            immersivePulled = false
+            immersiveReveal = 1
+        }
+    }
+
     private func runImmersiveTransition(opening: Bool) {
         immersiveMotionTask?.cancel()
+        let slidOut = immersiveGoing
+        immersiveGoing = false
+        immersivePulled = false
+        immersivePull = 0
+        if slidOut, !opening {
+            ui.immersiveOrigin = nil
+            immersiveReveal = 0
+            revealReach = 0
+            immersiveFade = 1
+            barContainer = false
+            coverFlying = false
+            coverSpots = [:]
+            return
+        }
         let origin = ui.immersiveOrigin
         ui.immersiveOrigin = nil
         if still.performance {
@@ -317,8 +382,15 @@ struct MainView: View {
                                 }
                                 .allowsHitTesting(false)
 
-                            EdgeFade(atBottom: false, ground: colors.layer1)
-                                .frame(height: Appearance.sizes.topBarHeight + 8)
+                            // solid behind the top bar, which has no ground of its
+                            // own, and gone a little under it: what scrolls by must
+                            // not show between the bar's buttons
+                            VStack(spacing: 0) {
+                                colors.layer1
+                                    .frame(height: Appearance.sizes.topBarHeight - 4)
+                                EdgeFade(atBottom: false, ground: colors.layer1)
+                                    .frame(height: 24)
+                            }
                                 .opacity(pageScrolled ? 1 : 0)
                                 .animation(still.performance ? nil : .easeOut(duration: 0.16), value: pageScrolled)
                                 .allowsHitTesting(false)
@@ -448,6 +520,7 @@ struct MainView: View {
                 // Immersive player overlay with two-stage Material shape reveal
                 if immersiveReveal > 0 {
                     let diag = hypot(outer.size.width, outer.size.height)
+                    let immersiveCorner = min(36, max(0, immersivePull) / 4)
                     ImmersivePlayer(
                         externalArtworkFlight: coverInFlight,
                         onClose: { ui.immersiveOpen = false }
@@ -455,8 +528,8 @@ struct MainView: View {
                     .environment(\.scheme, playerStyle.darkScheme)
                     .opacity(immersiveFade)
                     .mask {
-                        if immersiveReveal >= 1 || (immersiveFades && !barContainer) {
-                            Rectangle()
+                        if immersiveReveal >= 1 || immersivePulled || (immersiveFades && !barContainer) {
+                            RoundedRectangle(cornerRadius: immersiveCorner, style: .circular)
                         } else if barContainer {
                             GeometryReader { geo in
                                 barClip(in: geo)
@@ -472,6 +545,12 @@ struct MainView: View {
                         }
                     }
                     .ignoresSafeArea()
+                    .offset(y: max(0, immersivePull))
+                    .onSwipe(to: .bottom, enabled: {
+                        ui.immersiveOpen && !immersiveGoing && ui.dialog == nil && ui.menu == nil && immersiveReveal >= 1
+                    }) { event in
+                        pullImmersive(event, height: outer.size.height + outer.safeAreaInsets.top + outer.safeAreaInsets.bottom)
+                    }
                     .onPreferenceChange(PlayerCoverKey.self) { coverSpots = $0 }
                     .onChange(of: app.player.current?.id) { _, _ in coverFlying = false }
                     .onChange(of: outer.size) { _, _ in
@@ -488,6 +567,7 @@ struct MainView: View {
 
                 // Decorative overlays & global hosts
                 ToastHost()
+                    .environment(\.scheme, ui.immersiveOpen ? playerStyle.darkScheme : colors)
                     .zIndex(3)
 
                 CornerCameo()
@@ -500,6 +580,9 @@ struct MainView: View {
                 if let dialog = ui.dialog {
                     dialogHost(dialog)
                         .id(dialog)
+                        // over the immersive player it is in the artwork's colours, too
+                        .environment(\.scheme, ui.immersiveOpen ? playerStyle.darkScheme : colors)
+                        .environment(\.colorScheme, ui.immersiveOpen ? .dark : systemScheme)
                         .zIndex(4)
                 }
 
@@ -508,6 +591,9 @@ struct MainView: View {
                     .zIndex(5)
             }
             .coordinateSpace(name: "root")
+            .onChange(of: outer.frame(in: .global).origin, initial: true) { _, origin in
+                TouchTracker.shared.root = origin
+            }
             .onChange(of: sidePanelFits, initial: true) { _, fits in
                 ui.panelFits = fits
                 if !fits {
@@ -524,6 +610,7 @@ struct MainView: View {
                 }
             }
         }
+        .tracksTouches()
         .onAppear {
             SongMenus.builder = { track, allowsRemoval, queueEntryID, uiState, model in
                 SongOptionsMenu.entries(

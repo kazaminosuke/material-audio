@@ -20,8 +20,8 @@ struct VerticalFader: View {
     var moved: (Double) -> Void
 
     @State private var dragging = false
-    @GestureState private var gestureActive = false
     @State private var originValue: Double = 0
+    @State private var originY: CGFloat = 0
 
     init(
         label: String,
@@ -71,6 +71,12 @@ struct VerticalFader: View {
         }
     }
 
+    private func slide(to y: CGFloat) {
+        guard dragging else { return }
+        let next = quantized(originValue - Double(y - originY) / Double(travel) * (to - from))
+        if next != value { moved(next) }
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             Capsule(style: .circular)
@@ -106,35 +112,35 @@ struct VerticalFader: View {
             .offset(y: (faderHeight - capHeight) / 2 + displacement)
         }
         .frame(width: 44, height: faderHeight)
-        .contentShape(Rectangle())
+        .overlay {
+            // its cap is taken hold of at once; beside it a finger that moves up
+            // or down scrolls the panel, unless it rested first
+            TouchPad(axis: .vertical, grabs: { point in
+                abs(point.y - (faderHeight / 2 + displacement)) < 24
+            }) { event in
+                switch event {
+                case let .began(point):
+                    dragging = true
+                    originValue = value
+                    originY = point.y
+                case let .moved(point):
+                    slide(to: point.y)
+                case let .ended(point):
+                    slide(to: point.y)
+                    dragging = false
+                case .cancelled:
+                    dragging = false
+                case .tapped, .pressed:
+                    break
+                }
+            }
+        }
         .opacity(isEnabled ? 1 : 0.4)
         .animation(
             dragging || still.performance ? nil : .easeOut(duration: 0.25),
             value: displacement
         )
         .animation(still.performance ? nil : .easeInOut(duration: 0.22), value: glowing)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .updating($gestureActive) { _, state, _ in state = true }
-                .onChanged { gesture in
-                    guard isEnabled else { return }
-                    if !dragging {
-                        dragging = true
-                        originValue = value
-                    }
-                    let delta = -Double(gesture.translation.height) / Double(travel) * (to - from)
-                    let next = quantized(originValue + delta)
-                    if next != value {
-                        moved(next)
-                    }
-                }
-                .onEnded { _ in
-                    dragging = false
-                }
-        )
-        .onChange(of: gestureActive) { _, active in
-            if !active && dragging { dragging = false }
-        }
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(String(format: "%.1f", value))

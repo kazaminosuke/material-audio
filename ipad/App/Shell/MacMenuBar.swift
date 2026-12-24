@@ -109,19 +109,6 @@ struct MacMenuBar: Commands {
 
             Divider()
 
-            Button(tr("Volume Up")) { app.player.adjustVolume(0.05) }
-                .keyboardShortcut(.upArrow, modifiers: .command)
-
-            Button(tr("Volume Down")) { app.player.adjustVolume(-0.05) }
-                .keyboardShortcut(.downArrow, modifiers: .command)
-
-            Button(app.player.volume <= 0.01 ? tr("Unmute") : tr("Mute")) {
-                app.player.toggleMute()
-            }
-            .keyboardShortcut("m", modifiers: [.command, .option])
-
-            Divider()
-
             Button(tr("Shuffle")) { app.player.toggleShuffle() }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(!app.player.hasSong)

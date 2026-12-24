@@ -16,6 +16,16 @@ enum PlaybackMenu {
                 action: { ui.immersiveOpen = true }
             )),
             .item(MenuItem(
+                text: tr("Lyrics"),
+                symbol: "lyrics",
+                action: { ui.toggleSidePanel("lyrics", settings: app.settings) }
+            )),
+            .item(MenuItem(
+                text: tr("Queue"),
+                symbol: "queue_music",
+                action: { ui.toggleSidePanel("queue", settings: app.settings) }
+            )),
+            .item(MenuItem(
                 text: tr("Equalizer and Tempo"),
                 symbol: "tune",
                 action: { ui.openPanel("sound", settings: app.settings) }

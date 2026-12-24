@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
-import UIKit
 
 /// A collection page: a header, then its songs as list rows, with room for a
 /// loading or empty state in between (qml/views/SongListPage.qml).
@@ -172,7 +171,7 @@ struct SongListPage<Hero: View>: View {
                 GeometryReader { geo in
                     let minY = geo.frame(in: .named("songListScroll")).minY
                     Color.clear
-                        .preference(key: PageScrolledKey.self, value: minY < -8)
+                        .preference(key: PageScrolledKey.self, value: minY < Appearance.sizes.topBarHeight - 8)
                 }
             }
             .padding(.top, Appearance.sizes.topBarHeight)
@@ -201,44 +200,31 @@ private struct ReorderDragModifier: ViewModifier {
     @Binding var dropTargetIndex: Int?
     let onMove: ((Int, Int) -> Void)?
 
-    @GestureState private var gestureActive = false
+    @State private var heldAt: CGFloat = 0
     private let rowHeight: CGFloat = 58
 
     func body(content: Content) -> some View {
         if enabled {
             content
                 .overlay(alignment: .leading) {
-                    // Long-press on the leading slot locks scroll and reorders without blocking row taps.
+                    // Holding the leading slot takes the row along; the list stands still meanwhile.
                     Color.clear
                         .frame(width: 44, height: rowHeight)
-                        .contentShape(Rectangle())
-                        .simultaneousGesture(
-                            LongPressGesture(minimumDuration: 0.2)
-                                .sequenced(before: DragGesture(minimumDistance: 0))
-                                .updating($gestureActive) { value, state, _ in
-                                    if case .second(true, _) = value { state = true }
-                                }
-                                .onChanged { value in
-                                    guard case let .second(true, drag) = value else { return }
-                                    if draggedIndex == nil {
-                                        draggedIndex = index
-                                        dropTargetIndex = index
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    }
-                                    if let drag {
-                                        let deltaRows = Int((drag.translation.height / rowHeight).rounded())
-                                        dropTargetIndex = min(max(0, index + deltaRows), totalCount)
-                                    }
-                                }
-                                .onEnded { _ in
-                                    commitMove()
-                                }
-                        )
-                }
-                .onChange(of: gestureActive) { _, active in
-                    if !active && draggedIndex == index {
-                        commitMove()
-                    }
+                        .allowsHitTesting(false)
+                        .onHoldDrag(after: 0.2) { event in
+                            switch event {
+                            case let .began(point):
+                                heldAt = point.y
+                                draggedIndex = index
+                                dropTargetIndex = index
+                            case let .moved(point):
+                                guard draggedIndex == index else { return }
+                                let deltaRows = Int(((point.y - heldAt) / rowHeight).rounded())
+                                dropTargetIndex = min(max(0, index + deltaRows), totalCount)
+                            case .ended:
+                                commitMove()
+                            }
+                        }
                 }
         } else {
             content

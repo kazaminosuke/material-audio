@@ -363,7 +363,7 @@ struct HomeView: View {
                 GeometryReader { geo in
                     let minY = geo.frame(in: .named("homeScroll")).minY
                     Color.clear
-                        .preference(key: PageScrolledKey.self, value: minY < -(Appearance.sizes.topBarHeight + 8))
+                        .preference(key: PageScrolledKey.self, value: minY < -8)
                 }
             }
         }
@@ -467,7 +467,7 @@ struct HomeView: View {
             RoundedRectangle(cornerRadius: 22, style: .circular)
                 .strokeBorder(colors.onSurface.opacity(0.09), lineWidth: 0.75)
         )
-        .onMenuRequest { SongOptionsMenu.entries(for: song, app: app, ui: ui) }
+        .menuOnHold(ui) { SongOptionsMenu.entries(for: song, app: app, ui: ui) }
     }
 
     private func spotlightArtView(song: Track, size: CGFloat) -> some View {

@@ -317,6 +317,7 @@ struct Sidebar: View {
             showArtwork: true,
             indent: 12,
             compact: rail,
+            menu: { menuEntries(for: playlist) },
             action: { ui.open(.playlist(playlist)) }
         ) {
             if pinned {
@@ -324,7 +325,6 @@ struct Sidebar: View {
                     .transition(.pageReveal(still))
             }
         }
-        .onMenuRequest { menuEntries(for: playlist) }
     }
 }
 

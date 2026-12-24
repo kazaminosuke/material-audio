@@ -505,7 +505,7 @@ struct StatsView: View {
                     GeometryReader { geo in
                         let minY = geo.frame(in: .named("statsScroll")).minY
                         Color.clear
-                            .preference(key: PageScrolledKey.self, value: minY < -(Appearance.sizes.topBarHeight + 8))
+                            .preference(key: PageScrolledKey.self, value: minY < -8)
                     }
                 }
             }

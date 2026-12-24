@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-/// Preference key reporting whether the active page has scrolled 8 pt past its
-/// own start, the margin under the top bar not counted (`contentY > originY + 8`), driving `MainView`'s top `EdgeFade`.
+/// Whether the page showing is scrolled by 8 pt or more, driving `MainView`'s
+/// top `EdgeFade`. The PC waits until the margin under the top bar has gone as
+/// well (`contentY > originY + 8`), and its pages show through the bar until then.
 struct PageScrolledKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) {
@@ -161,7 +162,6 @@ struct PageHost: View {
             lastTopPage = ui.page
             triggerReturningHeroIfNeeded(from: previous)
             lastHeroDestination = nil
-            scrolled = false
             animateEntrance()
         }
         .onDisappear {

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-/// The floating player bar: transport, what is playing with its seek line,
-/// compact meter, and lyrics, queue, sleep timer, sound and volume controls
-/// (qml/player/PlayerBar.qml).
+/// The floating player bar: transport, and what is playing with its seek line
+/// and compact meter (qml/player/PlayerBar.qml). The PC's buttons for the
+/// lyrics, queue, sleep timer and sound are in the top bar's menu and in the
+/// immersive player here, so that the song's name has their room. A swipe up
+/// opens that player, one to the side changes the song.
 struct PlayerBar: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
@@ -17,9 +19,12 @@ struct PlayerBar: View {
     @State private var progressExpanded = false
     @State private var scrubPosition: Double? = nil
     @State private var artHovered = false
+    @State private var artPressed = false
     @State private var popScale: CGFloat = 1
     @State private var popTask: Task<Void, Never>?
     @State private var coverFrame: CGRect = .zero
+    /// up from its place while a finger pulls it towards the immersive player
+    @State private var lift: CGFloat = 0
 
     init(
         externalArtworkFlight: Bool = false,
@@ -46,6 +51,10 @@ struct PlayerBar: View {
         Double(max(app.player.durationMs, app.player.current?.durationMs ?? 0))
     }
 
+    private func settle() {
+        withAnimation(Motion.animation(Motion.expressiveFastSpatial(0.35), still: still)) { lift = 0 }
+    }
+
     private func openImmersive() {
         guard app.player.hasSong else { return }
         if let onImmersiveRequested {
@@ -61,9 +70,7 @@ struct PlayerBar: View {
                 .padding(.leading, compact ? 8 : 12)
 
             nowPlayingSection
-
-            utilitiesSection
-                .padding(.trailing, compact ? 8 : 12)
+                .padding(.trailing, compact ? 12 : 16)
         }
         .frame(height: barHeight)
         .background(
@@ -82,6 +89,21 @@ struct PlayerBar: View {
                     .onChange(of: geo.size.width) { _, w in barWidth = w }
             }
         )
+        .contentShape(Rectangle())
+        .offset(y: lift)
+        .onSwipe(to: .top, enabled: { app.player.hasSong && !ui.immersiveOpen && ui.dialog == nil && ui.menu == nil }) { event in
+            switch event {
+            case let .moved(by):
+                // it gives less the further it is pulled
+                let up = max(0, -by.height)
+                lift = -28 * (1 - 1 / (1 + up / 60))
+            case let .ended(_, flung):
+                if -flung.height > 50 { openImmersive() }
+                settle()
+            case .cancelled:
+                settle()
+            }
+        }
         .onChange(of: app.player.current?.id) { _, _ in
             popTask?.cancel()
             guard !still.performance else {
@@ -180,6 +202,41 @@ struct PlayerBar: View {
         }
     }
 
+    private var cover: some View {
+        ZStack {
+            ArtworkImage(
+                app.player.current?.artworkURL,
+                radius: Appearance.sizes.smallArtworkRadius,
+                fallbackKey: app.player.current?.id ?? "",
+                crossfade: true
+            )
+            .frame(width: artSize, height: artSize)
+            .softShadow(
+                radius: Appearance.sizes.smallArtworkRadius,
+                blur: 7,
+                y: 3,
+                color: Color.black.opacity(artHovered ? 0.22 : 0)
+            )
+
+            RoundedRectangle(cornerRadius: Appearance.sizes.smallArtworkRadius, style: .circular)
+                .fill(Color.black.opacity(artHovered && app.player.hasSong ? 0.25 : 0))
+                .frame(width: artSize, height: artSize)
+                .overlay {
+                    Symbol("open_in_full", size: 16, weight: 600, color: .white)
+                        .opacity(artHovered && app.player.hasSong ? 1 : 0)
+                }
+                .animation(still.performance ? nil : .easeInOut(duration: 0.16), value: artHovered)
+        }
+        .scaleEffect((artHovered ? 1.12 : 1.0) * popScale)
+        .animation(
+            still.performance ? nil : (artHovered ? Motion.outBack(0.22) : .easeOut(duration: 0.34)),
+            value: artHovered
+        )
+        .opacity(externalArtworkFlight ? 0 : 1)
+        .offset(y: -4)
+        .contentShape(Rectangle())
+    }
+
     private var nowPlayingSection: some View {
         GeometryReader { geo in
             let titleFits = geo.size.width - artSize - 8 >= 48
@@ -187,47 +244,12 @@ struct PlayerBar: View {
 
             ZStack(alignment: .leading) {
                 // Cover artwork
-                ZStack {
-                    ArtworkImage(
-                        app.player.current?.artworkURL,
-                        radius: Appearance.sizes.smallArtworkRadius,
-                        fallbackKey: app.player.current?.id ?? "",
-                        crossfade: true
-                    )
-                    .frame(width: artSize, height: artSize)
-                    .softShadow(
-                        radius: Appearance.sizes.smallArtworkRadius,
-                        blur: 7,
-                        y: 3,
-                        color: Color.black.opacity(artHovered ? 0.22 : 0)
-                    )
-
-                    RoundedRectangle(cornerRadius: Appearance.sizes.smallArtworkRadius, style: .circular)
-                        .fill(Color.black.opacity(artHovered && app.player.hasSong ? 0.25 : 0))
-                        .frame(width: artSize, height: artSize)
-                        .overlay {
-                            Symbol("open_in_full", size: 16, weight: 600, color: .white)
-                                .opacity(artHovered && app.player.hasSong ? 1 : 0)
-                        }
-                        .animation(still.performance ? nil : .easeInOut(duration: 0.16), value: artHovered)
+                Button {
+                    TouchTracker.shared.press { openImmersive() }
+                } label: {
+                    cover
                 }
-                .scaleEffect((artHovered ? 1.12 : 1.0) * popScale)
-                .animation(
-                    still.performance ? nil : (artHovered ? Motion.outBack(0.22) : .easeOut(duration: 0.34)),
-                    value: artHovered
-                )
-                .opacity(externalArtworkFlight ? 0 : 1)
-                .offset(y: -4)
-                .background(
-                    GeometryReader { artGeo in
-                        Color.clear
-                            .onAppear { coverFrame = artGeo.frame(in: UiState.space) }
-                            .onChange(of: artGeo.frame(in: UiState.space)) { _, rect in coverFrame = rect }
-                    }
-                )
-                .onHover { artHovered = $0 }
-                .onTapGesture { openImmersive() }
-                .onMenuRequest {
+                .buttonStyle(PlainPressStyle(pressed: $artPressed, menu: {
                     [
                         .item(MenuItem(
                             text: tr("Open Immersive Player"),
@@ -236,21 +258,33 @@ struct PlayerBar: View {
                             action: { openImmersive() }
                         ))
                     ]
-                }
+                }))
+                .accessibilityLabel(tr("Open Immersive Player"))
+                .onHover { artHovered = $0 }
+                .background(
+                    GeometryReader { artGeo in
+                        Color.clear
+                            .onChange(of: artGeo.frame(in: UiState.space), initial: true) { _, rect in
+                                if lift == 0 { coverFrame = rect }
+                            }
+                    }
+                )
                 .zIndex(2)
 
                 // Song info + like + more
                 if titleFits {
                     HStack(spacing: 4) {
                         VStack(alignment: .leading, spacing: 1) {
-                            TitleText(
-                                app.player.hasSong ? (app.player.current?.title ?? "") : tr("Not Playing"),
-                                size: Appearance.fontSize.small,
+                            // one that is too long goes by rather than end in dots
+                            ScrollingText(
+                                text: app.player.hasSong ? (app.player.current?.title ?? "") : tr("Not Playing"),
                                 color: colors.onSurface,
-                                lines: 1,
-                                animateChange: true,
-                                changeDistanceX: 6,
-                                changeDistanceY: 0
+                                size: Appearance.fontSize.small,
+                                weight: .bold,
+                                alignment: .leading,
+                                running: !ui.immersiveOpen,
+                                rounded: true,
+                                animateChange: true
                             )
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .overlay(alignment: .bottom) {
@@ -261,14 +295,16 @@ struct PlayerBar: View {
                                         .transition(.opacity)
                                 }
                             }
-                            StyledText(
-                                app.player.hasSong ? (app.player.current?.artist ?? "") : tr("Choose something to play"),
-                                size: Appearance.fontSize.smaller,
+                            ScrollingText(
+                                text: app.player.hasSong ? (app.player.current?.artist ?? "") : tr("Choose something to play"),
                                 color: colors.onSurfaceVariant,
-                                lines: 1
+                                size: Appearance.fontSize.smaller,
+                                alignment: .leading,
+                                running: !ui.immersiveOpen
                             )
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .songSwipe(travel: 120)
 
                         if !compact, app.library.signedIn, let current = app.player.current, !current.isLocalFile {
                             let liked = app.library.isLiked(current)
@@ -367,57 +403,6 @@ struct PlayerBar: View {
             }
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var utilitiesSection: some View {
-        HStack(spacing: tiny ? 0 : 6) {
-            IconButton(
-                "lyrics",
-                label: tr("Lyrics"),
-                size: buttonSize,
-                iconSize: tiny ? 18 : 20,
-                toggled: ui.sidePanel == "lyrics"
-            ) {
-                ui.toggleSidePanel("lyrics", settings: app.settings)
-            }
-
-            IconButton(
-                "queue_music",
-                label: tr("Queue"),
-                size: buttonSize,
-                iconSize: tiny ? 18 : 20,
-                toggled: ui.sidePanel == "queue"
-            ) {
-                ui.toggleSidePanel("queue", settings: app.settings)
-            }
-
-            if !tiny && (!compact || app.player.sleepTimer.running || ui.sidePanel == "sleep") {
-                IconButton(
-                    "bedtime",
-                    label: tr("Sleep Timer"),
-                    size: buttonSize,
-                    iconSize: 20,
-                    toggled: app.player.sleepTimer.running || ui.sidePanel == "sleep"
-                ) {
-                    ui.toggleSidePanel("sleep", settings: app.settings)
-                }
-            }
-
-            if !narrow {
-                IconButton(
-                    "tune",
-                    label: tr("Sound"),
-                    size: buttonSize,
-                    iconSize: 20,
-                    toggled: ui.sidePanel == "sound"
-                ) {
-                    ui.toggleSidePanel("sound", settings: app.settings)
-                }
-            }
-
-            VolumeControl()
-        }
-        .zIndex(3)
     }
 }
 

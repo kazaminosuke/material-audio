@@ -173,7 +173,7 @@ struct ArtistView: View {
                 GeometryReader { geo in
                     let minY = geo.frame(in: .named("artistScroll")).minY
                     Color.clear
-                        .preference(key: PageScrolledKey.self, value: minY < -8)
+                        .preference(key: PageScrolledKey.self, value: minY < Appearance.sizes.topBarHeight - 8)
                 }
             }
             .padding(.top, Appearance.sizes.topBarHeight)

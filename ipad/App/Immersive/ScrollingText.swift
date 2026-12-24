@@ -22,7 +22,6 @@ struct ScrollingText: View {
     var shrinkToFit: Bool
 
     @State private var containerWidth: CGFloat = 0
-    @State private var textWidth: CGFloat = 0
     @State private var cycleOrigin = Date()
 
     init(
@@ -54,6 +53,9 @@ struct ScrollingText: View {
     }
 
     private var resolvedColor: Color { color ?? colors.onSurface }
+    private var textWidth: CGFloat {
+        StyledFontFactory.width(of: text, size: size, weight: weight, rounded: rounded)
+    }
     private var overflows: Bool { containerWidth > 0 && textWidth > containerWidth + 0.5 }
     private var shouldScroll: Bool { overflows && running && !still.reduceMotion }
     private var scrollDistance: CGFloat { textWidth + spacing }
@@ -122,8 +124,7 @@ struct ScrollingText: View {
                         )
                 }
             }
-            .onAppear { containerWidth = geo.size.width }
-            .onChange(of: geo.size.width) { _, width in
+            .onChange(of: geo.size.width, initial: true) { _, width in
                 containerWidth = width
                 cycleOrigin = Date()
             }
@@ -131,19 +132,6 @@ struct ScrollingText: View {
         .clipped()
         .frame(maxWidth: shrinkToFit && textWidth > 0 ? textWidth + 1 : nil)
         .frame(height: measuredHeight)
-        .background(
-            labelView(elided: false)
-                .hidden()
-                .background(
-                    GeometryReader { sample in
-                        Color.clear
-                            .preference(key: ScrollingTextWidthKey.self, value: ceil(sample.size.width))
-                    }
-                )
-        )
-        .onPreferenceChange(ScrollingTextWidthKey.self) { measured in
-            textWidth = measured
-        }
         .onChange(of: text) { _, _ in
             cycleOrigin = Date()
         }
@@ -155,12 +143,5 @@ struct ScrollingText: View {
 
     private var measuredHeight: CGFloat {
         ceil(size * 1.32)
-    }
-}
-
-private struct ScrollingTextWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
     }
 }

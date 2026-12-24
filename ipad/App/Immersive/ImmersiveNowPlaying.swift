@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The immersive player's left side: glowing cover (or ring visualizer), title
 /// & artist/album metadata, waveform + seek bar, transport controls around a
-/// white PlayButton, and volume slider (qml/immersive/ImmersiveNowPlaying.qml).
+/// white PlayButton (qml/immersive/ImmersiveNowPlaying.qml). The volume is the
+/// iPad's own, and has no slider here.
 struct ImmersiveNowPlaying: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
@@ -15,7 +16,6 @@ struct ImmersiveNowPlaying: View {
     var metadataWidth: CGFloat
     var playingWidth: CGFloat
     var coverInFlight: Bool
-    var controlsOpacity: Double
 
     @State private var shownSong: Track? = nil
     @State private var metadataOpacity: Double = 1
@@ -29,14 +29,12 @@ struct ImmersiveNowPlaying: View {
         layout: ImmersiveLayout,
         metadataWidth: CGFloat = 300,
         playingWidth: CGFloat = 500,
-        coverInFlight: Bool = false,
-        controlsOpacity: Double = 1
+        coverInFlight: Bool = false
     ) {
         self.layout = layout
         self.metadataWidth = metadataWidth
         self.playingWidth = playingWidth
         self.coverInFlight = coverInFlight
-        self.controlsOpacity = controlsOpacity
     }
 
     private var showsRing: Bool {
@@ -69,9 +67,6 @@ struct ImmersiveNowPlaying: View {
     private var showsWaveform: Bool {
         app.analysis.available && app.player.hasSong && durationMs > 0 && app.settings.waveform
     }
-    private var controlsShift: CGFloat {
-        compactHorizontal ? 0 : CGFloat(((compactHorizontal ? 52 : 60) + 30 + layout.contentSpacing * 2) / 2)
-    }
     private var detailsWidth: CGFloat {
         compactHorizontal ? max(0, playingWidth - artworkSize - 24) : playingWidth
     }
@@ -94,7 +89,6 @@ struct ImmersiveNowPlaying: View {
             }
         }
         .frame(width: playingWidth)
-        .offset(y: (1.0 - controlsOpacity) * controlsShift)
         .onAppear {
             shownSong = app.player.current
         }
@@ -194,6 +188,7 @@ struct ImmersiveNowPlaying: View {
         }
         .frame(width: artworkSize, height: artworkSize)
         .scaleEffect(popScale)
+        .songSwipe(travel: artworkSize)
         .background(
             Color.clear
                 .frame(width: innerSize, height: innerSize)
@@ -206,7 +201,6 @@ struct ImmersiveNowPlaying: View {
             metadataBlock
             progressBlock
             transportBlock
-            volumeBlock
         }
         .frame(width: detailsWidth)
     }
@@ -214,16 +208,8 @@ struct ImmersiveNowPlaying: View {
     private var metadataBlock: some View {
         let maxMetaW = min(metadataWidth, detailsWidth)
         return VStack(spacing: compactHorizontal ? 2 : 5) {
-            ScrollingText(
-                text: displaySong?.title ?? "",
-                color: .white,
-                size: compactHorizontal ? 24 : CGFloat(layout.titleFontSize),
-                weight: .bold,
-                alignment: .center,
-                rounded: true,
-                animateChange: metadataOpacity == 1
-            )
-            .frame(width: maxMetaW, height: compactHorizontal ? 52 : CGFloat(layout.titleHeight))
+            songTitle(width: maxMetaW)
+                .frame(width: maxMetaW, height: compactHorizontal ? 52 : CGFloat(layout.titleHeight))
 
             artistRow(maxWidth: maxMetaW)
 
@@ -245,6 +231,31 @@ struct ImmersiveNowPlaying: View {
             x: 0,
             y: 0
         )
+    }
+
+    /// The title has the height of two lines (`titleHeight`): one that is longer
+    /// than a line takes both, and only one longer than that scrolls.
+    @ViewBuilder
+    private func songTitle(width: CGFloat) -> some View {
+        let title = displaySong?.title ?? ""
+        let size = compactHorizontal ? 24 : CGFloat(layout.titleFontSize)
+        let line = StyledFontFactory.width(of: title, size: size, weight: .bold, rounded: true)
+        if line > width, line * 0.8 < width * 1.8 {
+            StyledText(title, size: size, weight: .bold, color: .white, lines: 2, rounded: true,
+                       animateChange: metadataOpacity == 1)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.7)
+        } else {
+            ScrollingText(
+                text: title,
+                color: .white,
+                size: size,
+                weight: .bold,
+                alignment: .center,
+                rounded: true,
+                animateChange: metadataOpacity == 1
+            )
+        }
     }
 
     private func artistRow(maxWidth: CGFloat) -> some View {
@@ -300,8 +311,6 @@ struct ImmersiveNowPlaying: View {
                                 app: app
                             )
                         }
-                        .opacity(controlsOpacity)
-                        .disabled(controlsOpacity <= 0)
                     }
 
                     if showLike, let song = displaySong {
@@ -317,8 +326,6 @@ struct ImmersiveNowPlaying: View {
                         ) {
                             app.library.toggleLiked(song)
                         }
-                        .opacity(controlsOpacity)
-                        .disabled(controlsOpacity <= 0)
                     }
                 }
                 .padding(.leading, 4)
@@ -354,14 +361,17 @@ struct ImmersiveNowPlaying: View {
                         }
                     }
                     .frame(width: seekW, height: 32)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onEnded { value in
-                                let fraction = min(max(Double(value.location.x / seekW), 0), 1)
+                    .overlay {
+                        TouchPad { event in
+                            switch event {
+                            case let .tapped(point), let .ended(point):
+                                let fraction = min(max(Double(point.x / seekW), 0), 1)
                                 app.player.seek(ms: Int((fraction * durationMs).rounded()))
+                            default:
+                                break
                             }
-                    )
+                        }
+                    }
                     .padding(.top, 4)
                     .padding(.leading, 54)
                 }
@@ -491,47 +501,5 @@ struct ImmersiveNowPlaying: View {
             }
             .disabled(!app.player.hasSong)
         }
-        .opacity(controlsOpacity)
-        .disabled(controlsOpacity <= 0)
-    }
-
-    private var volumeBlock: some View {
-        let sliderWidth = max(0, min(max(0, progressWidth - 40), 300) - 30)
-        let vol = app.player.volume
-        let volSymbol = vol <= 0.01 ? "volume_off" : (vol <= 0.5 ? "volume_down" : "volume_up")
-
-        return HStack(spacing: 10) {
-            IconButton(
-                volSymbol,
-                label: vol <= 0.01 ? tr("Unmute") : tr("Mute"),
-                size: 30,
-                iconSize: 20,
-                color: Color.white.opacity(0.78),
-                hoverBackground: Color.white.opacity(0.1)
-            ) {
-                app.player.toggleMute()
-            }
-
-            StyledSlider(
-                value: vol,
-                in: 0 ... 1,
-                step: 0,
-                trackThickness: 8,
-                activeColor: .white,
-                inactiveColor: Color.white.opacity(0.2),
-                handleLength: 20,
-                stopIndicator: false,
-                showsValueTip: true,
-                valueText: { "\(Int(($0 * 100).rounded()))%" },
-                label: tr("Volume")
-            ) { next in
-                app.player.setVolume(next)
-            }
-            .frame(width: sliderWidth)
-            .disabled(app.player.sleepTimer.managesVolume)
-        }
-        .offset(x: -15)
-        .opacity(controlsOpacity)
-        .disabled(controlsOpacity <= 0)
     }
 }

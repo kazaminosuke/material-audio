@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
-import UIKit
 
 /// Playing Next in the immersive player with edge fade, manual queue bar and
 /// drag reordering (qml/immersive/ImmersiveQueue.qml).
@@ -10,7 +9,6 @@ struct ImmersiveQueue: View {
     @Environment(\.stillness) private var still
 
     @State private var dragState = QueueDragState()
-    @GestureState private var reordering = false
 
     init() {}
 
@@ -67,32 +65,6 @@ struct ImmersiveQueue: View {
                                         )
                                     }
                                 )
-                                .simultaneousGesture(
-                                    LongPressGesture(minimumDuration: 0.22)
-                                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("immersiveQueue")))
-                                        .updating($reordering) { value, state, _ in
-                                            if case .second(true, _) = value {
-                                                state = true
-                                            }
-                                        }
-                                        .onChanged { value in
-                                            guard app.player.upNext.count > 1 else { return }
-                                            guard case let .second(true, drag) = value else { return }
-                                            if dragState.fromIndex < 0 {
-                                                dragState.startDrag(index: index, entryID: entry.id)
-                                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                            }
-                                            if let drag {
-                                                dragState.updateDrag(
-                                                    pointerY: drag.location.y,
-                                                    count: app.player.upNext.count
-                                                )
-                                            }
-                                        }
-                                        .onEnded { _ in
-                                            dragState.finishDrag(player: app.player)
-                                        }
-                                )
                                 .transition(
                                     still.performance
                                         ? .identity
@@ -109,6 +81,9 @@ struct ImmersiveQueue: View {
                         QueueDropMarker(state: dragState, color: colors.primary)
                     }
                     .coordinateSpace(name: "immersiveQueue")
+                    .onHoldDrag(begins: { dragState.row(at: $0) != nil }) { event in
+                        dragState.held(event, player: app.player)
+                    }
                     .padding(.top, 30)
                     .padding(.bottom, 30)
                     .padding(.horizontal, 8)
@@ -117,11 +92,6 @@ struct ImmersiveQueue: View {
                 .overscrollStretch()
                 .onPreferenceChange(QueueRowFramePreferenceKey.self) { frames in
                     dragState.rowFrames = frames
-                }
-                .onChange(of: reordering) { _, active in
-                    if !active && dragState.active {
-                        dragState.finishDrag(player: app.player)
-                    }
                 }
                 .onDisappear {
                     dragState.finishDrag(player: app.player)

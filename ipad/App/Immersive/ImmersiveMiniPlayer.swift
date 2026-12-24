@@ -57,6 +57,7 @@ struct ImmersiveMiniPlayer: View {
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .songSwipe(travel: 80)
 
                 HStack(spacing: 8) {
                     TransportButton(

@@ -17,6 +17,8 @@ struct NavigationItem<Trailing: View>: View {
     var indent: CGFloat = 0
     var compact: Bool = false
     var height: CGFloat = 40
+    /// opened when the row is held
+    var menu: (() -> [MenuEntry])? = nil
     let action: () -> Void
     @ViewBuilder var trailing: () -> Trailing
 
@@ -37,6 +39,7 @@ struct NavigationItem<Trailing: View>: View {
         indent: CGFloat = 0,
         compact: Bool = false,
         height: CGFloat = 40,
+        menu: (() -> [MenuEntry])? = nil,
         action: @escaping () -> Void,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
@@ -51,6 +54,7 @@ struct NavigationItem<Trailing: View>: View {
         self.indent = indent
         self.compact = compact
         self.height = height
+        self.menu = menu
         self.action = action
         self.trailing = trailing
     }
@@ -61,7 +65,7 @@ struct NavigationItem<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: action) {
+            Button { TouchTracker.shared.press(action) } label: {
                 NavigationItemContent(
                     text: text,
                     symbol: symbol,
@@ -77,7 +81,7 @@ struct NavigationItem<Trailing: View>: View {
                     hovered: hovered
                 )
             }
-            .buttonStyle(NavigationItemPressStyle(pressed: $pressed))
+            .buttonStyle(PlainPressStyle(pressed: $pressed, menu: menu))
             .accessibilityLabel(text)
             .accessibilityAddTraits(selected ? .isSelected : [])
 
@@ -245,16 +249,5 @@ private struct NavigationItemContent: View {
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
         .frame(height: height)
         .contentShape(Rectangle())
-    }
-}
-
-private struct NavigationItemPressStyle: ButtonStyle {
-    @Binding var pressed: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .onChange(of: configuration.isPressed) { _, down in
-                pressed = down
-            }
     }
 }

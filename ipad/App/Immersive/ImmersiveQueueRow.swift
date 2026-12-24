@@ -16,7 +16,7 @@ struct ImmersiveQueueRow: View {
     var onTap: (() -> Void)?
 
     @State private var hovered = false
-    @GestureState private var pressed = false
+    @State private var pressed = false
 
     init(
         track: Track,
@@ -42,6 +42,43 @@ struct ImmersiveQueueRow: View {
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            Button {
+                TouchTracker.shared.press { if !current { onTap?() } }
+            } label: {
+                song
+            }
+            .buttonStyle(PlainPressStyle(pressed: $pressed))
+            .allowsHitTesting(!current)
+
+            if current {
+                Symbol("volume_up", size: 20, fill: 1, color: colors.primary)
+                    .padding(.trailing, 4)
+            } else {
+                MenuButton(
+                    "more_horiz",
+                    label: tr("Queue options"),
+                    size: 36,
+                    iconSize: 20,
+                    color: nil
+                ) {
+                    queueMenuEntries()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 70)
+        .opacity(track.isPlayable ? 1 : 0.38)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .circular)
+                .fill(Color.white.opacity(current ? 0.07 : (pressed ? 0.08 : (hovered ? 0.04 : 0))))
+                .animation(still.performance ? nil : Motion.fast, value: hovered)
+                .animation(still.performance ? nil : Motion.fast, value: pressed)
+        )
+        .onHover { hovered = $0 }
+    }
+
+    private var song: some View {
         HStack(spacing: 0) {
             ArtworkImage(
                 track.artworkURL,
@@ -69,44 +106,8 @@ struct ImmersiveQueueRow: View {
             .padding(.leading, 13)
             .padding(.trailing, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            if current {
-                Symbol("volume_up", size: 20, fill: 1, color: colors.primary)
-                    .padding(.trailing, 4)
-            } else {
-                MenuButton(
-                    "more_horiz",
-                    label: tr("Queue options"),
-                    size: 36,
-                    iconSize: 20,
-                    color: nil
-                ) {
-                    queueMenuEntries()
-                }
-            }
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 12)
-        .frame(minHeight: 70)
-        .opacity(track.isPlayable ? 1 : 0.38)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .circular)
-                .fill(Color.white.opacity(current ? 0.07 : (pressed ? 0.08 : (hovered ? 0.04 : 0))))
-                .animation(still.performance ? nil : Motion.fast, value: hovered)
-                .animation(still.performance ? nil : Motion.fast, value: pressed)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .circular))
-        .onHover { hovered = $0 }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .updating($pressed) { _, state, _ in
-                    if !current { state = true }
-                }
-        )
-        .onTapGesture {
-            if !current {
-                onTap?()
-            }
-        }
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
     }
 }
