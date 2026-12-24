@@ -155,6 +155,8 @@ struct AccountPage: View {
                     }
                 )
             }
+
+            LastFmPage()
         }
         .task {
             await app.pc.refresh()

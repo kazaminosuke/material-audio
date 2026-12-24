@@ -223,6 +223,18 @@ struct SettingsPages: View {
                 keywords: "\(tr("YouTube Music")) \(tr("Paired PC"))",
                 rowKey: "receiveFromPC"
             ),
+            SearchEntry(
+                page: "account", section: "Last.fm", title: tr("Account"),
+                keywords: "Last.fm scrobble", rowKey: "lastFmAccount", available: app.lastFm.available
+            ),
+            SearchEntry(
+                page: "account", section: "Last.fm", title: tr("Scrobble what I play"),
+                rowKey: "lastFmScrobbling", available: app.lastFm.connected
+            ),
+            SearchEntry(
+                page: "account", section: "Last.fm", title: tr("Last.fm API account"),
+                keywords: "API key shared secret", rowKey: "lastFmKeys", available: app.lastFm.available
+            ),
 
             // Playback
             SearchEntry(

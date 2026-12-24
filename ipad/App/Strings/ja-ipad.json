@@ -1,4 +1,6 @@
 {
+  "A key is saved in this iPad's Keychain. Saving another one disconnects the account.": "キーはこのiPadのキーチェーンに保存済みです。別のキーを保存すると、アカウントの接続は解除されます。",
+  "Allow Material Audio on the page that opened in your browser, then come back here.": "ブラウザで開いたページでMaterial Audioを許可してから、この画面に戻ってください。",
   "Allow camera access in Settings or enter the pairing code manually.": "「設定」でカメラの使用を許可するか、ペアリングコードを手入力してください。",
   "Allow this on your PC…": "PCで許可してください…",
   "Camera unavailable": "カメラが使えません",
@@ -9,6 +11,7 @@
   "Choose “Allow” in Material Audio on your PC. It waits a minute and a half.": "PCのMaterial Audioで「許可」を選んでください。1分半待ちます。",
   "Connect speaker": "スピーカーとして接続",
   "Connecting to the PC…": "PCに接続中…",
+  "Could not access this iPad's Keychain. Try again.": "このiPadのキーチェーンにアクセスできません。もう一度お試しください。",
   "Could not add to the playlist.": "プレイリストに追加できませんでした。",
   "Could not change the icon. Please try again.": "アイコンを変更できませんでした。もう一度お試しください。",
   "Could not check the sign-in. It is kept.": "ログインを確認できませんでした。保存内容は残しています。",
@@ -30,6 +33,7 @@
   "Could not update saved songs.": "保存した曲を更新できませんでした。",
   "Could not update song rating.": "曲の評価を更新できませんでした。",
   "Could not update your library.": "ライブラリを更新できませんでした。",
+  "Create a free API account on Last.fm and paste its API key and shared secret here. No callback URL is needed. They are kept in this iPad's Keychain.": "Last.fmで無料のAPIアカウントを作成し、APIキーと共有シークレットをここに貼り付けてください。コールバックURLは不要です。どちらもこのiPadのキーチェーンに保存します。",
   "Decrease": "減らす",
   "Download %1 in AI Settings to time lyrics on this iPad.": "この iPad で歌詞を同期するには、AI 設定で %1 をダウンロードしてください。",
   "Download %1 or pair a PC in AI Settings.": "AI 設定で %1 をダウンロードするか、PC とペアリングしてください。",
@@ -62,6 +66,7 @@
   "Paired with %1. Open the speaker receiver to play your PC’s audio through this iPad, or share sign-in and lyric timing.": "%1とペアリング済みです。スピーカー受信を開くとPCの音声をこのiPadで再生でき、サインインや歌詞タイミングも共有できます。",
   "Passkeys and security keys need a full browser. Choose “Try another way” below for a password, or use your PC’s sign-in instead.": "パスキーやセキュリティキーにはブラウザが必要です。下で「別の方法を試す」を選んでパスワードでログインするか、PCのログインを使ってください。",
   "Play your PC’s sound through this iPad over your private Wi-Fi network.": "同じWi-Fiネットワーク上のPCの音声を、このiPadで再生します。",
+  "Plays from this iPad and your PC come together in this account.": "このiPadとPCの再生が、同じアカウントにまとまります。",
   "Press “%1” on the PC first, then try again within two minutes.": "先にPCで「%1」を押してから、2分以内にもう一度お試しください。",
   "R&B": "R&B",
   "Receive from PC": "PCから受け取る",
@@ -95,6 +100,7 @@
   "Use the PC's sign-in": "PCのログインを使う",
   "Uses this iPad’s model when installed for Japanese lyrics, and the paired PC otherwise. Never downloads a model on its own.": "日本語の歌詞ではインストール済みのこのiPadのモデルを使い、それ以外のときはペアリング済みのPCを使います。モデルを自動でダウンロードすることはありません。",
   "Where lyrics are timed": "歌詞タイミングの実行先",
+  "YouTube Music and local files, once half a song or four minutes of it were heard. Not while history is paused, or while this iPad plays for your PC.": "YouTube Musicとローカルファイルが対象です。曲の半分、または4分を聴いた時点で記録します。履歴の一時停止中と、PCの音をこのiPadで鳴らしている間は送りません。",
   "YouTube Music opened without an account": "アカウントなしでYouTube Musicが開きました",
   "Your PC asks you there before it hands over its sign-in. Material Audio has to be running on it.": "PCでMaterial Audioを起動しておいてください。ログインを渡してよいか、PCの画面に確認が出ます。",
   "Your sign-in has expired. Sign in again.": "ログインの有効期限が切れました。もう一度ログインしてください。"
