@@ -113,12 +113,13 @@ struct AccountPage: View {
                 SettingRow(
                     text: tr("Receive from PC"),
                     note: app.pc.paired
-                        ? tr("On your PC, open Playback → iPad speaker and press “Share sign-in with the iPad”, then tap below within two minutes.")
+                        ? tr("Your PC asks you there before it hands over its sign-in. Material Audio has to be running on it.")
                         : tr("Pair this iPad with your PC on the same network to hand over your YouTube Music sign-in over an encrypted connection."),
                     symbol: "devices",
                     keywords: "\(tr("YouTube Music")) \(tr("Paired PC"))",
                     rowKey: "receiveFromPC",
                     content: {
+                        PCApprovalWait()
                         FlowLayout(spacing: 8) {
                             if app.pc.paired {
                                 TextButton(

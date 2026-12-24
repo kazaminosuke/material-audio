@@ -143,6 +143,8 @@ private struct Header: Encodable {
     let durationMs, samples: Int
     let lines: [String]
     let known: [Int]?
+    /// The PC may say that it asks its person first. Older ones ignore this.
+    let approval = true
 }
 
 public enum AlignSession {
@@ -173,10 +175,12 @@ public enum AlignSession {
     /// Authenticate both ways, send the request, and wait for the timing.
     /// Cancelling the task closes the stream, which the PC takes as a cancel.
     public static func run(_ request: AlignRequest, secret: Data, stream: ByteStream,
+                           waiting: @Sendable () -> Void = {},
                            progress: @Sendable (Double) -> Void) async throws -> AlignResult {
         try await withTaskCancellationHandler {
             do {
-                return try await exchange(request, secret: secret, stream: stream, progress: progress)
+                return try await exchange(request, secret: secret, stream: stream,
+                                          waiting: waiting, progress: progress)
             } catch {
                 if Task.isCancelled { throw CancellationError() }
                 throw error
@@ -218,26 +222,38 @@ public enum AlignSession {
         return Data(plain.dropFirst())
     }
 
-    /// Ask for the PC's YouTube Music sign-in, which it hands over only just
-    /// after the person asked it to.
-    public static func fetchSession(secret: Data, stream: ByteStream) async throws -> YouTubeSession {
+    /// Ask for the PC's YouTube Music sign-in, which it hands over only when
+    /// its person allows it. `waiting` says that they are being asked.
+    public static func fetchSession(secret: Data, stream: ByteStream,
+                                    waiting: @Sendable () -> Void = {}) async throws -> YouTubeSession {
         struct Answer: Decodable {
             let type: String
             let reason: String?
             let session: YouTubeSession?
         }
         var (outgoing, incoming) = try await open(secret: secret, stream: stream)
-        try await stream.write(outgoing.seal(Data(#"J{"type":"session"}"#.utf8)))
-        let received = try await message(stream, &incoming)
-        guard let answer = try? JSONDecoder().decode(Answer.self, from: received) else {
-            throw AlignError.invalidReply
+        try await stream.write(outgoing.seal(Data(#"J{"type":"session","approval":true}"#.utf8)))
+        while true {
+            let received = try await message(stream, &incoming)
+            guard let answer = try? JSONDecoder().decode(Answer.self, from: received) else {
+                throw AlignError.invalidReply
+            }
+            switch answer.type {
+            case "approval":
+                waiting()
+            case "error":
+                throw AlignError.refused(answer.reason ?? "")
+            case "result":
+                guard let session = answer.session else { throw AlignError.invalidReply }
+                return session
+            default:
+                throw AlignError.invalidReply
+            }
         }
-        if answer.type == "error" { throw AlignError.refused(answer.reason ?? "") }
-        guard answer.type == "result", let session = answer.session else { throw AlignError.invalidReply }
-        return session
     }
 
     private static func exchange(_ request: AlignRequest, secret: Data, stream: ByteStream,
+                                 waiting: @Sendable () -> Void,
                                  progress: @Sendable (Double) -> Void) async throws -> AlignResult {
         var (outgoing, incoming) = try await open(secret: secret, stream: stream)
 
@@ -261,6 +277,8 @@ public enum AlignSession {
                 throw AlignError.invalidReply
             }
             switch reply.type {
+            case "approval":
+                waiting()
             case "progress":
                 progress(max(0, min(1, reply.value ?? 0)))
             case "error":
@@ -281,18 +299,33 @@ public enum AlignSession {
 
 /// Lyric timing somewhere else: the paired PC, or a stand-in in tests.
 public protocol RemoteLyricsAligner: Sendable {
-    func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+    /// `waiting` is called when the PC asks its person first.
+    func align(_ request: AlignRequest, endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void,
                progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult
-    /// The PC's sign-in, when it was just asked to hand it over.
-    func session(endpoint: AlignEndpoint) async throws -> YouTubeSession
+    /// The PC's sign-in, when its person allows it.
+    func session(endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void) async throws -> YouTubeSession
+}
+
+extension RemoteLyricsAligner {
+    public func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+                      progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
+        try await align(request, endpoint: endpoint, waiting: {}, progress: progress)
+    }
+    public func session(endpoint: AlignEndpoint) async throws -> YouTubeSession {
+        try await session(endpoint: endpoint, waiting: {})
+    }
 }
 
 public struct PCLyricsAligner: RemoteLyricsAligner {
     public typealias Connect = @Sendable (String, UInt16) async throws -> ByteStream
     private let connect: Connect
     private let timeout: Duration
+    /// The PC waits a minute and a half for its person's answer
+    /// (src/audio/RemoteApproval.h), and gives its own then.
+    private static let approval: Duration = .seconds(100)
 
-    public init(timeout: Duration = .seconds(600), connect: @escaping Connect) {
+    /// `timeout` is for lyric timing: ten minutes of work after that answer.
+    public init(timeout: Duration = .seconds(700), connect: @escaping Connect) {
         self.connect = connect
         self.timeout = timeout
     }
@@ -322,16 +355,18 @@ public struct PCLyricsAligner: RemoteLyricsAligner {
         }
     }
 
-    public func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+    public func align(_ request: AlignRequest, endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void,
                       progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
         try await exchange(endpoint, within: timeout) { stream in
-            try await AlignSession.run(request, secret: endpoint.secret, stream: stream, progress: progress)
+            try await AlignSession.run(request, secret: endpoint.secret, stream: stream,
+                                       waiting: waiting, progress: progress)
         }
     }
 
-    public func session(endpoint: AlignEndpoint) async throws -> YouTubeSession {
-        try await exchange(endpoint, within: .seconds(20)) { stream in
-            try await AlignSession.fetchSession(secret: endpoint.secret, stream: stream)
+    public func session(endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void) async throws -> YouTubeSession {
+        // and the time to connect and to read the PC's keyring
+        try await exchange(endpoint, within: Self.approval + .seconds(30)) { stream in
+            try await AlignSession.fetchSession(secret: endpoint.secret, stream: stream, waiting: waiting)
         }
     }
 }

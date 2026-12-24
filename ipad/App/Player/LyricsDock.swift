@@ -28,6 +28,7 @@ struct LyricsDock: View {
         }
         switch app.lyricsTools.job {
         case .timing:
+            if app.lyricsTools.awaitingApproval { return tr("Allow this on your PC…") }
             return app.lyricsTools.progress < 0.15
                 ? tr("Reading the song…")
                 : tr("Timing the lyrics…")

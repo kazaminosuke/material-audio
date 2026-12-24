@@ -22,11 +22,11 @@ private final class FeaturesStubProvider: LyricsProviderClient, @unchecked Senda
 }
 
 private struct DummyAligner: RemoteLyricsAligner {
-    func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+    func align(_ request: AlignRequest, endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void,
                progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
         throw AlignError.notPaired
     }
-    func session(endpoint: AlignEndpoint) async throws -> YouTubeSession {
+    func session(endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void) async throws -> YouTubeSession {
         throw AlignError.notPaired
     }
 }

@@ -74,14 +74,14 @@ private final class MockRemoteAligner: RemoteLyricsAligner, @unchecked Sendable 
         self.handler = handler
     }
 
-    func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+    func align(_ request: AlignRequest, endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void,
                progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
         lock.withLock { calls.append(request) }
         progress(0.5)
         return try await handler(request)
     }
 
-    func session(endpoint: AlignEndpoint) async throws -> YouTubeSession {
+    func session(endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void) async throws -> YouTubeSession {
         YouTubeSession(cookies: [:], userAgent: "Test")
     }
 
@@ -423,5 +423,51 @@ final class LyricsToolsTests: XCTestCase {
         await tools.waitForWork()
         XCTAssertEqual(tools.error, "")
         XCTAssertFalse(tools.outcome.isEmpty)
+    }
+
+    func testAPCThatSaysNoIsExplainedAndNotAskedForTheNextSong() async throws {
+        let dir = makeToolsTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = Settings(directory: dir)
+        settings.externalLyricsEnabled = false
+        settings.lyricsTimingMode = .always
+        settings.lyricsTimingScope = .untimedOnly
+        settings.lyricsTimingPlace = .pc
+        let provider = ToolsStubProvider()
+        for id in ["a", "b"] {
+            provider.youtube[id] = #"{"source":"YTM","timed":false,"lines":[{"text":"Hello world"}]}"#
+        }
+        let songLyrics = SongLyrics(settings: settings,
+                                    store: LyricsStore(directory: dir.appendingPathComponent("Lyrics", isDirectory: true)),
+                                    providerClient: provider)
+        let endpoint = AlignEndpoint(host: "192.168.1.5", port: 31_001, secret: Data(count: 16))
+        let aligner = MockRemoteAligner { _ in throw AlignError.refused("denied") }
+        let tools = LyricsTools(
+            lyrics: songLyrics, settings: settings,
+            timingModel: TimingModel(directory: dir.appendingPathComponent("Models", isDirectory: true)),
+            deviceTiming: MockDeviceEngine(), pcAligner: aligner,
+            audioSource: ClosureTimingAudioSource { _, _ in Data(count: 64_000) },
+            isPCPaired: { true }, pcEndpoint: { endpoint },
+            prepareDebounceMs: 0
+        )
+        for id in ["a", "b"] {
+            songLyrics.trackChanged(to: Track(id: id, title: id, artist: "A", durationMs: 20_000, source: .youtube(id)),
+                                    durationMs: 20_000)
+            await songLyrics.waitForLoad()
+            songLyrics.playbackUpdated(positionMs: 1000, durationMs: 20_000, playing: true, loading: false)
+            await tools.waitForWork()
+            XCTAssertEqual(tools.preparationStatus.first?.state, "denied")
+        }
+        XCTAssertEqual(aligner.calls.count, 1)
+        // asked for by hand, it is asked again, and says why it was not done
+        tools.timeLyrics()
+        await tools.waitForWork()
+        XCTAssertEqual(aligner.calls.count, 2)
+        XCTAssertEqual(tools.error, LyricsTools.alignErrorMessage(.refused("denied")))
+        aligner.handler = { _ in throw AlignError.unreachable }
+        tools.timeLyrics()
+        await tools.waitForWork()
+        XCTAssertTrue(tools.error.contains("31001/tcp"), tools.error)
+        XCTAssertFalse(tools.awaitingApproval)
     }
 }

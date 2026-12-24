@@ -82,6 +82,8 @@ public final class LyricsTools {
     public private(set) var progress: Double = 0
     public private(set) var error = ""
     public private(set) var outcome = ""
+    /// The PC is asking its person whether it may time these lyrics.
+    public private(set) var awaitingApproval = false
 
     public var place: LyricsTimingPlace? {
         resolvePlace(for: lyrics.source, durationMs: timingDuration).place
@@ -151,6 +153,10 @@ public final class LyricsTools {
     @ObservationIgnored private let timingModel: TimingModel
     @ObservationIgnored private let deviceTiming: DeviceTimingEngine
     @ObservationIgnored private let pcAligner: RemoteLyricsAligner
+    /// Lyrics are not prepared on the PC before this, after it said no: as
+    /// long as it says no by itself (src/audio/RemoteApproval.h).
+    @ObservationIgnored private var pcRefusedUntil: Date?
+    private static let pcRefusalSeconds: TimeInterval = 600
     @ObservationIgnored private let audioSource: TimingAudioSource
     @ObservationIgnored private let pcPairedProvider: @MainActor () -> Bool
     @ObservationIgnored private let pcEndpointProvider: @MainActor () async -> AlignEndpoint?
@@ -509,6 +515,7 @@ public final class LyricsTools {
         }
 
         let file = fileURLProvider(track)
+        var pcPort = PCLink.defaultPort
         var errorCode = ""
         var outcomeText = ""
         var producedLyrics: Lyrics?
@@ -562,6 +569,7 @@ public final class LyricsTools {
 
             case .pc:
                 guard let endpoint = await pcEndpointProvider() else { throw AlignError.notPaired }
+                pcPort = endpoint.port
                 try Task.checkCancellation()
                 var trackForPC = track
                 if trackForPC.durationMs <= 0 {
@@ -581,12 +589,19 @@ public final class LyricsTools {
                 guard let request = AlignRequest.make(track: trackForPC, lyrics: sourceForPC, pcm: pcm) else {
                     throw AlignError.refused("unsupported")
                 }
-                let result = try await pcAligner.align(request, endpoint: endpoint) { [weak self] part in
+                let result = try await pcAligner.align(request, endpoint: endpoint, waiting: { [weak self] in
                     Task { @MainActor [weak self] in
                         guard let self, self.hearingGeneration == ticket, self.job == .timing else { return }
+                        self.awaitingApproval = true
+                    }
+                }, progress: { [weak self] part in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.hearingGeneration == ticket, self.job == .timing else { return }
+                        self.awaitingApproval = false
                         self.advance(0.15 + 0.85 * part)
                     }
-                }
+                })
+                pcRefusedUntil = nil
                 try Task.checkCancellation()
                 guard hearingGeneration == ticket else { return }
                 var pcLyrics = result.lyrics
@@ -609,7 +624,7 @@ public final class LyricsTools {
             guard hearingGeneration == ticket else { return }
             hearingTask = nil
             // Nothing to put right is a result, not a failure, as on this iPad.
-            let message = Self.alignErrorMessage(alignError)
+            let message = Self.alignErrorMessage(alignError, port: pcPort)
             let unchanged = alignError == .refused("unchanged")
             endWithMessage(errorMessage: unchanged ? "" : message, outcomeMessage: unchanged ? message : "")
             return
@@ -725,6 +740,7 @@ public final class LyricsTools {
 
     private func begin(_ newJob: Job) {
         job = newJob
+        awaitingApproval = false
         progress = 0
         error = ""
         outcome = ""
@@ -745,6 +761,7 @@ public final class LyricsTools {
     private func endWithMessage(errorMessage: String, outcomeMessage: String) {
         job = .none
         activeTimingPlace = nil
+        awaitingApproval = false
         progress = 0
         error = errorMessage
         outcome = outcomeMessage
@@ -766,11 +783,11 @@ public final class LyricsTools {
         }
     }
 
-    nonisolated static func alignErrorMessage(_ error: AlignError) -> String {
+    nonisolated static func alignErrorMessage(_ error: AlignError, port: UInt16 = PCLink.defaultPort) -> String {
         switch error {
-        case .notPaired: return tr("Pair this iPad with the PC first.")
-        case .unreachable: return tr("The PC is not reachable.")
-        case .authentication: return tr("The PC did not accept the pairing. Pair again.")
+        case .notPaired, .unreachable, .authentication: return PCLink.explanation(of: error, port: port)
+        case .refused("denied"):
+            return tr("The PC did not allow it. After a refusal it does not ask again for ten minutes, unless requests are turned off and on in its settings.")
         case .disconnected: return tr("The connection to the PC broke.")
         case .timedOut: return tr("The PC took too long.")
         case .refused("busy"): return tr("The PC is busy with another song.")
@@ -890,6 +907,9 @@ public final class LyricsTools {
         trackWithDuration.durationMs = durationMs
         let key = preparationKey(track: trackWithDuration, lyrics: source, place: targetPlace, scope: scope)
         guard !key.isEmpty else { return Plan(state: "size") }
+        if targetPlace == .pc, let pcRefusedUntil, Date() < pcRefusedUntil {
+            return Plan(state: "denied", key: key, place: targetPlace)
+        }
         if let known = preparedCache[key],
            TimingPolicy.closeDuration(known.durationMs, durationMs),
            TimingPolicy.fitsRecording(known.lyrics, durationMs: max(durationMs, known.durationMs)) {
@@ -1165,6 +1185,7 @@ public final class LyricsTools {
                 let result = try await pcAligner.align(req, endpoint: endpoint) { _ in }
                 try Task.checkCancellation()
                 guard prepareGeneration == ticket else { return }
+                pcRefusedUntil = nil
                 var ready = result.lyrics
                 if ready.provider.isEmpty { ready.provider = source.provider }
                 if ready.language.isEmpty { ready.language = source.language }
@@ -1189,6 +1210,13 @@ public final class LyricsTools {
             }
         } catch let alignErr as AlignError {
             switch alignErr {
+            case .refused("denied"):
+                // Its person said no, or was not there: the song is not at
+                // fault, and the next ones are not sent to be refused.
+                if prepareGeneration == ticket {
+                    pcRefusedUntil = Date().addingTimeInterval(Self.pcRefusalSeconds)
+                }
+                failureState = "denied"
             case let .refused(reason): failureState = reason
             default: failureState = "aiFailed"
             }
@@ -1208,7 +1236,7 @@ public final class LyricsTools {
             attempts.removeValue(forKey: track.id)
             cachePrepared(PreparedTiming(durationMs: effectiveDuration, lyrics: preparedLyrics, place: targetPlace),
                           for: key)
-        } else {
+        } else if failureState != "denied" {
             attempts[track.id] = Attempt(key: key, state: failureState, durationMs: durationMs)
         }
         schedulePreparation()
