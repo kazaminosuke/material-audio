@@ -43,6 +43,21 @@ final class TimingDeviceTests: XCTestCase {
         }
     }
 
+    func testModelIsNotLoadedWithoutTheMemoryForIt() async {
+        let request = DeviceTimingRequest(modelPath: "/missing", modelId: "mms-300m",
+                                          freeMemory: 900, lines: ["hello world"])
+        for (left, expected) in [(Int64?.some(899), "memory"), (.some(900), "model"), (nil, "model")] {
+            let engine = DeviceTiming(memoryLeft: { left })
+            do {
+                _ = try await engine.time(request, pcm: Data(count: 64_000)) { _ in }
+                XCTFail("a missing model cannot run")
+            } catch {
+                XCTAssertEqual((error as? DeviceTimingError)?.reasonCode, expected)
+            }
+            if expected == "memory" { XCTAssertFalse(engine.holdsMemory) }
+        }
+    }
+
     func testNativeFFIReadingsAndSpelling() async throws {
         let timing = DeviceTiming()
         let readings = try await timing.readings(for: ["君は空へ", "夜空に輝く星", "Only English"])

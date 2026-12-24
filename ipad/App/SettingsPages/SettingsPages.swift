@@ -425,6 +425,13 @@ struct SettingsPages: View {
             ),
             SearchEntry(
                 page: "ai", section: tr("Lyrics Timing"),
+                title: app.latinTimingModel.name,
+                note: app.latinTimingModel.about,
+                rowKey: "modelTimingLatin",
+                available: aiAvailable
+            ),
+            SearchEntry(
+                page: "ai", section: tr("Lyrics Timing"),
                 title: tr("Paired PC"),
                 rowKey: "pairedPCTiming",
                 available: aiAvailable

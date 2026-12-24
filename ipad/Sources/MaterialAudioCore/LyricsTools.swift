@@ -97,6 +97,14 @@ public final class LyricsTools {
             && !timingModel.isReady
             && (lyrics.source.map { TimingPolicy.supportsDeviceJapanese($0) } ?? false)
     }
+    /// Timing from scratch may have to go elsewhere than correcting does.
+    public var canTimeAnew: Bool {
+        timingEligible && resolvePlace(for: lyrics.source, durationMs: timingDuration, anew: true).place != nil
+    }
+    /// What this iPad would time the song with.
+    public var deviceModelName: String {
+        (lyrics.source.flatMap { deviceModel(for: $0) } ?? timingModel).name
+    }
     public var canTime: Bool { timingEligible && (place != nil || canOfferDeviceDownload) }
     public var timingAbstained: Bool { timingEligible && place == nil && !canOfferDeviceDownload }
     public var previewing: Bool { lyrics.previewing }
@@ -149,6 +157,7 @@ public final class LyricsTools {
     @ObservationIgnored private let lyrics: SongLyrics
     @ObservationIgnored private let settings: Settings
     @ObservationIgnored private let timingModel: TimingModel
+    @ObservationIgnored private let latinTimingModel: TimingModel?
     @ObservationIgnored private let deviceTiming: DeviceTimingEngine
     @ObservationIgnored private let pcAligner: RemoteLyricsAligner
     @ObservationIgnored private let audioSource: TimingAudioSource
@@ -166,6 +175,7 @@ public final class LyricsTools {
     @ObservationIgnored private var skipCurrent = false
     private var automaticPreviewScope: LyricsTimingScope?
     @ObservationIgnored private var activeTimingPlace: LyricsTimingPlace?
+    @ObservationIgnored private var activeTimingAnew = false
     @ObservationIgnored private var inBackground = false
     @ObservationIgnored private var preparingPlace: LyricsTimingPlace?
 
@@ -193,6 +203,7 @@ public final class LyricsTools {
     public init(lyrics: SongLyrics,
                 settings: Settings,
                 timingModel: TimingModel,
+                latinTimingModel: TimingModel? = nil,
                 deviceTiming: DeviceTimingEngine = DeviceTiming(),
                 pcAligner: RemoteLyricsAligner,
                 audioSource: TimingAudioSource,
@@ -204,6 +215,7 @@ public final class LyricsTools {
         self.lyrics = lyrics
         self.settings = settings
         self.timingModel = timingModel
+        self.latinTimingModel = latinTimingModel
         self.deviceTiming = deviceTiming
         self.pcAligner = pcAligner
         self.audioSource = audioSource
@@ -243,10 +255,12 @@ public final class LyricsTools {
             prevPlay?()
             self?.schedulePreparation()
         }
-        let prevModel = timingModel.onStateChanged
-        timingModel.onStateChanged = { [weak self] in
-            prevModel?()
-            self?.handleRoutingChanged()
+        for model in [timingModel, latinTimingModel].compactMap({ $0 }) {
+            let prevModel = model.onStateChanged
+            model.onStateChanged = { [weak self] in
+                prevModel?()
+                self?.handleRoutingChanged()
+            }
         }
     }
 
@@ -299,10 +313,12 @@ public final class LyricsTools {
     }
 
     private func handleRoutingChanged() {
-        if job == .timing, activeTimingPlace != place {
+        if job == .timing,
+           activeTimingPlace != resolvePlace(for: lyrics.source, durationMs: timingDuration,
+                                             anew: activeTimingAnew).place {
             cancel()
         }
-        if timingModel.isReady {
+        if timingModel.isReady || latinTimingModel?.isReady == true {
             attempts = attempts.filter { $0.value.state != "weak" && $0.value.state != "disagree" && $0.value.state != "model" }
         }
         schedulePreparation()
@@ -339,7 +355,18 @@ public final class LyricsTools {
         return observedLines.contains { line in line.utf16.contains { Letters.isLetterOrNumber($0) } }
     }
 
-    private func resolvePlace(for source: Lyrics?, durationMs: Int) -> (place: LyricsTimingPlace?, problem: String) {
+    /// The model of this iPad for these lyrics, there or not. MMS is asked for
+    /// in the settings, as on the PC, and only corrects: what it makes of a
+    /// whole song without any times is too far off (docs/ipad-app.md).
+    private func deviceModel(for source: Lyrics, anew: Bool = false) -> TimingModel? {
+        if TimingPolicy.supportsDeviceJapanese(source) { return timingModel }
+        guard let latinTimingModel, settings.latinTimingModel, latinTimingModel.isReady,
+              source.synchronized, !anew, TimingPolicy.supportsDeviceLatin(source) else { return nil }
+        return latinTimingModel
+    }
+
+    private func resolvePlace(for source: Lyrics?, durationMs: Int,
+                              anew: Bool = false) -> (place: LyricsTimingPlace?, problem: String) {
         guard available, let source,
               source.lines.contains(where: \.isSung) else {
             return (nil, "")
@@ -348,13 +375,22 @@ public final class LyricsTools {
             return (nil, tr("The song is too long for this."))
         }
         let supportsDevice = TimingPolicy.supportsDeviceJapanese(source)
-        let deviceReady = timingModel.isReady && supportsDevice
+        let deviceReady = deviceModel(for: source, anew: anew)?.isReady ?? false
         let pcReady = pcPairedProvider()
+
+        /// Lyrics that MMS could correct if it were there and turned on
+        var latinProblem: String? {
+            guard let latinTimingModel, source.synchronized, !anew,
+                  TimingPolicy.supportsDeviceLatin(source) else { return nil }
+            return tr("Pair a PC, or turn on %1 in AI Settings to correct these lyrics on this iPad.",
+                      latinTimingModel.name)
+        }
 
         switch settings.lyricsTimingPlace {
         case .device:
             if deviceReady { return (.device, "") }
-            if !timingModel.isReady {
+            if let latinProblem { return (nil, latinProblem) }
+            if supportsDevice {
                 return (nil, tr("Download %1 in AI Settings to time lyrics on this iPad.", timingModel.name))
             }
             return (nil, tr("On-device timing supports Japanese lyrics. Pair a PC for other languages."))
@@ -367,7 +403,7 @@ public final class LyricsTools {
             if supportsDevice {
                 return (nil, tr("Download %1 or pair a PC in AI Settings.", timingModel.name))
             }
-            return (nil, tr("Pair a PC for non-Japanese lyrics."))
+            return (nil, latinProblem ?? tr("Pair a PC for non-Japanese lyrics."))
         }
     }
 
@@ -464,18 +500,22 @@ public final class LyricsTools {
     }
 
     private func hear(anew: Bool) {
-        guard timingEligible, let chosenPlace = place else { return }
+        func chosen() -> LyricsTimingPlace? {
+            resolvePlace(for: lyrics.source, durationMs: timingDuration, anew: anew).place
+        }
+        guard timingEligible, let chosenPlace = chosen() else { return }
         if previewing {
             discard()
-            guard timingEligible, place != nil else { return }
+            guard timingEligible, chosen() != nil else { return }
         }
         skipCurrent = true
         stopPreparation()
         begin(.timing)
         hearingGeneration &+= 1
         let ticket = hearingGeneration
-        let targetPlace = place ?? chosenPlace
+        let targetPlace = chosen() ?? chosenPlace
         activeTimingPlace = targetPlace
+        activeTimingAnew = anew
         hearingTask = Task { [weak self] in
             await self?.runHear(anew: anew, place: targetPlace, ticket: ticket)
         }
@@ -521,6 +561,9 @@ public final class LyricsTools {
 
             switch targetPlace {
             case .device:
+                guard let model = deviceModel(for: baseLyrics, anew: anew) else {
+                    throw DeviceTimingError.model("model: gone")
+                }
                 var rows: [Int] = []
                 var words: [String] = []
                 var known: [Int] = []
@@ -530,7 +573,9 @@ public final class LyricsTools {
                     known.append(line.startMs)
                 }
                 let request = DeviceTimingRequest(
-                    modelPath: timingModel.path.path,
+                    modelPath: model.path.path,
+                    modelId: model.id,
+                    freeMemory: model.freeMemory,
                     lines: words,
                     known: correcting ? known : nil
                 )
@@ -542,7 +587,7 @@ public final class LyricsTools {
                 }
                 try Task.checkCancellation()
                 guard hearingGeneration == ticket else { return }
-                timingBackend = TimingBackend(model: timingModel.id, mode: "manual",
+                timingBackend = TimingBackend(model: model.id, mode: "manual",
                                               backend: output.backend, place: .device)
                 if correcting && !output.anchored {
                     errorCode = "other-times"
@@ -756,6 +801,7 @@ public final class LyricsTools {
         case "": return ""
         case "song", "too-short": return tr("The song could not be read.")
         case "too-long": return tr("The song is too long for this.")
+        case "memory": return tr("This iPad has too little free memory for the model right now.")
         case "no-words", "too-many-words", "no-path": return tr("The lyrics do not fit this song.")
         case "other-times": return tr("The times of these lyrics do not fit this song. Try timing them from scratch.")
         default:
@@ -844,7 +890,7 @@ public final class LyricsTools {
         var pieces = [
             track.id,
             place.rawValue,
-            place == .device ? timingModel.id : "pc",
+            place == .device ? (deviceModel(for: source) ?? timingModel).id : "pc",
             source.provider,
             source.language,
             source.synchronized ? "1" : "0",
@@ -1094,6 +1140,10 @@ public final class LyricsTools {
 
             switch targetPlace {
             case .device:
+                guard let model = deviceModel(for: source) else {
+                    failureState = "model"
+                    break
+                }
                 var rows: [Int] = []
                 var words: [String] = []
                 var known: [Int] = []
@@ -1102,12 +1152,13 @@ public final class LyricsTools {
                     words.append(line.text)
                     known.append(line.startMs)
                 }
-                let req = DeviceTimingRequest(modelPath: timingModel.path.path, lines: words,
+                let req = DeviceTimingRequest(modelPath: model.path.path, modelId: model.id,
+                                              freeMemory: model.freeMemory, lines: words,
                                               known: source.synchronized ? known : nil)
                 let output = try await deviceTiming.time(req, pcm: pcm) { _ in }
                 try Task.checkCancellation()
                 guard prepareGeneration == ticket else { return }
-                timingBackend = TimingBackend(model: timingModel.id, mode: mode,
+                timingBackend = TimingBackend(model: model.id, mode: mode,
                                               backend: output.backend, place: .device)
 
                 if !source.synchronized {
@@ -1131,7 +1182,8 @@ public final class LyricsTools {
                         var shiftedPCM = Data(count: padBytes)
                         shiftedPCM.append(pcm.prefix(pcm.count - padBytes))
                         let shiftedKnown = known.map { $0 + shiftMs }
-                        let pass2Req = DeviceTimingRequest(modelPath: timingModel.path.path,
+                        let pass2Req = DeviceTimingRequest(modelPath: model.path.path, modelId: model.id,
+                                                           freeMemory: model.freeMemory,
                                                            lines: words, known: shiftedKnown)
                         let check = try await deviceTiming.time(pass2Req, pcm: shiftedPCM) { _ in }
                         try Task.checkCancellation()

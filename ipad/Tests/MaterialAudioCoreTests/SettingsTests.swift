@@ -25,6 +25,7 @@ final class SettingsTests: XCTestCase {
         settings.shuffleMode = .spread
         settings.language = "ja"
         settings.lyricsTimingPlace = .device
+        settings.latinTimingModel = true
         settings.historyPausedUntil = -1
         settings.songCacheMegabytes = 500
         settings.debuggingEnabled = true
@@ -35,6 +36,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(again.shuffleMode, .spread)
         XCTAssertEqual(again.language, "ja")
         XCTAssertEqual(again.lyricsTimingPlace, .device)
+        XCTAssertTrue(again.latinTimingModel)
         XCTAssertEqual(again.externalLyricsOrder.prefix(2), ["amll", "lyricsplus"])
         XCTAssertFalse(again.externalLyricsEnabledProviders.contains("vocadb"))
         XCTAssertFalse(again.isExternalLyricsProviderEnabled("vocadb"))

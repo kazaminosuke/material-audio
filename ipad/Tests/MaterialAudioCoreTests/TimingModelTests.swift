@@ -54,6 +54,18 @@ final class TimingModelTests: XCTestCase {
                        "https://huggingface.co/mikasa0231/japanese-hubert-base-phoneme-ctc-v4-onnx/resolve/1d6391f253afc3cb43c1acf527f3018bd8d01419/phoneme_ctc.onnx")
     }
 
+    func testMmsSpecMatchesPCVerifiedMetadata() {
+        let spec = TimingModel.Spec.mms300m
+        XCTAssertEqual(spec.id, "mms-300m")
+        XCTAssertEqual(spec.license, "CC BY-NC 4.0")
+        XCTAssertEqual(spec.size, 356_289_622)
+        XCTAssertEqual(spec.sha256, "bef3271b8f4496fd173da1d2392c4bc7d496e0245cf1e8700481f812795b4abe")
+        XCTAssertEqual(spec.downloadURL.absoluteString,
+                       "https://huggingface.co/romara-labs/mms-300m-1130-forced-aligner-ONNX/resolve/"
+                           + "f515b917cf1f4f14d12a4768940cd8b4eb3e2119/model.q8.onnx")
+        XCTAssertGreaterThan(spec.freeMemory, 704 * 1024 * 1024)
+    }
+
     func testDownloadVerifiesSha256AndTransitionsToReady() async throws {
         let dir = makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

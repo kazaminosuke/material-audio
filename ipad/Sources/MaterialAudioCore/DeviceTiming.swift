@@ -1,18 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// On-device Japanese HuBERT v4 timing, furigana/romaji readings, and kanji
+// On-device timing (Japanese HuBERT v4, MMS 300M), furigana/romaji readings, and kanji
 // spelling check via the Rust `ipad/timing` library linked into `CSwiftifyCore`.
 import CSwiftifyCore
 import Foundation
+#if os(iOS)
+import os
+#endif
 
 public struct DeviceTimingRequest: Equatable, Sendable {
     public var modelPath: String
+    /// The PC's name for the model, which tells the library how to run it.
+    public var modelId: String
+    /// Bytes the app must still be allowed to take; 0 asks nothing.
+    public var freeMemory: Int64
     public var lines: [String]
     public var known: [Int]?
     public var threads: Int
 
-    public init(modelPath: String, lines: [String], known: [Int]? = nil,
+    public init(modelPath: String, modelId: String = TimingModel.Spec.hubertJapanese.id,
+                freeMemory: Int64 = 0, lines: [String], known: [Int]? = nil,
                 threads: Int = DeviceTiming.defaultThreadCount()) {
         self.modelPath = modelPath
+        self.modelId = modelId
+        self.freeMemory = freeMemory
         self.lines = lines
         self.known = known
         self.threads = threads
@@ -115,6 +125,7 @@ public enum DeviceTimingError: Error, Equatable, Sendable {
     case tooLong
     case noWords
     case tooManyWords
+    case memory
     case model(String)
     case request
     case invalidOutput
@@ -142,6 +153,7 @@ public enum DeviceTimingError: Error, Equatable, Sendable {
         case .tooLong: return "too-long"
         case .noWords: return "no-words"
         case .tooManyWords: return "too-many-words"
+        case .memory: return "memory"
         case .model: return "model"
         case .request, .invalidOutput: return "helper"
         case let .failed(msg): return msg.isEmpty ? "helper" : msg
@@ -171,7 +183,7 @@ private func timingProgressTrampoline(_ context: UnsafeMutableRawPointer?, _ val
 
 /// Bridges Swift async tasks to `ipad/timing`'s C ABI (`swiftify_timing.h`).
 /// Keeps a dedicated dictionary handle for readings/spelling and a reusable
-/// model handle for HuBERT timing; cancelling a task cancels the Rust run at
+/// model handle for timing; cancelling a task cancels the Rust run at
 /// the next chunk boundary without blocking the cooperative thread pool.
 public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
     private let lock = NSLock()
@@ -186,8 +198,23 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
     private var audioJobs: UInt64 = 0
     private var textJobs: UInt64 = 0
 
-    public init(idle: TimeInterval = 45) {
+    private let memoryLeft: @Sendable () -> Int64?
+
+    public init(idle: TimeInterval = 45,
+                memoryLeft: @escaping @Sendable () -> Int64? = { DeviceTiming.systemMemoryLeft() }) {
         self.idle = idle
+        self.memoryLeft = memoryLeft
+    }
+
+    /// What iPadOS still lets this app take before it ends it, and the music
+    /// with it. Nil where that is not known.
+    public static func systemMemoryLeft() -> Int64? {
+        #if os(iOS)
+        let left = os_proc_available_memory()
+        return left > 0 ? Int64(left) : nil
+        #else
+        return nil
+        #endif
     }
 
     deinit {
@@ -272,6 +299,7 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
         var body: [String: Any] = [
             "job": "timing",
             "model": request.modelPath,
+            "modelId": request.modelId,
             "lines": request.lines,
             "threads": max(1, min(request.threads, 8)),
         ]
@@ -294,6 +322,14 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
                     if alreadyCancelled {
                         continuation.resume(throwing: CancellationError())
                         return
+                    }
+                    if request.freeMemory > 0 {
+                        // the model of the last song first makes room for this one
+                        dropAudioHandle()
+                        if let left = memoryLeft(), left < request.freeMemory {
+                            continuation.resume(throwing: DeviceTimingError.memory)
+                            return
+                        }
                     }
                     guard let handle = acquireAudioHandle() else {
                         continuation.resume(throwing: DeviceTimingError.failed("init"))
