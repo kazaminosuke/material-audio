@@ -104,13 +104,15 @@ the callback. The fixed 48-block producer queue carries up to 512 frames
 per block. A blocked peer loses blocks, not the PC clock. TCP stalls can
 still be audible; after loss the receiver rejoins live, never from a backlog.
 
-Lyric timing for the iPad app, when started, listens on the next port of the
-saved pairing (24864 by default) with the same invitation key; see
-[the iPad app](ipad-app.md).
+While a pairing is saved, the app also listens on the port after its own
+(24864 by default) for what the iPad app asks of this PC: the YouTube Music
+sign-in and lyric timing. A request is shown only once the iPad has proved
+that it holds the invitation key, and nothing is given without an answer
+here. It can be turned off in Settings; see [the iPad app](ipad-app.md).
 
 A new pairing listens on the selected private IPv4 address and TCP 24863
 by default. A validated 1024–65535 port preference survives restarts. No
-listener opens at launch. A busy port fails without fallback. Resuming a
+audio listener opens at launch. A busy port fails without fallback. Resuming a
 saved pairing explicitly requests its original endpoint, including older
 ephemeral ports; pairing again issues a new random key. Only the port
 preference goes into settings. Never forward this service through a router.

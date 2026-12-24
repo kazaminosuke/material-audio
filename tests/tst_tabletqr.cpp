@@ -2,6 +2,7 @@
 #include "audio/TabletPairingQr.h"
 #include "audio/TabletSpeaker.h"
 #include "app/Settings.h"
+#include "core/RustCore.h"
 #include <QTemporaryDir>
 
 #include <QCryptographicHash>
@@ -77,6 +78,35 @@ private slots:
         settings.setValue(QStringLiteral("tabletSpeakerPort"), 65536);
         swiftify::TabletSpeaker invalid;
         QCOMPARE(invalid.port(), 24863);
+    }
+
+    void requestsAreOnByDefaultButNothingListensByItself()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        swiftify::Settings settings(temp.filePath(QStringLiteral("speaker.ini")));
+        swiftify::TabletSpeaker speaker;
+        if (!speaker.canSavePairing()) QSKIP("no secret store here");
+        QVERIFY(speaker.requests());
+        QVERIFY(!speaker.timingAllowed());
+        speaker.listenForRequests(); // no core to play with either
+        QCOMPARE(speaker.requestState(), 0);
+        QVERIFY(!speaker.pairingBusy());
+        speaker.setRequests(false);
+        speaker.setTimingAllowed(true);
+        swiftify::TabletSpeaker reopened;
+        QVERIFY(!reopened.requests());
+        QVERIFY(reopened.timingAllowed());
+
+        // no saved pairing: the keyring is not even opened
+        swiftify::RustCore core;
+        swiftify::TabletSpeaker::attach(&core);
+        settings.setValue(QStringLiteral("tabletPairingSaved"), false);
+        reopened.setRequests(true);
+        QVERIFY(!reopened.pairingBusy());
+        QCOMPARE(reopened.requestState(), 0);
+        QCOMPARE(reopened.requestResult(), -2);
+        swiftify::TabletSpeaker::attach(nullptr);
     }
 
     void invitationIsCompleteAndFramed()

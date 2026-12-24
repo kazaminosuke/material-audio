@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! SA01: lets the paired iPad ask this PC for lyric timing. Only the request
 //! and its audio come in and only the timing goes out; the iPad plays on its
-//! own. The one other answer is the PC's YouTube Music sign-in, which the
-//! application gives only when the person has just asked it to. It shares the
+//! own. The one other answer is the PC's YouTube Music sign-in. The
+//! application gives either only once the person at the PC allows it; an iPad
+//! whose request says `"approval": true` is told that they are being asked
+//! (`{"type":"approval"}`), and it may take as long as it takes. It shares the
 //! speaker pairing secret but never its keys: every MAC and key is derived
 //! under an "ai-" label, so nothing recorded on one channel is accepted by the
 //! other.
@@ -358,7 +360,7 @@ fn session(mut tcp: TcpStream, master: &hmac::Key, shared: &Shared) -> io::Resul
                             }
                         }
                         // "session" asks for this PC's sign-in; it has no
-                        // audio, and the application answers only when armed.
+                        // audio, and its person is asked every time.
                         Some(kind @ ("align" | "session")) => {
                             // One request at a time on a connection.
                             if session.active.is_some() || upload.is_some() {
@@ -717,7 +719,7 @@ mod tests {
         let file = std::env::var("SA01_ADDRESS_FILE").expect("SA01_ADDRESS_FILE");
         let (offload, _) = server();
         std::fs::write(&file, offload.address()).unwrap();
-        let mut armed = true;
+        let mut sessions = 0;
         let until = Instant::now() + Duration::from_secs(600);
         let mut cancelled = 0;
         while Instant::now() < until {
@@ -732,10 +734,19 @@ mod tests {
             }
             let id = event["id"].as_u64().unwrap();
             let request = &event["request"];
+            // the person here is asked first
+            assert_eq!(request["approval"], true);
+            offload.reply(id, r#"{"type":"approval"}"#);
             if request["type"] == "session" {
-                if !std::mem::take(&mut armed) {
-                    offload.reply(id, r#"{"type":"error","reason":"notArmed"}"#);
-                    continue;
+                sessions += 1;
+                match sessions {
+                    1 => {}
+                    2 => {
+                        offload.reply(id, r#"{"type":"error","reason":"denied"}"#);
+                        continue;
+                    }
+                    // nobody answers, until the iPad takes it back
+                    _ => continue,
                 }
                 let session = json!({"cookies": {"SAPISID": "loopback", "LOGIN_INFO": "l"},
                                      "userAgent": "Loopback/1.0 (test)"});

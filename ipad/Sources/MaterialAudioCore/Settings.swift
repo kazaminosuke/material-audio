@@ -137,6 +137,8 @@ public final class Settings {
     // MARK: Privacy
     public var saveSearchHistory: Bool = true { didSet { keep("saveSearchHistory", saveSearchHistory) } }
     public var youtubeHistory: Bool = true { didSet { keep("youtubeHistory", youtubeHistory) } }
+    /// What plays goes to the person's Last.fm account, once there is one.
+    public var lastFmScrobbling: Bool = true { didSet { keep("lastFmScrobbling", lastFmScrobbling) } }
     public var trackListening: Bool = true { didSet { keep("trackListening", trackListening) } }
     /// Seconds since 1970; 0 when history is kept, -1 until it is resumed.
     public var historyPausedUntil: Double = 0 { didSet { keep("historyPausedUntil", historyPausedUntil) } }
@@ -274,6 +276,7 @@ public final class Settings {
         choice("saveSearchHistory", \.saveSearchHistory),
         choice("youtubeHistory", \.youtubeHistory),
         choice("trackListening", \.trackListening),
+        choice("lastFmScrobbling", \.lastFmScrobbling),
         choice("historyPausedUntil", \.historyPausedUntil, isState: true),
         choice("artistInfo", \.artistInfo),
         choice("artistInfoAsked", \.artistInfoAsked, isState: true),

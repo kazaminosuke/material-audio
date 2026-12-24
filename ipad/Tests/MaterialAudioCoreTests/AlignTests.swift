@@ -125,12 +125,25 @@ final class AlignTests: XCTestCase {
             AlignRequest(title: "t", artist: "a", durationMs: 60_000, lines: [first, "二行目"], known: nil, pcm: pcm)
         }
 
-        let session = try await aligner.session(endpoint: endpoint)
+        let asked = Counter()
+        let session = try await aligner.session(endpoint: endpoint) { asked.add() }
+        XCTAssertEqual(asked.value, 1)
         XCTAssertEqual(session.cookies["SAPISID"], "loopback")
         XCTAssertEqual(session.userAgent, "Loopback/1.0 (test)")
 
-        // the PC gives it once for each time it is asked to
-        await assertFails(.refused("notArmed")) { _ = try await aligner.session(endpoint: endpoint) }
+        // its person is asked every time, and may say no
+        await assertFails(.refused("denied")) { _ = try await aligner.session(endpoint: endpoint) }
+        // or not answer, until this is taken back
+        let waiting = Counter()
+        let unanswered = Task { try await aligner.session(endpoint: endpoint) { waiting.add() } }
+        for _ in 0 ..< 200 where waiting.value == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(waiting.value, 1)
+        unanswered.cancel()
+        do {
+            _ = try await unanswered.value
+            XCTFail("cancelled request finished")
+        } catch {}
+        try await Task.sleep(for: .milliseconds(200))
         let stranger = AlignEndpoint(host: endpoint.host, port: endpoint.port, secret: Data(count: 16))
         await assertFails(.authentication) { _ = try await aligner.session(endpoint: stranger) }
         // too long for one record: refused here, before anything is sent
@@ -147,7 +160,9 @@ final class AlignTests: XCTestCase {
         }
 
         let progress = Counter()
-        let result = try await aligner.align(request("一行目"), endpoint: endpoint) { _ in progress.add() }
+        let result = try await aligner.align(request("一行目"), endpoint: endpoint, waiting: { asked.add() },
+                                             progress: { _ in progress.add() })
+        XCTAssertEqual(asked.value, 2)
         XCTAssertEqual(result.model, "loopback")
         XCTAssertEqual(result.lyrics.timing, .line)
         // the last audio byte arrived
@@ -171,9 +186,9 @@ final class AlignTests: XCTestCase {
             XCTFail("cancelled request finished")
         } catch is CancellationError {}
         try await Task.sleep(for: .milliseconds(300))
-        // the PC saw exactly that withdrawal, the lost connection and the one
-        // that took too long
-        await assertFails(.refused("cancelled=3")) {
+        // the PC saw exactly those two withdrawals, the lost connection and the
+        // one that took too long
+        await assertFails(.refused("cancelled=4")) {
             _ = try await aligner.align(request("stop"), endpoint: endpoint) { _ in }
         }
     }

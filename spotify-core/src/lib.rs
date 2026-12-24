@@ -59,6 +59,8 @@ mod hearing;
 #[cfg(feature = "youtube-music")]
 mod http_audio;
 #[cfg(feature = "youtube-music")]
+mod lastfm;
+#[cfg(feature = "youtube-music")]
 mod youtube;
 pub mod live_input;
 pub mod local;

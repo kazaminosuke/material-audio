@@ -18,6 +18,7 @@
 
 #include "app/Settings.h"
 #include "FakeCore.h"
+#include "FakeLastFm.h"
 #include "library/SmartPlaylists.h"
 #include "spotify/SpotifySession.h"
 #include "stats/HistoryPause.h"
@@ -187,6 +188,208 @@ private slots:
         QThread::msleep(80);
         tracker.finish();
         QCOMPARE(history.records().size(), 1);
+    }
+
+    void aSongIsScrobbledOnceItWasHeardForLongEnough()
+    {
+        QCOMPARE(ScrobbleTracker::neededMs(30'000), -1);
+        QCOMPARE(ScrobbleTracker::neededMs(0), -1);
+        QCOMPARE(ScrobbleTracker::neededMs(31'000), 15'500);
+        QCOMPARE(ScrobbleTracker::neededMs(200'000), 100'000);
+        QCOMPARE(ScrobbleTracker::neededMs(3'600'000), 240'000);
+
+        qint64 now = 5'000;
+        ScrobbleTracker tracker(nullptr, [&now] { return now; });
+        QSignalSpy started(&tracker, &ScrobbleTracker::started);
+        QSignalSpy counted(&tracker, &ScrobbleTracker::counted);
+        const Song song = makeSong(QStringLiteral("a"), QStringLiteral("A"), QStringLiteral("x"), QStringLiteral("X"), {}, 200);
+
+        // nothing is followed before it is turned on
+        tracker.observe(song, 200'000, true);
+        now += 150'000;
+        tracker.check();
+        QCOMPARE(counted.size(), 0);
+
+        tracker.setEnabled(true);
+        tracker.observe(song, 200'000, true);
+        now += 1'000;
+        tracker.check();
+        QCOMPARE(started.size(), 0);
+        now += 1'500;
+        tracker.check();
+        QCOMPARE(started.size(), 1);
+        // paused: only time spent playing counts, wherever the song stands
+        now += 60'000;
+        tracker.observe(song, 200'000, false);
+        now += 500'000;
+        tracker.observe(song, 200'000, true);
+        QCOMPARE(tracker.heardMs(), 62'500);
+        now += 37'499;
+        tracker.check();
+        QCOMPARE(counted.size(), 0);
+        now += 1;
+        tracker.check();
+        QCOMPARE(counted.size(), 1);
+        const auto startedAt = counted.first().at(2).toDateTime();
+        QVERIFY(startedAt.isValid());
+        now += 100'000;
+        tracker.check();
+        QCOMPARE(counted.size(), 1);
+
+        // played again, it is a play of its own
+        const Song again = song.freshInstance();
+        tracker.observe(again, 200'000, true);
+        now += 100'000;
+        tracker.check();
+        QCOMPARE(counted.size(), 2);
+        QCOMPARE(started.size(), 2);
+
+        // the threshold passed without a tick in between still counts as the song ends
+        tracker.observe(song.freshInstance(), 200'000, true);
+        now += 120'000;
+        tracker.observe({}, 0, false);
+        QCOMPARE(counted.size(), 3);
+        // one skipped at once was never announced
+        tracker.observe(song.freshInstance(), 200'000, true);
+        now += 500;
+        tracker.observe({}, 0, false);
+        QCOMPARE(started.size(), 3);
+        // a jingle is announced, and never counts
+        tracker.observe(song.freshInstance(), 20'000, true);
+        now += 20'000;
+        tracker.check();
+        QCOMPARE(started.size(), 4);
+        QCOMPARE(counted.size(), 3);
+    }
+
+    void aLastFmAccountIsConnectedUsedAndForgotten()
+    {
+        QTemporaryDir folder;
+        Settings settings(folder.filePath(QStringLiteral("swiftify.conf")));
+        const auto tidy = qScopeGuard([&settings] {
+            settings.setValue(QStringLiteral("lastfmSaved"), false);
+            settings.setValue(QStringLiteral("lastfmScrobbling"), true);
+        });
+        FakeLastFm service;
+        service.answers = {
+            {QStringLiteral("token"), {{{QStringLiteral("token"), QStringLiteral("t")}, {QStringLiteral("url"), QStringLiteral("https://www.last.fm/api/auth/?x")}}}},
+            {QStringLiteral("session"), {{{QStringLiteral("error"), QStringLiteral("notAuthorized")}},
+                                         {{QStringLiteral("error"), QStringLiteral("network")}},
+                                         {{QStringLiteral("name"), QStringLiteral("listener")}, {QStringLiteral("sessionKey"), QStringLiteral("session-key")}}}},
+            {QStringLiteral("scrobble"), {{{QStringLiteral("pending"), 1}, {QStringLiteral("problem"), QStringLiteral("network")}, {QStringLiteral("retryAfter"), 30}},
+                                          {{QStringLiteral("pending"), 2}, {QStringLiteral("problem"), QStringLiteral("invalidSession")}}}},
+            {QStringLiteral("stats"), {{{QStringLiteral("period"), QStringLiteral("7day")}, {QStringLiteral("total"), 42}}}},
+        };
+        {
+            LastFm lastFm(service.send(), service.vault(), &settings, folder.path());
+            QSignalSpy pages(&lastFm, &LastFm::approvalPage);
+            // nothing saved: the keyring is left alone
+            lastFm.restore();
+            QCOMPARE(service.reads, 0);
+            lastFm.connectAccount();
+            QVERIFY(service.asked.isEmpty());
+
+            lastFm.saveKeys(QStringLiteral(" key "), QStringLiteral(" secret "));
+            QTRY_VERIFY(lastFm.configured() && !service.kept.isEmpty());
+            QVERIFY(!lastFm.connected());
+            QCOMPARE(service.last(QStringLiteral("configure")).value(QStringLiteral("apiKey")).toString(), QStringLiteral("key"));
+
+            lastFm.connectAccount();
+            QVERIFY(lastFm.connecting());
+            QTRY_VERIFY(lastFm.connected());
+            QVERIFY(!lastFm.connecting());
+            QCOMPARE(pages.size(), 1);
+            QCOMPARE(pages.first().first().toUrl().host(), QStringLiteral("www.last.fm"));
+            QCOMPARE(lastFm.userName(), QStringLiteral("listener"));
+            QCOMPARE(service.operations().count(QStringLiteral("session")), 3);
+            QTRY_COMPARE(service.last(QStringLiteral("configure")).value(QStringLiteral("sessionKey")).toString(), QStringLiteral("session-key"));
+            QTRY_VERIFY(service.kept.contains("session-key"));
+            // the settings only know that there is something in the keyring
+            QVERIFY(settings.value(QStringLiteral("lastfmSaved"), false).toBool());
+
+            Song song = makeSong(QStringLiteral("a"), QStringLiteral("A"), QStringLiteral("x"), QStringLiteral("X"), {}, 200);
+            song.artists = QStringLiteral("X, Y");
+            const auto startedAt = QDateTime::fromSecsSinceEpoch(1'800'000'000, QTimeZone::UTC);
+            emit lastFm.tracker()->started(song, 200'000);
+            QTRY_VERIFY(service.operations().contains(QStringLiteral("nowPlaying")));
+            emit lastFm.tracker()->counted(song, 200'000, startedAt);
+            QTRY_COMPARE(lastFm.pending(), 1);
+            const auto sent = service.last(QStringLiteral("scrobble"));
+            QCOMPARE(sent.value(QStringLiteral("artist")).toString(), QStringLiteral("X"));
+            QCOMPARE(sent.value(QStringLiteral("duration")).toInt(), 200);
+            QCOMPARE(sent.value(QStringLiteral("timestamp")).toInteger(), 1'800'000'000);
+            // being offline is no fault to show
+            QVERIFY(lastFm.problem().isEmpty());
+
+            lastFm.loadStats();
+            QTRY_COMPARE(lastFm.stats().value(QStringLiteral("total")).toInt(), 42);
+            lastFm.setPeriod(QStringLiteral("nonsense"));
+            QCOMPARE(lastFm.period(), QStringLiteral("7day"));
+
+            emit lastFm.tracker()->counted(song, 200'000, startedAt.addSecs(300));
+            QTRY_VERIFY(lastFm.needsReconnect());
+            QCOMPARE(lastFm.pending(), 2);
+            QVERIFY(!lastFm.problem().isEmpty());
+        }
+        {
+            // started again: what was kept is back, without asking anyone
+            LastFm lastFm(service.send(), service.vault(), &settings, folder.path());
+            lastFm.restore();
+            QTRY_VERIFY(lastFm.connected());
+            QCOMPARE(lastFm.userName(), QStringLiteral("listener"));
+
+            // keys the core will not take leave the account as it is
+            service.answers[QStringLiteral("configure")] = {{{QStringLiteral("error"), QStringLiteral("invalidKey")}}};
+            lastFm.saveKeys(QStringLiteral("not a key"), QStringLiteral("secret"));
+            QTRY_VERIFY(!lastFm.busy());
+            QVERIFY(lastFm.problem().contains(QStringLiteral("API")));
+            QVERIFY(lastFm.connected() && service.kept.contains("session-key"));
+            service.answers.remove(QStringLiteral("configure"));
+
+            lastFm.disconnectAccount();
+            QVERIFY(!lastFm.connected() && lastFm.configured());
+            QVERIFY(lastFm.stats().isEmpty());
+            QTRY_VERIFY(!service.kept.contains("session-key") && service.kept.contains("secret"));
+            QVERIFY(service.operations().contains(QStringLiteral("disconnect")));
+            lastFm.disconnectAccount(true);
+            QVERIFY(!lastFm.configured());
+            QTRY_VERIFY(service.kept.isEmpty());
+            QTRY_VERIFY(!settings.value(QStringLiteral("lastfmSaved"), true).toBool());
+        }
+    }
+
+    void signingInToLastFmCanBeGivenUpAndExplainsItself()
+    {
+        QTemporaryDir folder;
+        Settings settings(folder.filePath(QStringLiteral("swiftify.conf")));
+        const auto tidy = qScopeGuard([&settings] { settings.setValue(QStringLiteral("lastfmSaved"), false); });
+        FakeLastFm service;
+        service.answers = {
+            {QStringLiteral("token"), {{{QStringLiteral("error"), QStringLiteral("invalidKey")}}}},
+            {QStringLiteral("session"), {{{QStringLiteral("error"), QStringLiteral("notAuthorized")}}}},
+        };
+        LastFm lastFm(service.send(), service.vault(), &settings, folder.path());
+        lastFm.saveKeys(QStringLiteral("key"), QStringLiteral("secret"));
+        QTRY_VERIFY(!service.kept.isEmpty());
+        lastFm.connectAccount();
+        QTRY_VERIFY(!lastFm.connecting());
+        QVERIFY(lastFm.problem().contains(QStringLiteral("API")));
+
+        service.answers[QStringLiteral("token")] = {{{QStringLiteral("token"), QStringLiteral("t")}, {QStringLiteral("url"), QStringLiteral("https://www.last.fm/")}}};
+        lastFm.connectAccount();
+        QVERIFY(lastFm.connecting());
+        lastFm.cancelConnect();
+        QVERIFY(!lastFm.connecting());
+        const auto polls = service.operations().count(QStringLiteral("session"));
+        QTest::qWait(50);
+        QVERIFY(service.operations().count(QStringLiteral("session")) <= polls + 1);
+        QVERIFY(!lastFm.connected());
+
+        // the keyring stays locked: it works, and says what is not kept
+        service.locked = true;
+        lastFm.saveKeys(QStringLiteral("other"), QStringLiteral("secret"));
+        QTRY_VERIFY(!lastFm.problem().isEmpty());
+        QVERIFY(lastFm.configured());
     }
 
     void aggregatesTopListsActivityAndStreaks()

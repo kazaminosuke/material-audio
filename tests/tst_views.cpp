@@ -26,6 +26,8 @@
 #include "app/Settings.h"
 #include "artwork/ArtworkCache.h"
 #include "audio/AudioShaping.h"
+#include "audio/RemoteApproval.h"
+#include "audio/TabletSpeaker.h"
 #include "library/CollectionModels.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
@@ -205,6 +207,71 @@ private slots:
         QString hour;
         QVERIFY(QMetaObject::invokeMethod(stats.get(), "hourName", Q_RETURN_ARG(QString, hour), Q_ARG(int, 13)));
         QCOMPARE(hour, QStringLiteral("1 PM"));
+    }
+
+    void theLastFmAccountHasItsSettingsAndStatistics()
+    {
+        fonts::loadIconFont();
+        Rig rig;
+        const auto tidy = qScopeGuard([&rig] { rig.settings.setValue(QStringLiteral("lastfmSaved"), false); });
+        const auto list = [](const QString &name) {
+            return QJsonArray {QJsonObject {{QStringLiteral("name"), name}, {QStringLiteral("artist"), QStringLiteral("Somebody")},
+                                            {QStringLiteral("plays"), 7}, {QStringLiteral("url"), QString {}}}};
+        };
+        rig.lastFmService.answers = {
+            {QStringLiteral("token"), {{{QStringLiteral("token"), QStringLiteral("t")}, {QStringLiteral("url"), QStringLiteral("https://www.last.fm/")}}}},
+            {QStringLiteral("session"), {{{QStringLiteral("name"), QStringLiteral("listener")}, {QStringLiteral("sessionKey"), QStringLiteral("s")}}}},
+            {QStringLiteral("stats"), {{{QStringLiteral("period"), QStringLiteral("7day")}, {QStringLiteral("total"), 1234}, {QStringLiteral("plays"), QJsonValue()},
+                                        {QStringLiteral("artistCount"), 3}, {QStringLiteral("albumCount"), 4}, {QStringLiteral("trackCount"), 5},
+                                        {QStringLiteral("since"), 1'500'000'000}, {QStringLiteral("artists"), list(QStringLiteral("Somebody"))},
+                                        {QStringLiteral("albums"), QJsonArray {}}, {QStringLiteral("tracks"), list(QStringLiteral("Something"))},
+                                        {QStringLiteral("recent"), QJsonArray {}}, {QStringLiteral("recentHidden"), true}}}},
+        };
+        const auto page = rig.show(QStringLiteral("AccountPage"));
+        QVERIFY(page);
+        const auto find = [&page](const char *name) { return page->findChild<QQuickItem *>(QLatin1StringView(name)); };
+        auto *key = find("lastFmApiKey");
+        auto *secret = find("lastFmSecret");
+        QVERIFY(key && secret);
+        QVERIFY(!find("lastFmConnect")->isEnabled());
+        // the secret is not to be read over a shoulder
+        QCOMPARE(secret->property("inputItem").value<QObject *>()->property("echoMode").toInt(), 2);
+        key->setProperty("text", QStringLiteral("key"));
+        secret->setProperty("text", QStringLiteral("secret"));
+        QVERIFY(QMetaObject::invokeMethod(find("lastFmSaveKeys"), "clicked"));
+        QTRY_VERIFY(rig.lastFm.configured());
+        QVERIFY(secret->property("text").toString().isEmpty());
+        QTRY_VERIFY(find("lastFmConnect")->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(find("lastFmConnect"), "clicked"));
+        QTRY_VERIFY(rig.lastFm.connected());
+        QTRY_VERIFY(find("lastFmDisconnect")->isVisible());
+        const QString frame = qEnvironmentVariable("SWIFTIFY_DUMP_FRAME");
+        if (!frame.isEmpty()) {
+            page->setHeight(page->implicitHeight());
+            page->setY(rig.window->height() - page->height() * 0.8);
+            rig.render().save(frame + QStringLiteral(".settings.png"));
+        }
+        page->setVisible(false);
+
+        const auto stats = rig.show(QStringLiteral("StatsView"));
+        QVERIFY(stats);
+        const auto part = [&stats](const char *name) { return stats->findChild<QQuickItem *>(QLatin1StringView(name)); };
+        QTRY_COMPARE(rig.lastFm.stats().value(QStringLiteral("total")).toInt(), 1234);
+        QTRY_VERIFY(part("lastFmTotalPlays"));
+        QTRY_VERIFY(part("lastFmTotalPlays")->isVisible());
+        // a figure the profile hides is left out, not shown as none
+        QVERIFY(!part("lastFmPeriodPlays")->isVisible());
+        QVERIFY(part("lastFmTracks")->isVisible());
+        QVERIFY(part("lastFmArtists")->isVisible());
+        QVERIFY(!part("lastFmAlbums")->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(part("lastFmJump"), "clicked"));
+        QVERIFY(stats->property("contentY").toReal() >= 0);
+        if (!frame.isEmpty()) {
+            Rig::settle();
+            rig.render().save(frame + QStringLiteral(".stats.png"));
+        }
+        rig.lastFm.disconnectAccount(true);
+        QTRY_VERIFY(!part("lastFmSection")->isVisible());
     }
 
     void russianSleepTimerLabelsFitTheirSegments()
@@ -4932,6 +4999,73 @@ private slots:
         QVERIFY(skip);
         QVERIFY(skip->property("checked").toBool());
         QVERIFY(!skip->isEnabled());
+    }
+
+    // what the paired iPad asks for is only given by the button that says so
+    void theIPadIsAnsweredInItsDialog()
+    {
+        Rig rig;
+        auto *speaker = rig.engine.singletonInstance<TabletSpeaker *>("Swiftify", "TabletSpeaker");
+        QVERIFY(speaker);
+        auto *approval = speaker->findChild<RemoteApproval *>();
+        QVERIFY(approval);
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swiftify\nItem { id: host; width: 1280; height: 780\n"
+                          "    property alias dialog: request\n"
+                          "    TabletRequestDialog { id: request; parent: host } }",
+                          QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        qobject_cast<QQuickItem *>(object.get())->setParentItem(rig.window->contentItem());
+        auto *dialog = object->property("dialog").value<QObject *>();
+        QVERIFY(dialog);
+        QString said;
+        const auto ask = [&](RemoteApproval::Kind kind) {
+            said.clear();
+            approval->reset();
+            const auto answer = approval->ask(kind, [&](bool allowed) { said = allowed ? "yes" : "no"; });
+            QMetaObject::invokeMethod(dialog, "ask");
+            return answer == RemoteApproval::Answer::Waiting && QTest::qWaitFor([&] {
+                return dialog->property("opened").toBool();
+            });
+        };
+        const auto closed = [&] { return QTest::qWaitFor([&] { return !dialog->property("visible").toBool(); }); };
+
+        QVERIFY(ask(RemoteApproval::SignIn));
+        QCOMPARE(speaker->pendingRequest(), 1);
+        auto *allow = dialog->findChild<QQuickItem *>(QStringLiteral("tabletRequestAllow"));
+        auto *always = dialog->findChild<QQuickItem *>(QStringLiteral("tabletRequestAlways"));
+        auto *deny = dialog->findChild<QQuickItem *>(QStringLiteral("tabletRequestDeny"));
+        QVERIFY(allow && always && deny);
+        // the sign-in is never allowed for good, nor by a click already on its way
+        QVERIFY(!always->isVisible());
+        QVERIFY(!allow->isEnabled());
+        QTRY_VERIFY(allow->isEnabled());
+        rig.render();
+        if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
+        QVERIFY(QMetaObject::invokeMethod(allow, "clicked"));
+        QCOMPARE(said, QStringLiteral("yes"));
+        QVERIFY(closed());
+        QVERIFY(!speaker->timingAllowed());
+
+        // closing it is a no
+        QVERIFY(ask(RemoteApproval::SignIn));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_COMPARE(said, QStringLiteral("no"));
+
+        // and it goes away when the iPad takes the request back
+        QVERIFY(ask(RemoteApproval::LyricTiming));
+        QVERIFY(always->isVisible());
+        approval->withdraw();
+        QVERIFY(closed());
+        QVERIFY(said.isEmpty());
+
+        QVERIFY(ask(RemoteApproval::LyricTiming));
+        QTRY_VERIFY(always->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(always, "clicked"));
+        QCOMPARE(said, QStringLiteral("yes"));
+        QVERIFY(speaker->timingAllowed());
+        speaker->setTimingAllowed(false);
     }
 
     // the artist page offers Wikipedia's About section once, and shows what

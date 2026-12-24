@@ -37,11 +37,13 @@ struct PCHandoffView: View {
             }
 
             StyledText(
-                tr("Needed for passkeys or security keys. On your PC, open Settings → Playback, press “%1”, then tap below within two minutes.", tr("Share sign-in with the iPad")),
+                tr("Needed for passkeys or security keys. Tap below while Material Audio is running on your PC, then allow it there."),
                 size: Appearance.fontSize.smaller,
                 color: colors.onSurfaceVariant,
                 lines: nil
             )
+
+            PCApprovalWait()
 
             if !app.pc.problem.isEmpty {
                 StyledText(

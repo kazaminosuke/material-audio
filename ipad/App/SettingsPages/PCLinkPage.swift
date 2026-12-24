@@ -88,7 +88,7 @@ struct PCLinkPage: View {
 
             SettingRow(
                 text: tr("Lyrics timed by the PC"),
-                note: tr("The paired PC’s models can time lyrics in any language. Where lyrics are timed is chosen under AI."),
+                note: tr("The paired PC’s models can time lyrics in any language. The PC asks before it starts. Where lyrics are timed is chosen under AI."),
                 symbol: "timer",
                 interactive: true,
                 rowKey: "tabletLyricTiming",

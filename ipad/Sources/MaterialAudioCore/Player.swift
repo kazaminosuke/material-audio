@@ -1298,6 +1298,15 @@ public final class Player {
         activeListen = stretch
     }
 
+    /// What plays now, as far as it has been heard: time on the clock, not
+    /// places sought.
+    public var currentListen: Listen? {
+        guard let stretch = activeListen else { return nil }
+        let running = stretch.playingSince.map { Int(max(0, now().timeIntervalSince($0) * 1000.0)) } ?? 0
+        return Listen(track: stretch.track, startedAt: stretch.startedAt,
+                      listenedMs: stretch.accumulatedMs + running, context: stretch.context)
+    }
+
     private func finishListenStretch() {
         updateListenPlaying(false)
         guard let stretch = activeListen else { return }

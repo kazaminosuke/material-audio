@@ -165,15 +165,15 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 
 配布物に入る `spotify-core/Cargo.lock`（`native-audio` を含む）と `ai/Cargo.lock` で固定したクレートの一覧。ライセンスは各クレートの `Cargo.toml` の宣言で、著作権表示とライセンス文の全文は配布物の `share/licenses/swiftify/` に入る [`packaging/licenses/rust-crates.LICENSE`](packaging/licenses/rust-crates.LICENSE)（本体）と [`packaging/licenses/ai-crates.LICENSE`](packaging/licenses/ai-crates.LICENSE)（`swiftify-ai`）にある。2026-12-17 に `cargo about` で作り直し、`35c4e4d` でも両 `Cargo.lock` に変更がなく収録一覧が一致することを確かめた。なお、リポジトリには配布物に含めない開発・検証用のロックファイルとして `native-audio/Cargo.lock`（単体テスト用、`hound` など dev 依存を含む）と `tools/audio-decoder-compare/Cargo.lock`（デコーダー比較ツール用、`rodio` の Symphonia 0.5 デコーダーを含む）が別にある。
 
-- 本体（`spotify-core`、`native-audio` を含む。`capi,spotify` 機能）: 370件
+- 本体（`spotify-core`、`native-audio` を含む。`capi,spotify` 機能）: 371件
 - `swiftify-ai`（`vulkan` 機能）: 107件
-- 重複を除いた合計: 418件（名前と版の組）
+- 重複を除いた合計: 419件（名前と版の組）
 
 ライセンスごとの件数（重複を除く）:
 
 | ライセンスの宣言 | 件数 |
 | --- | --- |
-| `MIT OR Apache-2.0`（`Apache-2.0 OR MIT` を含む） | 252 |
+| `MIT OR Apache-2.0`（`Apache-2.0 OR MIT` を含む） | 253 |
 | `MIT` | 81 |
 | `MPL-2.0`（Symphonia 0.5.5・0.6.1 の各クレート、symphonia-opus など） | 23 |
 | `Unicode-3.0`（ICU4X の各クレート） | 18 |
@@ -375,6 +375,7 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 | `lofty_attr` | 0.13.0 | `MIT OR Apache-2.0` | 間接依存 | [github.com/Serial-ATA/lofty-rs](https://github.com/Serial-ATA/lofty-rs) | Serial |
 | `log` | 0.4.35 | `MIT OR Apache-2.0` | 間接依存 | [github.com/rust-lang/log](https://github.com/rust-lang/log) | The Rust Project Developers |
 | `mach2` | 0.4.3 | `BSD-2-Clause OR MIT OR Apache-2.0` | 間接依存 | [github.com/JohnTitor/mach2](https://github.com/JohnTitor/mach2) | — |
+| `md5` | 0.8.1 | `Apache-2.0 OR MIT` | **直接**：Last.fm の API 署名（MD5） | [github.com/stainless-steel/md5](https://github.com/stainless-steel/md5) | Ivan Ukhov ほか |
 | `memchr` | 2.8.4 | `Unlicense OR MIT` | 間接依存 | [github.com/BurntSushi/memchr](https://github.com/BurntSushi/memchr) | Andrew Gallant, bluss |
 | `mime` | 0.3.18 | `MIT OR Apache-2.0` | 間接依存 | [github.com/hyperium/mime](https://github.com/hyperium/mime) | Sean McArthur |
 | `miniz_oxide` | 0.9.1 | `MIT OR Zlib OR Apache-2.0` | 間接依存 | [github.com/Frommi/miniz_oxide/tree/master/miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | Frommi, oyvindln, Rich Geldreich richgel99@gmail.com |
@@ -748,6 +749,7 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 | Wikidata、Wikipedia、Wikimedia Commons | アーティスト情報 | `src/library/ArtistInfo.cpp`、`ipad/Sources/MaterialAudioCore/ArtistInfo.swift` |
 | MusicBrainz | Wikidata にある ID から外部リンクを表示するだけ | `src/library/ArtistInfo.h`、`ipad/Sources/MaterialAudioCore/ArtistInfo.swift` |
 | stats.fm | 統計画面（PC のみ） | `src/stats/StatsFmClient.cpp` |
+| Last.fm（Scrobbling 2.0 API） | 再生中の曲と再生履歴の送信、統計画面（PC・iPad。利用者が自分の API キーと共有シークレットを入力して接続した場合だけ） | `spotify-core/src/lastfm.rs`、`src/stats/LastFm.cpp`、`ipad/Sources/MaterialAudioCore/LastFm.swift` |
 | Hugging Face | AI モデルの取得（利用者が選んだ場合） | `src/ai/AiModels.cpp`、`ipad/Sources/MaterialAudioCore/TimingModel.swift` |
 | GitHub Releases（`xiaobaijunya/TextGrid2oto`、条件表示先 `openvpi/TIFA`） | TIFA 1.0-ST モデルの取得（利用者が同意して選んだ場合） | `src/ai/AiModels.cpp` |
 | GitHub（raw） | ビルド時のフォント取得 | `CMakeLists.txt`、`ipad/fetch_fonts.py` |
@@ -793,6 +795,7 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 | iPad アプリの配色（OKLab で色相を保ってトーンを作る） | 2026-12-22 | Björn Ottosson「A perceptual color space for image processing」の変換式と定数（パブリックドメイン／MIT） | `ipad/Sources/MaterialAudioCore/Design.swift` |
 | iPad アプリの6種類のばねの値と、再生中に角が変わる再生ボタン | 2026-12-22 | Material 3 Expressive のモーションの仕様（Google） | 同上 |
 | iPad アプリの配置（左のレール、浮いたミニプレーヤー、曲と歌詞の2列） | 2026-12-22 | iPad の音楽プレーヤーに一般的な構成（画面構成の発想のみ） | [`docs/ipad-app.md`](docs/ipad-app.md) |
+| Last.fm への送信（未送信分の保存と50件ずつの再送、エラーごとの再試行・破棄） | 2026-12-24 | [Last.fm の API 仕様](https://www.last.fm/api)。応答の形の確認に fooyin、Strawberry、SimpMusic、Metrolist、ytm-rs の Last.fm 対応を読んだ（コードの移植なし） | `spotify-core/src/lastfm.rs` |
 
 ### 比較・評価しただけのもの
 

@@ -113,6 +113,8 @@ ApplicationWindow {
     Component.onCompleted: {
         built = true
         if (App.windows) App.setNativeTitleBar(window, Settings.nativeTitleBar)
+        // once there is a window to ask in
+        Qt.callLater(TabletSpeaker.listenForRequests)
     }
 
     Connections {
@@ -162,6 +164,19 @@ ApplicationWindow {
         function onImmersiveCloseRequested() {
             UiState.immersiveOpen = false
         }
+    }
+
+    // the paired iPad asks for the sign-in or lyric timing
+    Connections {
+        target: TabletSpeaker
+        function onRequestChanged() {
+            if (TabletSpeaker.pendingRequest === 0) return
+            tabletRequestDialog.active = true
+            const dialog = tabletRequestDialog.item as TabletRequestDialog
+            dialog.ask()
+            if (!window.active) window.alert(0)
+        }
+        function onRaiseRequested() { window.reveal() }
     }
 
     Connections {
@@ -1203,6 +1218,16 @@ ApplicationWindow {
         sourceComponent: PlaybackProfileDialog {
             onClosed: Qt.callLater(() => {
                 window.releaseClosed(profileDialog)
+            })
+        }
+    }
+
+    Loader {
+        id: tabletRequestDialog
+        active: false
+        sourceComponent: TabletRequestDialog {
+            onClosed: Qt.callLater(() => {
+                window.releaseClosed(tabletRequestDialog)
             })
         }
     }

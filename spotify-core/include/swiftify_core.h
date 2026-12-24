@@ -87,6 +87,10 @@ void swiftify_core_youtube_set_session(const SwiftifyCore *core, uint64_t reques
 void swiftify_core_youtube_request(const SwiftifyCore *core, uint64_t request_id, const char *json);
 /* Withdraws a supported read-only request. Its completion is still delivered. */
 void swiftify_core_youtube_cancel_request(const SwiftifyCore *core, uint64_t request_id);
+/* Runs one Last.fm operation (spotify-core/src/lastfm.rs): configure, token,
+ * session, disconnect, nowPlaying, scrobble, flush or stats. The completion is
+ * its JSON, or one word for what went wrong. */
+void swiftify_core_lastfm_request(const SwiftifyCore *core, uint64_t request_id, const char *json);
 /* The play completion payload is the audio format's numeric itag. */
 void swiftify_core_youtube_play_track(const SwiftifyCore *core, uint64_t request_id,
                                      const char *uri, bool prefer_aac);

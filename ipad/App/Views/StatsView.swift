@@ -498,6 +498,9 @@ struct StatsView: View {
                         }
                         .padding(.horizontal, margin)
                     }
+
+                    LastFmSection(width: innerWidth)
+                        .padding(.horizontal, margin)
                 }
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
                 .padding(.bottom, Appearance.sizes.playerBarClearance)
@@ -527,7 +530,7 @@ struct StatsView: View {
     }
 }
 
-private struct StatsSectionCard<Content: View>: View {
+struct StatsSectionCard<Content: View>: View {
     let title: String
     let symbol: String
     var iconShape: String = "cookie9"

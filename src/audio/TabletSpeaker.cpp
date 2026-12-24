@@ -5,10 +5,15 @@
 #include "audio/TabletSpeaker.h"
 #include "ai/RemoteAlignServer.h"
 #include "app/Settings.h"
+#include "audio/RemoteApproval.h"
 #include "core/RustCore.h"
+#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+#include "system/dbus/RequestNotifier.h"
+#endif
 #include "youtube/YouTubeMusicSession.h"
 #include <QCoro/QCoroTask>
 #include <QFutureWatcher>
+#include <QGuiApplication>
 #include <QHostAddress>
 #include <QNetworkInterface>
 #include <QPointer>
@@ -22,6 +27,26 @@ namespace {
 QPointer<RustCore> s_core;
 QPointer<LyricsTools> s_lyricsTools;
 const auto portKey = QStringLiteral("tabletSpeakerPort");
+// Whether the iPad may ask, whether a pairing is in the keyring (so one is
+// only opened when there is something in it) and whether lyric timing is given
+// without asking. None of them is a secret.
+const auto requestsKey = QStringLiteral("tabletRequests");
+const auto savedKey = QStringLiteral("tabletPairingSaved");
+const auto timingKey = QStringLiteral("tabletTimingAllowed");
+constexpr int kRetryMs = 30'000;
+
+void wipe(QByteArray &secret)
+{
+    secret.fill('\0');
+    secret.clear();
+}
+
+QCoro::Task<QByteArray> signInHere()
+{
+    auto *account = YouTubeMusicSession::instance();
+    if (!account) co_return QByteArray{};
+    co_return co_await account->exportSession();
+}
 
 int invitationPort(const QByteArray &invitation)
 {
@@ -49,12 +74,20 @@ QStringList privateAddresses()
 }
 }
 
-TabletSpeaker::TabletSpeaker(QObject *parent) : QObject(parent), m_port(RustCore::defaultTabletPort())
+TabletSpeaker::TabletSpeaker(QObject *parent)
+    : QObject(parent), m_approval(new RemoteApproval(this)), m_port(RustCore::defaultTabletPort())
 {
     if (const auto *settings = Settings::instance()) {
+        m_approval->setTimingAllowed(settings->value(timingKey, false).toBool());
         const auto saved = settings->value(portKey).toString().toUShort();
         if (saved >= 1024) m_port = saved;
     }
+    connect(m_approval, &RemoteApproval::changed, this, [this] {
+        announceRequest();
+        emit requestChanged();
+    });
+    m_retry.setInterval(kRetryMs);
+    connect(&m_retry, &QTimer::timeout, this, &TabletSpeaker::openRequests);
     m_show.setSingleShot(true);
     connect(&m_show, &QTimer::timeout, this, &TabletSpeaker::changed);
     connect(&m_poll, &QTimer::timeout, this, [this] {
@@ -79,114 +112,114 @@ TabletSpeaker::TabletSpeaker(QObject *parent) : QObject(parent), m_port(RustCore
 void TabletSpeaker::attach(RustCore *core) { s_core = core; }
 void TabletSpeaker::attachLyricTiming(LyricsTools *tools) { s_lyricsTools = tools; }
 
-bool TabletSpeaker::lyricTimingAvailable() const
+bool TabletSpeaker::requests() const
 {
-    return canSavePairing() && !s_lyricsTools.isNull() && s_lyricsTools->isAvailable();
+    const auto *settings = Settings::instance();
+    return canSavePairing() && settings && settings->value(requestsKey, true).toBool();
 }
 
-int TabletSpeaker::lyricTiming() const
+void TabletSpeaker::setRequests(bool on)
 {
-    if (!m_timing || !m_timing->isListening()) return 0;
-    return m_timing->isWorking() ? 2 : 1;
+    auto *settings = Settings::instance();
+    if (!settings || !canSavePairing() || on == requests()) return;
+    settings->setValue(requestsKey, on);
+    stopRequests();
+    if (on) listenForRequests();
+    emit changed();
 }
 
-QString TabletSpeaker::lyricTimingAddress() const { return m_timing ? m_timing->address() : QString(); }
-int TabletSpeaker::lyricTimingAnswered() const { return m_timing ? m_timing->answered() : 0; }
-
-void TabletSpeaker::setLyricTiming(bool on)
+int TabletSpeaker::requestState() const
 {
-    if (!on) {
-        stopTiming();
+    if (!m_server || !m_server->isListening()) return 0;
+    return m_server->isWorking() ? 2 : 1;
+}
+
+QString TabletSpeaker::requestAddress() const { return m_server ? m_server->address() : QString(); }
+int TabletSpeaker::pendingRequest() const { return m_approval->pending(); }
+bool TabletSpeaker::timingAllowed() const { return m_approval->timingAllowed(); }
+
+void TabletSpeaker::setTimingAllowed(bool allowed)
+{
+    if (allowed == timingAllowed()) return;
+    m_approval->setTimingAllowed(allowed);
+    if (auto *settings = Settings::instance()) settings->setValue(timingKey, allowed);
+    emit changed();
+}
+
+void TabletSpeaker::listenForRequests()
+{
+    if (!s_core || !requests() || requestState() > 0 || m_pairingBusy) return;
+    m_approval->reset();
+    if (!m_offer.isEmpty()) {
+        openRequests();
+        return;
+    }
+    // Before this was kept, a pairing may have been saved already: look once.
+    const auto saved = Settings::instance()->value(savedKey);
+    if (saved.isValid() && !saved.toBool()) {
+        m_requestResult = -2;
         emit changed();
         return;
     }
-    if (!lyricTimingAvailable() || lyricTiming() > 0 || m_pairingBusy) return;
-    m_timingResult = 0;
-    if (!m_invitation.isEmpty()) {
-        listenForTiming(m_invitation.toLatin1());
-        emit changed();
-    } else {
-        runPairing(PairingAction::Share);
-    }
+    runPairing(PairingAction::Listen);
 }
 
-int TabletSpeaker::signInShare() const
+void TabletSpeaker::answerRequest(bool allow, bool always)
 {
-    if (m_noSignIn) return -1;
-    if (!m_timing || !m_timing->isListening()) return 0;
-    if (m_timing->sessionArmed()) return 1;
-    return m_timing->handedOver() > 0 ? 2 : 0;
+    if (allow && always && pendingRequest() == RemoteApproval::LyricTiming) setTimingAllowed(true);
+    m_approval->decide(allow);
 }
 
-void TabletSpeaker::shareSignIn()
+void TabletSpeaker::openRequests()
 {
-    if (!canSavePairing() || m_pairingBusy || m_sharing) return;
-    m_sharing = true;
-    m_noSignIn = false;
-    [](QPointer<TabletSpeaker> self) -> QCoro::Task<> {
-        const int turn = self->m_timingTurn;
-        QByteArray session;
-        if (auto *account = YouTubeMusicSession::instance()) session = co_await account->exportSession();
-        if (!self) {
-            session.fill('\0');
-            co_return;
-        }
-        self->m_sharing = false;
-        // turned off or unpaired while the keyring was asked, or it is asked
-        // for something else now: the sign-in is not kept for later
-        if (turn != self->m_timingTurn || self->m_pairingBusy) {
-            session.fill('\0');
-            emit self->changed();
-            co_return;
-        }
-        self->m_noSignIn = session.isEmpty();
-        if (!session.isEmpty()) {
-            self->m_signIn = std::move(session);
-            if (self->lyricTiming() > 0) {
-                self->armPendingSignIn();
-            } else if (!self->m_invitation.isEmpty()) {
-                self->listenForTiming(self->m_invitation.toLatin1());
-            } else {
-                self->runPairing(PairingAction::Share);
-            }
-        }
-        emit self->changed();
-    }(this);
-}
-
-void TabletSpeaker::armPendingSignIn()
-{
-    if (m_signIn.isEmpty() || !m_timing || !m_timing->isListening()) return;
-    m_timing->armSession(std::exchange(m_signIn, {}));
-}
-
-void TabletSpeaker::dropSignIn()
-{
-    m_signIn.fill('\0');
-    m_signIn.clear();
-}
-
-void TabletSpeaker::listenForTiming(const QByteArray &invitation)
-{
-    if (!m_timing) {
-        m_timing = new RemoteAlignServer(s_lyricsTools, this);
-        connect(m_timing, &RemoteAlignServer::changed, this, &TabletSpeaker::changed);
+    m_retry.stop();
+    if (m_offer.isEmpty() || !requests()) return;
+    if (!m_server) {
+        m_server = new RemoteAlignServer(s_lyricsTools, m_approval, signInHere, this);
+        connect(m_server, &RemoteAlignServer::changed, this, &TabletSpeaker::changed);
     }
     bool busy = false;
-    m_timingResult = m_timing->start(invitation, busy) ? 0 : (busy ? -4 : -3);
-    armPendingSignIn();
-    // Not listening: the sign-in is not kept around for later.
-    dropSignIn();
+    if (!privateAddresses().contains(QString::fromLatin1(m_offer).section(':', 0, 0))) m_requestResult = -3;
+    else m_requestResult = m_server->start(m_offer, busy) ? 0 : (busy ? -4 : -3);
+    // The network may not be up yet, or be another one for now.
+    if (m_requestResult != 0) m_retry.start();
+    emit changed();
 }
 
-void TabletSpeaker::stopTiming()
+void TabletSpeaker::stopRequests()
 {
-    ++m_timingTurn;
-    dropSignIn();
-    m_noSignIn = false;
-    m_timingResult = 0;
-    if (m_timing) m_timing->stop();
+    ++m_requestTurn;
+    m_retry.stop();
+    m_requestResult = 0;
+    wipe(m_offer);
+    if (m_server) m_server->stop();
 }
+
+void TabletSpeaker::setPairingSaved(bool saved)
+{
+    if (auto *settings = Settings::instance()) settings->setValue(savedKey, saved);
+}
+
+void TabletSpeaker::announceRequest()
+{
+#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+    const int request = pendingRequest();
+    if (request == RemoteApproval::None) {
+        if (m_notifier) m_notifier->close();
+        return;
+    }
+    // the window in front asks by itself
+    if (QGuiApplication::applicationState() == Qt::ApplicationActive) return;
+    if (!m_notifier) {
+        m_notifier = new RequestNotifier(this);
+        connect(m_notifier, &RequestNotifier::opened, this, &TabletSpeaker::raiseRequested);
+    }
+    m_notifier->show(request == RemoteApproval::SignIn ? tr("Your iPad asks for the YouTube Music sign-in")
+                                                       : tr("Your iPad asks for lyric timing"),
+                     tr("Open Material Audio to allow or refuse it."));
+#endif
+}
+
 bool TabletSpeaker::available() const { return !s_core.isNull(); }
 
 bool TabletSpeaker::canSavePairing() const
@@ -214,7 +247,11 @@ void TabletSpeaker::forgetPairing()
     if (m_pairingBusy || !canSavePairing()) return;
     // Stop immediately. A denied keyring request must not keep streaming.
     stop(m_mode == 1);
-    stopTiming();
+    stopRequests();
+    // What was allowed was allowed to that iPad. Even if the code cannot be
+    // deleted now, nothing listens with it again by itself.
+    setTimingAllowed(false);
+    setPairingSaved(false);
     runPairing(PairingAction::Forget);
 }
 
@@ -228,7 +265,7 @@ void TabletSpeaker::runPairing(PairingAction action)
     m_pendingResume = action == PairingAction::Resume;
     const QPointer<RustCore> core = s_core;
     const auto generation = core ? core->generation() : 0;
-    const int turn = m_timingTurn;
+    const int turn = m_requestTurn;
     const auto cancel = std::shared_ptr<GCancellable>(g_cancellable_new(), g_object_unref);
     struct Result {
         int status;
@@ -237,23 +274,45 @@ void TabletSpeaker::runPairing(PairingAction action)
     auto *watch = new QFutureWatcher<Result>(this);
     QTimer::singleShot(12000, watch, [cancel] { g_cancellable_cancel(cancel.get()); });
     connect(watch, &QObject::destroyed, [cancel] { g_cancellable_cancel(cancel.get()); });
-    connect(watch, &QFutureWatcher<Result>::finished, this, [this, watch, core, generation, action, turn] {
-        const Result result = watch->result();
+    QByteArray payload = action == PairingAction::Save ? m_invitation.toLatin1() : QByteArray{};
+    connect(watch, &QFutureWatcher<Result>::finished, this,
+            [this, watch, core, generation, action, turn, saved = payload]() mutable {
+        Result result = watch->result();
         watch->deleteLater();
         m_pairingBusy = false;
         m_pairingResult = result.status;
-        if (action == PairingAction::Share) {
-            m_pairingResult = 0;
-            if (turn != m_timingTurn) {
-                // turned off while the keyring was waiting to be unlocked
-            } else if (result.status == 2) {
-                const auto address = QString::fromLatin1(result.offer).section(':', 0, 0);
-                if (privateAddresses().contains(address)) listenForTiming(result.offer);
-                else m_timingResult = -3;
-            } else {
-                m_timingResult = result.status == -2 ? -2 : -1;
+        if (action == PairingAction::Save) {
+            if (result.status == 1) {
+                // Another iPad, or the same one paired anew, is asked about again.
+                stopRequests();
+                setTimingAllowed(false);
+                setPairingSaved(true);
+                m_offer = std::exchange(saved, {});
+                m_approval->reset();
+                openRequests();
             }
-            dropSignIn();
+            wipe(saved);
+        }
+        if (action == PairingAction::Listen) {
+            m_pairingResult = 0;
+            if (result.status == 2 || result.status == -2) setPairingSaved(result.status == 2);
+            // Nothing opens if it was turned off while the keyring was waiting
+            // to be unlocked.
+            if (turn == m_requestTurn && requests()) {
+                if (result.status == 2) {
+                    m_offer = result.offer;
+                    openRequests();
+                } else {
+                    m_requestResult = result.status == -2 ? -2 : result.status == -3 ? -3 : -1;
+                }
+            }
+        }
+        if (action == PairingAction::Resume && result.status == 2) {
+            setPairingSaved(true);
+            if (requests() && turn == m_requestTurn && requestState() == 0) {
+                m_offer = result.offer;
+                openRequests();
+            }
         }
         if (action == PairingAction::Resume) {
             // A stop, core reset or new route while the keyring was waiting
@@ -279,7 +338,6 @@ void TabletSpeaker::runPairing(PairingAction action)
 
     // Only the new-pairing port preference is public. Never copy the saved
     // invitation into searchable attributes, QSettings or logs.
-    QByteArray payload = action == PairingAction::Save ? m_invitation.toLatin1() : QByteArray{};
     watch->setFuture(QtConcurrent::run([action, cancel, payload = std::move(payload)]() mutable -> Result {
         static constexpr SecretSchema schema {
             "org.swiftify.TabletSpeaker", SECRET_SCHEMA_NONE,
@@ -296,7 +354,7 @@ void TabletSpeaker::runPairing(PairingAction action)
                 result.status = 1;
             payload.fill('\0');
             break;
-        case PairingAction::Share:
+        case PairingAction::Listen:
         case PairingAction::Resume:
             if (char *stored = secret_password_lookup_sync(&schema, cancel.get(), &error, "scope", scope, nullptr)) {
                 // Maximum 15 bytes IPv4, colon, 5 bytes port, slash, 32 hex.
@@ -386,8 +444,6 @@ void TabletSpeaker::activate(bool resuming)
     m_authenticated = resuming;
     m_status = 1;
     m_poll.start(500);
-    // A new code replaces the old one everywhere.
-    if (lyricTiming() > 0) listenForTiming(m_invitation.toLatin1());
     adjust(m_pc, m_tablet, m_offset);
 }
 

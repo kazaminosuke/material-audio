@@ -49,15 +49,21 @@ private final class StubRemoteAligner: RemoteLyricsAligner, @unchecked Sendable 
         get { lock.withLock { _sessionHandler } }
         set { lock.withLock { _sessionHandler = newValue } }
     }
+    private var _asksFirst = false
+    var asksFirst: Bool {
+        get { lock.withLock { _asksFirst } }
+        set { lock.withLock { _asksFirst = newValue } }
+    }
     var sessionCalls: Int { lock.withLock { _sessionCalls } }
 
-    func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+    func align(_ request: AlignRequest, endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void,
                progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
         throw AlignError.refused("unused")
     }
 
-    func session(endpoint: AlignEndpoint) async throws -> YouTubeSession {
+    func session(endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void) async throws -> YouTubeSession {
         lock.withLock { _sessionCalls += 1 }
+        if asksFirst { waiting() }
         return try await sessionHandler(endpoint)
     }
 }
@@ -166,6 +172,8 @@ final class PCLinkTests: XCTestCase {
         let errors: [AlignError] = [
             .unreachable,
             .authentication,
+            .refused("denied"),
+            .refused("noSignIn"),
             .refused("notArmed"),
             .refused("other"),
             .invalidReply,
@@ -179,6 +187,18 @@ final class PCLinkTests: XCTestCase {
             XCTAssertEqual(f.pc.problem, PCLink.explanation(of: err))
             XCTAssertFalse(f.pc.problem.isEmpty)
         }
+
+        // What cannot be reached is named, with the port that was tried
+        let reason = PCLink.explanation(of: AlignError.unreachable, port: 31_001)
+        XCTAssertTrue(reason.contains("31001/tcp"), reason)
+        XCTAssertTrue(PCLink.explanation(of: AlignError.unreachable).contains("24864/tcp"))
+        f.pairing.storedEndpoint = AlignEndpoint(host: "192.168.1.42", port: 31_001, secret: sampleEndpoint.secret)
+        f.aligner.sessionHandler = { _ in throw AlignError.unreachable }
+        _ = await f.pc.receiveSignIn()
+        XCTAssertEqual(f.pc.problem, reason)
+        f.pairing.storedEndpoint = sampleEndpoint
+        XCTAssertNotEqual(PCLink.explanation(of: AlignError.refused("denied")),
+                          PCLink.explanation(of: AlignError.refused("other")))
 
         // Distinct explanations for notArmed vs generic refused
         XCTAssertNotEqual(
@@ -209,6 +229,33 @@ final class PCLinkTests: XCTestCase {
         XCTAssertEqual(f.account.state, .expired)
         XCTAssertEqual(f.pc.problem, f.account.problem)
         XCTAssertFalse(f.pc.problem.isEmpty)
+    }
+
+    func testTheWaitForThePCsPersonIsShownAndCanBeTakenBack() async throws {
+        let f = makeFixture()
+        f.pairing.storedEndpoint = sampleEndpoint
+        f.aligner.asksFirst = true
+        f.aligner.sessionHandler = { _ in
+            try await Task.sleep(for: .seconds(30))
+            throw AlignError.timedOut
+        }
+        let asking = Task { await f.pc.receiveSignIn() }
+        for _ in 0 ..< 200 where !f.pc.awaitingApproval { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(f.pc.awaitingApproval)
+        f.pc.cancelSignIn()
+        let taken = await asking.value
+        XCTAssertFalse(taken)
+        XCTAssertFalse(f.pc.awaitingApproval)
+        XCTAssertFalse(f.pc.receiving)
+        XCTAssertEqual(f.pc.problem, "")
+        XCTAssertFalse(f.account.isSignedIn)
+        // the next one starts afresh
+        f.aligner.sessionHandler = { _ in
+            YouTubeSession(cookies: ["SAPISID": "pc-sapi", "LOGIN_INFO": "pc-li"], userAgent: "Firefox/134.0 (PC)")
+        }
+        let received = await f.pc.receiveSignIn()
+        XCTAssertTrue(received)
+        XCTAssertFalse(f.pc.awaitingApproval)
     }
 
     func testForgetCallsWillForgetClearsPairingAndHandlesErrors() async {

@@ -32,6 +32,7 @@
 #include "playback/PlaybackProfiles.h"
 #include "library/ArtistInfo.h"
 #include "stats/HistoryPause.h"
+#include "stats/LastFm.h"
 #include "playback/SongAnalysis.h"
 #include "core/RustCore.h"
 #include "audio/TabletSpeaker.h"
@@ -452,6 +453,8 @@ int main(int argc, char *argv[])
     PlayHistory listeningHistory(PlayHistory::defaultPath());
     PlayTracker listeningTracker(&player, &listeningHistory);
     HistoryPause historyPause(&settings);
+    LastFm lastFm(&rustCore, &player, &settings, &historyPause, paths::dataDirectory());
+    lastFm.restore();
     SongAnalysis songAnalysis(&player, &core, &settings, paths::cacheDirectory() + QStringLiteral("/waveforms"));
     player.setLyricsDirectory(paths::cacheDirectory() + QStringLiteral("/lyrics"));
     LyricsFinder lyricsFinder(&player, &core, &settings);

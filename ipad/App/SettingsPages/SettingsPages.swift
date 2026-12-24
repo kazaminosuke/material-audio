@@ -225,6 +225,18 @@ struct SettingsPages: View {
                 keywords: "\(tr("YouTube Music")) \(tr("Paired PC"))",
                 rowKey: "receiveFromPC"
             ),
+            SearchEntry(
+                page: "account", section: "Last.fm", title: tr("Account"),
+                keywords: "Last.fm scrobble", rowKey: "lastFmAccount", available: app.lastFm.available
+            ),
+            SearchEntry(
+                page: "account", section: "Last.fm", title: tr("Scrobble what I play"),
+                rowKey: "lastFmScrobbling", available: app.lastFm.connected
+            ),
+            SearchEntry(
+                page: "account", section: "Last.fm", title: tr("Last.fm API account"),
+                keywords: "API key shared secret", rowKey: "lastFmKeys", available: app.lastFm.available
+            ),
 
             // Playback
             SearchEntry(
@@ -450,7 +462,7 @@ struct SettingsPages: View {
             SearchEntry(
                 page: "pclink", section: tr("Used together"),
                 title: tr("Lyrics timed by the PC"),
-                note: tr("The paired PC’s models can time lyrics in any language. Where lyrics are timed is chosen under AI."),
+                note: tr("The paired PC’s models can time lyrics in any language. The PC asks before it starts. Where lyrics are timed is chosen under AI."),
                 rowKey: "tabletLyricTiming"
             ),
 

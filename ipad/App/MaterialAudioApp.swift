@@ -59,7 +59,9 @@ struct MaterialAudioApp: App {
             secrets: KeychainSecrets(),
             aligner: aligner,
             pairing: KeychainPairingSource(),
-            audioSource: CoreAudioExtractor(bridge: bridge)
+            audioSource: CoreAudioExtractor(bridge: bridge),
+            lastFmService: bridge,
+            lastFmSecrets: KeychainSecrets(service: "org.swiftify.materialaudio.lastfm")
         )
 
         let ui = UiState()

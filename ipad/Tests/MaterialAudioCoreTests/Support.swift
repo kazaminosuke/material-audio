@@ -92,7 +92,7 @@ final class SupportMemoryPairing: PairingSource, @unchecked Sendable {
 }
 
 struct SupportFakeAligner: RemoteLyricsAligner {
-    func align(_ request: AlignRequest, endpoint: AlignEndpoint,
+    func align(_ request: AlignRequest, endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void,
                progress: @escaping @Sendable (Double) -> Void) async throws -> AlignResult {
         progress(1.0)
         let lines = request.lines.enumerated().map { index, text in
@@ -100,7 +100,7 @@ struct SupportFakeAligner: RemoteLyricsAligner {
         }
         return AlignResult(lyrics: Lyrics(lines: lines, timing: .line), model: "fake")
     }
-    func session(endpoint: AlignEndpoint) async throws -> YouTubeSession {
+    func session(endpoint: AlignEndpoint, waiting: @escaping @Sendable () -> Void) async throws -> YouTubeSession {
         YouTubeSession(cookies: ["SAPISID": "from-pc"], userAgent: "Test/1234567")
     }
 }

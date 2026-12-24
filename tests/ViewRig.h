@@ -28,6 +28,7 @@
 #include "playback/PlaybackProfiles.h"
 #include "library/ArtistInfo.h"
 #include "stats/HistoryPause.h"
+#include "FakeLastFm.h"
 #include "ai/AiHelper.h"
 #include "ai/AiModels.h"
 #include "ai/LyricsTools.h"
@@ -123,6 +124,8 @@ struct ViewRig {
     PlayTracker listeningTracker {&player, &listeningHistory};
     LyricsSearch lyricsSearch {&player, &localFiles, &listeningHistory, directory.filePath(QStringLiteral("lyrics"))};
     StatsStore stats {&settings, &session, &network, &listeningHistory, &listeningTracker};
+    FakeLastFm lastFmService;
+    LastFm lastFm {lastFmService.send(), lastFmService.vault(), &settings, directory.path()};
     SmartPlaylists smartPlaylists {&listeningHistory, &localFiles, directory.filePath(QStringLiteral("smart.json"))};
     QQmlEngine engine;
 

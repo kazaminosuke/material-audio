@@ -40,6 +40,7 @@ public final class AppModel {
     public let search: Search
     public let smartPlaylists: SmartPlaylists
     public let stats: Stats
+    public let lastFm: LastFm
     public let historyPause: HistoryPause
     public let localFiles: LocalFiles
     public let artistInfo: ArtistInfo
@@ -71,6 +72,8 @@ public final class AppModel {
         pairing: PairingSource,
         audioSource: TimingAudioSource,
         deviceTiming: DeviceTimingEngine = DeviceTiming(),
+        lastFmService: LastFmService? = nil,
+        lastFmSecrets: SecretStore? = nil,
         timingModel: TimingModel? = nil,
         queue: PlayQueue = PlayQueue(),
         embeddedLyrics: @escaping @Sendable (URL) -> String? = { LocalFiles.embeddedLyrics(at: $0) },
@@ -144,6 +147,17 @@ public final class AppModel {
             queue: queue,
             autoTickSleepTimer: autoTickSleepTimer,
             sleep: retrySleep
+        )
+        let lastFm = LastFm(
+            service: lastFmService,
+            secrets: lastFmSecrets,
+            settings: settings,
+            directory: directory,
+            listening: { [weak player] in player?.currentListen },
+            durationMs: { [weak player] in player?.durationMs ?? 0 },
+            holdsBack: { [weak pc, weak historyPause] in
+                (pc?.speakerActive ?? false) || (historyPause?.paused ?? false)
+            }
         )
         let sound = Sound(output: soundOutput, directory: directory)
         let profiles = Profiles(
@@ -221,6 +235,7 @@ public final class AppModel {
         self.library = library
         self.search = search
         self.stats = stats
+        self.lastFm = lastFm
         self.artistInfo = artistInfo
         self.account = account
         self.pc = pc
@@ -253,8 +268,9 @@ public final class AppModel {
 
         // Player <-> Account / Stats / Library / Lyrics
         player.isSignedIn = { [weak account] in account?.isSignedIn ?? false }
-        player.onListen = { [weak stats] listen in
+        player.onListen = { [weak stats, weak lastFm] listen in
             stats?.record(listen)
+            lastFm?.follow(finished: listen)
         }
         player.playStatsProvider = { [weak playHistory] in
             guard let playHistory else { return [:] }
@@ -331,6 +347,8 @@ public final class AppModel {
         started = true
         await pc.refresh()
         lyricsTools.pcLinkChanged()
+        // a Keychain that takes its time holds nothing else up
+        Task { [lastFm] in await lastFm.restore() }
         await account.restore()
         if !account.isSignedIn {
             library.refreshHome()
@@ -340,6 +358,7 @@ public final class AppModel {
     /// Drives the player and keeps lyrics synchronized with the engine clock.
     public func tick() {
         player.tick()
+        lastFm.follow()
         syncLyricsPlayback()
     }
 

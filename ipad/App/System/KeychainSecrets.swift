@@ -2,12 +2,15 @@
 import Foundation
 import Security
 
-/// The YouTube Music session, in the Keychain of this iPad only.
+/// The YouTube Music session, or what else `service` names, in the Keychain of
+/// this iPad only.
 struct KeychainSecrets: SecretStore {
+    var service = "org.swiftify.materialaudio.youtube"
+
     private enum Failure: Error { case unavailable }
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "org.swiftify.materialaudio.youtube",
+         kSecAttrService as String: service,
          kSecAttrAccount as String: "session",
          kSecAttrSynchronizable as String: false]
     }

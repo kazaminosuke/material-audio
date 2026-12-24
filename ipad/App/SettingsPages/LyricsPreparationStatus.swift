@@ -55,6 +55,7 @@ struct LyricsPreparationStatus: View {
         case "size": return tr("Skipped: no usable text or lyrics too long")
         case "duet": return tr("Skipped: duet or backing vocals")
         case "model": return tr("Skipped: no suitable model installed")
+        case "denied": return tr("Skipped: the PC did not allow it")
         case "weak": return tr("Skipped: low confidence")
         case "disagree": return tr("Skipped: audio timing could not be confirmed")
         case "unsupported": return tr("Skipped: lyrics do not fit the model or recording")

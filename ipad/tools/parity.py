@@ -15,7 +15,7 @@ root = Path(__file__).resolve().parents[2]
 qml = {p.stem: p for p in (root / "qml").rglob("*.qml")}
 swift = {p.stem: p for p in (root / "ipad/App").rglob("*.swift")}
 core = {p.stem: p for p in (root / "ipad/Sources/MaterialAudioCore").glob("*.swift")}
-ALIASES = {"Main": "MainView"}
+ALIASES = {"Main": "MainView", "LastFmSettings": "LastFmPage", "SecretField": "LastFmPage", "StatCard": "StatsView"}
 scheme = (root / "src/theme/MaterialScheme.h").read_text(encoding="utf-8")
 roles = set(re.findall(r"Q_PROPERTY\(QColor (\w+)", scheme)) | set(re.findall(r"MEMBER (\w+)", scheme))
 shapes = set(re.findall(r"readonly property \w+ (\w+)", (root / "qml/design/Shapes.qml").read_text(encoding="utf-8")))
