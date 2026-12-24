@@ -286,8 +286,8 @@ struct Sidebar: View {
                     }
                 }
                 .padding(.bottom, 2)
+                .overscrollStretch()
             }
-            .overscrollStretch()
 
             // Settings at the sidebar's foot, the account among them
             NavigationItem(

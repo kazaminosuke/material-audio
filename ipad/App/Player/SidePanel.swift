@@ -25,15 +25,15 @@ struct SidePanel: View {
                 ScrollView(.vertical) {
                     SleepTimerPanel()
                         .padding(12)
+                    .overscrollStretch()
                 }
-                .overscrollStretch()
                 .transition(.pageReveal(still))
             case "sound":
                 ScrollView(.vertical) {
                     SoundPanel(immersive: false)
                         .padding(12)
+                    .overscrollStretch()
                 }
-                .overscrollStretch()
                 .transition(.pageReveal(still))
             default:
                 EmptyView()

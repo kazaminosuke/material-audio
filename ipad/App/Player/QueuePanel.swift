@@ -7,6 +7,7 @@ import SwiftUI
 struct QueuePanel: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scheme) private var colors
+    @Environment(\.stillness) private var still
 
     @State private var dragState = QueueDragState()
 
@@ -140,9 +141,9 @@ struct QueuePanel: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 20)
+                    .overscrollStretch()
                 }
                 .scrollDisabled(dragState.active)
-                .overscrollStretch()
                 .onPreferenceChange(QueueRowFramePreferenceKey.self) { frames in
                     dragState.rowFrames = frames
                 }
@@ -151,15 +152,19 @@ struct QueuePanel: View {
                 }
             }
 
-            if app.player.upNext.isEmpty {
-                EmptyState(
-                    symbol: "queue_music",
-                    title: tr("Queue Empty"),
-                    description: UiState.catchphrase
-                )
-                .padding(.horizontal, 16)
-                .offset(y: 40)
+            Group {
+                if app.player.upNext.isEmpty {
+                    EmptyState(
+                        symbol: "queue_music",
+                        title: tr("Queue Empty"),
+                        description: UiState.catchphrase
+                    )
+                    .padding(.horizontal, 16)
+                    .offset(y: 40)
+                    .transition(.pageReveal(still))
+                }
             }
+            .animation(still.performance ? nil : Motion.fast, value: app.player.upNext.isEmpty)
         }
     }
 }

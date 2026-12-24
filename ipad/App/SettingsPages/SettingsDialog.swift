@@ -171,8 +171,8 @@ struct SettingsDialog: View {
                         }
                     }
                     .frame(width: railWidth, alignment: .leading)
+                    .overscrollStretch()
                 }
-                .overscrollStretch()
                 .frame(width: railWidth, height: max(0, sheetHeight - 32))
                 .padding(.leading, 16)
                 .padding(.vertical, 16)
@@ -226,6 +226,7 @@ struct SettingsDialog: View {
                                 if query.isEmpty {
                                     SettingsPages(page: ui.settingsPage)
                                         .environment(\.settingsHighlight, highlight)
+                                        .modifier(PageArrival(page: ui.settingsPage))
                                         .frame(width: paneWidth - 24, alignment: .leading)
                                         .padding(.bottom, 32)
                                 } else {
@@ -260,9 +261,9 @@ struct SettingsDialog: View {
                                 }
                             }
                             .frame(width: paneWidth, alignment: .leading)
+                            .overscrollStretch()
                         }
                         .coordinateSpace(name: "settingsScroller")
-                        .overscrollStretch()
                         .onPreferenceChange(SettingsScrollOffsetKey.self) { minY in
                             let scrolled = minY < -1
                             if scrolled != contentScrolledDown {
@@ -350,5 +351,32 @@ struct SettingsDialog: View {
         } else if ui.dialog == .settings {
             ui.dialog = nil
         }
+    }
+}
+
+/// A page arrives from a little below.
+private struct PageArrival: ViewModifier {
+    @Environment(\.stillness) private var still
+    let page: String
+    @State private var shown = true
+    @State private var settled = true
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: settled ? 0 : 16)
+            .onChange(of: page) { _, _ in
+                guard !still.performance else { return }
+                var at = Transaction()
+                at.disablesAnimations = true
+                withTransaction(at) {
+                    shown = false
+                    settled = false
+                }
+                Task { @MainActor in
+                    withAnimation(.easeOut(duration: 0.22)) { shown = true }
+                    withAnimation(Motion.emphasizedDecel(0.38)) { settled = true }
+                }
+            }
     }
 }

@@ -171,9 +171,9 @@ struct CollectionGridView: View {
             .padding(.horizontal, margin)
             .padding(.top, Appearance.sizes.topBarHeight + 24)
             .padding(.bottom, Appearance.sizes.playerBarClearance)
+            .overscrollStretch()
         }
         .coordinateSpace(name: "collectionGridScroll")
-        .overscrollStretch()
         .background(
             GeometryReader { geo in
                 Color.clear

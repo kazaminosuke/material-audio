@@ -7,6 +7,7 @@ struct LyricsFinderDialog: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors
+    @Environment(\.stillness) private var still
 
     var onDismiss: (() -> Void)?
 
@@ -119,6 +120,7 @@ struct LyricsFinderDialog: View {
                             StyledText(tr("Asking the sources…"), color: colors.onSurfaceVariant)
                         }
                         .frame(maxWidth: .infinity, minHeight: 220)
+                        .transition(.listReveal(still))
                     } else if !allowed || (app.lyricsFinder.searched && app.lyricsFinder.results.isEmpty) {
                         EmptyState(
                             symbol: allowed ? "search_off" : "travel_explore",
@@ -132,6 +134,7 @@ struct LyricsFinderDialog: View {
                             ui.openSettings("lyrics")
                         }
                         .frame(maxWidth: .infinity, minHeight: 220)
+                        .transition(.listReveal(still))
                     } else {
                         ScrollView(.vertical) {
                             VStack(spacing: 4) {

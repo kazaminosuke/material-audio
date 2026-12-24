@@ -44,9 +44,9 @@ struct FadingFlickable<Content: View>: View {
                                 )
                         }
                     )
+                .overscrollStretch()
             }
             .coordinateSpace(name: "fadingFlickable")
-            .overscrollStretch()
             .onPreferenceChange(FadingFlickableMetricsKey.self) { metrics in
                 scrollOffset = metrics.offset
                 contentHeight = metrics.height

@@ -603,8 +603,10 @@
     E97333FE8E2831F2B065A38B = {isa = PBXBuildFile; fileRef = 166F7ADBE1853D6C1E454770;};
     1DF4172E1EB104BC23CBDB1C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LyricDrawingTests.swift"; path = "AppTests/LyricDrawingTests.swift"; sourceTree = SOURCE_ROOT;};
     A863FA5FD735227EAF7992C0 = {isa = PBXBuildFile; fileRef = 1DF4172E1EB104BC23CBDB1C;};
-    BD9E7D8AE31F7C92FBDE417A = {isa = PBXGroup; children = (166F7ADBE1853D6C1E454770, 1DF4172E1EB104BC23CBDB1C, ); name = "AppTests"; sourceTree = "<group>";};
-    E9F4A9C04BC8BAE047C9755B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E97333FE8E2831F2B065A38B, A863FA5FD735227EAF7992C0, ); runOnlyForDeploymentPostprocessing = 0;};
+    6B6D4247EBFC2924FCCA665F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "OverscrollStretchTests.swift"; path = "AppTests/OverscrollStretchTests.swift"; sourceTree = SOURCE_ROOT;};
+    0D557FF6834B3A314C602EEA = {isa = PBXBuildFile; fileRef = 6B6D4247EBFC2924FCCA665F;};
+    BD9E7D8AE31F7C92FBDE417A = {isa = PBXGroup; children = (166F7ADBE1853D6C1E454770, 1DF4172E1EB104BC23CBDB1C, 6B6D4247EBFC2924FCCA665F, ); name = "AppTests"; sourceTree = "<group>";};
+    E9F4A9C04BC8BAE047C9755B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E97333FE8E2831F2B065A38B, A863FA5FD735227EAF7992C0, 0D557FF6834B3A314C602EEA, ); runOnlyForDeploymentPostprocessing = 0;};
     5FDC89AE90C63A2F45D19EA7 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
     828DF9F45A054B05459C17DB = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UseTests.swift"; path = "AppUITests/UseTests.swift"; sourceTree = SOURCE_ROOT;};
     0F8A56494C6936359DCA88D5 = {isa = PBXBuildFile; fileRef = 828DF9F45A054B05459C17DB;};

@@ -51,6 +51,7 @@ extension View {
 struct HeroFlight: View {
     @Environment(UiState.self) private var ui
     @Environment(\.stillness) private var still
+    @Environment(\.displayScale) private var displayScale
 
     var destination: HeroDestination?
     var cardOrigins: [String: CGRect] = [:]
@@ -152,6 +153,12 @@ struct HeroFlight: View {
                 progress = 1
             }
             try? await Task.sleep(for: .milliseconds(360))
+            // the cover waits for the page's own, up to the deadline
+            if !hero.returning, !hero.artworkURL.isEmpty {
+                _ = await ArtworkLoader.shared.image(
+                    hero.artworkURL, pixels: Int((Appearance.sizes.headerArtwork * displayScale).rounded(.up))
+                )
+            }
             guard !Task.isCancelled, activeHero == hero else { return }
             land()
         }

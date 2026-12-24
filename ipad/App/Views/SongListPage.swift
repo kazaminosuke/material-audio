@@ -67,6 +67,7 @@ struct SongListPage<Hero: View>: View {
     }
 
     @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
     @State private var draggedIndex: Int?
     @State private var dropTargetIndex: Int?
 
@@ -88,32 +89,40 @@ struct SongListPage<Hero: View>: View {
                 }
                 .zIndex(0.5)
 
-                if loading {
-                    VStack(spacing: 12) {
-                        LoadingSpinner()
-                        StyledText(
-                            loadingText,
-                            size: Appearance.fontSize.small,
-                            color: colors.onSurfaceVariant,
-                            lines: 1
+                Group {
+                    if loading {
+                        VStack(spacing: 12) {
+                            LoadingSpinner()
+                            StyledText(
+                                loadingText,
+                                size: Appearance.fontSize.small,
+                                color: colors.onSurfaceVariant,
+                                lines: 1
+                            )
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 240)
+                        .transition(.listReveal(still))
+                    } else if showsEmpty {
+                        EmptyState(
+                            symbol: emptySymbol,
+                            title: emptyTitle,
+                            description: emptyDescription,
+                            actionText: emptyAction,
+                            actionSymbol: emptyActionSymbol,
+                            action: onEmptyAction
                         )
+                        .frame(maxWidth: 420)
+                        .padding(.horizontal, margin)
+                        .padding(.vertical, 24)
+                        .frame(maxWidth: .infinity, minHeight: 280)
+                        .transition(.listReveal(still))
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 240)
-                } else if showsEmpty {
-                    EmptyState(
-                        symbol: emptySymbol,
-                        title: emptyTitle,
-                        description: emptyDescription,
-                        actionText: emptyAction,
-                        actionSymbol: emptyActionSymbol,
-                        action: onEmptyAction
-                    )
-                    .frame(maxWidth: 420)
-                    .padding(.horizontal, margin)
-                    .padding(.vertical, 24)
-                    .frame(maxWidth: .infinity, minHeight: 280)
-                } else {
+                }
+                .animation(still.performance ? nil : Motion.fast, value: loading)
+                .animation(still.performance ? nil : Motion.fast, value: showsEmpty)
+
+                if !loading && !showsEmpty {
                     ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
                         SongRow(
                             index: index,
@@ -176,10 +185,10 @@ struct SongListPage<Hero: View>: View {
             }
             .padding(.top, Appearance.sizes.topBarHeight)
             .padding(.bottom, Appearance.sizes.playerBarClearance)
+            .overscrollStretch()
         }
         .scrollDisabled(draggedIndex != nil)
         .coordinateSpace(name: "songListScroll")
-        .overscrollStretch()
     }
 
     private var reorderDropMarker: some View {

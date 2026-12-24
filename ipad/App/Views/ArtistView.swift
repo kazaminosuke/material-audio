@@ -178,9 +178,9 @@ struct ArtistView: View {
             }
             .padding(.top, Appearance.sizes.topBarHeight)
             .padding(.bottom, Appearance.sizes.playerBarClearance)
+            .overscrollStretch()
         }
         .coordinateSpace(name: "artistScroll")
-        .overscrollStretch()
         .task(id: artist.id) {
             model.load()
         }

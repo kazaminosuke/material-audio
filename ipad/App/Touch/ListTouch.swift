@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// A view in the content of a scroll view that has something to say to it.
-private class InScrollView: UIView {
+class InScrollView: UIView {
     private(set) weak var scroll: UIScrollView?
 
     override init(frame: CGRect) {

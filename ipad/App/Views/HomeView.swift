@@ -366,9 +366,9 @@ struct HomeView: View {
                         .preference(key: PageScrolledKey.self, value: minY < -8)
                 }
             }
+            .overscrollStretch()
         }
         .coordinateSpace(name: "homeScroll")
-        .overscrollStretch()
         .background(
             GeometryReader { geo in
                 Color.clear

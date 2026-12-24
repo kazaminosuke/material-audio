@@ -74,8 +74,8 @@ struct SetupView: View {
                 .padding(.top, Appearance.sizes.topBarHeight + 36)
                 .padding(.bottom, 72)
             }
+            .overscrollStretch()
         }
-        .overscrollStretch()
     }
 
     private func stepRow(number: Int, title: String, detail: String) -> some View {

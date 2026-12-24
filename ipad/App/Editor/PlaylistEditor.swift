@@ -186,9 +186,9 @@ struct PlaylistEditor: View {
                                     }
                                 }
                             }
+                            .overscrollStretch(horizontal: true)
                         }
                         .frame(height: tileEdge)
-                        .overscrollStretch(horizontal: true)
                     }
 
                     if !problem.isEmpty {

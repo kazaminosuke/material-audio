@@ -222,9 +222,9 @@ struct SearchView: View {
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
                 .padding(.bottom, Appearance.sizes.playerBarClearance)
             }
+            .overscrollStretch()
         }
         .coordinateSpace(name: "searchScroll")
-        .overscrollStretch()
         .background(
             GeometryReader { geo in
                 Color.clear

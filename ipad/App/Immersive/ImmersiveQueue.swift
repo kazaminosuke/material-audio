@@ -87,9 +87,9 @@ struct ImmersiveQueue: View {
                     .padding(.top, 30)
                     .padding(.bottom, 30)
                     .padding(.horizontal, 8)
+                    .overscrollStretch()
                 }
                 .scrollDisabled(dragState.active)
-                .overscrollStretch()
                 .onPreferenceChange(QueueRowFramePreferenceKey.self) { frames in
                     dragState.rowFrames = frames
                 }

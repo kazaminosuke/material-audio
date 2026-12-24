@@ -509,9 +509,9 @@ struct StatsView: View {
                     }
                 }
             }
+            .overscrollStretch()
         }
         .coordinateSpace(name: "statsScroll")
-        .overscrollStretch()
         .background(
             GeometryReader { geo in
                 Color.clear

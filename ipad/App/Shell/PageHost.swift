@@ -23,6 +23,11 @@ extension AnyTransition {
             .combined(with: small.animation(.easeIn(duration: 0.17)))
         return .asymmetric(insertion: shown, removal: gone)
     }
+
+    /// The same for what a list takes the place of: it makes room at once.
+    static func listReveal(_ still: Stillness) -> AnyTransition {
+        .asymmetric(insertion: .pageReveal(still), removal: .identity)
+    }
 }
 
 /// The pages, one for each step of the back history (`UiState.places`). Keeps
