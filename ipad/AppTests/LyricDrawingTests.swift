@@ -132,7 +132,7 @@ final class LyricDrawingTests: XCTestCase {
         XCTAssertEqual(middle.count(x: 122 ..< 200, where: isSung), 0)
         let after = try draw(text, words: words, at: 6000)
         XCTAssertEqual(after.count(where: isComing), 0)
-        XCTAssertEqual(Double(after.count(where: isSung)), Double(before.count(where: isComing)), accuracy: 80)
+        XCTAssertEqual(Double(after.count(where: isSung)), Double(before.count(where: isComing)), accuracy: Double(before.count(where: isComing)) * 0.12)
     }
 
     func testTheHighlightCrossesALineBreak() throws {

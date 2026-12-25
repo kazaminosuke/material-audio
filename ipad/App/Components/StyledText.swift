@@ -113,7 +113,8 @@ enum StyledFontFactory {
         let rounded: Bool
     }
 
-    @MainActor private static var cache: [Key: UIFont] = [:]
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [Key: UIFont] = [:]
 
     private static func fourCharCode(_ tag: String) -> NSNumber {
         var value: UInt32 = 0
@@ -155,10 +156,12 @@ enum StyledFontFactory {
         return ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width) + 1
     }
 
-    @MainActor
+    /// From any thread: a `Layout` measures lyrics off the main one, too.
     static func uiFont(size: CGFloat, weight: Font.Weight, rounded: Bool) -> UIFont {
         let w = rounded ? max(numericWeight(weight), 720) : numericWeight(weight)
         let key = Key(sizeTenths: Int((size * 10).rounded()), weight: w, rounded: rounded)
+        lock.lock()
+        defer { lock.unlock() }
         if let hit = cache[key] {
             return hit
         }

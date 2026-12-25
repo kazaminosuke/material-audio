@@ -45,13 +45,14 @@ private final class LyricShapedLine: @unchecked Sendable {
     static let rubyScale: CGFloat = 0.44
     static let edgeSteps = 7
 
-    init(text: String, fontSize: CGFloat, weight: UIFont.Weight, alignment: HorizontalAlignment,
+    init(text: String, fontSize: CGFloat, weight: Font.Weight, alignment: HorizontalAlignment,
          ruby: [SongLyrics.Ruby], words: [LyricWord], width: CGFloat) {
         self.width = max(1, width)
         self.softness = fontSize * 0.8
 
-        let mainFont = Self.resolveFont(size: fontSize, weight: weight)
-        let smallFont = Self.resolveFont(size: max(1, (fontSize * Self.rubyScale).rounded()), weight: weight)
+        // by the font's axis: a weight asked of the family by its traits comes out regular
+        let mainFont = StyledFontFactory.uiFont(size: fontSize, weight: weight, rounded: false)
+        let smallFont = StyledFontFactory.uiFont(size: max(1, (fontSize * Self.rubyScale).rounded()), weight: weight, rounded: false)
         let over: CGFloat = ruby.isEmpty ? 0 : ceil(smallFont.lineHeight * 0.9)
 
         guard !text.isEmpty, width > 0 else {
@@ -208,14 +209,6 @@ private final class LyricShapedLine: @unchecked Sendable {
         let progress = min(max((positionMs - current.beginMs) / span, 0), 1)
         return current.from + (current.to - current.from) * CGFloat(progress)
     }
-
-    private static func resolveFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
-        let base = UIFont(name: "Google Sans Flex", size: size) ?? UIFont.systemFont(ofSize: size, weight: weight)
-        let descriptor = base.fontDescriptor.addingAttributes([
-            .traits: [UIFontDescriptor.TraitKey.weight: weight]
-        ])
-        return UIFont(descriptor: descriptor, size: size)
-    }
 }
 
 /// Shared LRU cache of shaped lyric lines so Layout.sizeThatFits and Canvas share
@@ -226,7 +219,7 @@ private final class LyricShapeCache: @unchecked Sendable {
     struct Key: Hashable {
         let text: String
         let fontSizeTenths: Int
-        let weightRaw: Int
+        let weight: Int
         let alignmentTag: Int
         let widthHalfPt: Int
         let rubyKey: String
@@ -241,7 +234,6 @@ private final class LyricShapeCache: @unchecked Sendable {
 
     func shaped(text: String, fontSize: CGFloat, weight: Font.Weight, alignment: HorizontalAlignment,
                 ruby: [SongLyrics.Ruby], words: [LyricWord], width: CGFloat) -> LyricShapedLine {
-        let uiWeight = Self.uiWeight(weight)
         let alignTag = alignment == .trailing ? 2 : (alignment == .center ? 1 : 0)
         let rubySignature = ruby.isEmpty ? "" : ruby.map { "\($0.at):\($0.length):\($0.kana)" }.joined(separator: "|")
         var hasher = Hasher()
@@ -254,7 +246,7 @@ private final class LyricShapeCache: @unchecked Sendable {
         let key = Key(
             text: text,
             fontSizeTenths: Int((fontSize * 10).rounded()),
-            weightRaw: Int((uiWeight.rawValue * 1000).rounded()),
+            weight: StyledFontFactory.numericWeight(weight),
             alignmentTag: alignTag,
             widthHalfPt: max(1, Int((width * 2).rounded())),
             rubyKey: rubySignature,
@@ -271,7 +263,7 @@ private final class LyricShapeCache: @unchecked Sendable {
         let created = LyricShapedLine(
             text: text,
             fontSize: fontSize,
-            weight: uiWeight,
+            weight: weight,
             alignment: alignment,
             ruby: ruby,
             words: words,
@@ -290,21 +282,6 @@ private final class LyricShapeCache: @unchecked Sendable {
         }
         lock.unlock()
         return created
-    }
-
-    private static func uiWeight(_ weight: Font.Weight) -> UIFont.Weight {
-        switch weight {
-        case .ultraLight: return .ultraLight
-        case .thin: return .thin
-        case .light: return .light
-        case .regular: return .regular
-        case .medium: return .medium
-        case .semibold: return .semibold
-        case .bold: return .bold
-        case .heavy: return .heavy
-        case .black: return .black
-        default: return .bold
-        }
     }
 }
 
@@ -475,12 +452,15 @@ struct LyricCanvas: View {
                 return
             }
 
-            // Base pass in upcoming color
-            drawAll(shaped: shaped, color: upcomingUI, in: cg)
+            // Base pass in upcoming color; under a row that is all sung it would
+            // only thicken the edges of its glyphs
+            let sung = shaped.sungAdvance(at: positionMs)
+            for (rowIndex, row) in shaped.rows.enumerated() where sung - row.advanceBefore < row.advance {
+                drawRow(rowIndex, shaped: shaped, color: upcomingUI, in: cg)
+            }
 
             // Swept pass row by row with a single smooth gradient transparency mask
             // (eliminating 7x glyph redraws and banding while matching LyricTextItem).
-            let sung = shaped.sungAdvance(at: positionMs)
             guard sung > 0 else {
                 cg.restoreGState()
                 return
