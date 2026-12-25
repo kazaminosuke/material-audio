@@ -66,7 +66,11 @@ jobs:
           rustup update stable
           tools/ipad-loopback.sh
 
+      # Goes on after failed tests, so that one run tells about the app as well.
+      # The IPA is made only when all is well up to there.
       - name: Build the Rust core for the iPad and its simulator
+        id: core
+        if: ${{ !cancelled() }}
         env:
           RUSTUP_TOOLCHAIN: stable
           CARGO_BUILD_JOBS: 3
@@ -83,6 +87,8 @@ jobs:
 
       # Keeps going after an error, so that one run reports them all.
       - name: Compile the app and its tests for the iPad simulator
+        id: compile
+        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
         run: |
           xcodebuild -IDEBuildingContinueBuildingAfterErrors=YES -project ipad/MaterialAudio.xcodeproj \
             -scheme MaterialAudio -configuration Debug \
@@ -141,6 +147,7 @@ jobs:
 
       # After the upload, so that a simulator in trouble does not cost the IPA.
       - name: Start the app in the iPad simulator
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         timeout-minutes: 20
         run: |
           app="$RUNNER_TEMP/Simulator/Build/Products/Debug-iphonesimulator/MaterialAudio.app"
@@ -181,6 +188,7 @@ jobs:
       # What lyrics leave on the screen, the backdrop against the PC's shaders,
       # and the app used with fingers: scrolling, pills, swipes, both orientations.
       - name: Test the app in the iPad simulator
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         timeout-minutes: 40
         run: |
           xcodebuild -project ipad/MaterialAudio.xcodeproj -scheme MaterialAudio -configuration Debug \

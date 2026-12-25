@@ -7,6 +7,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # A static library cannot carry a system AWS-LC; build the bundled one, as CMake does.
 export AWS_LC_SYS_USE_SYSTEM=0
+# what ipad/Package.swift links for; C code goes by the SDK otherwise
+[[ $(uname) != Darwin ]] || export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 work=$(mktemp -d)
 server=
