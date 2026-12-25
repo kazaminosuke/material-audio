@@ -44,6 +44,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     private var _actionConfirmed: Bool?
     private var _nextPlaylistID = "PLnew"
     private var _delayMs = 0
+    private var _refusesSongs = false
 
     /// Every request fails with this.
     var failure: CatalogError? {
@@ -54,6 +55,11 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     var radioDelayMs: Int {
         get { lock.withLock { _radioDelayMs } }
         set { lock.withLock { _radioDelayMs = newValue } }
+    }
+    /// Playlists take no songs.
+    var refusesSongs: Bool {
+        get { lock.withLock { _refusesSongs } }
+        set { lock.withLock { _refusesSongs = newValue } }
     }
     /// before a single song, an artist's releases or an action is answered
     var delayMs: Int {
@@ -313,6 +319,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     func perform(_ action: CatalogAction) async throws -> String? {
         try await wait()
         try check()
+        if refusesSongs, case .addToPlaylist = action { throw CatalogError.refused }
         let createdID = lock.withLock { () -> String? in
             _actions.append(action)
             switch action {

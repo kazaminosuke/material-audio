@@ -187,6 +187,51 @@ final class LibraryCoreTests: XCTestCase {
         XCTAssertFalse(radioTracks.isEmpty)
     }
 
+    func testALateRadioDoesNotReplaceWhatWasChosenSince() async {
+        let (library, catalog, _, _, errors, _) = makeRig()
+        var seeds: [String] = []
+        var serial = 0
+        library.playSerial = { serial }
+        library.onPlayRadio = { _, seed in seeds.append(seed.id) }
+        catalog.radioDelayMs = 20
+        library.startRadio(catalog.allTracks[0])
+        library.startRadio(catalog.allTracks[1])
+        await library.waitForActions()
+        XCTAssertEqual(seeds, [catalog.allTracks[1].id])
+        library.startRadio(catalog.allTracks[2])
+        await Task.yield()
+        serial += 1
+        await library.waitForActions()
+        XCTAssertEqual(seeds, [catalog.allTracks[1].id])
+        XCTAssertEqual(errors.message, "")
+    }
+
+    func testALibraryThatDoesNotLoadSaysSo() async {
+        let (library, catalog, _, _, errors, _) = makeRig()
+        library.setSignedIn(true)
+        await library.waitForHome()
+        await library.waitForCollections()
+        XCTAssertEqual(errors.message, "")
+        catalog.failure = .unreachable
+        library.refreshCollections()
+        await library.waitForCollections()
+        XCTAssertEqual(errors.message, tr("Could not load this page."))
+        XCTAssertFalse(library.loadingPlaylists)
+        XCTAssertFalse(library.libraryAlbums.isEmpty)
+    }
+
+    func testANewPlaylistWithoutItsFirstSongSaysSo() async {
+        let (library, catalog, _, _, errors, _) = makeRig()
+        library.setSignedIn(true)
+        await library.waitForHome()
+        await library.waitForCollections()
+        catalog.refusesSongs = true
+        let failure = await library.save(PlaylistDraft(local: false, name: "New", first: catalog.allTracks[0]))
+        XCTAssertNil(failure)
+        XCTAssertEqual(library.lastSavedPlaylist?.songCount, 0)
+        XCTAssertEqual(errors.message, tr("Could not add to the playlist."))
+    }
+
     func testPlaylistDraftSaveAddRemoveDelete() async {
         let (library, catalog, _, _, _, _) = makeRig()
         let ytTrack = catalog.allTracks[0]

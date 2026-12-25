@@ -321,6 +321,7 @@ public final class AppModel {
             smartPlaylists?.refresh()
             lyricsSearch?.invalidateIndex()
         }
+        library.playSerial = { [weak player] in player?.playSerial ?? 0 }
         library.onPlayRadio = { [weak player] tracks, seed in
             let index = tracks.firstIndex(of: seed) ?? 0
             player?.play(tracks, at: index)
