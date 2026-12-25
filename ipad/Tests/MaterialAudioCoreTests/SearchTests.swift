@@ -147,6 +147,27 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(errors.message.isEmpty)
     }
 
+    func testALinkGivenUpNeitherPlaysNorEndsTheNextSearch() async {
+        let (search, catalog, _, _, errors, _) = makeSearch(delayMs: 0)
+        var played: Track?
+        search.onPlayTrack = { played = $0 }
+        catalog.extraTracks["dQw4w9WgXcQ"] = catalog.allTracks[0]
+        catalog.delayMs = 20
+        search.query = "https://youtu.be/dQw4w9WgXcQ"
+        search.commit()
+        XCTAssertTrue(search.searching)
+        search.query = "https://youtu.be/dQw4w9WgXc"
+        XCTAssertFalse(search.searching)
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertNil(played)
+
+        catalog.failure = .unreachable
+        search.query = "https://youtu.be/dQw4w9WgXcQ"
+        search.commit()
+        await search.waitForSearch()
+        XCTAssertEqual(errors.message, tr("Could not load search results."))
+    }
+
     func testFailureAndRetry() async {
         let (search, catalog, _, _, errors, _) = makeSearch(delayMs: 0)
         catalog.failure = .unreachable

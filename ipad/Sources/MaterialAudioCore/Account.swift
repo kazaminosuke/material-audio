@@ -108,6 +108,8 @@ public final class Account {
     @ObservationIgnored private let store: SecretStore
     @ObservationIgnored private let whose: @Sendable () async throws -> AccountInfo
     @ObservationIgnored private var generation = 0
+    /// what `didChange` was last called with
+    @ObservationIgnored private var announced = false
     /// a new sign-in that could not be checked yet, and so is not saved
     @ObservationIgnored private var unsaved: YouTubeSession?
     /// the account came or went: what it showed is stale
@@ -161,12 +163,14 @@ public final class Account {
             if saving { try store.write(Data(session.json.utf8)) }
             unsaved = nil
             state = .signedIn(info)
-            didChange()
+            announce()
         } catch {
             guard generation == ticket else { return }
             let found = (error as? CoreError)?.catalogError ?? error as? CatalogError
             if found == .unreachable {
                 state = .unreachable
+                // Switching gave up the account from before.
+                if announced { announce() }
                 return
             }
             unsaved = nil
@@ -177,6 +181,7 @@ public final class Account {
             }
             // A saved one is still there, to be tried again or removed.
             state = found == .sessionExpired ? .expired : saving ? .failed : .unreachable
+            if announced { announce() }
         }
     }
 
@@ -187,6 +192,11 @@ public final class Account {
         state = .signedOut
         try? store.delete()
         try? await host.setSession("")
+        announce()
+    }
+
+    private func announce() {
+        announced = isSignedIn
         didChange()
     }
 }

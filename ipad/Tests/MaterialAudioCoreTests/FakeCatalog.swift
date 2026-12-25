@@ -43,6 +43,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     private var _searchPlaylists: [Card] = []
     private var _actionConfirmed: Bool?
     private var _nextPlaylistID = "PLnew"
+    private var _delayMs = 0
 
     /// Every request fails with this.
     var failure: CatalogError? {
@@ -53,6 +54,11 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     var radioDelayMs: Int {
         get { lock.withLock { _radioDelayMs } }
         set { lock.withLock { _radioDelayMs = newValue } }
+    }
+    /// before a single song, an artist's releases or an action is answered
+    var delayMs: Int {
+        get { lock.withLock { _delayMs } }
+        set { lock.withLock { _delayMs = newValue } }
     }
     var homeAsked: Int { lock.withLock { _homeAsked } }
     var searchAsked: [(query: String, filter: CatalogSearchFilter, continuation: String?)] {
@@ -148,6 +154,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     private var all: [Track] { allTracks }
 
     private func check() throws { if let failure { throw failure } }
+    private func wait() async throws { if delayMs > 0 { try await Task.sleep(for: .milliseconds(delayMs)) } }
 
     private func card(_ album: Album) -> Card {
         Card(kind: .album, id: album.id, title: album.title, detail: album.artist)
@@ -225,6 +232,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     }
 
     func track(_ id: String) async throws -> Track? {
+        try await wait()
         try check()
         if let extra = lock.withLock({ _extraTracks[id] }) { return extra }
         return all.first { $0.id == id || $0.videoID == id }
@@ -247,6 +255,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     }
 
     func artistReleases(id: String, params: String) async throws -> [Card] {
+        try await wait()
         try check()
         return lock.withLock { _artistReleases["\(id):\(params)"] ?? _artistReleases[params] ?? [] }
     }
@@ -302,6 +311,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
 
     @discardableResult
     func perform(_ action: CatalogAction) async throws -> String? {
+        try await wait()
         try check()
         let createdID = lock.withLock { () -> String? in
             _actions.append(action)

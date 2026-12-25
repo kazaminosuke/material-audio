@@ -202,16 +202,20 @@ public final class Search {
             searching = true
             linkTask = Task { [weak self] in
                 guard let self else { return }
-                defer { self.searching = false }
+                // A query typed meanwhile has the say.
+                defer { if !Task.isCancelled { self.searching = false } }
                 do {
-                    if let track = try await self.catalog.track(parsed.id) {
+                    let track = try await self.catalog.track(parsed.id)
+                    guard !Task.isCancelled else { return }
+                    if let track {
                         self.onPlayTrack?(track)
                     } else {
                         self.errors.show(tr("This YouTube Music link is unsupported."))
                     }
                 } catch {
                     guard !Task.isCancelled else { return }
-                    self.errors.show(tr("This YouTube Music link is unsupported."))
+                    self.errors.show((error as? CatalogError) == .unreachable
+                        ? tr("Could not load search results.") : tr("This YouTube Music link is unsupported."))
                 }
             }
         }
@@ -275,6 +279,7 @@ public final class Search {
 
     private func restartSearch(immediate: Bool = false) {
         searchTask?.cancel()
+        linkTask?.cancel()
         searchGeneration += 1
         nextCursor = nil
         failed = false
