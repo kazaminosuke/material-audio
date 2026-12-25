@@ -170,7 +170,6 @@ PC は**ペアリングを保存してある間だけ**、保存したスピー�
 ## 開発
 
 ```sh
-tools/ipad-linux-check.sh --fast       # push 前の確認（Linux、1 秒ほど。引数なしでコアと Rust も）
 tools/ipad-loopback.sh                 # コアを capi,lyric-timing でビルドし、SA01 ループバック含む全 Swift テストを実行
 python3 -I ipad/check_strings.py       # 日本語翻訳漏れ・未使用キー・直書き UI 文字列の検証
 python3 ipad/generate_xcodeproj.py     # ファイル追加・削除後に MaterialAudio.xcodeproj を再生成（--check で差分検証）
@@ -181,7 +180,7 @@ python3 -B receiver/test_package_ipa.py # IPA パッケージ検証の単体テ�
 
 `swift test --package-path ipad` だけを実行する場合は、先に `AWS_LC_SYS_USE_SYSTEM=0 cargo build --release --no-default-features --features capi,lyric-timing` を `spotify-core/` で実行する（ライブラリを作り直したら `ipad/.build` のテスト再リンクが必要）。`SWIFTIFY_LIVE_YOUTUBE=1` を付けると、未ログインで実際の YouTube Music に問い合わせる試験も実行する。
 
-画面（SwiftUI）のビルドには Apple の SDK が必要で、通常は macOS で行う（Linux でのコンパイルは [iPad アプリを Linux で確認する](ipad-linux-build.md)）。CI（`.github/workflows/ipad-app.yml`）が自動検証と unsigned IPA 生成を行う。CI は iPad シミュレーターで次の試験も実行する。
+画面（SwiftUI）のビルドと iOS 向け Rust クロスコンパイルは macOS が必要で、CI（`.github/workflows/ipad-app.yml`）が自動検証と unsigned IPA 生成を行う。CI は iPad シミュレーターで次の試験も実行する。
 
 - `ipad/AppTests`: アプリの中で動く単体試験。歌詞の描画（改行、ルビ、ローマ字、単語のハイライト）を画素で確かめ、背景を PC のシェーダーの画像と比べ、リスト端の伸びを確かめる。
 - `ipad/AppUITests`: 指の操作を再現する試験。行の上からのスクロール、選択ピルのドラッグ、イマーシブの開閉など。Debug 版だけにある作り物の曲（`App/Debug/DemoLibrary.swift`、環境変数 `MATERIAL_AUDIO_DEMO`）と作り物の配信サービス（`App/Debug/DemoAccount.swift`、`MATERIAL_AUDIO_DEMO_ACCOUNT`）を使い、ネットワークやアカウントは使わない。撮った画面は成果物 `MaterialAudio-ipad-test-pictures` に入る。
