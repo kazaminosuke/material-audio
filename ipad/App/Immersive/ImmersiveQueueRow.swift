@@ -96,12 +96,14 @@ struct ImmersiveQueueRow: View {
                     alignment: .leading,
                     running: current || hovered
                 )
-                StyledText(
-                    track.artist,
-                    size: Appearance.fontSize.smallie,
-                    color: Color.white.opacity(0.6),
-                    lines: 1
-                )
+                if !track.artist.isEmpty {
+                    StyledText(
+                        track.artist,
+                        size: Appearance.fontSize.smallie,
+                        color: Color.white.opacity(0.6),
+                        lines: 1
+                    )
+                }
             }
             .padding(.leading, 13)
             .padding(.trailing, 8)

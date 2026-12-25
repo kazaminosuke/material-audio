@@ -86,12 +86,14 @@ struct QueueRow: View {
                     color: current ? colors.primary : colors.onSurface,
                     lines: 1
                 )
-                StyledText(
-                    track.artist,
-                    size: Appearance.fontSize.smaller,
-                    color: colors.onSurfaceVariant,
-                    lines: 1
-                )
+                if !track.artist.isEmpty {
+                    StyledText(
+                        track.artist,
+                        size: Appearance.fontSize.smaller,
+                        color: colors.onSurfaceVariant,
+                        lines: 1
+                    )
+                }
             }
             .padding(.leading, 10)
             .padding(.trailing, 4)
