@@ -51,7 +51,7 @@ public final class CorePlaybackEngine: PlaybackEngine {
             outputIsStale = false
             restarting = Task { [bridge, restarting] in
                 await restarting?.value
-                _ = try? await bridge.call { swiftify_core_restart_audio_output($0, $1) }
+                _ = try? await bridge.begin { swiftify_core_restart_audio_output($0, $1) }.value
             }
         }
         // One begun for a song skipped since is waited for too: it stops
@@ -71,9 +71,9 @@ public final class CorePlaybackEngine: PlaybackEngine {
                 let payload: String
                 if useCrossfade {
                     let fade = Self.position(crossfadeMs)
-                    payload = try await bridge.call { swiftify_core_youtube_crossfade($0, $1, uri, quality, fade) }
+                    payload = try await ask { swiftify_core_youtube_crossfade($0, $1, uri, quality, fade) }
                 } else {
-                    payload = try await bridge.call { swiftify_core_youtube_play($0, $1, uri, quality) }
+                    payload = try await ask { swiftify_core_youtube_play($0, $1, uri, quality) }
                 }
                 info = Self.parseStreamFormat(payload)
             case .file:
@@ -81,14 +81,14 @@ public final class CorePlaybackEngine: PlaybackEngine {
                 let path = url.path
                 if useCrossfade {
                     let fade = Self.position(crossfadeMs)
-                    _ = try await bridge.call { swiftify_core_crossfade_file($0, $1, path, fade) }
+                    _ = try await ask { swiftify_core_crossfade_file($0, $1, path, fade) }
                 } else {
-                    _ = try await bridge.call { swiftify_core_play_file($0, $1, path) }
+                    _ = try await ask { swiftify_core_play_file($0, $1, path) }
                 }
             }
             if startMs > 0 {
                 let target = Self.position(startMs)
-                _ = try await bridge.call { swiftify_core_seek_async($0, $1, target) }
+                _ = try await ask { swiftify_core_seek_async($0, $1, target) }
                 if ticket == loadTicket { applyCoreVolume(currentVolume) }
             }
             return info
@@ -96,6 +96,13 @@ public final class CorePlaybackEngine: PlaybackEngine {
             if ticket == loadTicket { applyCoreVolume(currentVolume) }
             throw Self.problem(error)
         }
+    }
+
+    /// Nothing else on the main actor, such as a pause, comes between the look
+    /// at whether this is still wanted and the core having it.
+    private func ask(_ start: (OpaquePointer, UInt64) -> Void) async throws -> String {
+        try Task.checkCancellation()
+        return try await bridge.begin(start).value
     }
 
     private static func position(_ ms: Int) -> UInt32 { UInt32(max(0, min(ms, Int(Int32.max)))) }
@@ -157,8 +164,9 @@ public final class CorePlaybackEngine: PlaybackEngine {
         let ticket = seekTicket
         let target = Self.position(ms)
         seeking = (Int(target), ticket)
-        Task { [weak self, bridge] in
-            _ = try? await bridge.call { swiftify_core_seek_async($0, $1, target) }
+        let reply = bridge.begin { swiftify_core_seek_async($0, $1, target) }
+        Task { [weak self] in
+            _ = try? await reply.value
             if self?.seeking?.ticket == ticket { self?.seeking = nil }
         }
     }

@@ -25,6 +25,47 @@ public struct CoreError: Error, Equatable, Sendable {
     }
 }
 
+/// What the core will say to a job it was given. It may say so before anyone
+/// waits for it.
+final class CoreJob: @unchecked Sendable {
+    let id: UInt64
+    private let bridge: CoreBridge
+    private let lock = NSLock()
+    private var result: Result<String, Error>?
+    private var continuation: CheckedContinuation<String, Error>?
+
+    fileprivate init(bridge: CoreBridge, id: UInt64) {
+        self.bridge = bridge
+        self.id = id
+    }
+
+    fileprivate func arrived(_ result: Result<String, Error>) {
+        let continuation = lock.withLock {
+            self.result = result
+            defer { self.continuation = nil }
+            return self.continuation
+        }
+        continuation?.resume(with: result)
+    }
+
+    /// To be waited for once. Cancelling withdraws reads the core can stop.
+    var value: String {
+        get async throws {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let result = lock.withLock {
+                        if self.result == nil { self.continuation = continuation }
+                        return self.result
+                    }
+                    if let result { continuation.resume(with: result) }
+                }
+            } onCancel: {
+                swiftify_core_youtube_cancel_request(bridge.handle, id)
+            }
+        }
+    }
+}
+
 /// The Rust core. Its calls return at once; each result arrives as a numbered
 /// completion, which is matched here to whoever is waiting for it.
 public final class CoreBridge: @unchecked Sendable {
@@ -32,7 +73,7 @@ public final class CoreBridge: @unchecked Sendable {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "org.swiftify.materialaudio.core")
     private var nextID: UInt64 = 0
-    private var waiting: [UInt64: CheckedContinuation<String, Error>] = [:]
+    private var waiting: [UInt64: CoreJob] = [:]
 
     public init?() {
         guard let handle = swiftify_core_new() else { return nil }
@@ -57,8 +98,8 @@ public final class CoreBridge: @unchecked Sendable {
         while swiftify_core_take_completion(handle, &id, &ok, &payload) {
             let text = Self.take(payload) ?? ""
             payload = nil
-            let continuation = lock.withLock { waiting.removeValue(forKey: id) }
-            if ok { continuation?.resume(returning: text) } else { continuation?.resume(throwing: CoreError(text)) }
+            let reply = lock.withLock { waiting.removeValue(forKey: id) }
+            reply?.arrived(ok ? .success(text) : .failure(CoreError(text)))
         }
     }
 
@@ -74,26 +115,25 @@ public final class CoreBridge: @unchecked Sendable {
         if let message = take(value) { throw CoreError(message) }
     }
 
-    /// Run an asynchronous call. Cancelling withdraws reads the core can stop.
-    /// On the caller's actor: hopping off it, a pause made after a load could
-    /// reach the core before it.
-    func call(isolation: isolated (any Actor)? = #isolation,
-              _ start: (OpaquePointer, UInt64) -> Void) async throws -> String {
-        try Task.checkCancellation()
-        let id = lock.withLock { () -> UInt64 in
+    /// Give the core an asynchronous job. It has it when this returns: what is
+    /// told to the core afterwards comes after it.
+    func begin(_ start: (OpaquePointer, UInt64) -> Void) -> CoreJob {
+        let reply = lock.withLock { () -> CoreJob in
             nextID += 1
-            return nextID
+            let reply = CoreJob(bridge: self, id: nextID)
+            waiting[nextID] = reply
+            return reply
         }
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                lock.withLock { waiting[id] = continuation }
-                start(handle, id)
-                // cancelled before the core knew the request: say it again
-                if Task.isCancelled { swiftify_core_youtube_cancel_request(handle, id) }
-            }
-        } onCancel: {
-            swiftify_core_youtube_cancel_request(handle, id)
-        }
+        start(handle, reply.id)
+        return reply
+    }
+
+    /// Run an asynchronous call. Cancelling withdraws reads the core can stop.
+    /// It may leave the caller's actor before the core knows of it: where the
+    /// order of calls matters, `begin` is the one to use.
+    func call(_ start: (OpaquePointer, UInt64) -> Void) async throws -> String {
+        try Task.checkCancellation()
+        return try await begin(start).value
     }
 
     public func request(_ body: [String: Any]) async throws -> String {

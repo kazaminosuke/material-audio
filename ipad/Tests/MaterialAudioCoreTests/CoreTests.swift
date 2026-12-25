@@ -36,22 +36,38 @@ final class CoreBridgeTests: XCTestCase {
     }
 
     /// What the player asks of the core and tells it directly must arrive in
-    /// the order it happened.
+    /// the order it happened: nothing comes between asking and the core having it.
     @MainActor
-    func testCallsReachTheCoreBeforeTheMainActorGoesOn() async throws {
+    func testTheCoreHasAJobBeforeAnythingElseHappens() async throws {
         let bridge = try XCTUnwrap(CoreBridge())
         for _ in 0 ..< 200 {
             var order: [String] = []
             let load = Task { @MainActor in
-                _ = try? await bridge.call { handle, id in
+                order.append("asked")
+                _ = try? await bridge.begin { handle, id in
                     order.append("load")
                     swiftify_core_youtube_request(handle, id, "{}")
-                }
+                }.value
+                order.append("answered")
             }
             await Task { @MainActor in order.append("pause") }.value
             await load.value
-            XCTAssertEqual(order, ["load", "pause"])
-            guard order.first == "load" else { return }
+            let asked = try XCTUnwrap(order.firstIndex(of: "asked"))
+            XCTAssertEqual(order[asked + 1], "load", "\(order)")
+            XCTAssertEqual(order.last { $0 != "pause" }, "answered")
+        }
+    }
+
+    /// The core may be done before anyone waits.
+    func testAnAnswerWaitsForWhoeverAsked() async throws {
+        let bridge = try XCTUnwrap(CoreBridge())
+        let reply = bridge.begin { swiftify_core_youtube_request($0, $1, "{}") }
+        try await Task.sleep(for: .milliseconds(200))
+        do {
+            _ = try await reply.value
+            XCTFail("accepted")
+        } catch let error as CoreError {
+            XCTAssertEqual(error.message, "Invalid YouTube Music request.")
         }
     }
 
