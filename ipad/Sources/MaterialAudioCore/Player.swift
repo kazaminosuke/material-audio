@@ -198,7 +198,7 @@ public final class Player {
     /// Every song the queue may name.
     @ObservationIgnored private var known: [String: Track] = [:]
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var playSerial = 0
+    @ObservationIgnored private(set) var playSerial = 0
     @ObservationIgnored private var loaded = false
     /// Played to its end while paused: the next one is due.
     @ObservationIgnored private var finished = false

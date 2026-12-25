@@ -65,6 +65,9 @@ public final class Library {
     private var ratingVersion = 0
 
     @ObservationIgnored public var onPlayRadio: (([Track], Track) -> Void)?
+    /// Another number once another song was chosen.
+    @ObservationIgnored var playSerial: () -> Int = { 0 }
+    @ObservationIgnored private var radioTask: Task<Void, Never>?
 
     @ObservationIgnored private let catalog: any CatalogService
     @ObservationIgnored private let localFiles: LocalFiles
@@ -301,11 +304,13 @@ public final class Library {
     public func startRadio(_ track: Track) {
         guard track.isYouTubeMusic else { return }
         let gen = accountGeneration
+        let serial = playSerial()
+        radioTask?.cancel()
         let task = Task { [weak self] in
             guard let self else { return }
             do {
                 let page = try await self.catalog.radioPage(after: track, continuation: nil)
-                guard !Task.isCancelled, self.accountGeneration == gen else { return }
+                guard !Task.isCancelled, self.accountGeneration == gen, self.playSerial() == serial else { return }
                 let tracks = page.tracks.isEmpty ? [track] : page.tracks
                 self.rememberTracks(tracks)
                 self.onPlayRadio?(tracks, track)
@@ -314,6 +319,7 @@ public final class Library {
                 self.errors.show(tr("Could not start radio."))
             }
         }
+        radioTask = task
         trackAction(task)
     }
 
@@ -428,11 +434,13 @@ public final class Library {
         guard signedIn else {
             return tr("Sign in to YouTube Music to edit playlists.")
         }
+        let gen = accountGeneration
         do {
             if let id = draft.id, !id.isEmpty {
                 _ = try await catalog.performAction(
                     .updatePlaylist(id: id, title: name, description: draft.description, visibility: draft.visibility)
                 )
+                guard accountGeneration == gen else { return nil }
                 let existing = accountPlaylists.first { $0.id == id }
                 let updated = Card(
                     kind: .playlist, id: id, title: name, detail: existing?.detail ?? "",
@@ -454,13 +462,20 @@ public final class Library {
                 guard let newID = outcome.playlistID, !newID.isEmpty else {
                     return tr("Could not confirm playlist creation. Check your library before trying again.")
                 }
+                guard accountGeneration == gen else { return nil }
                 var songCount = 0
                 var artworkURL: String?
                 if let first = draft.first, let videoID = first.videoID {
-                    _ = try? await catalog.performAction(.addToPlaylist(id: newID, videoID: videoID))
-                    songCount = 1
-                    artworkURL = first.artworkURL
-                    rememberTracks([first])
+                    do {
+                        _ = try await catalog.performAction(.addToPlaylist(id: newID, videoID: videoID))
+                        songCount = 1
+                        artworkURL = first.artworkURL
+                        rememberTracks([first])
+                    } catch {
+                        // The playlist is there all the same.
+                        errors.show(tr("Could not add to the playlist."))
+                    }
+                    guard accountGeneration == gen else { return nil }
                 }
                 let created = Card(
                     kind: .playlist, id: newID, title: name, detail: "",
@@ -746,6 +761,10 @@ public final class Library {
 
         if case let .success(loadedArtists) = arRes { libraryArtists = loadedArtists }
         loadingLibraryArtists = false
+        for case .failure in [pRes, alRes, arRes] {
+            errors.show(tr("Could not load this page."))
+            break
+        }
     }
 
     private func loadAllLibrary(_ kind: LibraryKind) async throws -> [Card] {
