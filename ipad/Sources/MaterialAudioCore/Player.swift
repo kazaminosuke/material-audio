@@ -163,7 +163,13 @@ public final class Player {
     /// Incremented on explicit seeks so lyrics lists can exit manual browsing.
     public private(set) var seekSerial = 0
     /// Go on with similar songs when everything chosen has played.
-    public var autoplay = true { didSet { if autoplay { refill() } } }
+    public var autoplay = true {
+        didSet {
+            guard autoplay != oldValue else { return }
+            if !autoplay { queue.discardAutoplay() }
+            changed()
+        }
+    }
     public let sleepTimer: SleepTimer
 
     /// Seconds waited before each new try at a song the network cut off.
@@ -176,6 +182,8 @@ public final class Player {
     private static let longSongResumeMinMs = 30_000
     private static let longSongEndMarginMs = 10_000
     private static let maxLongSongEntries = 100
+    /// kMostSkippedInARow in src/playback/PlaybackController.cpp
+    private static let mostSkippedInARow = 20
 
     private var crossfadeOverride: Int?
     private var metadataVersion = 0
@@ -195,6 +203,9 @@ public final class Player {
     /// Played to its end while paused: the next one is due.
     @ObservationIgnored private var finished = false
     @ObservationIgnored private var failures = 0
+    /// The current song was reached by going back: so is the one before it,
+    /// should it not be playable.
+    @ObservationIgnored private var steppingBack = false
     @ObservationIgnored private var retries = 0
     @ObservationIgnored private var soundingSince: Date?
     @ObservationIgnored private var loadingTask: Task<Void, Never>?
@@ -605,7 +616,9 @@ public final class Player {
     // MARK: Core track loading
 
     /// Makes the queue's current item the player's song.
-    private func loadCurrent(autoplaying: Bool, initialPositionMs: Int = 0, crossfadeDurationMs: Int = 0) {
+    private func loadCurrent(autoplaying: Bool, initialPositionMs: Int = 0, crossfadeDurationMs: Int = 0,
+                             steppingBack: Bool = false) {
+        self.steppingBack = steppingBack
         if let previous = current {
             rememberLongSongPosition(previous, positionMs: positionMs, durationMs: durationMs)
         }
@@ -730,12 +743,12 @@ public final class Player {
             } catch {
                 guard let self, self.generation == ticket, !(error is CancellationError) else { return }
                 self.reconnecting = false
-                self.stopped(by: error as? PlaybackProblem ?? .failed)
+                self.stopped(by: error as? PlaybackProblem ?? .failed, crossfadeDurationMs: crossfadeDurationMs)
             }
         }
     }
 
-    private func stopped(by found: PlaybackProblem) {
+    private func stopped(by found: PlaybackProblem, crossfadeDurationMs: Int = 0) {
         switch found {
         case .superseded where retries < Self.retryDelays.count, .signInRequired where retries == 0:
             // Another account or output replaced the one the song came through.
@@ -751,13 +764,7 @@ public final class Player {
             return
         case .unavailable:
             failures += 1
-            // Skip past a song that cannot be had, but never round and round.
-            if failures < 3 && queue.advance(natural: false, mode: currentShuffleMode(),
-                                             trackInfo: shuffleTrackInfo(), playStats: currentPlayStats(),
-                                             now: now()) != nil {
-                loadCurrent(autoplaying: true)
-                return
-            }
+            if skipUnavailable(crossfadeDurationMs: crossfadeDurationMs) { return }
             problem = found
         case .refused:
             // Without an account the service stops early. That is its rule.
@@ -770,6 +777,22 @@ public final class Player {
         reconnecting = false
         engine.pause()
         state = .failed
+    }
+
+    /// Skips past a song that cannot be had, but never round and round. It is
+    /// left out of the history, as it never played.
+    private func skipUnavailable(crossfadeDurationMs: Int) -> Bool {
+        let most = queue.repeatMode == .all ? min(queue.lapCount, Self.mostSkippedInARow) : Self.mostSkippedInARow
+        guard failures < most else { return false }
+        if steppingBack && queue.back(heard: false) != nil {
+            loadCurrent(autoplaying: true, steppingBack: true)
+            return true
+        }
+        guard queue.advance(natural: false, heard: false, mode: currentShuffleMode(), trackInfo: shuffleTrackInfo(),
+                            playStats: currentPlayStats(), now: now()) != nil else { return false }
+        // What it was to fade out of still plays, and fades into the next.
+        loadCurrent(autoplaying: true, crossfadeDurationMs: crossfadeDurationMs)
+        return true
     }
 
     private func preloadNext() {
@@ -944,7 +967,7 @@ public final class Player {
             if let current { forgetLongSongPosition(current) }
             seek(ms: 0)
         } else if queue.back() != nil {
-            loadCurrent(autoplaying: state != .paused)
+            loadCurrent(autoplaying: state != .paused, steppingBack: true)
         }
     }
 
@@ -1136,7 +1159,8 @@ public final class Player {
             if state == .playing { stopped(by: .superseded) }
             return
         }
-        if status.durationMs > 0 && durationMs == 0 { durationMs = status.durationMs }
+        // The stream knows better than what was said of the song.
+        if status.durationMs > 0 && durationMs != status.durationMs { durationMs = status.durationMs }
         let position = max(0, durationMs > 0 ? min(status.positionMs, durationMs) : status.positionMs)
         if position != positionMs {
             positionMs = position
