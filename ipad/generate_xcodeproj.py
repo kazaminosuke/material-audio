@@ -115,7 +115,7 @@ target_settings += (
     f' "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "{core}/aarch64-apple-ios/release";'
     f' "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "{core}/aarch64-apple-ios-sim/release";'
     ' "ARCHS[sdk=iphonesimulator*]" = arm64;'
-    ' OTHER_LDFLAGS = "-lspotify_core -lc++ -framework AudioToolbox -framework CoreAudio'
+    ' OTHER_LDFLAGS = "-lspotify_core -framework AudioToolbox -framework CoreAudio'
     ' -framework CoreFoundation -framework Security -framework SystemConfiguration";')
 target = ident("target")
 project_list = configurations("project", base)
@@ -152,7 +152,7 @@ testables = "\n".join(f'''         <TestableReference skipped="NO">
          </TestableReference>''' for name in tested)
 scheme = f'''<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="1600" version="1.7">
-   <BuildAction parallelizeBuildables="NO" buildImplicitDependencies="NO">
+   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
       <BuildActionEntries>
          <BuildActionEntry buildForRunning="YES" buildForArchiving="YES" buildForTesting="YES">
             {reference}

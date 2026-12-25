@@ -44,24 +44,39 @@ struct MaterialAudioApp: App {
         let engine = CorePlaybackEngine(bridge: bridge, fileURL: { [weak localFiles] in localFiles?.url(of: $0) })
         let aligner = PCLyricsAligner { try await NetworkStream.open(host: $0, port: $1) }
 
+        var catalog: any CatalogService = YouTubeCatalog(bridge: bridge)
+        var session: any SessionHost = bridge
+        var secrets: any SecretStore = KeychainSecrets()
+        var pairing: any PairingSource = KeychainPairingSource()
+        var lastFmSecrets: any SecretStore = KeychainSecrets(service: "org.swiftify.materialaudio.lastfm")
+        #if DEBUG
+        if DemoLibrary.wanted {
+            catalog = DemoCatalog(signedIn: DemoLibrary.signedIn, folder: directory)
+            session = DemoSession()
+            secrets = DemoSecrets(signedIn: DemoLibrary.signedIn)
+            pairing = DemoPairing()
+            lastFmSecrets = DemoSecrets()
+        }
+        #endif
+
         let model = AppModel(
             directory: directory,
             cacheDirectory: cacheDirectory,
             settings: settings,
             errors: errors,
             localFiles: localFiles,
-            catalog: YouTubeCatalog(bridge: bridge),
+            catalog: catalog,
             engine: engine,
             soundOutput: bridge,
             analysisSource: bridge,
             lyricsProvider: CoreLyricsProviderClient(bridge: bridge),
-            session: bridge,
-            secrets: KeychainSecrets(),
+            session: session,
+            secrets: secrets,
             aligner: aligner,
-            pairing: KeychainPairingSource(),
+            pairing: pairing,
             audioSource: CoreAudioExtractor(bridge: bridge),
             lastFmService: bridge,
-            lastFmSecrets: KeychainSecrets(service: "org.swiftify.materialaudio.lastfm")
+            lastFmSecrets: lastFmSecrets
         )
 
         let ui = UiState()

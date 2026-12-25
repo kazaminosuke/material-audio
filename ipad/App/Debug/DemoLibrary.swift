@@ -8,6 +8,8 @@ import Foundation
 enum DemoLibrary {
     private static let environment = ProcessInfo.processInfo.environment
     static var wanted: Bool { environment["MATERIAL_AUDIO_DEMO"] != nil }
+    /// With an account and pages to open (DemoCatalog); else as with no network.
+    static var signedIn: Bool { environment["MATERIAL_AUDIO_DEMO_ACCOUNT"] != nil }
 
     static let firstTitle = "メイドノココロハ アヤツリドール"
 
@@ -34,6 +36,8 @@ enum DemoLibrary {
         settings.language = "ja"
         settings.lyricsReading = .furigana
         settings.externalLyricsEnabled = false
+        settings.artistInfoAsked = true
+        if environment["MATERIAL_AUDIO_DEMO_DARK"] != nil { settings.themeMode = .dark }
     }
 
     /// Adds the songs, plays the first, and opens what `MATERIAL_AUDIO_DEMO` names.
@@ -58,7 +62,19 @@ enum DemoLibrary {
         case "smart": ui.show(.smartPlaylists)
         case "panel": ui.openPanel(parts.count > 1 ? parts[1] : "queue", settings: app.settings)
         case "rules": ui.dialog = .smartPlaylist(id: nil, template: nil)
-        case "search": ui.show(.search)
+        case "search":
+            ui.show(.search)
+            if parts.count > 1 { app.search.query = parts[1] }
+        case "liked": ui.show(.likedSongs)
+        case "albums": ui.show(.albums)
+        case "artists": ui.show(.artists)
+        case "history": ui.show(.history)
+        case "playlists": ui.show(.playlists)
+        case "album": ui.open(.album(Card(kind: .album, id: "demo-album-1", title: "")))
+        case "artist": ui.open(.artist(Card(kind: .artist, id: "demo-artist-1", title: "")))
+        case "playlist":
+            ui.open(.playlist(Card(kind: .playlist, id: parts.count > 1 ? parts[1] : "demo-playlist-1", title: "")))
+        case "dialog": ui.dialog = dialog(parts.count > 1 ? parts[1] : "", tracks.first)
         case "settings": ui.openSettings(parts.count > 1 ? parts[1] : nil)
         case "immersive":
             ui.openImmersive(parts.count > 1 ? parts[1] : "artwork", settings: app.settings)
@@ -68,6 +84,22 @@ enum DemoLibrary {
                 ui.dialog = parts[2] == "tools" ? .lyricsTools : .settings
             }
         default: break
+        }
+    }
+
+    private static func dialog(_ name: String, _ song: Track?) -> UiState.Dialog? {
+        switch name {
+        case "finder": .lyricsFinder
+        case "editor": .lyricsEditor(line: 2)
+        case "tools": .lyricsTools
+        case "profile": .playbackProfile(id: "playlist:demo", name: DemoCatalog.longTitle)
+        case "playlist": .newPlaylist(first: nil)
+        case "track": song.map { .editTrack($0) }
+        case "eq": .saveEqPreset
+        case "signin": .signIn
+        case "pair": .pairPC
+        case "speaker": .speaker
+        default: nil
         }
     }
 
