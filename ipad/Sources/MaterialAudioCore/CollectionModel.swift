@@ -292,10 +292,11 @@ public final class CollectionModel {
         busy = true
         actionTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.busy = false }
+            defer { if !Task.isCancelled { self.busy = false } }
             do {
                 _ = try await self.catalog.performAction(.moveInPlaylist(id: c.id, itemID: itemID, beforeItemID: beforeItemID))
             } catch {
+                guard !Task.isCancelled else { return }
                 self.songs = previous
                 self.errors.show(tr("Could not reorder the playlist."))
             }
@@ -324,11 +325,13 @@ public final class CollectionModel {
                 busy = true
                 actionTask = Task { [weak self] in
                     guard let self else { return }
-                    defer { self.busy = false }
+                    defer { if !Task.isCancelled { self.busy = false } }
                     do {
                         _ = try await self.catalog.performAction(.removeFromPlaylist(id: c.id, videoID: videoID, itemID: itemID))
+                        guard !Task.isCancelled else { return }
                         self.updateCardSongCount(self.songs.count)
                     } catch {
+                        guard !Task.isCancelled else { return }
                         self.songs = previous
                         self.errors.show(tr("Could not remove from the playlist."))
                     }
@@ -348,11 +351,13 @@ public final class CollectionModel {
             saved = next
             actionTask = Task { [weak self] in
                 guard let self else { return }
-                defer { self.busy = false }
+                defer { if !Task.isCancelled { self.busy = false } }
                 do {
                     _ = try await self.catalog.performAction(.saveAlbum(id: c.id, next))
+                    guard !Task.isCancelled else { return }
                     self.library?.applyAlbumSaved(c, saved: next)
                 } catch {
+                    guard !Task.isCancelled else { return }
                     self.saved = current
                     self.errors.show(tr("Could not update your library."))
                 }
@@ -362,11 +367,13 @@ public final class CollectionModel {
             saved = next
             actionTask = Task { [weak self] in
                 guard let self else { return }
-                defer { self.busy = false }
+                defer { if !Task.isCancelled { self.busy = false } }
                 do {
                     _ = try await self.catalog.performAction(.savePlaylist(id: c.id, next))
+                    guard !Task.isCancelled else { return }
                     self.library?.applyPlaylistSaved(c, saved: next)
                 } catch {
+                    guard !Task.isCancelled else { return }
                     self.saved = current
                     self.errors.show(tr("Could not update your library."))
                 }
@@ -383,11 +390,13 @@ public final class CollectionModel {
         subscribed = next
         actionTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.busy = false }
+            defer { if !Task.isCancelled { self.busy = false } }
             do {
                 _ = try await self.catalog.performAction(.subscribe(artistID: c.id, next))
+                guard !Task.isCancelled else { return }
                 self.library?.applyArtistSubscribed(c, subscribed: next)
             } catch {
+                guard !Task.isCancelled else { return }
                 self.subscribed = current
                 self.errors.show(tr("Could not update your library."))
             }
@@ -407,10 +416,11 @@ public final class CollectionModel {
         busy = true
         actionTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.busy = false }
+            defer { if !Task.isCancelled { self.busy = false } }
             do {
                 _ = try await self.catalog.performAction(.removeFromHistory(token: token))
             } catch {
+                guard !Task.isCancelled else { return }
                 self.songs = previous
                 self.errors.show(tr("Could not remove from history."))
             }
@@ -492,13 +502,14 @@ public final class CollectionModel {
         loaded = false
         loading = false
         loadingMore = false
+        loadingReleases = false
         failed = false
         busy = false
         continuation = nil
         saved = nil
         subscribed = nil
         editable = false
-        if page == .likedSongs || page == .savedSongs || page == .history {
+        if page == .likedSongs || page == .savedSongs || page == .history || card?.owned == true {
             songs = []
         }
     }

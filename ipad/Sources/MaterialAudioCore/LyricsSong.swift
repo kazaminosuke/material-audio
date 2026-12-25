@@ -205,6 +205,11 @@ public final class SongLyrics {
     @ObservationIgnored private var prefetchKeys: [String] = []
     @ObservationIgnored private var loadGeneration: UInt64 = 0
     @ObservationIgnored private var upcomingWindow: [Track] = []
+    /// The other sources go by the length, which was not known yet.
+    @ObservationIgnored private var awaitsDuration = false
+    @ObservationIgnored private var pruned = false
+    /// For tests.
+    @ObservationIgnored var retryDelay: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(2)) }
 
     public init(settings: Settings,
                 store: LyricsStore,
@@ -324,6 +329,10 @@ public final class SongLyrics {
         upcomingWindow = upcoming
         updateActiveLine()
         if playing && awaitsPlay { reload() }
+        if liveDurationMs > 0 && awaitsDuration && !loading && !pending && !synchronized && !hasLocal && !previewing {
+            awaitsDuration = false
+            if settings.externalLyricsEnabled { reload() }
+        }
         if durationChanged { onDurationChanged?() }
         if playStateChanged {
             onPlaybackStateChanged?()
@@ -477,6 +486,7 @@ public final class SongLyrics {
         message = ""
         requestFailed = false
         retrying = false
+        awaitsDuration = false
         hasLocal = store.hasLocalLyrics(for: track.id)
         loading = true
         pending = true
@@ -534,6 +544,44 @@ public final class SongLyrics {
         var reply = ""
         var durationMs = 0
         var settled = true
+        /// a trouble that may be over in a moment
+        var retryable = false
+
+        mutating func failed(_ error: Error) {
+            retryable = (settled || retryable) && (error as? CoreError)?.catalogError == .unreachable
+            settled = false
+        }
+    }
+
+    private func cached(_ key: String, trackID: String, durationMs: Int) -> FetchOutcome? {
+        guard let kept = store.loadCached(key: key, trackID: trackID) else { return nil }
+        let total = max(durationMs, kept.durationMs)
+        let found = kept.fromExternal ? Lyrics.fromLrclib(Data(kept.reply.utf8), durationMs: total)
+            : Lyrics.fromYoutubeMusic(Data(kept.reply.utf8))
+        // The poorer they are, the sooner there may be better ones.
+        let hours: Double
+        if let found, found.synchronized {
+            hours = found.lines.contains { $0.words.count > 1 } ? 60 * 24 : 7 * 24
+        } else {
+            hours = found == nil ? 12 : 2 * 24
+        }
+        guard Date().timeIntervalSince1970 - kept.cachedAt <= hours * 3600 else { return nil }
+        return FetchOutcome(lyrics: found, fromExternal: kept.fromExternal, reply: kept.reply, durationMs: total)
+    }
+
+    /// Not what a source that failed left to be desired: the next lookup seeks
+    /// better ones. A song without any is not asked about each time it plays.
+    private func remember(_ outcome: FetchOutcome, track: Track, providers: [String]) {
+        guard outcome.settled else { return }
+        if !pruned {
+            pruned = true
+            Task.detached(priority: .utility) { [store] in store.pruneCache() }
+        }
+        let none = outcome.lyrics == nil
+        store.saveCached(LyricsStore.CachedEntry(
+            key: cacheKey(for: track, providers: providers, durationMs: outcome.durationMs), track: track,
+            reply: none ? "{}" : outcome.reply, fromExternal: none || outcome.fromExternal, durationMs: outcome.durationMs
+        ))
     }
 
     private func runLoad(track: Track, ticket: UInt64) async {
@@ -594,12 +642,8 @@ public final class SongLyrics {
         var outcome = FetchOutcome(durationMs: duration)
         if !track.isLocalFile || !providers.isEmpty {
             let key = cacheKey(for: track, providers: providers, durationMs: duration)
-            if let cached = store.loadCached(key: key, trackID: track.id) {
-                let parsed = cached.fromExternal
-                    ? Lyrics.fromLrclib(Data(cached.reply.utf8), durationMs: max(duration, cached.durationMs))
-                    : Lyrics.fromYoutubeMusic(Data(cached.reply.utf8))
-                outcome = FetchOutcome(lyrics: parsed, fromExternal: cached.fromExternal,
-                                       reply: cached.reply, durationMs: max(duration, cached.durationMs), settled: true)
+            if let kept = cached(key, trackID: track.id, durationMs: duration) {
+                outcome = kept
             } else {
                 outcome = await fetchRemote(track: track, durationMs: duration, providers: providers, early: { [weak self] earlyLyrics in
                     guard let self, !isStale() else { return }
@@ -609,13 +653,21 @@ public final class SongLyrics {
                     self.applyLoaded(ready, isLocal: false, failed: false, stillPending: true)
                 })
                 if isStale() { return }
-                if !outcome.reply.isEmpty {
-                    store.saveCached(LyricsStore.CachedEntry(
-                        key: key, track: track, reply: outcome.reply,
-                        fromExternal: outcome.fromExternal, durationMs: outcome.durationMs
-                    ))
+                if outcome.retryable && outcome.lyrics == nil && embedded == nil && settings.lyricsTimingMode != .off {
+                    retrying = true
+                    onPreparedChanged?()
+                    try? await retryDelay()
+                    if isStale() { return }
+                    retrying = false
+                    onPreparedChanged?()
+                    if isPlaying && !isTrackLoading {
+                        outcome = await fetchRemote(track: track, durationMs: duration, providers: providers, early: nil)
+                        if isStale() { return }
+                    }
                 }
+                remember(outcome, track: track, providers: providers)
             }
+            awaitsDuration = outcome.durationMs <= 0 && !providers.isEmpty && outcome.lyrics?.synchronized != true
             if let embedded, outcome.lyrics == nil || !(outcome.lyrics?.synchronized ?? false) {
                 outcome.lyrics = embedded
                 outcome.fromExternal = false
@@ -642,32 +694,36 @@ public final class SongLyrics {
     private func fetchRemote(track: Track, durationMs: Int, providers: [String],
                              early: (@MainActor (Lyrics) -> Void)?) async -> FetchOutcome {
         var native: Lyrics?
-        var nativeReply = ""
-        var settled = true
+        var found = FetchOutcome()
 
         if let videoID = track.videoID {
             do {
                 let reply = try await providerClient.youtubeLyrics(videoID: videoID)
                 if let parsed = Lyrics.fromYoutubeMusic(Data(reply.utf8)) {
                     native = parsed
-                    nativeReply = reply
+                    found.reply = reply
                     if parsed.language.isEmpty {
                         native?.language = Lyrics.languageOf(parsed.lines.map(\.text))
                     }
                     if let native { early?(native) }
                 }
             } catch {
-                settled = false
+                found.failed(error)
             }
         }
         if Task.isCancelled { return FetchOutcome(settled: false) }
+        found.lyrics = native
+        // It may have become known meanwhile.
+        let durationMs = durationMs > 0 || currentTrack?.id != track.id ? durationMs : liveDurationMs
+        found.durationMs = durationMs
 
         let needsExternal = !providers.isEmpty && (
             native == nil
             || !(native?.synchronized ?? false)
             || (settings.wordLyrics && native?.timing != .word)
         )
-        if needsExternal && !track.title.isEmpty && !track.artist.isEmpty && durationMs > 0 {
+        if needsExternal && !track.title.isEmpty && !track.artist.isEmpty
+            && (durationMs > 0 || (track.videoID != nil && native?.synchronized != true)) {
             let knownLines = native?.lines.filter { !$0.rest }.map {
                 ExternalLyricsQuery.KnownLine(text: $0.text, startMs: $0.startMs)
             }
@@ -681,21 +737,25 @@ public final class SongLyrics {
                 knownLines: knownLines,
                 knownTimed: native?.synchronized ?? false
             )
-            if let reply = try? await providerClient.externalLyrics(query: query),
-               var external = Lyrics.fromLrclib(Data(reply.utf8), durationMs: durationMs) {
-                if external.language.isEmpty {
-                    external.language = Lyrics.languageOf(external.lines.map(\.text))
+            do {
+                let reply = try await providerClient.externalLyrics(query: query)
+                if var external = Lyrics.fromLrclib(Data(reply.utf8), durationMs: durationMs) {
+                    if external.language.isEmpty {
+                        external.language = Lyrics.languageOf(external.lines.map(\.text))
+                    }
+                    let replacesNative = native == nil
+                        || (external.synchronized && (!(native?.synchronized ?? false) || (settings.wordLyrics && external.timing == .word)))
+                    if replacesNative {
+                        found.lyrics = external
+                        found.fromExternal = true
+                        found.reply = reply
+                    }
                 }
-                let replacesNative = native == nil
-                    || (external.synchronized && (!(native?.synchronized ?? false) || (settings.wordLyrics && external.timing == .word)))
-                if replacesNative {
-                    return FetchOutcome(lyrics: external, fromExternal: true, reply: reply,
-                                        durationMs: durationMs, settled: true)
-                }
+            } catch {
+                found.failed(error)
             }
         }
-        return FetchOutcome(lyrics: native, fromExternal: false, reply: nativeReply,
-                            durationMs: durationMs, settled: settled)
+        return found
     }
 
     private func applyLoaded(_ lyrics: Lyrics?, isLocal: Bool, failed: Bool, stillPending: Bool = false) {
@@ -765,7 +825,8 @@ public final class SongLyrics {
         }
     }
 
-    private func runPrefetch(_ tracks: [Track]) async {
+    private func runPrefetch(_ tracks: [Track], again: Bool = false) async {
+        var later: [Track] = []
         for track in tracks {
             if Task.isCancelled { return }
             updateLookup(trackID: track.id, state: .fetching)
@@ -775,7 +836,8 @@ public final class SongLyrics {
             }
             let providers = activeProviders(for: track)
             var found: Lyrics?
-            var fromExternal = false
+            var inside: Lyrics?
+            var outcome = FetchOutcome()
             if track.isLocalFile, let file = fileURLProvider(track) {
                 found = Self.sidecarBeside(file, durationMs: track.durationMs)
                 if found == nil {
@@ -785,42 +847,51 @@ public final class SongLyrics {
                     if Task.isCancelled { return }
                     if let raw {
                         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                        found = trimmed.hasPrefix("<") ? Lyrics.fromTtml(raw) : Lyrics.fromLrc(raw, durationMs: track.durationMs)
-                        found?.provider = Lyrics.musicFileProvider
+                        inside = trimmed.hasPrefix("<") ? Lyrics.fromTtml(raw) : Lyrics.fromLrc(raw, durationMs: track.durationMs)
+                        inside?.provider = Lyrics.musicFileProvider
+                        if inside?.synchronized == true || providers.isEmpty { found = inside }
                     }
                 }
             }
             if found == nil && (!track.isLocalFile || !providers.isEmpty) {
                 let key = cacheKey(for: track, providers: providers, durationMs: track.durationMs)
-                if let cached = store.loadCached(key: key, trackID: track.id) {
-                    found = cached.fromExternal
-                        ? Lyrics.fromLrclib(Data(cached.reply.utf8), durationMs: track.durationMs)
-                        : Lyrics.fromYoutubeMusic(Data(cached.reply.utf8))
-                    fromExternal = cached.fromExternal
+                if let kept = cached(key, trackID: track.id, durationMs: track.durationMs) {
+                    outcome = kept
                 } else {
-                    let outcome = await fetchRemote(track: track, durationMs: track.durationMs,
-                                                    providers: providers, early: nil)
+                    outcome = await fetchRemote(track: track, durationMs: track.durationMs,
+                                                providers: providers, early: nil)
                     if Task.isCancelled { return }
-                    found = outcome.lyrics
-                    fromExternal = outcome.fromExternal
-                    if !outcome.reply.isEmpty {
-                        store.saveCached(LyricsStore.CachedEntry(
-                            key: key, track: track, reply: outcome.reply,
-                            fromExternal: outcome.fromExternal, durationMs: outcome.durationMs
-                        ))
-                    }
+                    remember(outcome, track: track, providers: providers)
                 }
+                if let inside, outcome.lyrics?.synchronized != true {
+                    outcome.lyrics = inside
+                    outcome.fromExternal = false
+                }
+                found = outcome.lyrics
             }
             guard var ready = found else {
-                updateLookup(trackID: track.id, state: .missing)
+                if outcome.retryable && !again && settings.lyricsTimingMode != .off {
+                    later.append(track)
+                    updateLookup(trackID: track.id, state: .retrying)
+                } else {
+                    updateLookup(trackID: track.id, state: outcome.settled ? .missing : .failed)
+                }
                 continue
             }
-            if fromExternal { ready.dropCredits(title: track.title, artists: track.artist) }
+            if outcome.fromExternal { ready.dropCredits(title: track.title, artists: track.artist) }
             if ready.language.isEmpty { ready.language = Lyrics.languageOf(ready.lines.map(\.text)) }
             ready.markRests(durationMs: max(0, track.durationMs))
             prepared.append(PreparedEntry(track: track, lyrics: ready))
+            // One tried again comes after songs that follow it.
+            let place = Dictionary(prefetchKeys.enumerated().map { ($1, $0) }, uniquingKeysWith: { $1 })
+            prepared.sort {
+                place["\($0.track.id)|\($0.track.durationMs)", default: .max] < place["\($1.track.id)|\($1.track.durationMs)", default: .max]
+            }
             updateLookup(trackID: track.id, state: .ready)
         }
+        // The rest of the window goes before the one more try.
+        guard !later.isEmpty, (try? await retryDelay()) != nil else { return }
+        await runPrefetch(later, again: true)
     }
 
     private func updateLookup(trackID: String, state: LookupStatus.State) {

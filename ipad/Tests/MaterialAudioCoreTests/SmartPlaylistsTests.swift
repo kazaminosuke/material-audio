@@ -76,6 +76,13 @@ final class SmartPlaylistsTests: XCTestCase {
         XCTAssertEqual(r1.count, 2)
     }
 
+    func testAHugeNumberInARuleIsReadable() throws {
+        let rule = try JSONDecoder().decode(SmartPlaylist.Rule.self, from: Data(#"{"field":"plays","value":1e300}"#.utf8))
+        XCTAssertEqual(Double(rule.value), 1e300)
+        let small = try JSONDecoder().decode(SmartPlaylist.Rule.self, from: Data(#"{"field":"plays","value":5.0}"#.utf8))
+        XCTAssertEqual(small.value, "5")
+    }
+
     func testPersistencePreviewTemplatesAndCorruptFileProtection() throws {
         let dir = libraryTempDirectory()
         let history = PlayHistory(fileURL: nil)

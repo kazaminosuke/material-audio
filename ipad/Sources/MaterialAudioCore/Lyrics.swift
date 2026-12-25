@@ -135,7 +135,10 @@ public struct Lyrics: Codable, Hashable, Sendable {
         try c.encode(originalVersion, forKey: .originalVersion)
     }
 
+    /// as many as can be timed
     public static let maxLines = 512
+    /// as many as the editor writes
+    static let maxReadLines = LyricsEditor.maxLines
     public static let sidecarLimit = 512 * 1024
     static let maxTimeMs = Int(UInt32.max) - 5000
     static let ttmlFileProvider = "TTML file"
@@ -286,7 +289,7 @@ public struct Lyrics: Codable, Hashable, Sendable {
                 if !line.isEmpty && !tagged { plain.append(LyricLine(text: line)) }
                 continue
             }
-            let (words, stripped, finalStamp) = enhanced(rest)
+            let (words, stripped, finalStamp) = enhanced(rest, start: starts[0])
             for start in starts {
                 let shift = starts.count > 1 ? start - starts[0] : 0
                 let moved = words.map {
@@ -301,13 +304,13 @@ public struct Lyrics: Codable, Hashable, Sendable {
             }
         }
         if timed.isEmpty {
-            let lines = Array(plain.prefix(maxLines))
+            let lines = Array(plain.prefix(maxReadLines))
             guard !lines.isEmpty else { return nil }
             if requireSung && !lines.contains(where: \.isSung) { return nil }
             return Lyrics(lines: lines, synchronized: false)
         }
         var lines = timed.sorted { ($0.line.startMs, $0.order) < ($1.line.startMs, $1.order) }
-            .prefix(maxLines).map(\.line)
+            .prefix(maxReadLines).map(\.line)
         // A positive [offset:] brings the lyrics earlier.
         if offset != 0 {
             for i in lines.indices {
@@ -321,15 +324,10 @@ public struct Lyrics: Codable, Hashable, Sendable {
                 }
             }
         }
-        for i in lines.indices {
-            let next = i + 1 < lines.count ? lines[i + 1].startMs : max(durationMs, lines[i].startMs + 4000)
-            if lines[i].endMs <= lines[i].startMs { lines[i].endMs = max(lines[i].startMs, next) }
-            for j in lines[i].words.indices where lines[i].words[j].endMs <= lines[i].words[j].startMs {
-                lines[i].words[j].endMs = j + 1 < lines[i].words.count ? lines[i].words[j + 1].startMs : lines[i].endMs
-            }
-        }
         if requireSung && !lines.contains(where: \.isSung) { return nil }
-        return Lyrics(lines: lines, synchronized: true)
+        var lyrics = Lyrics(lines: lines, synchronized: true)
+        finish(&lyrics, durationMs: durationMs, fallbackDurationMs: 4000)
+        return lyrics
     }
 
     /// "01:02.50", "01:02:50", or "1:02" in milliseconds.
@@ -351,10 +349,14 @@ public struct Lyrics: Codable, Hashable, Sendable {
         return minutes * 60_000 + Int((seconds * 1000).rounded())
     }
 
-    private static func enhanced(_ text: Substring) -> (words: [LyricWord], text: String, end: Int?) {
+    private static func enhanced(_ text: Substring, start: Int) -> (words: [LyricWord], text: String, end: Int?) {
+        func lead(_ text: some StringProtocol) -> Int {
+            text.unicodeScalars.prefix { CharacterSet.whitespaces.contains($0) }.reduce(0) { $0 + UTF16.width($1) }
+        }
         var out = ""
         var words: [LyricWord] = []
         var pending: Int?
+        var previous = start
         var rest = text
         var sawStamp = false
         func flush(_ piece: Substring) {
@@ -362,13 +364,15 @@ public struct Lyrics: Codable, Hashable, Sendable {
             out += piece
             let trimmed = piece.trimmingCharacters(in: .whitespaces)
             if let stamp = pending, !trimmed.isEmpty {
-                let lead = piece.prefix { $0 == " " }.utf16.count
-                words.append(LyricWord(startMs: stamp, endMs: 0, at: start + lead, length: trimmed.utf16.count))
+                words.append(LyricWord(startMs: stamp, endMs: 0, at: start + lead(piece), length: trimmed.utf16.count))
                 pending = nil
             }
         }
         while let open = rest.firstIndex(of: "<"), let close = rest[open...].firstIndex(of: ">"),
-              let stamp = milliseconds(rest[rest.index(after: open) ..< close]) {
+              let written = milliseconds(rest[rest.index(after: open) ..< close]) {
+            // never before its line or the word ahead of it
+            let stamp = max(previous, written)
+            previous = stamp
             flush(rest[..<open])
             if !words.isEmpty && words[words.count - 1].endMs == 0 { words[words.count - 1].endMs = stamp }
             pending = stamp
@@ -376,8 +380,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
             rest = rest[rest.index(after: close)...]
         }
         flush(rest)
-        let lead = out.prefix { $0 == " " }.utf16.count
-        for i in words.indices { words[i].at -= lead }
+        let outer = lead(out)
+        for i in words.indices { words[i].at -= outer }
         return (words, out.trimmingCharacters(in: .whitespaces), sawStamp ? pending : nil)
     }
 

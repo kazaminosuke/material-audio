@@ -88,11 +88,13 @@ public final class PCLink {
             awaitingApproval = false
             await account.signIn(session)
             problem = account.problem
+            return account.isSignedIn && problem.isEmpty
         } catch is CancellationError {
         } catch {
             problem = Self.explanation(of: error, port: port)
         }
-        return account.isSignedIn && problem.isEmpty
+        // An account from before may still be signed in.
+        return false
     }
 
     /// Stop asking. The PC takes its question away too.

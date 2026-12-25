@@ -16,6 +16,63 @@ final class LocalFilesTests: XCTestCase {
         }
     }
 
+    /// Every update and new signature may put the app's data somewhere else.
+    func testMusicSurvivesAMoveOfTheAppsContainer() async throws {
+        let containers = libraryTempDirectory().appendingPathComponent("Containers/Data/Application", isDirectory: true)
+        let before = containers.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let after = containers.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let other = containers.appendingPathComponent(UUID().uuidString).appendingPathComponent("Documents/x.flac")
+        let inside = "Library/Application Support/MaterialAudio"
+        let manager = FileManager.default
+        try manager.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([9]).write(to: other)
+
+        do {
+            let directory = before.appendingPathComponent(inside, isDirectory: true)
+            let files = LocalFiles(directory: directory, tagReader: fakeReader())
+            try manager.createDirectory(at: files.musicDirectory, withIntermediateDirectories: true)
+            try Data([1, 2, 3]).write(to: files.musicDirectory.appendingPathComponent("a song.flac"))
+            files.addSources([files.musicDirectory, other.deletingLastPathComponent()])
+            await files.waitForScan()
+            XCTAssertEqual(files.songs.count, 2)
+            let song = try XCTUnwrap(files.songs.first { $0.title == "a song" })
+            XCTAssertNotNil(files.createPlaylist(name: "Mine", description: "", coverJPEG: nil, first: song))
+            PlayHistory(directory: directory).record(song, startedAt: Date(), listenedMs: 60_000)
+            LyricsStore(directory: directory.appendingPathComponent("Lyrics")).setDelayMs(250, for: song.id)
+            // as it is for whoever updates to this version
+            try? manager.removeItem(at: directory.appendingPathComponent("container-id"))
+        }
+
+        for (from, to) in [(before, after), (after, before)] {
+            try manager.moveItem(at: from, to: to)
+            let directory = to.appendingPathComponent(inside, isDirectory: true)
+            let files = LocalFiles(directory: directory, tagReader: fakeReader())
+            let song = try XCTUnwrap(files.songs.first { $0.title == "a song" })
+            XCTAssertTrue(manager.fileExists(atPath: try XCTUnwrap(files.url(of: song)).path))
+            XCTAssertEqual(PlayHistory(directory: directory).records.map(\.track.id), [song.id])
+            XCTAssertEqual(LyricsStore(directory: directory.appendingPathComponent("Lyrics")).delayMs(for: song.id), 250)
+            files.rescan()
+            await files.waitForScan()
+            // the other app's folder has not moved
+            XCTAssertEqual(files.songs.count, 2)
+            XCTAssertEqual(files.allSongs.count, 2)
+        }
+    }
+
+    func testAnUnreadablePlaylistFileCostsNoSongs() throws {
+        let directory = libraryTempDirectory()
+        let copies = directory.appendingPathComponent("local-playlist-tracks/0123456789ab", isDirectory: true)
+        try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
+        let song = copies.appendingPathComponent("song.flac")
+        try Data([1]).write(to: song)
+        try Data("{\"version\":1,\"playl".utf8).write(to: directory.appendingPathComponent("local-playlists.json"))
+        let files = LocalFiles(directory: directory, tagReader: fakeReader())
+        XCTAssertTrue(files.playlists.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: song.path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("local-playlists.json.unreadable").path))
+    }
+
     func testSourcesDeduplicationScanningAndCaching() async throws {
         let dir = libraryTempDirectory()
         let rootFolder = dir.appendingPathComponent("MusicRoot", isDirectory: true)

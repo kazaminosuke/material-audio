@@ -16,7 +16,11 @@ public struct CoreError: Error, Equatable, Sendable {
         case "This song cannot be played.", "This item is unavailable on YouTube Music.": return .unavailable
         case "YouTube Music refused this request.", "YouTube Music stopped sending this song.": return .refused
         case "YouTube Music did not confirm the supplied signed-in session.": return .sessionExpired
-        default: return .failed
+        default:
+            // The core tells the reason too. Both pass by themselves.
+            if message.hasPrefix("YouTube Music returned HTTP 5")
+                || message.hasPrefix("temporary audio fetch failure: ") { return .unreachable }
+            return .failed
         }
     }
 }
@@ -71,7 +75,10 @@ public final class CoreBridge: @unchecked Sendable {
     }
 
     /// Run an asynchronous call. Cancelling withdraws reads the core can stop.
-    func call(_ start: (OpaquePointer, UInt64) -> Void) async throws -> String {
+    /// On the caller's actor: hopping off it, a pause made after a load could
+    /// reach the core before it.
+    func call(isolation: isolated (any Actor)? = #isolation,
+              _ start: (OpaquePointer, UInt64) -> Void) async throws -> String {
         try Task.checkCancellation()
         let id = lock.withLock { () -> UInt64 in
             nextID += 1

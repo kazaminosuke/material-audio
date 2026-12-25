@@ -339,10 +339,16 @@ public struct PCLyricsAligner: RemoteLyricsAligner {
                 let stream = try await connect(endpoint.host, endpoint.port)
                 defer { stream.close() }
                 // a read under way does not notice cancellation by itself
-                return try await withTaskCancellationHandler {
-                    try await work(stream)
-                } onCancel: {
-                    stream.close()
+                do {
+                    return try await withTaskCancellationHandler {
+                        try await work(stream)
+                    } onCancel: {
+                        stream.close()
+                    }
+                } catch {
+                    // The stream closed for that is no trouble with the PC.
+                    try Task.checkCancellation()
+                    throw error
                 }
             }
             group.addTask {

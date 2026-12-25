@@ -47,6 +47,67 @@ final class LibraryCoreTests: XCTestCase {
         XCTAssertFalse(library.homeHasMore)
     }
 
+    func testSwitchingTheAccountLeavesNothingOfTheOneBefore() async {
+        let (library, catalog, _, _, _, _) = makeRig()
+        let song = catalog.allTracks[0]
+        let first = Card(kind: .playlist, id: "PLfirst", title: "First", owned: true)
+        catalog.libraryPlaylists = [first]
+        catalog.setPage(CollectionPage(title: "Liked", tracks: [song]), for: .liked)
+        library.setSignedIn(true)
+        let liked = library.collection(.likedSongs)
+        liked.load()
+        await library.waitForCollections()
+        await liked.waitForLoad()
+        XCTAssertTrue(library.isLiked(song))
+        XCTAssertEqual(library.accountPlaylists.map(\.id), ["PLfirst"])
+
+        catalog.libraryPlaylists = []
+        catalog.setPage(CollectionPage(title: "Liked", tracks: []), for: .liked)
+        library.setSignedIn(true)
+        XCTAssertTrue(library.accountPlaylists.isEmpty)
+        await library.waitForCollections()
+        await library.waitForHome()
+        await liked.waitForLoad()
+        XCTAssertTrue(library.accountPlaylists.isEmpty)
+        XCTAssertTrue(liked.songs.isEmpty)
+        XCTAssertFalse(library.isLiked(song))
+
+        // Nor what was recommended to it, should the next Home not arrive.
+        XCTAssertFalse(library.recommendedSongs.isEmpty)
+        catalog.failure = .unreachable
+        library.setSignedIn(false)
+        await library.waitForHome()
+        XCTAssertTrue(library.recommendedSongs.isEmpty)
+        XCTAssertTrue(library.homeFailed)
+    }
+
+    func testSigningOutEndsWhatWasUnderWay() async {
+        let (library, catalog, _, _, errors, _) = makeRig()
+        let artist = Card(kind: .artist, id: "UC1", title: "Artist")
+        var page = CollectionPage(title: "Artist", tracks: [])
+        page.subscribed = false
+        page.albumsParams = "albums"
+        catalog.setPage(page, for: .artist("UC1"))
+        library.setSignedIn(true)
+        let model = library.collection(.artist(artist))
+        model.load()
+        await model.waitForLoad()
+        await library.waitForCollections()
+        await library.waitForHome()
+
+        catalog.delayMs = 200
+        model.loadAllReleases()
+        model.toggleSubscribed()
+        XCTAssertTrue(model.loadingReleases)
+        XCTAssertTrue(model.busy)
+        await Task.yield()
+        library.setSignedIn(false)
+        XCTAssertFalse(model.loadingReleases)
+        await model.waitForAction()
+        XCTAssertNil(model.subscribed)
+        XCTAssertEqual(errors.message, "")
+    }
+
     func testCollectionsPinsAndCanonicalCollectionCache() async {
         let (library, catalog, localFiles, smart, _, dir) = makeRig()
         let ytPlaylist = Card(kind: .playlist, id: "PLacct", title: "Account List", owned: true, songCount: -1)

@@ -290,10 +290,10 @@ public final class AppModel {
         // Account <-> Player / Library
         account.willSignOut = { [weak player] in
             guard let player else { return }
-            player.flushListen()
             if player.current?.videoID != nil {
                 player.pause()
             }
+            player.flushListen()
         }
         account.didChange = { [weak self] in
             guard let self else { return }

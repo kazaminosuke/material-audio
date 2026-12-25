@@ -28,6 +28,33 @@ final class CoreBridgeTests: XCTestCase {
         try await bridge.setSession("")
     }
 
+    func testServerTroubleIsWorthAnotherTry() {
+        for message in ["YouTube Music returned HTTP 503.", "temporary audio fetch failure: CDN returned HTTP 503"] {
+            XCTAssertEqual(CoreError(message).catalogError, .unreachable, message)
+        }
+        XCTAssertEqual(CoreError("YouTube Music returned HTTP 404.").catalogError, .failed)
+    }
+
+    /// What the player asks of the core and tells it directly must arrive in
+    /// the order it happened.
+    @MainActor
+    func testCallsReachTheCoreBeforeTheMainActorGoesOn() async throws {
+        let bridge = try XCTUnwrap(CoreBridge())
+        for _ in 0 ..< 200 {
+            var order: [String] = []
+            let load = Task { @MainActor in
+                _ = try? await bridge.call { handle, id in
+                    order.append("load")
+                    swiftify_core_youtube_request(handle, id, "{}")
+                }
+            }
+            await Task { @MainActor in order.append("pause") }.value
+            await load.value
+            XCTAssertEqual(order, ["load", "pause"])
+            guard order.first == "load" else { return }
+        }
+    }
+
     /// Skipping and leaving pages cancel at any moment, before the core knows
     /// the request too: every wait ends, once.
     func testCancelledRequestsAlwaysReturn() async throws {

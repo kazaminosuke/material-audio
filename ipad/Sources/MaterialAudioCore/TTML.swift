@@ -404,7 +404,7 @@ private final class TTMLReader: NSObject, XMLParserDelegate {
             }
             finished.alternate = !lineAgent.isEmpty && lineAgent != leadAgent && !groupAgents.contains(lineAgent)
             anyTimedLine = anyTimedLine || timedLine
-            if lines.count < Lyrics.maxLines {
+            if lines.count < Lyrics.maxReadLines {
                 lines.append(finished)
             }
         }
@@ -427,15 +427,15 @@ extension Lyrics {
 
     private static func xmlEscape(_ text: String) -> String {
         var out = ""
-        out.reserveCapacity(text.count)
-        for ch in text {
+        // by scalars: a mark behind one of these makes another character of it
+        for ch in text.unicodeScalars {
             switch ch {
             case "&": out += "&amp;"
             case "<": out += "&lt;"
             case ">": out += "&gt;"
             case "\"": out += "&quot;"
             case "'": out += "&apos;"
-            default: out.append(ch)
+            default: out.unicodeScalars.append(ch)
             }
         }
         return out

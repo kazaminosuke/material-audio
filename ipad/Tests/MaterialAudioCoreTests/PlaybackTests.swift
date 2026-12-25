@@ -21,6 +21,7 @@ private final class MockPlaybackEngine: PlaybackEngine {
     var streamInfoByTrack: [String: LoadedStreamInfo] = [:]
     var playing = false
     var positionMs = 0
+    var durationMs = 0
     var clockPositionOverride: Double?
     var ended = false
     var broken: PlaybackProblem?
@@ -50,7 +51,9 @@ private final class MockPlaybackEngine: PlaybackEngine {
     func resume() throws { playing = true }
     func seek(ms: Int) { positionMs = ms }
     func stop() { pause() }
-    func status() -> EngineStatus { EngineStatus(positionMs: positionMs, ended: ended, problem: broken) }
+    func status() -> EngineStatus {
+        EngineStatus(positionMs: positionMs, durationMs: durationMs, ended: ended, problem: broken)
+    }
     func clockPositionMs() -> Double? { clockPositionOverride }
     func preload(_ track: Track?) { preloaded = track?.id }
     func qualityChanged(_ quality: AudioQuality) { self.quality = quality }
@@ -273,6 +276,77 @@ final class PlayerTests: XCTestCase {
         player.togglePlayback()
         await player.waitForLoad()
         XCTAssertEqual(player.state, .playing)
+    }
+
+    func testManyUnavailableSongsInARowAreSkipped() async {
+        let (player, engine, _) = makePlayer()
+        player.autoplay = false
+        engine.refusing = Dictionary(uniqueKeysWithValues: tracks[1 ... 8].map { ($0.id, .unavailable) })
+        player.play(tracks)
+        await settle(player)
+        await finish(player, engine)
+        await settle(player)
+        XCTAssertEqual(player.current?.id, tracks[9].id)
+        XCTAssertEqual(player.state, .playing)
+        // What never played is no history.
+        XCTAssertEqual(player.previouslyPlayed.map(\.track.id), [tracks[0].id])
+    }
+
+    func testPreviousGoesBackPastAnUnavailableSong() async {
+        let (player, engine, _) = makePlayer()
+        player.autoplay = false
+        player.play(Array(tracks.prefix(4)))
+        await settle(player)
+        for _ in 0 ..< 2 { player.next(); await settle(player) }
+        XCTAssertEqual(player.current?.id, tracks[2].id)
+        engine.refusing = [tracks[1].id: .unavailable]
+        player.previous()
+        await settle(player)
+        XCTAssertEqual(player.current?.id, tracks[0].id)
+        XCTAssertEqual(player.state, .playing)
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[2].id, tracks[3].id])
+    }
+
+    func testACrossfadeGoesOnToTheSongAfterAnUnavailableOne() async {
+        let settings = Settings(directory: directory)
+        settings.crossfadeEnabled = true
+        settings.crossfadeDurationSeconds = 5
+        settings.crossfadeWithinAlbums = true
+        let (player, engine, _) = makePlayer(settings: settings)
+        player.autoplay = false
+        engine.refusing = [tracks[1].id: .unavailable]
+        player.play(Array(tracks.prefix(3)))
+        await settle(player)
+        engine.positionMs = 176_000
+        player.tick()
+        await settle(player)
+        XCTAssertEqual(player.current?.id, tracks[2].id)
+        XCTAssertEqual(engine.crossfades, [0, 5_000])
+    }
+
+    func testTurningAutoplayOffTakesItsSuggestionsAway() async {
+        let (player, _, _) = makePlayer()
+        player.play([tracks[0]])
+        await settle(player)
+        await player.waitForRefill()
+        XCTAssertFalse(player.upNext.isEmpty)
+        player.addToQueue(tracks[14])
+        player.autoplay = false
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[14].id])
+    }
+
+    func testTheStreamsLengthReplacesAWrongOne() async {
+        let (player, engine, _) = makePlayer()
+        player.autoplay = false
+        player.play([tracks[0]])
+        await settle(player)
+        engine.durationMs = 200_000
+        engine.positionMs = 190_000
+        player.tick()
+        XCTAssertEqual(player.durationMs, 200_000)
+        XCTAssertEqual(player.positionMs, 190_000)
+        player.seek(ms: 500_000)
+        XCTAssertEqual(player.positionMs, 200_000)
     }
 
     func testRefusalIsShownNotRetriedAndAsksForSignIn() async {
@@ -664,11 +738,43 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(listens[0].listenedMs, 20_000)
         XCTAssertEqual(listens[0].context, "playlist:p1")
 
-        clock = clock.addingTimeInterval(5)
+        clock = clock.addingTimeInterval(35)
+        player.pause()
         player.flushListen()
         XCTAssertEqual(listens.count, 2)
         XCTAssertEqual(listens[1].track.id, tracks[1].id)
-        XCTAssertEqual(listens[1].listenedMs, 5_000)
+        XCTAssertEqual(listens[1].listenedMs, 35_000)
+    }
+
+    func testGoingToTheBackgroundLosesNothingOfASong() async {
+        var clock = Date(timeIntervalSince1970: 20_000)
+        let (player, _, _) = makePlayer(now: { clock })
+        player.autoplay = false
+        var listens: [Listen] = []
+        player.onListen = { listens.append($0) }
+        player.play([tracks[0], tracks[1]])
+        await player.waitForLoad()
+
+        // locked while it plays
+        clock = clock.addingTimeInterval(20)
+        player.flushListen()
+        clock = clock.addingTimeInterval(20)
+        XCTAssertTrue(listens.isEmpty)
+        XCTAssertEqual(player.currentListen?.listenedMs, 40_000)
+
+        // paused, left, and taken up again
+        player.pause()
+        player.flushListen()
+        player.flushListen()
+        XCTAssertEqual(listens.map(\.listenedMs), [40_000])
+        clock = clock.addingTimeInterval(600)
+        player.resume()
+        clock = clock.addingTimeInterval(50)
+        XCTAssertEqual(player.currentListen?.listenedMs, 90_000)
+        XCTAssertEqual(player.currentListen?.startedAt, Date(timeIntervalSince1970: 20_000))
+        player.skipForward()
+        XCTAssertEqual(listens.map(\.listenedMs), [40_000, 50_000])
+        XCTAssertEqual(listens.last?.startedAt, Date(timeIntervalSince1970: 20_640))
     }
 
     func testLongSongResumePersistsAndForgetsOnRestartOrCompletion() async {

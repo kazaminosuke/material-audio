@@ -57,6 +57,8 @@ public struct PlayQueue: Sendable {
     /// Unified upcoming queue in exact play order (manual + context/appended + autoplay).
     public private(set) var upNext: [QueueItem] = []
     private var context: [QueueItem] = []
+    /// How many songs one lap of repeat-all has.
+    var lapCount: Int { context.count }
     public private(set) var shuffled = false
     public var repeatMode = RepeatMode.off
     private var nextID = 0
@@ -196,8 +198,10 @@ public struct PlayQueue: Sendable {
     /// The next item, made current. `natural` is a song ending by itself,
     /// which repeat-one repeats; a person asking for the next does not.
     /// nil leaves the current song in place: there is nothing further.
+    /// One that was never `heard`, as it cannot be played, is no history.
     public mutating func advance(
         natural: Bool,
+        heard: Bool = true,
         mode: ShuffleMode = .random,
         trackInfo: [String: ShuffleTrackInfo] = [:],
         playStats: [String: TrackPlayStats] = [:],
@@ -214,16 +218,17 @@ public struct PlayQueue: Sendable {
         }
         guard !upNext.isEmpty else { return nil }
         let next = upNext.removeFirst()
-        if let current { history.append(current) }
+        if heard, let current { history.append(current) }
         current = next
         trimHistory()
         return next
     }
 
-    /// Step back through what played, keeping what was current as the next.
-    public mutating func back() -> QueueItem? {
+    /// Step back through what played, keeping what was current as the next,
+    /// if it was `heard`.
+    public mutating func back(heard: Bool = true) -> QueueItem? {
         guard let last = history.popLast() else { return nil }
-        if let current { upNext.insert(current, at: 0) }
+        if heard, let current { upNext.insert(current, at: 0) }
         current = last
         return last
     }
@@ -251,7 +256,9 @@ public struct PlayQueue: Sendable {
             if case let .context(index) = played.origin { position = index; break }
         }
         let appended = chosen.filter { $0.origin == .appended }
-        upNext = keptManual + Array(context.dropFirst(position + 1)) + appended + extra
+        // Songs removed or deleted since have left gaps in the places.
+        let rest = context.filter { if case let .context(index) = $0.origin { index > position } else { false } }
+        upNext = keptManual + rest + appended + extra
     }
 
     /// Turns shuffle on (if off) and produces a fresh shuffled order for upcoming non-manual tracks.
@@ -267,9 +274,10 @@ public struct PlayQueue: Sendable {
         let extra = upNext.filter { $0.origin == .autoplay }
         let pool: [QueueItem]
         if !context.isEmpty {
-            let currentID = current?.id
+            // on a later lap the same place has another ID
+            let playing = current?.origin
             let appended = upNext.filter { $0.origin == .appended }
-            pool = context.filter { $0.id != currentID } + appended
+            pool = context.filter { $0.origin != playing } + appended
         } else {
             pool = upNext.filter { !$0.isManual && $0.origin != .autoplay }
         }
@@ -310,7 +318,10 @@ public struct PlayQueue: Sendable {
     }
 
     public mutating func remove(_ id: Int) {
-        upNext.removeAll { $0.id == id }
+        guard let index = upNext.firstIndex(where: { $0.id == id }) else { return }
+        let removed = upNext.remove(at: index)
+        // It must not return with the chosen order or the next lap.
+        if case .context = removed.origin { context.removeAll { $0.origin == removed.origin } }
     }
 
     public func canMove(_ id: Int, by delta: Int) -> Bool {

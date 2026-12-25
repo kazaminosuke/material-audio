@@ -109,7 +109,9 @@ public final class Library {
 
     // MARK: - Account State
 
+    /// Signed in twice is another account: nothing of the one before stays.
     public func setSignedIn(_ signedIn: Bool) {
+        if signedIn && self.signedIn { setSignedIn(false) }
         guard self.signedIn != signedIn else { return }
         self.signedIn = signedIn
         accountGeneration += 1
@@ -133,6 +135,8 @@ public final class Library {
             loadingLibraryAlbums = false
             loadingLibraryArtists = false
             ratingVersion += 1
+            applyHomeShelves([], append: false)
+            homeLoaded = false
             for model in collections.values { model.resetForSignOut() }
             rebuildPlaylists()
             refreshHome()

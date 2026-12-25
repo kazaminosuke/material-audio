@@ -99,6 +99,14 @@ public struct LyricsStore: Sendable {
         keptDirectory.appendingPathComponent(Self.hashHex(id) + suffix)
     }
 
+    /// The song goes by another ID now.
+    func move(from old: String, to new: String) {
+        let files = [(recordURL(old), recordURL(new))]
+            + (Self.localSuffixes + [".meta.json"]).map { (keptURL(old, suffix: $0), keptURL(new, suffix: $0)) }
+        // Neither replaces what is there: the move fails.
+        for (source, target) in files { try? FileManager.default.moveItem(at: source, to: target) }
+    }
+
     private func cacheURL(trackID: String, key: String) -> URL {
         cacheDirectory.appendingPathComponent(Self.hashHex(trackID) + "-" + Self.hashHex(key) + ".lyrics")
     }

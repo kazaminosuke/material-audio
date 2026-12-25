@@ -162,10 +162,16 @@ public final class PlayHistory {
             try? line.write(to: fileURL, options: .atomic)
             return
         }
-        guard let handle = try? FileHandle(forWritingTo: fileURL) else { return }
+        guard let handle = try? FileHandle(forUpdating: fileURL) else { return }
         defer { try? handle.close() }
         do {
-            try handle.seekToEnd()
+            let end = try handle.seekToEnd()
+            if end > 0 {
+                // A line cut short would take this one with it.
+                try handle.seek(toOffset: end - 1)
+                if try handle.read(upToCount: 1) != Data([UInt8(ascii: "\n")]) { line.insert(UInt8(ascii: "\n"), at: 0) }
+                try handle.seekToEnd()
+            }
             try handle.write(contentsOf: line)
         } catch {}
     }

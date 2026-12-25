@@ -206,6 +206,20 @@ final class AccountTests: XCTestCase {
         XCTAssertNotNil(try secrets.read())
     }
 
+    func testAFailedSwitchTellsThatTheAccountIsGone() async throws {
+        let lookup = StubAccountLookup()
+        let account = Account(host: StubSessionHost(), store: StubSecretStore()) { try await lookup.call() }
+        var told: [Bool] = []
+        account.didChange = { [weak account] in told.append(account?.isSignedIn ?? false) }
+        await account.signIn(validSession)
+        lookup.handler = { throw CatalogError.sessionExpired }
+        await account.signIn(validSession)
+        XCTAssertEqual(account.state, .expired)
+        XCTAssertEqual(told, [true, false])
+        await account.signIn(validSession)
+        XCTAssertEqual(told, [true, false])
+    }
+
     func testOfflineSignInKeepsUnsavedSessionAndRetriesSuccessfully() async throws {
         let host = StubSessionHost()
         let secrets = StubSecretStore()

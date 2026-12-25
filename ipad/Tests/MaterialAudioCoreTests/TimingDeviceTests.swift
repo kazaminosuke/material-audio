@@ -83,6 +83,19 @@ final class TimingDeviceTests: XCTestCase {
         XCTAssertEqual(again.first?.romaji, "kimi wa sora e")
     }
 
+    func testAMemoryWarningEmptiesMemoryAtOnce() async throws {
+        let timing = DeviceTiming(idle: 600)
+        _ = try await timing.readings(for: ["君は空へ"])
+        XCTAssertTrue(timing.holdsMemory)
+        timing.releaseMemory()
+        // Queued behind it, a job finds its dictionary again.
+        let again = try await timing.readings(for: ["君は空へ"])
+        XCTAssertEqual(again.first?.romaji, "kimi wa sora e")
+        timing.releaseMemory()
+        for _ in 0 ..< 100 where timing.holdsMemory { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(timing.holdsMemory)
+    }
+
     func testLastJobMayOutliveItsOwner() async throws {
         // Let go of while jobs run, so that the last one frees it on its own
         // queue: it must not wait for that queue.

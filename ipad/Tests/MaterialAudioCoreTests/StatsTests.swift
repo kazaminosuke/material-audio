@@ -55,6 +55,17 @@ final class StatsTests: XCTestCase {
         XCTAssertFalse(reloaded.paused)
     }
 
+    func testAPlayAfterAHalfWrittenOneIsKept() throws {
+        let dir = libraryTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{\"ms\":60000,\"t\":17500".utf8).write(to: dir.appendingPathComponent("listening-history.jsonl"))
+        let history = PlayHistory(directory: dir)
+        for id in ["a", "b"] {
+            history.record(makeTrack(id, title: id, artist: "A", durationMs: 240_000), startedAt: Date(), listenedMs: 60_000)
+        }
+        XCTAssertEqual(PlayHistory(directory: dir).records.map(\.track.id), ["a", "b"])
+    }
+
     func testPlayHistoryThresholdsPersistenceSortingAndCSV() throws {
         let dir = libraryTempDirectory()
         let shortTrack = makeTrack("s1", title: "Short \"Hit\", Yes", artist: "A", durationMs: 20_000)
