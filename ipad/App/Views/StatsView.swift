@@ -54,9 +54,9 @@ struct StatsView: View {
         let date = Calendar(identifier: .gregorian).date(from: components) ?? Date()
         let formatter = DateFormatter()
         formatter.locale = Strings.locale
-        formatter.dateFormat = russian ? "HH:mm" : "h a"
-        let formatted = formatter.string(from: date)
-        return russian ? formatted : formatted.replacingOccurrences(of: ":00", with: "")
+        // "3 AM", and 3時 rather than the PC's 3 午前
+        if russian { formatter.dateFormat = "HH:mm" } else { formatter.setLocalizedDateFormatFromTemplate("j") }
+        return formatter.string(from: date)
     }
 
     private func figure(_ value: Double) -> String {

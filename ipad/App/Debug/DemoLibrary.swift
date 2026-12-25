@@ -73,7 +73,10 @@ enum DemoLibrary {
         case "artist": ui.open(.artist(Card(kind: .artist, id: "demo-artist-1", title: "")))
         case "playlist":
             ui.open(.playlist(Card(kind: .playlist, id: parts.count > 1 ? parts[1] : "demo-playlist-1", title: "")))
-        case "dialog": ui.dialog = dialog(parts.count > 1 ? parts[1] : "", tracks.first)
+        case "dialog":
+            // the lyrics' dialogs show those of the song
+            for _ in 0 ..< 50 where !app.lyrics.has { try? await Task.sleep(for: .milliseconds(100)) }
+            ui.dialog = dialog(parts.count > 1 ? parts[1] : "", tracks.first)
         case "settings": ui.openSettings(parts.count > 1 ? parts[1] : nil)
         case "immersive":
             ui.openImmersive(parts.count > 1 ? parts[1] : "artwork", settings: app.settings)

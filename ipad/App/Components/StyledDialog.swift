@@ -189,29 +189,53 @@ extension StyledDialog where Content == EmptyView {
 
 /// Places children from right to left (first child right-most) without flipping
 /// their internal text or icon layout direction, matching `StyledDialog.qml`.
+/// Those the row has no room for go below it.
 private struct RightToLeftRow: Layout {
     var spacing: CGFloat = 8
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        var totalWidth: CGFloat = 0
-        var maxHeight: CGFloat = 0
-        for (idx, subview) in subviews.enumerated() {
+    private struct Row {
+        var items: [(index: Int, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arranged(_ subviews: Subviews, in width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(.unspecified)
-            if idx > 0 { totalWidth += spacing }
-            totalWidth += size.width
-            maxHeight = max(maxHeight, size.height)
+            var row = Row()
+            if let last = rows.last, last.width + spacing + size.width <= width + 0.5 { row = rows.removeLast() }
+            row.width += (row.items.isEmpty ? 0 : spacing) + size.width
+            row.height = max(row.height, size.height)
+            row.items.append((index: index, size: size))
+            rows.append(row)
         }
-        return CGSize(width: proposal.width ?? totalWidth, height: maxHeight)
+        return rows
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arranged(subviews, in: proposal.width ?? .infinity)
+        var height: CGFloat = 0
+        var widest: CGFloat = 0
+        for row in rows {
+            height += (height > 0 ? spacing : 0) + row.height
+            widest = max(widest, row.width)
+        }
+        return CGSize(width: proposal.width ?? widest, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var rightEdge = bounds.maxX
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            let x = rightEdge - size.width
-            let y = bounds.midY - size.height / 2
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            rightEdge = x - spacing
+        var top = bounds.minY
+        for row in arranged(subviews, in: bounds.width) {
+            var rightEdge = bounds.maxX
+            for item in row.items {
+                subviews[item.index].place(
+                    at: CGPoint(x: rightEdge - item.size.width, y: top + (row.height - item.size.height) / 2),
+                    proposal: ProposedViewSize(item.size)
+                )
+                rightEdge -= item.size.width + spacing
+            }
+            top += row.height + spacing
         }
     }
 }

@@ -38,7 +38,7 @@ struct PairPCDialog: View {
             symbol: "qr_code_scanner",
             iconShape: "clover4",
             body: tr("On your PC open Settings → Playback → iPad speaker, choose an address, and show the pairing QR code or code."),
-            width: 500,
+            width: 580,
             outsideCloses: false,
             onDismiss: dismissDialog
         ) {

@@ -64,9 +64,19 @@ final class UseTests: XCTestCase {
 
     func testAListScrollsFromTheMiddleOfItsRows() {
         open("songs")
-        let row = element(having: "見本の曲 6")
-        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        XCTAssertTrue(element(having: "02 見本の曲 2").waitForExistence(timeout: 60))
+        pause(1)
         picture("songs")
+        // the songs up from under the player's bar first
+        let screen = app.windows.firstMatch
+        drag(from: screen.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)), by: CGVector(dx: 0, dy: -300))
+        pause(1)
+        let height = screen.frame.height
+        guard let row = (4 ... 12).map({ element(having: String(format: "%02d 見本の曲 %d", $0, $0)) })
+            .first(where: { $0.exists && $0.frame.midY > height * 0.5 && $0.frame.midY < height * 0.75 }) else {
+            picture("failed")
+            return XCTFail("the list did not follow the finger beside its rows")
+        }
         let before = row.frame.minY
         drag(from: middle(row), by: CGVector(dx: 0, dy: -260))
         waitUntil("the list did not follow the finger") { !row.exists || row.frame.minY < before - 120 }
@@ -95,7 +105,7 @@ final class UseTests: XCTestCase {
         let left = app.windows.firstMatch.frame.width * 0.38
         return app.staticTexts.allElementsBoundByIndex.prefix(60).compactMap {
             let frame = $0.frame
-            return frame.minX > left ? "\($0.label) \(Int(frame.minY / 8))" : nil
+            return frame.minX.isFinite && frame.minY.isFinite && frame.minX > left ? "\($0.label) \(Int(frame.minY / 8))" : nil
         }
     }
 

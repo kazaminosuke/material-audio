@@ -105,14 +105,18 @@ struct ArtistView: View {
                         seeAll: model.hasAllVideos ? { ui.open(.artistVideos(card)) } : nil
                     )
 
-                    ForEach(Array(videos.enumerated()), id: \.offset) { index, video in
-                        SongRow(
-                            index: index,
-                            song: video,
-                            songs: videos,
-                            context: context
-                        )
-                        .padding(.horizontal, margin)
+                    // in a stack of its own: rows of one lazy stack with the numbers
+                    // the songs above have are not drawn
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(videos.enumerated()), id: \.offset) { index, video in
+                            SongRow(
+                                index: index,
+                                song: video,
+                                songs: videos,
+                                context: context
+                            )
+                            .padding(.horizontal, margin)
+                        }
                     }
                 }
 

@@ -30,33 +30,32 @@ struct SpeakerDialog: View {
             width: 540,
             onDismiss: dismissDialog
         ) {
-            ScrollView {
-                VStack(spacing: 14) {
-                    ReceiverStatusView(receiver: speaker.receiver)
-                        .frame(maxWidth: .infinity)
-                        .padding(16)
-                        .background(
-                            RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .circular)
-                                .fill(colors.layer1)
-                        )
-
-                    PairingView(
-                        store: speaker.receiver.pairing,
-                        active: speaker.active,
-                        connect: speaker.receiver.connect,
-                        disconnect: speaker.receiver.stop
-                    )
+            VStack(spacing: 14) {
+                ReceiverStatusView(receiver: speaker.receiver)
                     .frame(maxWidth: .infinity)
                     .padding(16)
                     .background(
                         RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .circular)
                             .fill(colors.layer1)
                     )
-                }
-                .multilineTextAlignment(.center)
-                .tint(colors.primary)
+
+                PairingView(
+                    store: speaker.receiver.pairing,
+                    active: speaker.active,
+                    connect: speaker.receiver.connect,
+                    disconnect: speaker.receiver.stop
+                )
+                .frame(maxWidth: .infinity)
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: Appearance.rounding.normal, style: .circular)
+                        .fill(colors.layer1)
+                )
             }
-            .frame(maxHeight: 500)
+            .multilineTextAlignment(.center)
+            .tint(colors.primary)
+            // its texts are in Apple's tables, which go by the system's language
+            .environment(\.locale, Strings.locale)
         } buttons: {
             TextButton(tr("Close"), variant: .tonal) {
                 dismissDialog()

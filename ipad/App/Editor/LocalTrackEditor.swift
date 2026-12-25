@@ -23,7 +23,8 @@ struct LocalTrackEditor: View {
     private let coverEdge: CGFloat = 120
 
     @State private var title = ""
-    @State private var titleFocused = true
+    /// Not at once as on the PC: the keyboard would hide the other fields.
+    @State private var titleFocused = false
     @State private var artist = ""
     @State private var album = ""
     @State private var albumArtist = ""

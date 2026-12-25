@@ -61,6 +61,12 @@ struct SongRow: View {
         hovered || isCurrent
     }
 
+    /// A song without a length among others that have one leaves its place
+    /// empty, or its buttons would stand out of their column.
+    private var lengthsShown: Bool {
+        song.durationMs > 0 || songs.prefix(20).contains { $0.durationMs > 0 }
+    }
+
     private func menuEntries() -> [MenuEntry] {
         SongOptionsMenu.entries(
             for: song,
@@ -236,11 +242,11 @@ struct SongRow: View {
                     entries: menuEntries
                 )
             }
-            .padding(.trailing, song.durationMs > 0 ? 12 : 0)
+            .padding(.trailing, lengthsShown ? 12 : 0)
 
-            if song.durationMs > 0 {
+            if lengthsShown {
                 StyledText(
-                    Format.playbackTime(song.durationMs),
+                    song.durationMs > 0 ? Format.playbackTime(song.durationMs) : "",
                     size: Appearance.fontSize.smaller,
                     color: colors.onSurfaceVariant,
                     lines: 1,
