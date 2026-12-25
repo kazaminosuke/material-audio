@@ -248,6 +248,9 @@ public final class Player {
         var context: String?
         var accumulatedMs: Int
         var playingSince: Date?
+        /// of the same play, reported already
+        var reportedMs = 0
+        var firstStartedAt: Date?
     }
 
     public init(
@@ -1201,9 +1204,16 @@ public final class Player {
         if resumeAfter { start() }
     }
 
-    /// Finalizes any accumulated listening time for the current song stretch.
+    /// Reports what was heard of a paused song, as the app may not come back
+    /// from the background. One that plays goes on there and reports itself.
     public func flushListen() {
+        guard var stretch = activeListen, stretch.playingSince == nil,
+              PlayHistory.counts(stretch.track, listenedMs: stretch.accumulatedMs) else { return }
         finishListenStretch()
+        stretch.reportedMs += stretch.accumulatedMs
+        stretch.accumulatedMs = 0
+        stretch.firstStartedAt = stretch.firstStartedAt ?? stretch.startedAt
+        activeListen = stretch
     }
 
     // MARK: Crossfade, ReplayGain, Long Song Resume & Listen Tracking
@@ -1314,7 +1324,10 @@ public final class Player {
         guard var stretch = activeListen else { return }
         let currentTime = now()
         if playingNow {
-            if stretch.playingSince == nil { stretch.playingSince = currentTime }
+            if stretch.playingSince == nil {
+                if stretch.reportedMs > 0 && stretch.accumulatedMs == 0 { stretch.startedAt = currentTime }
+                stretch.playingSince = currentTime
+            }
         } else if let since = stretch.playingSince {
             stretch.accumulatedMs += Int(max(0, currentTime.timeIntervalSince(since) * 1000.0))
             stretch.playingSince = nil
@@ -1327,8 +1340,8 @@ public final class Player {
     public var currentListen: Listen? {
         guard let stretch = activeListen else { return nil }
         let running = stretch.playingSince.map { Int(max(0, now().timeIntervalSince($0) * 1000.0)) } ?? 0
-        return Listen(track: stretch.track, startedAt: stretch.startedAt,
-                      listenedMs: stretch.accumulatedMs + running, context: stretch.context)
+        return Listen(track: stretch.track, startedAt: stretch.firstStartedAt ?? stretch.startedAt,
+                      listenedMs: stretch.reportedMs + stretch.accumulatedMs + running, context: stretch.context)
     }
 
     private func finishListenStretch() {

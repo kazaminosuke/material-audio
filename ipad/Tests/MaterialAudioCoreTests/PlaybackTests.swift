@@ -738,11 +738,43 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(listens[0].listenedMs, 20_000)
         XCTAssertEqual(listens[0].context, "playlist:p1")
 
-        clock = clock.addingTimeInterval(5)
+        clock = clock.addingTimeInterval(35)
+        player.pause()
         player.flushListen()
         XCTAssertEqual(listens.count, 2)
         XCTAssertEqual(listens[1].track.id, tracks[1].id)
-        XCTAssertEqual(listens[1].listenedMs, 5_000)
+        XCTAssertEqual(listens[1].listenedMs, 35_000)
+    }
+
+    func testGoingToTheBackgroundLosesNothingOfASong() async {
+        var clock = Date(timeIntervalSince1970: 20_000)
+        let (player, _, _) = makePlayer(now: { clock })
+        player.autoplay = false
+        var listens: [Listen] = []
+        player.onListen = { listens.append($0) }
+        player.play([tracks[0], tracks[1]])
+        await player.waitForLoad()
+
+        // locked while it plays
+        clock = clock.addingTimeInterval(20)
+        player.flushListen()
+        clock = clock.addingTimeInterval(20)
+        XCTAssertTrue(listens.isEmpty)
+        XCTAssertEqual(player.currentListen?.listenedMs, 40_000)
+
+        // paused, left, and taken up again
+        player.pause()
+        player.flushListen()
+        player.flushListen()
+        XCTAssertEqual(listens.map(\.listenedMs), [40_000])
+        clock = clock.addingTimeInterval(600)
+        player.resume()
+        clock = clock.addingTimeInterval(50)
+        XCTAssertEqual(player.currentListen?.listenedMs, 90_000)
+        XCTAssertEqual(player.currentListen?.startedAt, Date(timeIntervalSince1970: 20_000))
+        player.skipForward()
+        XCTAssertEqual(listens.map(\.listenedMs), [40_000, 50_000])
+        XCTAssertEqual(listens.last?.startedAt, Date(timeIntervalSince1970: 20_640))
     }
 
     func testLongSongResumePersistsAndForgetsOnRestartOrCompletion() async {
