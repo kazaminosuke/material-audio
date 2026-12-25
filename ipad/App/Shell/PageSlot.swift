@@ -11,7 +11,7 @@ struct PageSlot<Content: View>: View {
     var body: some View {
         if built {
             content()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

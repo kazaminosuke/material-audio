@@ -144,6 +144,10 @@ struct SettingsDialog: View {
         // there is has to fold, and never pushes the others past the edge
         let paneWidth = max(120, sheetWidth - 16 - railWidth - 24)
         let headerWidth = paneWidth - 16
+        // in a low window the pages move together, so that the last is not cut
+        let pages = CGFloat(SettingsPages.allPages.count)
+        let railRoom = sheetHeight - 32 - (narrow ? 0 : 48)
+        let railItem = min(48, max(40, ((railRoom + 4) / pages - 4).rounded(.down)))
 
         ScrollViewReader { proxy in
             HStack(alignment: .top, spacing: 0) {
@@ -163,7 +167,7 @@ struct SettingsDialog: View {
                                 selected: query.isEmpty && ui.settingsPage == entry.name,
                                 iconShape: entry.shape,
                                 compact: narrow,
-                                height: 48
+                                height: railItem
                             ) {
                                 searchText = ""
                                 ui.settingsPage = entry.name

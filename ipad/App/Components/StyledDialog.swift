@@ -48,7 +48,8 @@ struct StyledDialog<Content: View, Buttons: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let maxDialogWidth = min(width, max(240, proxy.size.width - 48))
-            let maxDialogHeight = max(200, proxy.size.height - 48)
+            // over a keyboard it needs what room there is
+            let maxDialogHeight = max(200, proxy.size.height - (proxy.size.height < 480 ? 16 : 48))
             ZStack {
                 colors.scrimOverlay
                     .ignoresSafeArea()
@@ -56,46 +57,48 @@ struct StyledDialog<Content: View, Buttons: View>: View {
                     .animation(Motion.animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: shown ? 0.150 : 0.120), still: still), value: shown)
                     .onTapGesture { dismiss() }
 
-                VStack(alignment: .leading, spacing: 16) {
-                    if !headline.isEmpty {
-                        HStack(alignment: .center, spacing: 12) {
-                            if !symbol.isEmpty {
-                                ShapeIcon(symbol, shape: iconShape, size: 40, iconSize: 21)
+                CappedHeight(maximum: maxDialogHeight) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if !headline.isEmpty {
+                            HStack(alignment: .center, spacing: 12) {
+                                if !symbol.isEmpty {
+                                    ShapeIcon(symbol, shape: iconShape, size: 40, iconSize: 21)
+                                }
+                                TitleText(headline, size: Appearance.fontSize.huge, color: colors.onSurface, lines: nil)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            TitleText(headline, size: Appearance.fontSize.huge, color: colors.onSurface, lines: nil)
+                        }
+
+                        if !bodyText.isEmpty {
+                            StyledText(bodyText, color: colors.onSurfaceVariant, lines: nil)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                    }
 
-                    if !bodyText.isEmpty {
-                        StyledText(bodyText, color: colors.onSurfaceVariant, lines: nil)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    if Content.self != EmptyView.self {
-                        // over a keyboard there may be less room than it needs
-                        ScrollView(.vertical) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                content()
+                        if Content.self != EmptyView.self {
+                            // over a keyboard there may be less room than it needs
+                            ScrollView(.vertical) {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    content()
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(heightReader($contentHeight))
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(heightReader($contentHeight))
+                            .scrollBounceBehavior(.basedOnSize)
+                            .scrollDismissesKeyboard(.interactively)
+                            .scrollClipDisabled(contentRoom >= contentHeight - 0.5)
+                            .frame(maxHeight: contentHeight)
+                            .background(heightReader($contentRoom))
                         }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .scrollClipDisabled(contentRoom >= contentHeight - 0.5)
-                        .frame(maxHeight: contentHeight)
-                        .background(heightReader($contentRoom))
-                    }
 
-                    RightToLeftRow(spacing: 8) {
-                        buttons()
+                        RightToLeftRow(spacing: 8) {
+                            buttons()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.top, 8)
                     }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.top, 8)
+                    .padding(contentPadding)
                 }
-                .padding(contentPadding)
                 .frame(width: maxDialogWidth)
-                .frame(maxHeight: maxDialogHeight)
                 .background(
                     RoundedRectangle(cornerRadius: 28, style: .circular)
                         .fill(colors.surfaceContainerHigh)

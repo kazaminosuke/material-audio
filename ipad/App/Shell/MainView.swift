@@ -527,6 +527,7 @@ struct MainView: View {
                     let immersiveCorner = min(36, max(0, immersivePull) / 4)
                     ImmersivePlayer(
                         externalArtworkFlight: coverInFlight,
+                        insets: outer.safeAreaInsets,
                         onClose: { ui.immersiveOpen = false }
                     )
                     .environment(\.scheme, playerStyle.darkScheme)

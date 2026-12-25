@@ -225,13 +225,7 @@ struct SearchView: View {
             .overscrollStretch()
         }
         .coordinateSpace(name: "searchScroll")
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { containerWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, w in containerWidth = w }
-            }
-        )
+        .offeredWidth { containerWidth = $0 }
         .onChange(of: app.search.query) { _, newValue in
             app.lyricsSearch.query = (app.search.isCatchphrase || app.search.isLink) ? "" : newValue
             lyricsAsked = false

@@ -82,13 +82,7 @@ struct PlayerBar: View {
                 )
                 .softShadow(radius: 20, blur: 18, y: 6, color: Color.black.opacity(0.2))
         )
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { barWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, w in barWidth = w }
-            }
-        )
+        .offeredWidth { barWidth = $0 }
         .contentShape(Rectangle())
         .offset(y: lift)
         .onSwipe(to: .top, enabled: { app.player.hasSong && !ui.immersiveOpen && ui.dialog == nil && ui.menu == nil }) { event in

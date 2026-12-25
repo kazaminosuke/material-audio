@@ -104,13 +104,7 @@ struct LyricsFinderDialog: View {
                             }
                         }
                     }
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear
-                                .onAppear { contentWidth = geo.size.width }
-                                .onChange(of: geo.size.width) { _, w in contentWidth = w }
-                        }
-                    )
+                    .offeredWidth { contentWidth = $0 }
                 }
 
                 ZStack {

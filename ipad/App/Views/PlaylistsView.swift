@@ -278,13 +278,7 @@ struct PlaylistsView: View {
                 .transition(.pageReveal(still))
             }
         }
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { containerWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, w in containerWidth = w }
-            }
-        )
+        .offeredWidth { containerWidth = $0 }
         .musicPicker(
             folderPresented: $folderPickerPresented,
             filesPresented: $filePickerPresented,

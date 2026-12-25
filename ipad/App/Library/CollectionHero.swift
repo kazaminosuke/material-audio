@@ -116,13 +116,7 @@ struct CollectionHero<CustomArtwork: View, Actions: View>: View {
                 maximumSize: 230
             )
         }
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { containerWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, width in containerWidth = width }
-            }
-        )
+        .offeredWidth { containerWidth = $0 }
     }
 
     private var artworkView: some View {

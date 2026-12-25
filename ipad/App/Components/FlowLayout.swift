@@ -76,3 +76,35 @@ struct CappedWidth: Layout {
         subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
+
+/// One view as tall as it would like to be, up to `maximum`; what scrolls in it
+/// gives way first. A frame's `maxHeight` spreads to it.
+struct CappedHeight: Layout {
+    let maximum: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let only = subviews.first else { return .zero }
+        let ideal = only.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return ideal.height <= maximum ? ideal
+            : only.sizeThatFits(ProposedViewSize(width: proposal.width, height: maximum))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+extension View {
+    /// Tells the width there is for this view. One whose content is laid out by
+    /// that width has to take this and not its own: a scroll view is as wide as
+    /// what is in it, and would never hear that the window has become narrower.
+    func offeredWidth(_ changed: @escaping (CGFloat) -> Void) -> some View {
+        frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onChange(of: geo.size.width, initial: true) { _, width in changed(width) }
+                }
+            )
+    }
+}

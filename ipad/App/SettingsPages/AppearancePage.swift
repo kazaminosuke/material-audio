@@ -157,13 +157,7 @@ struct AppearancePage: View {
                 }
             }
         }
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { pageWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, w in pageWidth = w }
-            }
-        )
+        .offeredWidth { pageWidth = $0 }
         .task {
             #if canImport(UIKit)
             currentIconName = UIApplication.shared.alternateIconName

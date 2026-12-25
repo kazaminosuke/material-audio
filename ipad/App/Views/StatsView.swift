@@ -515,13 +515,7 @@ struct StatsView: View {
             .overscrollStretch()
         }
         .coordinateSpace(name: "statsScroll")
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { containerWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, w in containerWidth = w }
-            }
-        )
+        .offeredWidth { containerWidth = $0 }
         .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { exportURL = nil } })) {
             if let url = exportURL {
                 ActivityShareSheet(items: [url])

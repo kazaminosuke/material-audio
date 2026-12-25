@@ -215,13 +215,7 @@ struct LyricsEditorDialog: View {
                     lines: nil
                 )
             }
-            .background(
-                GeometryReader { geo in
-                    Color.clear
-                        .onAppear { dialogWidth = geo.size.width + 40 }
-                        .onChange(of: geo.size.width) { _, w in dialogWidth = w + 40 }
-                }
-            )
+            .offeredWidth { dialogWidth = $0 + 40 }
         } buttons: {
             TextButton(tr("Save")) {
                 save()

@@ -173,12 +173,16 @@ struct SongRow: View {
                                 .frame(width: 14, height: 14)
                             }
                         }
-                        StyledText(
-                            Format.joined([song.artist, song.album], " — "),
-                            size: Appearance.fontSize.smaller,
-                            color: colors.onSurfaceVariant,
-                            lines: 1
-                        )
+                        let detail = Format.joined([song.artist, song.album], " — ")
+                        // a file without tags has its name in the middle
+                        if !detail.isEmpty {
+                            StyledText(
+                                detail,
+                                size: Appearance.fontSize.smaller,
+                                color: colors.onSurfaceVariant,
+                                lines: 1
+                            )
+                        }
                     }
                     .opacity(song.isPlayable ? 1 : 0.38)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -262,13 +266,7 @@ struct SongRow: View {
         .scaleEffect(scale)
         .animation(still.performance ? nil : Motion.bounce, value: scale)
         .zIndex(expanded ? 2 : 1)
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { rowWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, w in rowWidth = w }
-            }
-        )
+        .offeredWidth { rowWidth = $0 }
         .onHover { hovered = $0 }
         .onDisappear { starPopTask?.cancel() }
         .accessibilityElement(children: .contain)

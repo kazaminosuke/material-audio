@@ -12,8 +12,8 @@ struct SmartPlaylistEditor: View {
         self.playlistID = playlistID
         self.template = template
         self.onDismiss = onDismiss
-        // a new one starts at its name
-        self._nameFocused = State(initialValue: (playlistID ?? "").isEmpty)
+        // not at its name as on the PC: the keyboard would cover the rules
+        self._nameFocused = State(initialValue: false)
     }
 
     @Environment(AppModel.self) private var app

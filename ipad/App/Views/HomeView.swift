@@ -369,13 +369,7 @@ struct HomeView: View {
             .overscrollStretch()
         }
         .coordinateSpace(name: "homeScroll")
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { containerWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, w in containerWidth = w }
-            }
-        )
+        .offeredWidth { containerWidth = $0 }
     }
 
     private func firstShortcut(signedOut: Bool) -> some View {

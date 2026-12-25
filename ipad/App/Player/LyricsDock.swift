@@ -130,13 +130,7 @@ struct LyricsDock: View {
                 .transition(.pageReveal(still))
             }
         }
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { containerWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, width in containerWidth = width }
-            }
-        )
+        .offeredWidth { containerWidth = $0 }
         .animation(still.performance ? nil : Motion.fast, value: open)
         .animation(still.performance ? nil : Motion.fast, value: toolsShown)
         .onChange(of: "\(shouldAutoDismiss):\(app.lyricsTools.outcome)", initial: true) { _, _ in

@@ -174,13 +174,7 @@ struct CollectionGridView: View {
             .overscrollStretch()
         }
         .coordinateSpace(name: "collectionGridScroll")
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { containerWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, w in containerWidth = w }
-            }
-        )
+        .offeredWidth { containerWidth = $0 }
         .task(id: "\(artists)-\(app.library.signedIn)") {
             if app.library.signedIn && rawItems.isEmpty {
                 app.library.refreshCollections()

@@ -11,6 +11,9 @@ struct ImmersivePlayer: View {
     @Environment(\.stillness) private var still
 
     var externalArtworkFlight: Bool
+    /// What the window's safe area leaves out: this view fills all of it, and
+    /// would find none itself.
+    var insets: EdgeInsets
     var onClose: (() -> Void)?
 
     private let panels = ["", "lyrics", "queue", "sleep", "audio"]
@@ -23,8 +26,9 @@ struct ImmersivePlayer: View {
     @State private var coverTask: Task<Void, Never>?
     @State private var narrow = false
 
-    init(externalArtworkFlight: Bool = false, onClose: (() -> Void)? = nil) {
+    init(externalArtworkFlight: Bool = false, insets: EdgeInsets = EdgeInsets(), onClose: (() -> Void)? = nil) {
         self.externalArtworkFlight = externalArtworkFlight
+        self.insets = insets
         self.onClose = onClose
     }
 
@@ -95,10 +99,12 @@ struct ImmersivePlayer: View {
 
     var body: some View {
         GeometryReader { geo in
-            let safeTop = geo.safeAreaInsets.top
-            let safeBottom = geo.safeAreaInsets.bottom
-            let safeLeading = geo.safeAreaInsets.leading
-            let safeTrailing = geo.safeAreaInsets.trailing
+            // the bar and the spectrum have some room of their own, and a keyboard
+            // moves nothing here
+            let safeTop = max(0, insets.top - 10)
+            let safeBottom = min(24, max(0, insets.bottom - 10))
+            let safeLeading = insets.leading
+            let safeTrailing = insets.trailing
             let width = max(1, geo.size.width - safeLeading - safeTrailing)
             let height = max(1, geo.size.height - safeTop - safeBottom)
 
