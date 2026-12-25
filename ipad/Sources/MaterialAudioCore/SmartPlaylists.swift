@@ -82,7 +82,7 @@ public struct SmartPlaylist: Identifiable, Codable, Hashable, Sendable {
             if let s = try? c.decode(String.self, forKey: .value) {
                 value = s
             } else if let n = try? c.decode(Double.self, forKey: .value) {
-                value = n.rounded() == n ? String(Int(n)) : String(n)
+                value = Int(exactly: n).map { String($0) } ?? String(n)
             } else {
                 value = ""
             }
