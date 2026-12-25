@@ -8,8 +8,13 @@ private final class StubLyricsProvider: LyricsProviderClient, @unchecked Sendabl
     var external: [String: String] = [:]
     var candidates: String = #"{"items":[],"unreachable":[]}"#
     var externalQueries: [ExternalLyricsQuery] = []
+    /// thrown one after the other, before anything is answered
+    var troubles: [CoreError] = []
+    var asked = 0
 
     func youtubeLyrics(videoID: String) async throws -> String {
+        asked += 1
+        if !troubles.isEmpty { throw troubles.removeFirst() }
         guard let reply = youtube[videoID] else { throw URLError(.resourceUnavailable) }
         return reply
     }
@@ -145,6 +150,105 @@ final class LyricsCoreTests: XCTestCase {
         XCTAssertEqual(lyrics.wordIndex(line: 0, at: 1500), 0)
         XCTAssertNil(lyrics.wordIndex(line: 0, at: 2600))
         XCTAssertEqual(lyrics.nextChange(index: 0, at: 1500), 2500)
+    }
+
+    private static let words = #"{"provider":"AMLL","syncedLyrics":"[00:01.00]<00:01.00>君は <00:02.00>空へ<00:04.00>\n[00:05.00]<00:05.00>星を <00:06.00>見る<00:08.00>"}"#
+    private static let plain = #"{"source":"YouTube Music","timed":false,"lines":[{"text":"君は空へ"},{"text":"星を見る"}]}"#
+
+    @MainActor
+    private func makeLyrics() -> (SongLyrics, StubLyricsProvider, LyricsStore) {
+        let dir = makeCoreTempDir()
+        let store = LyricsStore(directory: dir.appendingPathComponent("Lyrics", isDirectory: true))
+        let client = StubLyricsProvider()
+        let settings = Settings(directory: dir)
+        settings.lyricsTimingMode = .always
+        let lyrics = SongLyrics(settings: settings, store: store, providerClient: client)
+        lyrics.retryDelay = {}
+        return (lyrics, client, store)
+    }
+
+    /// Lyrics shown while the better source was out of reach are not kept.
+    @MainActor
+    func testBetterLyricsArriveAfterASourceFailed() async {
+        let (lyrics, client, _) = makeLyrics()
+        let track = Track(id: "yt1", title: "Star", artist: "Miku", durationMs: 30_000, source: .youtube("yt1"))
+        client.youtube["yt1"] = Self.plain
+        lyrics.trackChanged(to: track)
+        await lyrics.waitForLoad()
+        XCTAssertTrue(lyrics.has)
+        XCTAssertFalse(lyrics.synchronized)
+
+        client.external["yt1"] = Self.words
+        lyrics.trackChanged(to: track)
+        await lyrics.waitForLoad()
+        XCTAssertEqual(lyrics.shown?.timing, .word)
+
+        // Those are kept.
+        let asked = client.asked
+        lyrics.trackChanged(to: track)
+        await lyrics.waitForLoad()
+        XCTAssertEqual(client.asked, asked)
+    }
+
+    @MainActor
+    func testKeptLyricsAreLookedUpAgainWhenOld() async throws {
+        let (lyrics, client, store) = makeLyrics()
+        let track = Track(id: "yt1", title: "Star", artist: "Miku", durationMs: 30_000, source: .youtube("yt1"))
+        client.youtube["yt1"] = Self.plain
+        client.external["yt1"] = "{}"
+        lyrics.trackChanged(to: track)
+        await lyrics.waitForLoad()
+        XCTAssertEqual(client.asked, 1)
+        var entry = try XCTUnwrap(store.cachedFiles().first.flatMap { LyricsStore.readCached(at: $0) })
+        for (days, asked) in [(1.0, 1), (3.0, 2)] {
+            entry.cachedAt = Date().timeIntervalSince1970 - days * 86_400
+            store.saveCached(entry)
+            lyrics.trackChanged(to: track)
+            await lyrics.waitForLoad()
+            XCTAssertEqual(client.asked, asked)
+        }
+    }
+
+    @MainActor
+    func testLyricsAreSoughtOnceTheLengthIsKnown() async {
+        let (lyrics, client, _) = makeLyrics()
+        client.youtube["yt1"] = Self.plain
+        lyrics.trackChanged(to: Track(id: "yt1", title: "Star", artist: "Miku", durationMs: 0, source: .youtube("yt1")))
+        await lyrics.waitForLoad()
+        XCTAssertFalse(lyrics.synchronized)
+        client.external["yt1"] = Self.words
+        lyrics.playbackUpdated(positionMs: 0, durationMs: 30_000, playing: true, loading: false)
+        await lyrics.waitForLoad()
+        XCTAssertEqual(lyrics.shown?.timing, .word)
+        XCTAssertEqual(client.externalQueries.last?.durationMs, 30_000)
+    }
+
+    @MainActor
+    func testALostConnectionIsTriedOnceMoreAndNamed() async {
+        let (lyrics, client, _) = makeLyrics()
+        let track = Track(id: "yt1", title: "Star", artist: "Miku", durationMs: 30_000, source: .youtube("yt1"))
+        let next = Track(id: "yt2", title: "Sun", artist: "Miku", durationMs: 30_000, source: .youtube("yt2"))
+        let offline = CoreError("Could not communicate with YouTube Music.")
+        client.youtube = ["yt1": Self.plain, "yt2": Self.plain]
+        client.external = ["yt1": "{}", "yt2": "{}"]
+        lyrics.playbackUpdated(positionMs: 0, durationMs: 0, playing: true, loading: false)
+        client.troubles = [offline]
+        lyrics.trackChanged(to: track)
+        await lyrics.waitForLoad()
+        XCTAssertFalse(lyrics.requestFailed)
+        XCTAssertTrue(lyrics.has)
+
+        client.troubles = [offline]
+        lyrics.playbackUpdated(positionMs: 0, durationMs: 30_000, playing: true, loading: false, upcoming: [next])
+        await lyrics.waitForPrefetch()
+        XCTAssertEqual(lyrics.lookups.map(\.state), [.ready])
+
+        let other = Track(id: "yt3", title: "Moon", artist: "Miku", durationMs: 30_000, source: .youtube("yt3"))
+        client.troubles = [offline, offline]
+        client.external["yt3"] = "{}"
+        lyrics.playbackUpdated(positionMs: 0, durationMs: 30_000, playing: true, loading: false, upcoming: [other])
+        await lyrics.waitForPrefetch()
+        XCTAssertEqual(lyrics.lookups.map(\.state), [.failed])
     }
 
     @MainActor
