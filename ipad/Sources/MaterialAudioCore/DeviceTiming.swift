@@ -199,11 +199,18 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
     private var textJobs: UInt64 = 0
 
     private let memoryLeft: @Sendable () -> Int64?
+    #if canImport(Darwin)
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global())
+    #endif
 
     public init(idle: TimeInterval = 45,
                 memoryLeft: @escaping @Sendable () -> Int64? = { DeviceTiming.systemMemoryLeft() }) {
         self.idle = idle
         self.memoryLeft = memoryLeft
+        #if canImport(Darwin)
+        pressure.setEventHandler { [weak self] in self?.releaseMemory() }
+        pressure.activate()
+        #endif
     }
 
     /// What iPadOS still lets this app take before it ends it, and the music
@@ -218,6 +225,9 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
     }
 
     deinit {
+        #if canImport(Darwin)
+        pressure.cancel()
+        #endif
         // A queued job holds on to self, so nothing runs on the handles any
         // more. The last one may end here on its own queue: never wait for it.
         if let audioHandle { swiftify_timing_free(audioHandle) }
@@ -254,6 +264,13 @@ public final class DeviceTiming: DeviceTimingEngine, @unchecked Sendable {
 
     public func releaseModel() {
         audioQueue.async { [self] in dropAudioHandle() }
+    }
+
+    /// The system runs out of memory: what no job uses goes now, the rest as
+    /// its job ends.
+    func releaseMemory() {
+        releaseModel()
+        textQueue.async { [self] in dropTextHandle() }
     }
 
     /// Whether the model or the dictionary is held in memory.
