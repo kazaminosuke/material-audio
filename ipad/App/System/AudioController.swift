@@ -41,6 +41,7 @@ final class AudioController: NSObject {
 
     /// Before anything sounds: this is music, and goes on when the screen locks.
     func activate() {
+        interruptedWhilePlaying = false
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default)
         try? session.setActive(true)
@@ -65,7 +66,8 @@ final class AudioController: NSObject {
         on(commands.previousTrackCommand) { $0.skipBackward() }
         commands.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            let ms = Int(event.positionTime * 1000)
+            guard event.positionTime.isFinite else { return .commandFailed }
+            let ms = Int(min(max(0, event.positionTime), 1_000_000) * 1000)
             Task { @MainActor in
                 if let self, !self.isSpeaker { self.model?.player.seek(ms: ms) }
             }
@@ -182,7 +184,8 @@ final class AudioController: NSObject {
         Task { @MainActor [weak self] in
             guard let self, let player = self.model?.player else { return }
             if began {
-                self.interruptedWhilePlaying = player.playing
+                // a second one may begin before the first has ended
+                if player.playing { self.interruptedWhilePlaying = true }
                 self.unload()
             } else {
                 let resume = self.interruptedWhilePlaying && shouldResume && player.state == .paused
