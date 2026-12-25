@@ -88,6 +88,33 @@ private final class LocalSecretStore: SecretStore, @unchecked Sendable {
     func delete() throws { lock.withLock { data = nil } }
 }
 
+/// A PC that never answers. Closing ends the read as a lost connection does.
+private final class SilentStream: ByteStream, @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+    private var waiting: CheckedContinuation<Data, Error>?
+    var reading: Bool { lock.withLock { waiting != nil } }
+
+    func read(exactly count: Int) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            let ended = lock.withLock {
+                if !closed { waiting = continuation }
+                return closed
+            }
+            if ended { continuation.resume(throwing: AlignError.invalidReply) }
+        }
+    }
+    func write(_ data: Data) async throws {}
+    func close() {
+        let pending = lock.withLock {
+            closed = true
+            defer { waiting = nil }
+            return waiting
+        }
+        pending?.resume(throwing: AlignError.invalidReply)
+    }
+}
+
 @MainActor
 final class PCLinkTests: XCTestCase {
     private let sampleEndpoint = AlignEndpoint(host: "192.168.1.42", port: 24864, secret: Data((0 ..< 16).map { UInt8($0) }))
@@ -256,6 +283,23 @@ final class PCLinkTests: XCTestCase {
         let received = await f.pc.receiveSignIn()
         XCTAssertTrue(received)
         XCTAssertFalse(f.pc.awaitingApproval)
+    }
+
+    func testCancellingIsNeitherSuccessNorTrouble() async throws {
+        let account = Account(host: LocalSessionHost(), store: LocalSecretStore()) { AccountInfo(name: "Before") }
+        await account.signIn(YouTubeSession(cookies: ["SAPISID": "s", "LOGIN_INFO": "l"], userAgent: "Firefox/134.0"))
+        XCTAssertTrue(account.isSignedIn)
+        let stream = SilentStream()
+        let pairing = StubPairingSource()
+        pairing.storedEndpoint = sampleEndpoint
+        let pc = PCLink(account: account, aligner: PCLyricsAligner { _, _ in stream }, pairing: pairing)
+        let asking = Task { await pc.receiveSignIn() }
+        for _ in 0 ..< 200 where !stream.reading { try await Task.sleep(for: .milliseconds(5)) }
+        pc.cancelSignIn()
+        let taken = await asking.value
+        XCTAssertFalse(taken)
+        XCTAssertEqual(pc.problem, "")
+        XCTAssertTrue(account.isSignedIn)
     }
 
     func testForgetCallsWillForgetClearsPairingAndHandlesErrors() async {
