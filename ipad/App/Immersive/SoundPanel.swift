@@ -16,9 +16,7 @@ struct SoundPanel: View {
     @State private var importingParametric = false
     @State private var parametricProblem = ""
 
-    init(immersive: Bool = true) {
-        self.immersive = immersive
-    }
+    init() {}
 
     private var ink: Color { colors.onSurface }
     private var accent: Color { colors.primary }
