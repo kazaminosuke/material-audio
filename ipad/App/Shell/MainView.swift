@@ -565,14 +565,15 @@ struct MainView: View {
                     ui: uiState
                 )
             }
-            app.player.onLongSongResumed = { [weak ui] ms in
-                ui?.toast(tr("Continuing from %1. Previous starts it over.", Format.playbackTime(ms)))
+            // both live as long as the app
+            app.player.onLongSongResumed = { [ui] ms in
+                ui.toast(tr("Continuing from %1. Previous starts it over.", Format.playbackTime(ms)))
             }
-            app.localFiles.onPlaylistCopyFinished = { [weak ui] count, error in
+            app.localFiles.onPlaylistCopyFinished = { [ui] count, error in
                 if let error, !error.isEmpty {
-                    ui?.toast(error)
+                    ui.toast(error)
                 } else if count > 0 {
-                    ui?.toast(tr("Tracks added: %1", count))
+                    ui.toast(tr("Tracks added: %1", count))
                 }
             }
         }

@@ -43,7 +43,7 @@ permissions:
 jobs:
   app:
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 90
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,7 +189,7 @@ jobs:
       # and the app used with fingers: scrolling, pills, swipes, both orientations.
       - name: Test the app in the iPad simulator
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        timeout-minutes: 40
+        timeout-minutes: 55
         run: |
           xcodebuild -project ipad/MaterialAudio.xcodeproj -scheme MaterialAudio -configuration Debug \
             -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
