@@ -3,8 +3,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The main window: sidebar drawer, content sheet with top bar and page host,
-/// side inspector beside it, floating player bar, immersive player reveal,
-/// dialogs, snackbar, toast, bursts and menus (qml/Main.qml).
+/// floating player bar, immersive player reveal, dialogs, snackbar, toast,
+/// bursts and menus (qml/Main.qml). The PC's panel beside the page is not here:
+/// lyrics, queue, sleep timer and sound are in the immersive player.
 struct MainView: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
@@ -18,7 +19,6 @@ struct MainView: View {
     @State private var heroDestination: HeroDestination?
     @State private var heroCardOrigins: [String: CGRect] = [:]
     @State private var dropTargeted = false
-    @State private var crowdedPanel = ""
 
     // Immersive reveal state (exact PC two-stage shape reveal)
     @State private var immersiveReveal: Double = 0
@@ -45,9 +45,8 @@ struct MainView: View {
     /// Let go low enough, it goes the rest of the way by itself.
     @State private var immersiveGoing = false
 
-    // Drag resize anchors
+    // Drag resize anchor
     @State private var sidebarDragStartWidth: CGFloat?
-    @State private var inspectorDragStartWidth: Int?
 
     init() {}
 
@@ -323,16 +322,7 @@ struct MainView: View {
             let effectiveSidebarWidth: CGFloat = !sidebarIsRail
                 ? min(CGFloat(app.settings.sidebarWidth), layoutWidth * 0.28)
                 : 64
-            let availableInspectorWidth = max(0, Int(floor(layoutWidth - effectiveSidebarWidth - 32 - 404)))
-            let sidePanelFits = availableInspectorWidth >= Settings.minimumLyricsPanelWidth
-            let effectiveLyricsPanelWidth = min(app.settings.lyricsPanelWidth, availableInspectorWidth)
-            let inspectorRequested = !ui.sidePanel.isEmpty
-            let inspectorShown = !ui.immersiveOpen && inspectorRequested && sidePanelFits
-            let inspectorWidth: CGFloat = inspectorShown ? CGFloat(effectiveLyricsPanelWidth) : 0
-            let sheetWidth = max(
-                0,
-                layoutWidth - effectiveSidebarWidth - 24 - (inspectorShown ? inspectorWidth + 8 : 0)
-            )
+            let sheetWidth = max(0, layoutWidth - effectiveSidebarWidth - 24)
             let playerBarWidth: CGFloat = max(0, min(720, sheetWidth - 36))
             let playerBarHeight: CGFloat = playerBarWidth < 400 ? 56 : 64
 
@@ -405,11 +395,7 @@ struct MainView: View {
                             CornerCaps(radius: Appearance.rounding.large, color: colors.layer0)
                                 .allowsHitTesting(false)
 
-                            TopBar(
-                                windowControlsOnRight: false,
-                                inspectorShown: inspectorShown,
-                                searchFocusTrigger: ui.searchFocusTrigger
-                            )
+                            TopBar(searchFocusTrigger: ui.searchFocusTrigger)
 
                             Snackbar()
                                 .padding(.top, Appearance.sizes.topBarHeight + 4)
@@ -423,40 +409,8 @@ struct MainView: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular))
                         .padding(.vertical, 8)
-                        .padding(.trailing, inspectorShown ? 0 : 8)
-
-                        // Side panel resize divider + SidePanel inspector
-                        if inspectorShown {
-                            Color.clear
-                                .frame(width: 8)
-                                .contentShape(Rectangle())
-                                .accessibilityLabel(tr("Side panel width"))
-                                .gesture(
-                                    DragGesture(minimumDistance: 2)
-                                        .onChanged { value in
-                                            let start = inspectorDragStartWidth ?? effectiveLyricsPanelWidth
-                                            if inspectorDragStartWidth == nil { inspectorDragStartWidth = start }
-                                            let maxW = max(
-                                                Settings.minimumLyricsPanelWidth,
-                                                min(Settings.maximumLyricsPanelWidth, availableInspectorWidth)
-                                            )
-                                            let proposed = start - Int(value.translation.width.rounded())
-                                            app.settings.lyricsPanelWidth = max(
-                                                Settings.minimumLyricsPanelWidth,
-                                                min(maxW, proposed)
-                                            )
-                                        }
-                                        .onEnded { _ in inspectorDragStartWidth = nil }
-                                )
-
-                            SidePanel()
-                                .frame(width: inspectorWidth)
-                                .padding(.vertical, 8)
-                                .padding(.trailing, 8)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                        }
+                        .padding(.trailing, 8)
                     }
-                    .animation(still.performance ? nil : Motion.defaultSpatial, value: inspectorShown)
                     .overlay {
                         ZStack {
                             RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular)
@@ -598,21 +552,6 @@ struct MainView: View {
             .coordinateSpace(name: "root")
             .onChange(of: outer.frame(in: .global).origin, initial: true) { _, origin in
                 TouchTracker.shared.root = origin
-            }
-            .onChange(of: sidePanelFits, initial: true) { _, fits in
-                ui.panelFits = fits
-                if !fits {
-                    if !ui.sidePanel.isEmpty {
-                        crowdedPanel = ui.sidePanel
-                        ui.sidePanel = ""
-                    }
-                } else if !crowdedPanel.isEmpty {
-                    let restore = crowdedPanel
-                    crowdedPanel = ""
-                    if ui.sidePanel.isEmpty {
-                        ui.sidePanel = restore
-                    }
-                }
             }
         }
         .tracksTouches()

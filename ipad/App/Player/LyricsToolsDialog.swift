@@ -215,6 +215,7 @@ struct LyricsToolsDialog: View {
                                     TextButton(tr("Start"), variant: .tonal) {
                                         app.lyricsTools.timeLyrics()
                                         dismiss()
+                                        ui.openImmersive("lyrics", settings: app.settings)
                                     }
                                     .disabled(app.lyricsTools.job == .timing)
                                 } else {
@@ -234,6 +235,7 @@ struct LyricsToolsDialog: View {
                                 TextButton(tr("Start"), variant: .tonal) {
                                     app.lyricsTools.timeAnew()
                                     dismiss()
+                                    ui.openImmersive("lyrics", settings: app.settings)
                                 }
                                 .disabled(app.lyricsTools.job == .timing)
                             }

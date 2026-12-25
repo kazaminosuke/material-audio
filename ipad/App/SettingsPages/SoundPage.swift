@@ -110,7 +110,7 @@ struct SoundPage: View {
                     rowKey: "openSoundPanel",
                     action: {
                         ui.dialog = nil
-                        ui.openPanel("sound", settings: app.settings)
+                        ui.openImmersive("sound", settings: app.settings)
                     },
                     control: {
                         Symbol("chevron_right", size: 24, color: colors.onSurfaceVariant)

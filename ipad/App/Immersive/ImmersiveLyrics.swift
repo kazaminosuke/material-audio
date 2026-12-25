@@ -57,9 +57,7 @@ struct ImmersiveLyrics: View {
                 .transition(.pageReveal(still))
             } else {
                 LyricsList(
-                    grand: true,
                     textScale: textScale,
-                    suspended: false,
                     ink: .white,
                     glow: glow,
                     spacing: 26,
@@ -87,7 +85,7 @@ struct ImmersiveLyrics: View {
 
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                LyricsDock(glass: true, toolsShown: true)
+                LyricsDock(toolsShown: true)
             }
         }
         .animation(still.performance ? nil : Motion.fast, value: app.lyrics.loading)

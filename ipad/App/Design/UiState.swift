@@ -82,36 +82,20 @@ final class UiState {
         open(.artist(Card(kind: .artist, id: track.artistID, title: track.artist)))
     }
 
-    // MARK: The immersive player and the panel beside the page
+    // MARK: The immersive player
 
     var immersiveOpen = false
     /// The cover it opens from, in the root's coordinates; nil for the reveal
     /// from a shape that every other way of opening it has.
     var immersiveOrigin: CGRect?
-    /// "lyrics", "queue" or "" for none. The PC keeps it in its player, and
-    /// starts with the lyrics.
-    var sidePanel = "lyrics"
-    /// Set by the main view: whether the panel has room beside the page.
-    @ObservationIgnored var panelFits = true
 
+    /// With "lyrics", "queue", "sleep", "sound" or "artwork" in it; else as it
+    /// was left. The iPad has these nowhere but there: its pages always have the
+    /// window's whole width.
     func openImmersive(_ panel: String? = nil, from origin: CGRect? = nil, settings: Settings) {
         if let panel { settings.immersivePlayerPanel = panel == "sound" ? "audio" : panel }
-        immersiveOrigin = origin
+        if !immersiveOpen { immersiveOrigin = origin }
         immersiveOpen = true
-    }
-
-    /// "lyrics", "queue", "sleep" or "sound": beside the page where it can be,
-    /// else in the immersive player.
-    func openPanel(_ panel: String, settings: Settings) {
-        if (panel == "lyrics" || panel == "queue" || panel == "sleep" || panel == "sound") && panelFits {
-            sidePanel = panel
-        } else {
-            openImmersive(panel, settings: settings)
-        }
-    }
-
-    func toggleSidePanel(_ panel: String, settings: Settings) {
-        if sidePanel == panel { sidePanel = "" } else { openPanel(panel, settings: settings) }
     }
 
     /// Bumped by ⌘F / ⌘K to focus the active search or in-page filter field.

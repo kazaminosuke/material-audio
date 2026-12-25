@@ -136,6 +136,8 @@ final class UseTests: XCTestCase {
         waitUntil("a swipe down closes the player") { !close.exists }
         pause(1)
         picture("home-after-immersive")
+        // the lyrics are in the player alone, and the page has the whole width
+        XCTAssertFalse(app.buttons["歌詞ツール"].exists)
         // one up from the bar opens it again: from the song's name, and from the
         // seek bar, which must not take it for a place in the song
         let playPause = app.buttons["一時停止"].firstMatch
@@ -201,7 +203,7 @@ final class UseTests: XCTestCase {
 
     func testPlacesInBothOrientations() {
         for place in [
-            "home", "search", "songs", "local", "stats", "smart", "rules", "panel:queue", "panel:sound",
+            "home", "search", "songs", "local", "stats", "smart", "rules",
             "settings:account", "settings:playback", "settings:sound", "settings:ai", "settings:library", "settings:privacy",
             "settings:pclink", "settings:about",
             "dialog:finder", "dialog:editor", "dialog:tools", "dialog:profile", "dialog:track", "dialog:eq", "dialog:pair", "dialog:speaker",

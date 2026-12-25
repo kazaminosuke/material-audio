@@ -58,17 +58,6 @@ struct MacMenuBar: Commands {
 
             Divider()
 
-            Button(tr("Lyrics")) {
-                ui.toggleSidePanel("lyrics", settings: app.settings)
-            }
-            .keyboardShortcut("l", modifiers: [.command, .option])
-            .disabled(!app.player.hasSong)
-
-            Button(tr("Queue")) {
-                ui.toggleSidePanel("queue", settings: app.settings)
-            }
-            .keyboardShortcut("q", modifiers: [.command, .option])
-
             Button(tr("Search Catalogue")) {
                 onCatalogueSearch()
             }

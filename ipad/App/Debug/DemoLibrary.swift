@@ -60,7 +60,6 @@ enum DemoLibrary {
         case "local": ui.show(.localFiles)
         case "stats": ui.show(.stats)
         case "smart": ui.show(.smartPlaylists)
-        case "panel": ui.openPanel(parts.count > 1 ? parts[1] : "queue", settings: app.settings)
         case "rules": ui.dialog = .smartPlaylist(id: nil, template: nil)
         case "search":
             ui.show(.search)

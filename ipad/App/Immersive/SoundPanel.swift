@@ -2,7 +2,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Sound panel in both the immersive player and the side panel: playback
+/// The Sound panel in the immersive player: playback
 /// profile banner, 10-band equalizer with live spectrum & curve, tempo & pitch,
 /// AutoEq/APO parametric EQ, karaoke, channel mix & crossfeed, playback DSP,
 /// visualizer quick switch, and stream format (qml/immersive/SoundPanel.qml).
@@ -11,8 +11,6 @@ struct SoundPanel: View {
     @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors
     @Environment(\.stillness) private var still
-
-    var immersive: Bool
 
     @State private var presetButtonFrame: CGRect = .zero
     @State private var importingParametric = false
@@ -102,9 +100,7 @@ struct SoundPanel: View {
             karaokeCard
             channelsCard
             playbackCard
-            if immersive {
-                visualizerCard
-            }
+            visualizerCard
             if !app.player.streamFormat.isEmpty || app.player.reconnecting {
                 streamFormatCard
             }
@@ -250,7 +246,7 @@ struct SoundPanel: View {
                     SpectrumView(
                         kind: .equalizer,
                         sensitivity: 0.85,
-                        active: app.player.playing && (immersive == ui.immersiveOpen)
+                        active: app.player.playing && ui.immersiveOpen
                     )
                     .opacity(app.sound.equalizerEnabled ? 0.58 : 0.22)
                     .animation(still.performance ? nil : .easeInOut(duration: 0.22), value: app.sound.equalizerEnabled)

@@ -2,7 +2,8 @@
 import SwiftUI
 
 /// What can be done with playback that has no button of its own in the player
-/// bar, behind the top bar's overflow button (qml/shell/PlaybackMenu.qml).
+/// bar, behind the top bar's overflow button (qml/shell/PlaybackMenu.qml). The
+/// PC's lyrics, queue, sound and sleep timer are in the immersive player.
 enum PlaybackMenu {
     @MainActor
     static func entries(app: AppModel, ui: UiState) -> [MenuEntry] {
@@ -14,26 +15,6 @@ enum PlaybackMenu {
                 symbol: "open_in_full",
                 enabled: player.hasSong,
                 action: { ui.immersiveOpen = true }
-            )),
-            .item(MenuItem(
-                text: tr("Lyrics"),
-                symbol: "lyrics",
-                action: { ui.toggleSidePanel("lyrics", settings: app.settings) }
-            )),
-            .item(MenuItem(
-                text: tr("Queue"),
-                symbol: "queue_music",
-                action: { ui.toggleSidePanel("queue", settings: app.settings) }
-            )),
-            .item(MenuItem(
-                text: tr("Equalizer and Tempo"),
-                symbol: "tune",
-                action: { ui.openPanel("sound", settings: app.settings) }
-            )),
-            .item(MenuItem(
-                text: player.sleepTimer.running ? tr("Sleep Timer Running…") : tr("Sleep Timer…"),
-                symbol: "bedtime",
-                action: { ui.openPanel("sleep", settings: app.settings) }
             )),
             .separator,
             .item(MenuItem(

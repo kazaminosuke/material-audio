@@ -23,8 +23,6 @@ public enum LyricsTimingPlace: String, Codable, Sendable, CaseIterable { case au
 @MainActor
 @Observable
 public final class Settings {
-    public static let minimumLyricsPanelWidth = 256
-    public static let maximumLyricsPanelWidth = 640
     /// in the order the PC asks them
     public static let lyricsProviders = [
         "lyricsplus", "amll", "petitlyrics", "kugou", "netease", "lrclib", "qqmusic", "vocadb", "paxsenix",
@@ -44,9 +42,6 @@ public final class Settings {
     public var noShapes: Bool = false { didSet { keep("noShapes", noShapes) } }
     public var sidebarWidth: Int = 232 {
         didSet { keep("sidebarWidth", sidebarWidth, in: 0 ... 270) { sidebarWidth = $0 } }
-    }
-    public var lyricsPanelWidth: Int = 320 {
-        didSet { keep("lyricsPanelWidth", lyricsPanelWidth, in: Settings.minimumLyricsPanelWidth ... Settings.maximumLyricsPanelWidth) { lyricsPanelWidth = $0 } }
     }
     public var pinnedPlaylistsExpanded: Bool = false { didSet { keep("pinnedPlaylistsExpanded", pinnedPlaylistsExpanded) } }
     public var allPlaylistsExpanded: Bool = false { didSet { keep("allPlaylistsExpanded", allPlaylistsExpanded) } }
@@ -224,7 +219,6 @@ public final class Settings {
         choice("performanceMode", \.performanceMode),
         choice("noShapes", \.noShapes),
         choice("sidebarWidth", \.sidebarWidth),
-        choice("lyricsPanelWidth", \.lyricsPanelWidth),
         choice("pinnedPlaylistsExpanded", \.pinnedPlaylistsExpanded),
         choice("allPlaylistsExpanded", \.allPlaylistsExpanded),
         choice("visualizersEnabled", \.visualizersEnabled),

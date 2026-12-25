@@ -8,17 +8,15 @@ private final class LyricsListHeights {
     var lines: [Int: CGFloat] = [:]
 }
 
-/// The auto-following lyrics list shared by the side panel and the immersive
-/// player (qml/player/LyricsList.qml).
+/// The auto-following lyrics list of the immersive player
+/// (qml/player/LyricsList.qml).
 struct LyricsList: View {
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors
     @Environment(\.stillness) private var still
 
-    var grand: Bool
     var textScale: Double
-    var suspended: Bool
     var ink: Color?
     var glow: Color
     var spacing: CGFloat
@@ -34,9 +32,7 @@ struct LyricsList: View {
     @State private var heights = LyricsListHeights()
 
     init(
-        grand: Bool = false,
         textScale: Double = 1,
-        suspended: Bool = false,
         ink: Color? = nil,
         glow: Color = .clear,
         spacing: CGFloat = 22,
@@ -47,9 +43,7 @@ struct LyricsList: View {
         footerTopPadding: CGFloat = 18,
         footerColor: Color? = nil
     ) {
-        self.grand = grand
         self.textScale = textScale
-        self.suspended = suspended
         self.ink = ink
         self.glow = glow
         self.spacing = spacing
@@ -98,7 +92,7 @@ struct LyricsList: View {
     }
 
     private func follow(proxy: ScrollViewProxy, animated: Bool) {
-        guard app.lyrics.synchronized, !suspended, !manualBrowsing else { return }
+        guard app.lyrics.synchronized, !manualBrowsing else { return }
         let count = app.lyrics.lines.count
         guard count > 0 else { return }
         let target = app.lyrics.activeIndex
@@ -156,9 +150,7 @@ struct LyricsList: View {
                             translation: translation,
                             romaji: reading?.romaji ?? "",
                             ruby: reading?.ruby ?? [],
-                            grand: grand,
                             textScale: textScale,
-                            suspended: suspended,
                             ink: ink,
                             glow: glow,
                             manualBrowsing: manualBrowsing,
@@ -225,11 +217,6 @@ struct LyricsList: View {
                 resetFollow()
                 if !app.lyrics.lines.isEmpty {
                     proxy.scrollTo("lyricsTop", anchor: .top)
-                }
-            }
-            .onChange(of: suspended) { _, isSuspended in
-                if !isSuspended {
-                    follow(proxy: proxy, animated: false)
                 }
             }
             .onChange(of: manualBrowsing) { _, browsing in

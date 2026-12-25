@@ -10,14 +10,12 @@ struct LyricsDock: View {
     @Environment(\.scheme) private var colors
     @Environment(\.stillness) private var still
 
-    var glass: Bool
     var toolsShown: Bool
 
     @State private var autoDismissTask: Task<Void, Never>?
     @State private var containerWidth: CGFloat = 540
 
-    init(glass: Bool = false, toolsShown: Bool = true) {
-        self.glass = glass
+    init(toolsShown: Bool = true) {
         self.toolsShown = toolsShown
     }
 
@@ -61,7 +59,7 @@ struct LyricsDock: View {
                     IconButton(
                         "mic",
                         label: app.sound.karaoke ? tr("Turn Off Karaoke") : tr("Karaoke"),
-                        variant: glass ? .standard : .tonal,
+                        variant: .standard,
                         size: 40,
                         iconSize: 21,
                         toggled: app.sound.karaoke
@@ -75,7 +73,7 @@ struct LyricsDock: View {
                     IconButton(
                         "lyrics",
                         label: tr("Lyrics Tools"),
-                        variant: glass ? .standard : .tonal,
+                        variant: .standard,
                         size: 40,
                         iconSize: 21
                     ) {
@@ -120,11 +118,7 @@ struct LyricsDock: View {
                             .animation(still.performance ? nil : .easeOut(duration: 0.2), value: app.lyricsTools.progress)
                     }
                 }
-                .background(
-                    glass
-                        ? Color(red: 0.11, green: 0.11, blue: 0.12, opacity: 0.86)
-                        : colors.surfaceContainerHighest
-                )
+                .background(Color(red: 0.11, green: 0.11, blue: 0.12, opacity: 0.86))
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .circular))
                 .padding(.bottom, 10)
                 .transition(.pageReveal(still))

@@ -361,7 +361,7 @@ struct ImmersivePlayer: View {
             }
         case "audio":
             FadingFlickable {
-                SoundPanel(immersive: true)
+                SoundPanel()
                     .padding(.top, 12)
                     .padding(.bottom, 12)
             }

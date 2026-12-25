@@ -14,9 +14,7 @@ struct LyricLineView: View {
     var translation: String
     var romaji: String
     var ruby: [SongLyrics.Ruby]
-    var grand: Bool
     var textScale: Double
-    var suspended: Bool
     var ink: Color?
     var glow: Color
     var manualBrowsing: Bool
@@ -36,9 +34,7 @@ struct LyricLineView: View {
         translation: String = "",
         romaji: String = "",
         ruby: [SongLyrics.Ruby] = [],
-        grand: Bool = false,
         textScale: Double = 1,
-        suspended: Bool = false,
         ink: Color? = nil,
         glow: Color = .clear,
         manualBrowsing: Bool = false,
@@ -50,9 +46,7 @@ struct LyricLineView: View {
         self.translation = translation
         self.romaji = romaji
         self.ruby = ruby
-        self.grand = grand
         self.textScale = textScale
-        self.suspended = suspended
         self.ink = ink
         self.glow = glow
         self.manualBrowsing = manualBrowsing
@@ -66,11 +60,11 @@ struct LyricLineView: View {
         !synchronized || (index >= app.lyrics.firstSung && index <= app.lyrics.lastSung)
     }
     private var textSize: CGFloat {
-        CGFloat(((grand ? 30.0 : 22.0) * textScale * app.settings.lyricsTextScale).rounded())
+        CGFloat((30 * textScale * app.settings.lyricsTextScale).rounded())
     }
-    private var inset: CGFloat { grand ? 24 : 0 }
-    private var verticalPadding: CGFloat { grand ? 22 : 0 }
-    private var restingScale: CGFloat { grand ? 0.96 : 0.9 }
+    private var inset: CGFloat { 24 }
+    private var verticalPadding: CGFloat { 22 }
+    private var restingScale: CGFloat { 0.96 }
     private var alignment: HorizontalAlignment { line.alternate && !line.rest ? .trailing : .leading }
     private var wordSweepEnabled: Bool {
         app.settings.smoothLyrics && synchronized && active
@@ -81,21 +75,21 @@ struct LyricLineView: View {
         if manualBrowsing { return 0.66 }
         let away = abs(index - app.lyrics.activeIndex)
         if app.lyrics.activeIndex < 0 || away > 2 {
-            return grand ? 0.26 : 0.34
+            return 0.26
         }
         if away == 2 {
-            return grand ? 0.32 : 0.4
+            return 0.32
         }
-        return grand ? 0.42 : 0.5
+        return 0.42
     }
 
     private var scaleAnimation: Animation? {
-        if suspended || still.performance { return nil }
+        if still.performance { return nil }
         return still.reduceMotion ? .easeOut(duration: 0.42) : Motion.bounce
     }
 
     private var fadeAnimation: Animation? {
-        if suspended || still.performance { return nil }
+        if still.performance { return nil }
         return .easeInOut(duration: 0.3)
     }
 
@@ -130,23 +124,20 @@ struct LyricLineView: View {
 
     private var drawnLine: some View {
         ZStack(alignment: Alignment(horizontal: alignment, vertical: .center)) {
-            if grand {
-                GeometryReader { geo in
-                    WavyPill(
-                        color: Color.white.opacity(active && synchronized ? 0.07 : 0),
-                        cornerRadius: min(32, geo.size.height / 2)
-                    )
-                    .frame(
-                        width: line.rest ? min(geo.size.width, restWidth + 2 * inset + 12) : geo.size.width,
-                        height: geo.size.height
-                    )
-                    .animation(still.performance ? nil : .easeInOut(duration: 0.32), value: active)
-                }
+            GeometryReader { geo in
+                WavyPill(
+                    color: Color.white.opacity(active && synchronized ? 0.07 : 0),
+                    cornerRadius: min(32, geo.size.height / 2)
+                )
+                .frame(
+                    width: line.rest ? min(geo.size.width, restWidth + 2 * inset + 12) : geo.size.width,
+                    height: geo.size.height
+                )
+                .animation(still.performance ? nil : .easeInOut(duration: 0.32), value: active)
             }
 
-            RoundedRectangle(cornerRadius: grand ? 20 : 12, style: .circular)
+            RoundedRectangle(cornerRadius: 20, style: .circular)
                 .fill(resolvedInk.opacity(highlighted ? 0.13 : (hovered && synchronized ? 0.05 : 0)))
-                .padding(grand ? 0 : -8)
                 .animation(still.performance ? nil : .easeOut(duration: 0.18), value: highlighted)
                 .animation(still.performance ? nil : .easeOut(duration: 0.18), value: hovered)
 
@@ -160,7 +151,7 @@ struct LyricLineView: View {
                                     .onChange(of: geo.size.width) { _, width in restWidth = width }
                             }
                         )
-                        .padding(.leading, grand ? 6 : 0)
+                        .padding(.leading, 6)
                         .opacity(presence)
                         .animation(fadeAnimation, value: presence)
                 } else {
@@ -174,13 +165,13 @@ struct LyricLineView: View {
                         timedRow: wordSweepEnabled && line.hasWordTimings ? index : -1,
                         words: line.words,
                         ruby: rubyShown,
-                        inViewport: active && !suspended && (line.hasWordTimings || line.hasBackgroundTimings),
+                        inViewport: active && (line.hasWordTimings || line.hasBackgroundTimings),
                         background: false
                     )
                     .opacity(presence)
                     .animation(fadeAnimation, value: presence)
                     .shadow(
-                        color: grand && synchronized && active && !still.performance ? glow : .clear,
+                        color: synchronized && active && !still.performance ? glow : .clear,
                         radius: 12,
                         x: 0,
                         y: 0
@@ -198,7 +189,7 @@ struct LyricLineView: View {
                             timedRow: wordSweepEnabled && line.hasBackgroundTimings ? index : -1,
                             words: line.backgroundWords,
                             ruby: [],
-                            inViewport: active && !suspended && line.hasBackgroundTimings,
+                            inViewport: active && line.hasBackgroundTimings,
                             background: true
                         )
                         .opacity(presence * 0.8)
@@ -228,7 +219,7 @@ struct LyricLineView: View {
         .offset(y: rippleOffset)
         .animation(scaleAnimation, value: active)
         .onChange(of: app.lyrics.activeIndex) { oldIndex, newIndex in
-            guard synchronized, !suspended, !still.reduceMotion, !still.performance,
+            guard synchronized, !still.reduceMotion, !still.performance,
                   oldIndex >= 0, newIndex >= 0, oldIndex != newIndex else { return }
             let staggerMs = min(abs(index - newIndex), 8) * 16
             rippleTask?.cancel()

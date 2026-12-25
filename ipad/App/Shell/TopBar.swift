@@ -6,19 +6,7 @@ import UIKit
 /// and the playback menu. It has no background: the pages scroll up under it,
 /// and each button sits on a shape of its own (qml/shell/TopBar.qml).
 struct TopBar: View {
-    var windowControlsOnRight: Bool
-    var inspectorShown: Bool
-    var searchFocusTrigger: Int
-
-    init(
-        windowControlsOnRight: Bool = false,
-        inspectorShown: Bool = false,
-        searchFocusTrigger: Int = 0
-    ) {
-        self.windowControlsOnRight = windowControlsOnRight
-        self.inspectorShown = inspectorShown
-        self.searchFocusTrigger = searchFocusTrigger
-    }
+    var searchFocusTrigger = 0
 
     @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
@@ -177,7 +165,7 @@ struct TopBar: View {
             let width = geo.size.width
             let compact = width < 600
             let buttonSize: CGFloat = width < 420 ? 26 : (compact ? 34 : 46)
-            let rightInset: CGFloat = 12 + (windowControlsOnRight && !inspectorShown ? 96 : 0)
+            let rightInset: CGFloat = 12
             let searchLeftEdge = 12 + buttonSize + 8
             let searchRightEdge = width - rightInset - buttonSize - 8
             let actionCount: CGFloat = {
