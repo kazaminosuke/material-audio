@@ -152,12 +152,23 @@ public final class LocalFiles {
         self.errors = errors
         self.tagReader = tagReader
         self.tagWriter = tagWriter
+        // Before anything else reads what songs lie where.
+        let moved = ContainerMove(directory: directory)
         loadSources()
         loadCache()
         loadPlaylists()
         rebuildPublishedSongs()
         publishPlaylists()
         sweepUnusedPlaylistFiles()
+        if let moved {
+            if !moved.former.isEmpty {
+                let lyrics = LyricsStore(directory: directory.appendingPathComponent("Lyrics", isDirectory: true))
+                for id in pathByTrackID.keys {
+                    for old in moved.formerNames(of: id) { lyrics.move(from: old, to: id) }
+                }
+            }
+            moved.finish()
+        }
     }
 
     deinit {
@@ -729,6 +740,8 @@ public final class LocalFiles {
     }
 
     private func sweepUnusedPlaylistFiles() {
+        // What cannot be read may still name them.
+        guard playlistsReadable else { return }
         let activeCovers = Set(storedPlaylists.compactMap(\.coverFile))
         covers.sweep(keeping: activeCovers)
 
@@ -745,7 +758,8 @@ public final class LocalFiles {
 
     private func loadSources() {
         if let file = load(SourcesFile.self, from: sourcesFile), file.version == 1 {
-            sourcePaths = file.sources
+            var seen: Set<String> = []
+            sourcePaths = file.sources.filter { seen.insert($0).inserted }
             sourceBookmarks = file.bookmarks ?? [:]
             #if !os(Linux)
             var refreshedBookmarks = false
@@ -776,8 +790,8 @@ public final class LocalFiles {
 
     private func loadCache() {
         guard let file = load(CacheFile.self, from: cacheFile), file.version == 1 else { return }
-        entries = file.entries.sorted(by: Self.entryOrder)
-        entriesByPath = Dictionary(uniqueKeysWithValues: entries.map { ($0.path, $0) })
+        entriesByPath = Dictionary(file.entries.map { ($0.path, $0) }, uniquingKeysWith: { $1 })
+        entries = entriesByPath.values.sorted(by: Self.entryOrder)
     }
 
     private func saveCache() {
@@ -792,6 +806,8 @@ public final class LocalFiles {
         }
         guard let file = load(PlaylistFile.self, from: playlistsFile), file.version == 1 else {
             playlistsReadable = false
+            // for whoever wants to save something from it, as on the PC
+            try? fm.copyItem(at: playlistsFile, to: playlistsFile.appendingPathExtension("unreadable"))
             return
         }
         playlistsReadable = true
