@@ -244,7 +244,8 @@ struct SeekBar: View {
                 }
             }
             .overlay {
-                TouchPad(immediate: true) { event in
+                // not at once: a swipe over the bar must not move the song
+                TouchPad { event in
                     switch event {
                     case let .began(point), let .moved(point):
                         guard enabled else { return }

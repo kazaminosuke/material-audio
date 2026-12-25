@@ -44,11 +44,19 @@ private final class SwipeView: WindowRecognizerView, UIGestureRecognizerDelegate
         // Lists scroll and sliders slide; what is swiped here is what lies beside them.
         var view = touch.view
         while let current = view {
-            if current is TouchPadView { return false }
+            if let pad = current as? TouchPadView, !leaves(pad) { return false }
             if current is UIScrollView, enclosingScrollView !== current { return false }
             view = current.superview
         }
         return true
+    }
+
+    /// A slider lets a finger that moves across it go, which a swipe that way can take.
+    private func leaves(_ pad: TouchPadView) -> Bool {
+        guard !pad.slide.immediate || pad.enclosingScrollView != nil else { return false }
+        return pad.slide.axis == .horizontal
+            ? edges.isDisjoint(with: [.leading, .trailing])
+            : edges.isDisjoint(with: [.top, .bottom])
     }
 
     /// A button under the finger is told by `TouchTracker` that this was no press.
@@ -58,7 +66,8 @@ private final class SwipeView: WindowRecognizerView, UIGestureRecognizerDelegate
     }
 
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-        guard enabled(), let pan = recognizer as? UIPanGestureRecognizer else { return false }
+        // what has the finger by now, a slider or a menu, keeps it
+        guard enabled(), !TouchTracker.shared.consumed, let pan = recognizer as? UIPanGestureRecognizer else { return false }
         let speed = pan.velocity(in: window)
         if abs(speed.x) > abs(speed.y) * 1.3 {
             return edges.contains(speed.x < 0 ? .leading : .trailing)
