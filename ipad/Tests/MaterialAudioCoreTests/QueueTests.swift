@@ -43,6 +43,45 @@ final class QueueTests: XCTestCase {
         }
     }
 
+    func testRemovedSongsStayRemoved() {
+        var q = queue(4)
+        q.remove(q.upNext.first { $0.trackID == "t2" }!.id)
+        q.setShuffle(true)
+        q.setShuffle(false)
+        XCTAssertEqual(q.upNext.map(\.trackID), ["t1", "t3"])
+
+        q.repeatMode = .all
+        for expected in ["t1", "t3", "t0", "t1", "t3"] {
+            XCTAssertEqual(q.advance(natural: true)?.trackID, expected)
+        }
+    }
+
+    func testUnshufflingAfterADeletedSongSkipsNothing() {
+        var q = queue(5, at: 2)
+        q.setShuffle(true)
+        q.purge("t0")
+        q.setShuffle(false)
+        XCTAssertEqual(q.upNext.map(\.trackID), ["t3", "t4"])
+    }
+
+    func testReshufflingOnALaterLapLeavesTheCurrentSongOut() {
+        var q = queue(3)
+        q.repeatMode = .all
+        for _ in 0 ..< 3 { _ = q.advance(natural: true) }
+        XCTAssertEqual(q.current?.trackID, "t0")
+        q.reshuffle()
+        XCTAssertEqual(q.upNext.map(\.trackID).sorted(), ["t1", "t2"])
+    }
+
+    func testASongNeverHeardIsNoHistory() {
+        var q = queue(4, at: 1)
+        XCTAssertEqual(q.advance(natural: true, heard: false)?.trackID, "t2")
+        XCTAssertTrue(q.history.isEmpty)
+        _ = q.advance(natural: true)
+        XCTAssertEqual(q.back(heard: false)?.trackID, "t2")
+        XCTAssertTrue(q.upNext.isEmpty)
+    }
+
     func testPlayLastPlacesAfterContextAndBeforeAutoplay() {
         var q = queue(3)
         q.addToQueue("m1")
