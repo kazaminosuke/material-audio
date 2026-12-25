@@ -63,6 +63,7 @@ struct SignInView: View {
             iconShape: "clover4",
             body: tr("Sign in on this iPad with your password, or receive your paired PC’s sign-in when using a passkey or security key. Only the session cookies are kept in this iPad’s Keychain."),
             width: 540,
+            outsideCloses: false,
             onDismiss: dismissDialog
         ) {
             VStack(alignment: .leading, spacing: 12) {
@@ -112,12 +113,15 @@ struct SignInView: View {
     private var webSignInModal: some View {
         GeometryReader { proxy in
             let modalWidth = min(680, max(320, proxy.size.width - 48))
-            let modalHeight = min(760, max(440, proxy.size.height - 64))
+            // over a keyboard its header has to stay in reach
+            let modalHeight = min(760, max(240, proxy.size.height - (proxy.size.height < 520 ? 16 : 64)))
 
             ZStack {
                 colors.scrimOverlay
                     .ignoresSafeArea()
-                    .onTapGesture { dismissDialog() }
+                    .contentShape(Rectangle())
+                    // a touch beside the page is no wish to begin again
+                    .onTapGesture {}
 
                 VStack(spacing: 0) {
                     headerBar

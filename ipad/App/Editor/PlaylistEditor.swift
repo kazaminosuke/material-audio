@@ -136,6 +136,7 @@ struct PlaylistEditor: View {
                 symbol: "queue_music",
                 iconShape: "bun",
                 width: 440,
+                outsideCloses: false,
                 onDismiss: dismiss
             ) {
                 VStack(alignment: .leading, spacing: 12) {

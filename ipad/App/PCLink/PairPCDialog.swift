@@ -39,6 +39,7 @@ struct PairPCDialog: View {
             iconShape: "clover4",
             body: tr("On your PC open Settings → Playback → iPad speaker, choose an address, and show the pairing QR code or code."),
             width: 500,
+            outsideCloses: false,
             onDismiss: dismissDialog
         ) {
             VStack(alignment: .leading, spacing: 14) {

@@ -107,6 +107,7 @@ struct CoverCropper: View {
             symbol: "crop",
             iconShape: "square",
             width: viewport + 48,
+            outsideCloses: false,
             onDismiss: onDismiss
         ) {
             VStack(spacing: 12) {

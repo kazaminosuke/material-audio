@@ -134,7 +134,10 @@ struct TopBar: View {
             entries.append(.item(MenuItem(
                 text: tr("Copy Link"),
                 symbol: "link",
-                action: { UIPasteboard.general.string = link.absoluteString }
+                action: {
+                    UIPasteboard.general.string = link.absoluteString
+                    ui.toast(tr("Playlist link copied"))
+                }
             )))
         }
         if playlistEditable || card.isSmart {

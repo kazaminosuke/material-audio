@@ -104,6 +104,7 @@ struct LocalTrackEditor: View {
                 symbol: "edit_note",
                 iconShape: "puffy",
                 width: 480,
+                outsideCloses: false,
                 onDismiss: dismiss
             ) {
                 VStack(alignment: .leading, spacing: 12) {

@@ -14,6 +14,8 @@ struct StyledDialog<Content: View, Buttons: View>: View {
     let bodyText: String
     let width: CGFloat
     let contentPadding: CGFloat
+    /// A touch beside a dialog that is written in is no wish to lose the words.
+    let outsideCloses: Bool
     let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
     @ViewBuilder let buttons: () -> Buttons
@@ -30,6 +32,7 @@ struct StyledDialog<Content: View, Buttons: View>: View {
         body: String = "",
         width: CGFloat = 440,
         contentPadding: CGFloat = 24,
+        outsideCloses: Bool = true,
         onDismiss: @escaping () -> Void,
         @ViewBuilder content: @escaping () -> Content,
         @ViewBuilder buttons: @escaping () -> Buttons
@@ -40,6 +43,7 @@ struct StyledDialog<Content: View, Buttons: View>: View {
         self.bodyText = body
         self.width = width
         self.contentPadding = contentPadding
+        self.outsideCloses = outsideCloses
         self.onDismiss = onDismiss
         self.content = content
         self.buttons = buttons
@@ -55,7 +59,13 @@ struct StyledDialog<Content: View, Buttons: View>: View {
                     .ignoresSafeArea()
                     .opacity(shown ? 1 : 0)
                     .animation(Motion.animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: shown ? 0.150 : 0.120), still: still), value: shown)
-                    .onTapGesture { dismiss() }
+                    .onTapGesture {
+                        if outsideCloses {
+                            dismiss()
+                        } else {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        }
+                    }
 
                 CappedHeight(maximum: maxDialogHeight) {
                     VStack(alignment: .leading, spacing: 16) {

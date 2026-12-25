@@ -110,6 +110,7 @@ struct LyricsEditorDialog: View {
             symbol: "lyrics",
             width: 760,
             contentPadding: 20,
+            outsideCloses: false,
             onDismiss: dismiss
         ) {
             VStack(alignment: .leading, spacing: 12) {

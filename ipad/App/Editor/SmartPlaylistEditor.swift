@@ -236,6 +236,7 @@ struct SmartPlaylistEditor: View {
             symbol: "auto_awesome",
             iconShape: "sunny",
             width: 620,
+            outsideCloses: false,
             onDismiss: dismiss
         ) {
             VStack(alignment: .leading, spacing: 12) {
