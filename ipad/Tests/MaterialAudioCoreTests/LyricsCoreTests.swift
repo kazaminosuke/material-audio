@@ -66,6 +66,44 @@ final class LyricsCoreTests: XCTestCase {
         XCTAssertTrue(parsed.lines[1].alternate)
     }
 
+    func testALongSongIsReadBackWhole() throws {
+        let lines = (0 ..< 700).map { LyricLine(startMs: $0 * 1000, endMs: $0 * 1000 + 900, text: "Line \($0)", hasKnownEnd: true) }
+        let written = try XCTUnwrap(Lyrics(lines: lines, synchronized: true).toTtml())
+        XCTAssertEqual(Lyrics.fromTtml(String(decoding: written, as: UTF8.self))?.lines.count, 700)
+        let lrc = (0 ..< 700).map { "[\($0 / 60):\(String(format: "%02d", $0 % 60))]Line \($0)" }.joined(separator: "\n")
+        XCTAssertEqual(Lyrics.fromLrc(lrc)?.lines.count, 700)
+    }
+
+    func testTTMLEscapesAMarkedAmpersand() throws {
+        // One character each, of two scalars.
+        let text = "R&\u{fe0f}B <\u{338} x"
+        let written = try XCTUnwrap(Lyrics(lines: [LyricLine(startMs: 1000, endMs: 2000, text: text, hasKnownEnd: true)],
+                                           synchronized: true).toTtml())
+        let read = try XCTUnwrap(Lyrics.fromTtml(String(decoding: written, as: UTF8.self))?.lines.first?.text)
+        XCTAssertEqual(Array(read.utf16), Array(text.utf16))
+    }
+
+    func testOneStampForEveryLineIsNoTiming() throws {
+        let lyrics = try XCTUnwrap(Lyrics.fromLrc("[00:00.00]One\n[00:00.00]Two\n[00:00.00]Three"))
+        XCTAssertFalse(lyrics.synchronized)
+        XCTAssertEqual(lyrics.lines.map(\.text), ["One", "Two", "Three"])
+    }
+
+    func testWordStampsNeverRunBackwards() throws {
+        let line = try XCTUnwrap(Lyrics.fromLrc("[00:10.00]<00:09.00>One <00:12.00>two <00:11.00>three<00:13.00>\n[00:20.00]Next")?.lines.first)
+        XCTAssertEqual(line.words.map(\.startMs), [10_000, 12_000, 12_000])
+        XCTAssertEqual(line.words.map(\.endMs), [12_000, 12_000, 13_000])
+    }
+
+    func testWordsStayInPlaceBehindAWideSpace() throws {
+        let line = try XCTUnwrap(Lyrics.fromLrc("[00:01.00]\u{3000}<00:01.00>君は<00:02.00>\u{3000}空へ<00:03.00>")?.lines.first)
+        let units = Array(line.text.utf16)
+        XCTAssertEqual(line.words.map { word in
+            word.at + word.length <= units.count
+                ? String(decoding: units[word.at ..< word.at + word.length], as: UTF16.self) : "outside"
+        }, ["君は", "空へ"])
+    }
+
     func testTTMLRejectsDTDAndSequentialTimeContainer() {
         XCTAssertNil(Lyrics.fromTtml("<!DOCTYPE tt><tt><body><div><p>hi</p></div></body></tt>"))
         XCTAssertNil(Lyrics.fromTtml(#"<tt xmlns="http://www.w3.org/ns/ttml"><body timeContainer="seq"><div><p begin="1s">hi</p></div></body></tt>"#))
