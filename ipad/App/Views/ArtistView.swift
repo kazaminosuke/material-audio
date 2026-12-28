@@ -24,8 +24,10 @@ struct ArtistView: View {
         let topSongs = model.topSongs
         let videos = model.videos
         let releases = model.releases
-        let hasVideos = !videos.isEmpty
-        let showAlbums = !releases.isEmpty || !hasVideos || model.hasMoreReleases
+        // the videos are mostly the songs again: only a channel without songs,
+        // as of covers, is shown by them
+        let showsVideos = topSongs.isEmpty && !videos.isEmpty
+        let showAlbums = !releases.isEmpty || videos.isEmpty || model.hasMoreReleases
         let artistName = model.title.isEmpty ? card.title : model.title
         let context = PlayContext(id: "artist:\(card.id)", name: artistName)
         let heroLogoURL: URL? = (app.settings.artistInfo && app.settings.artistLogos
@@ -51,7 +53,7 @@ struct ArtistView: View {
                         let source = topSongs.isEmpty ? videos : topSongs
                         app.player.play(source, at: 0, from: context)
                     }
-                    .disabled(topSongs.isEmpty && !hasVideos)
+                    .disabled(topSongs.isEmpty && videos.isEmpty)
 
                     if app.library.signedIn, let subscribed = model.subscribed {
                         HeroButton(
@@ -102,7 +104,7 @@ struct ArtistView: View {
                 }
 
                 // Videos
-                if hasVideos {
+                if !model.loading && showsVideos {
                     sectionHeading(
                         title: tr("Videos"),
                         symbol: "smart_display",

@@ -65,6 +65,9 @@ Flickable {
     }
     readonly property real margin: Appearance.sizes.pageMargin
     readonly property bool hasVideos: Library.artistVideos.count > 0
+    /// the videos are mostly the songs again: only a channel without songs, as
+    /// of covers, is shown by them
+    readonly property bool showsVideos: hasVideos && !Library.loadingArtist && Library.artistTopSongs.count === 0
     readonly property bool showAlbums: Library.artistAlbums.count > 0 || !hasVideos || Library.currentArtistHasMoreReleases
     readonly property url heroLogoUrl: Settings.artistInfo && Settings.artistLogos
         && ArtistInfo.artistId === root.artist.id ? ArtistInfo.logoUrl : ""
@@ -157,7 +160,7 @@ Flickable {
 
         Heading {
             margin: root.margin
-            Reveal.shown: root.hasVideos
+            Reveal.shown: root.showsVideos
             title: qsTr("Videos")
             symbol: "smart_display"
             iconShape: "clamShell"
@@ -166,7 +169,7 @@ Flickable {
         }
 
         Repeater {
-            model: Library.artistVideos
+            model: root.showsVideos ? Library.artistVideos : null
 
             SongRow {
                 x: root.margin
