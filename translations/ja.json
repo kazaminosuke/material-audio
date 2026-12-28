@@ -418,7 +418,7 @@
   "automatically looks for Matugen JSON in common config and cache folders. an optional path overrides discovery.": "一般的な設定・キャッシュフォルダーから Matugen の JSON を自動検出します。パスを指定すると優先して使用されます。",
   "beside a song gives its lyrics. you can also drop files or folders onto the window": "を曲と同じフォルダーに置くと歌詞を表示できます。ウィンドウにファイルやフォルダーをドロップして追加することもできます。",
   "both cache and quality apply the next time playback connects": "キャッシュと音質の変更は、次回の再生サービス接続時に反映されます。",
-  "developed by addenator, the best programmer on earth": "開発：addenator",
+  "developed by kazaminosuke (based on Swiftify)": "開発：kazaminosuke（Swiftify をベースに開発）",
   "each songs title, artists, album and cover come from its own tags, and a .lrc file ": "曲名、アーティスト、アルバム、カバー画像は音楽ファイルのタグから読み込みます。.lrc ファイル",
   "following ": "フォロー中：",
   "forgets both logins on this computer, local files stay of course": "このコンピューターに保存されたライブラリと再生のログイン情報を削除します。ローカルファイルは残ります。",

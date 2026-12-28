@@ -67,7 +67,7 @@ SettingsPage {
                     StyledText {
                         width: parent.width
                         text: about.revealed ? qsTr("no secret dev options here...")
-                                             : qsTr("developed by addenator, the best programmer on earth")
+                                             : qsTr("developed by kazaminosuke (based on Swiftify)")
                         wrapMode: Text.Wrap
                         animateChange: true
                         font.pixelSize: Appearance.fontSize.smaller

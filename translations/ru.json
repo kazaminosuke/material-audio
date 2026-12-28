@@ -422,7 +422,7 @@
   "automatically looks for Matugen JSON in common config and cache folders. an optional path overrides discovery.": "Автоматический поиск JSON Matugen в папках настроек и кэша. Указанный путь заменяет автопоиск.",
   "beside a song gives its lyrics. you can also drop files or folders onto the window": "рядом с треком содержит текст песни. Также можно перетащить файлы или папки в окно.",
   "both cache and quality apply the next time playback connects": "Кэш и качество применятся при следующем подключении воспроизведения.",
-  "developed by addenator, the best programmer on earth": "Разработано addenator, лучшим программистом на Земле",
+  "developed by kazaminosuke (based on Swiftify)": "разработано kazaminosuke (на основе Swiftify)",
   "each songs title, artists, album and cover come from its own tags, and a .lrc file ": "Название, исполнитель, альбом и обложка читаются из тегов файла, а файл .lrc ",
   "following ": "Используется ",
   "forgets both logins on this computer, local files stay of course": "Оба входа на этом компьютере будут сброшены. Локальные файлы сохранятся.",

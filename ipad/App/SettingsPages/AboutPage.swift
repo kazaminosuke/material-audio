@@ -51,7 +51,7 @@ struct AboutPage: View {
                             StyledText(
                                 revealed
                                     ? tr("no secret dev options here...")
-                                    : tr("developed by addenator, the best programmer on earth"),
+                                    : tr("developed by kazaminosuke (based on Swiftify)"),
                                 size: Appearance.fontSize.smaller,
                                 color: revealed ? colors.primary : colors.onSurfaceVariant,
                                 lines: nil,

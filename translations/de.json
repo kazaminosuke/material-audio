@@ -420,7 +420,7 @@
   "automatically looks for Matugen JSON in common config and cache folders. an optional path overrides discovery.": "Sucht automatisch in gängigen Konfigurations- und Cache-Ordnern nach Matugen-JSON. Ein optionaler Pfad hat Vorrang vor der automatischen Suche.",
   "beside a song gives its lyrics. you can also drop files or folders onto the window": "neben einem Song liefert dessen Songtext. Du kannst auch Dateien oder Ordner auf das Fenster ziehen",
   "both cache and quality apply the next time playback connects": "Cache und Qualität gelten ab der nächsten Verbindung der Wiedergabe",
-  "developed by addenator, the best programmer on earth": "Entwickelt von addenator, dem besten Programmierer der Welt",
+  "developed by kazaminosuke (based on Swiftify)": "entwickelt von kazaminosuke (basiert auf Swiftify)",
   "each songs title, artists, album and cover come from its own tags, and a .lrc file ": "Titel, Interpreten, Album und Cover jedes Songs stammen aus seinen eigenen Tags, und eine .lrc-Datei ",
   "following ": "Verwendet wird ",
   "forgets both logins on this computer, local files stay of course": "Vergisst beide Logins auf diesem Computer; lokale Dateien bleiben natürlich erhalten",
