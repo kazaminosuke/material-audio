@@ -33,6 +33,14 @@ class SourceTests(unittest.TestCase):
             self.assertTrue(plist[key].strip())
             self.assertRegex(localized, rf'(?m)^"{key}"\s*=\s*"[^"]*[^\s"][^"]*";$')
 
+    def test_ipad_app_sources_include_localized_microphone_privacy_prompt(self):
+        ipad_app = Path(__file__).resolve().parent.parent / "ipad/App"
+        plist = plistlib.loads((ipad_app / "Info.plist").read_bytes())
+        localized = (ipad_app / "ja.lproj/InfoPlist.strings").read_text(encoding="utf-8")
+        for key in ("NSCameraUsageDescription", "NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription"):
+            self.assertTrue(plist[key].strip())
+            self.assertRegex(localized, rf'(?m)^"{key}"\s*=\s*"[^"]*[^\s"][^"]*";$')
+
     def test_asset_catalog_keeps_selected_art_and_previews(self):
         receiver = Path(__file__).resolve().parent
         assets = receiver / "Assets.xcassets"
@@ -164,6 +172,10 @@ class PackageTests(unittest.TestCase):
         for name in APPS["MaterialAudio"][2]:
             self.reject()
             (app / name).write_bytes(b"test")
+        # MaterialAudio requires NSMicrophoneUsageDescription (unlike SwiftifyReceiver)
+        self.reject()
+        self.info["NSMicrophoneUsageDescription"] = "Listen through the microphone to identify songs playing nearby."
+        self.write_info()
         package(app, self.ipa)
         with ZipFile(self.ipa) as ipa:
             self.assertIn("Payload/MaterialAudio.app/en.lproj/Localizable.strings", ipa.namelist())
