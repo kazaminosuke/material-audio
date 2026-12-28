@@ -101,6 +101,7 @@ GPL-3.0-only の部分を含むため、それを含む配布物全体は実質�
 | `swiftify-ai` に組み込む辞書 | mecab-ipadic 2.7.0-20070801（[Lindera](https://github.com/lindera/lindera) 7.4.0 経由） | NAIST・ICOT の条件（BSD 系の独自条件） | `packaging/licenses/mecab-ipadic.NOTICE` |
 | `swiftify-ai` に組み込む llama.cpp・ggml | llama-cpp-2 0.1.161 に同梱の [llama.cpp](https://github.com/ggml-org/llama.cpp) | MIT | Copyright (c) 2023-2026 The ggml authors。`packaging/licenses/llama.cpp.LICENSE`。ほかのクレートは `ai-crates.LICENSE` |
 | `ai/src/ear.rs`・`sound.rs`（聴き取りモデルの推論と特徴量）、`ai/data/letters.txt`・`ear.bin`（語彙と小さな重み） | [w2v-bert-2.0-music-lyrics-ctc](https://huggingface.co/mrfakename/w2v-bert-2.0-music-lyrics-ctc) `1be9145`（mrfakename）、構造は Hugging Face Transformers の Wav2Vec2-BERT | MIT（Transformers は Apache-2.0） | copyright (c) mrfakename。`letters.txt` の先頭、`packaging/licenses/w2v-bert-lyrics.LICENSE` |
+| `spotify-core/src/recognition.rs`（マイク認識用の音響指紋生成・TLV/CRC32 署名形式） | [marin-m/SongRec `64801755b296`](https://github.com/marin-m/SongRec/tree/64801755b296) の 2048 点ハニング窓・128 ホップ FFT・4 帯域ピーク抽出・CRC32 TLV バイナリ署名アルゴリズムを 2026-12-26 に翻案 | GPL-3.0-or-later | ファイル先頭の SPDX（`GPL-3.0-or-later`）・出典・著作権表示、`LICENSE` |
 
 同期の音素変換は Swiftify 自身の `b3b0c7d` を再利用した（`ai/src/speech.rs`）。
 
@@ -741,12 +742,15 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 
 | サービス | 用途 | コードの場所 |
 | --- | --- | --- |
-| YouTube Music（InnerTube、googlevideo、字幕） | 検索、再生、ライブラリ、歌詞 | `spotify-core/src/youtube/` |
+| YouTube Music（InnerTube、googlevideo、字幕） | 検索、再生、ライブラリ、歌詞、ポッドキャスト | `spotify-core/src/youtube/` |
 | Spotify（librespot、Web API、アカウント） | 再生とライブラリ（ENABLE_SPOTIFY 時） | `spotify-core`（librespot）、`src/spotify/` |
 | Spotify Soloist（利用者が別に入れるプログラム） | Spotify の再生（SWIFTIFY_SOLOIST 時） | `src/soloist/` |
-| 歌詞サービス: PetitLyrics、LyricsPlus（KPoe）、LRCLIB、NetEase、QQ Music、Kugou、PaxSenix（iTunes Search を含む）、BiniLyrics、lrc.red、BetterLyrics、Unison、FollowLyrics、AMLL TTML Database | 歌詞の取得 | `spotify-core/src/youtube/lrclib.rs` ほか |
+| 歌詞サービス: PetitLyrics、LyricsPlus（KPoe）、LRCLIB、NetEase、QQ Music、Kugou、PaxSenix（iTunes Search を含む）、BiniLyrics、lrc.red、BetterLyrics、Portato（`lyrics-api.boidu.dev/qq/getLyrics`）、Unison、FollowLyrics、AMLL TTML Database、myTyping（`typing.twi1.me`）、および既定オフの任意 Web ソース: Genius（`genius.com`）、UtaTen（`utaten.com`）、Uta-Net（`uta-net.com`）、J-Lyric（`j-lyric.net`） | 歌詞の取得 | `spotify-core/src/youtube/lrclib.rs`、`portato.rs`、`mytyping.rs`、`genius.rs`、`utaten.rs`、`utanet.rs`、`jlyric.rs` ほか |
+| Google Translate（`clients5.google.com/translate_a/t`）、MyMemory（`api.mymemory.translated.net`、予備） | 歌詞のオンライン翻訳（利用者が翻訳を有効にした場合のみ。PC ではローカルモデル未導入時のフォールバック、iPad ではオンライン翻訳） | `spotify-core/src/youtube/translate.rs` |
 | VocaDB、UtaiteDB | 曲の別名・読み | `spotify-core/src/youtube/lrclib/vocadb.rs` |
 | Wikidata、Wikipedia、Wikimedia Commons | アーティスト情報 | `src/library/ArtistInfo.cpp`、`ipad/Sources/MaterialAudioCore/ArtistInfo.swift` |
+| TheAudioDB（`www.theaudiodb.com`・`r2.theaudiodb.com`）、Fanart.tv（`webservice.fanart.tv`・`assets.fanart.tv`） | アーティストロゴの取得（アーティスト情報とアーティストロゴ表示が有効な場合のみ。TheAudioDB は公開キー `123`、Fanart.tv は利用者が自分の個人用 API キーを設定した場合のみ） | `src/library/ArtistInfo.cpp`、`ipad/Sources/MaterialAudioCore/ArtistInfo.swift` |
+| Shazam Discovery API（`amp.shazam.com/discovery/v5/...`） | マイクによる楽曲認識（キー不要、中立的な座標と `Swiftify/<版>` User-Agent で通信。録音音声はメモリ上のみで処理しディスクには保存しない） | `spotify-core/src/recognition.rs` |
 | MusicBrainz | Wikidata にある ID から外部リンクを表示するだけ | `src/library/ArtistInfo.h`、`ipad/Sources/MaterialAudioCore/ArtistInfo.swift` |
 | stats.fm | 統計画面（PC のみ） | `src/stats/StatsFmClient.cpp` |
 | Last.fm（Scrobbling 2.0 API） | 再生中の曲と再生履歴の送信、統計画面（PC・iPad。利用者が自分の API キーと共有シークレットを入力して接続した場合だけ） | `spotify-core/src/lastfm.rs`、`src/stats/LastFm.cpp`、`ipad/Sources/MaterialAudioCore/LastFm.swift` |
@@ -796,6 +800,12 @@ GPL のみ、または AGPL のクレートはない。RTen 0.28.0（MIT / Apach
 | iPad アプリの6種類のばねの値と、再生中に角が変わる再生ボタン | 2026-12-22 | Material 3 Expressive のモーションの仕様（Google） | 同上 |
 | iPad アプリの配置（左のレール、浮いたミニプレーヤー、曲と歌詞の2列） | 2026-12-22 | iPad の音楽プレーヤーに一般的な構成（画面構成の発想のみ） | [`docs/ipad-app.md`](docs/ipad-app.md) |
 | Last.fm への送信（未送信分の保存と50件ずつの再送、エラーごとの再試行・破棄） | 2026-12-24 | [Last.fm の API 仕様](https://www.last.fm/api)。応答の形の確認に fooyin、Strawberry、SimpMusic、Metrolist、ytm-rs の Last.fm 対応を読んだ（コードの移植なし） | `spotify-core/src/lastfm.rs` |
+| Portato（QQ Karaoke QRC 単語同期）および myTyping 歌詞ソース連携 | 2026-12-26 | [MusicBeatSP `5ec502b`](https://github.com/Kdroidwin/MusicBeatSP/tree/5ec502b) の `BetterLyrics.kt`・`MyTypingLyricsClient.kt`（エンドポイントと取得フローのアイデアのみ。Rust でクリーンルーム実装） | `spotify-core/src/youtube/lrclib/portato.rs`、`mytyping.rs` |
+| 任意 Web 歌詞ソース（Genius・UtaTen・Uta-Net・J-Lyric、既定オフ）および歌詞のオンライン翻訳フォールバック（PC・iPad） | 2026-12-26 | 公開 Web 歌詞ページ・翻訳エンドポイントの仕様確認に基づく独自クリーンルーム実装（GPL-3.0-or-later） | `spotify-core/src/youtube/lrclib/{genius,utaten,utanet,jlyric}.rs`、`spotify-core/src/youtube/translate.rs`、`src/ai/LyricsTools.cpp`、`ipad/Sources/MaterialAudioCore/LyricsTools.swift` |
+| M3U / M3U8 プレイリストのインポート・エクスポート（PC・iPad） | 2026-12-26 | MusicBeatSP（v3.4.5 / v3.5.1）および OuterTune の M3U プレイリスト対応（機能のアイデアのみ。C++・Swift でクリーンルーム実装） | `src/library/M3uPlaylist.cpp`、`ipad/Sources/MaterialAudioCore/M3uPlaylist.swift` |
+| 複数アーティストの個別リンク・ピッカー遷移（PC・iPad） | 2026-12-26 | Metrolist・OuterTune・MusicBeatSP の個別アーティスト遷移（機能のアイデアのみ。C++/QML・SwiftUI でクリーンルーム実装） | `qml/library/SongOptionsMenu.qml`、`ipad/App/Library/ArtistPickerMenu.swift` |
+| マイクによる楽曲認識 UI と検索連携（PC・iPad） | 2026-12-26 | [MusicBeatSP `73047cd29f36`](https://github.com/Kdroidwin/MusicBeatSP/tree/73047cd29f36) のアプリ内マイク楽曲認識フローと検索画面連携の UX（発想のみ） | `src/audio/SongRecognizer.cpp`、`qml/views/SongRecognitionDialog.qml`、`ipad/App/System/MicrophoneRecognizer.swift`、`ipad/App/Views/SongRecognitionSheet.swift` |
+| YouTube Music ポッドキャスト（ハブ・ライブラリ・番組詳細・エピソード検索） | 2026-12-26 | [MusicBeatSP `73047cd29f36`](https://github.com/Kdroidwin/MusicBeatSP/tree/73047cd29f36) および [Metrolist `b88136518b49`](https://github.com/mostafaalagamy/Metrolist/tree/b88136518b49) の `WEB_REMIX` ポッドキャスト検索・閲覧パラメータとハブ構成（発想のみ。Rust/C++/Swift でクリーンルーム実装） | `spotify-core/src/youtube/catalogue/podcast.rs`、`src/library/LibraryCollections.cpp`、`ipad/Sources/MaterialAudioCore/YouTubeCatalog.swift` |
 
 ### 比較・評価しただけのもの
 
