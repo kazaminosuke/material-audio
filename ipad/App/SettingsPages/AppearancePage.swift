@@ -11,7 +11,9 @@ struct AppearancePage: View {
     @Environment(Theme.self) private var theme
     @Environment(\.scheme) private var colors
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var currentIconName: String? = nil
+    @State private var settingIcon = false
     @State private var iconStatus: String = ""
     @State private var pageWidth: CGFloat = 600
 
@@ -159,10 +161,26 @@ struct AppearancePage: View {
         }
         .offeredWidth { pageWidth = $0 }
         .task {
-            #if canImport(UIKit)
-            currentIconName = UIApplication.shared.alternateIconName
-            #endif
+            syncIcon()
         }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            // the system's own notice of a new icon has just closed, and the
+            // name may yet be the one before
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                syncIcon()
+            }
+        }
+    }
+
+    /// The icon there really is. Not while one is being set: until the system
+    /// is done with it, it names the one before.
+    private func syncIcon() {
+        #if canImport(UIKit)
+        guard !settingIcon else { return }
+        currentIconName = UIApplication.shared.alternateIconName
+        #endif
     }
 
     private func chooseAppIcon(_ name: String?) {
@@ -171,15 +189,20 @@ struct AppearancePage: View {
             iconStatus = tr("Could not change the icon. Please try again.")
             return
         }
-        guard UIApplication.shared.alternateIconName != name else { return }
+        // the choice shown is compared, and not alternateIconName, which lags
+        // behind it and would refuse what may well be chosen
+        guard !settingIcon, currentIconName != name else { return }
         iconStatus = ""
+        settingIcon = true
         Task { @MainActor in
+            defer { settingIcon = false }
             do {
                 try await UIApplication.shared.setAlternateIconName(name)
+                currentIconName = name
             } catch {
                 iconStatus = tr("Could not change the icon. Please try again.")
+                currentIconName = UIApplication.shared.alternateIconName
             }
-            currentIconName = UIApplication.shared.alternateIconName
         }
         #endif
     }
