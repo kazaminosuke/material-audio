@@ -24,11 +24,8 @@
 #include "stats/HistoryPause.h"
 #include "stats/PlayHistory.h"
 #include "stats/StatsAggregator.h"
-#include "stats/StatsFmClient.h"
 #include "stats/StatsListModel.h"
 #include "stats/StatsStore.h"
-
-#include "StatsFixtures.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -67,11 +64,6 @@ Song makeSong(const QString &id, const QString &name, const QString &artistId, c
 PlayRecord play(const Song &song, const QDateTime &when, qint64 ms = 180'000)
 {
     return {when.toUTC(), ms, song};
-}
-
-QJsonObject parse(const char *json)
-{
-    return QJsonDocument::fromJson(json).object();
 }
 
 } // namespace
@@ -471,80 +463,6 @@ private slots:
         QCOMPARE(model.data(model.index(0), StatsListModel::RankRole).toInt(), 1);
     }
 
-    void usernamesAreTakenFromLinksToo_data()
-    {
-        QTest::addColumn<QString>("raw");
-        QTest::addColumn<QString>("expected");
-        QTest::newRow("plain") << "  someone " << "someone";
-        QTest::newRow("at") << "@someone" << "someone";
-        QTest::newRow("link") << "https://stats.fm/someone" << "someone";
-        QTest::newRow("user link") << "stats.fm/user/some.one_2" << "some.one_2";
-        QTest::newRow("bad") << "two words" << "";
-        QTest::newRow("empty") << "" << "";
-    }
-    void usernamesAreTakenFromLinksToo()
-    {
-        QFETCH(QString, raw);
-        QFETCH(QString, expected);
-        QCOMPARE(StatsFmClient::normalizeUsername(raw), expected);
-    }
-
-    void readsStatsFmTopTracks()
-    {
-        const StatEntry track = StatsFmClient::track(parse(kTrackJson));
-        QCOMPARE(track.name, QStringLiteral("Song"));
-        QCOMPARE(track.plays, 42);
-        QCOMPARE(track.listenedMs, 7'560'000);
-        QCOMPARE(track.song.uri, QStringLiteral("spotify:track:4uLU6hMCjMI75M1A2tKUQC"));
-        QCOMPARE(track.song.artists, QStringLiteral("Singer, Guest"));
-        QCOMPARE(track.song.artistItems.size(), 2);
-        QCOMPARE(track.song.albumId, QStringLiteral("alb1"));
-        QCOMPARE(track.artworkUrl, QUrl(QStringLiteral("https://i.scdn.co/image/abc")));
-
-        // without plus there is no time heard: the song's length a play
-        const StatEntry estimated = StatsFmClient::track(parse(kEstimatedTrackJson));
-        QCOMPARE(estimated.listenedMs, 3'000);
-    }
-
-    void freeAccountsGetTheirCountsFromEachPlacesStats()
-    {
-        StatEntry track = StatsFmClient::track(parse(kFreeTrackJson));
-        // left out, not none
-        QCOMPARE(track.plays, -1);
-        QCOMPARE(track.listenedMs, 0);
-        QCOMPARE(track.statsFmId, 42997036);
-        QCOMPARE(track.statsFmAlbumId, 7756776);
-        QCOMPARE(track.song.uri, QStringLiteral("spotify:track:6TxR6ScvxDzMZBj9UgxYx4"));
-        QCOMPARE(track.song.artists, QStringLiteral("Marlon Funaki"));
-
-        StatsFmClient::readCounts(parse(kItemStatsJson), track);
-        QCOMPARE(track.plays, 13);
-        QCOMPARE(track.listenedMs, 4'112'663);
-
-        // albums from songs without counts stay unknown until their own stats come
-        const QList<StatEntry> albums = StatsFmClient::albumsFromTracks({StatsFmClient::track(parse(kFreeTrackJson))});
-        QCOMPARE(albums.size(), 1);
-        QCOMPARE(albums.first().plays, -1);
-        QCOMPARE(albums.first().statsFmId, 7756776);
-
-        StatEntry artist = StatsFmClient::artist(parse(kFreeArtistJson));
-        QCOMPARE(artist.plays, -1);
-        QCOMPARE(artist.statsFmId, 19967);
-        artist.plays = 36;
-        StatEntry other;
-        other.name = QStringLiteral("Other");
-        other.plays = 4;
-        other.genres = {QStringLiteral("indie")};
-        StatEntry psych = StatsFmClient::genre(parse("{\"streams\": null, \"genre\": {\"tag\": \"neo-psychedelic\"}}"));
-        StatEntry indie = StatsFmClient::genre(parse("{\"streams\": null, \"genre\": {\"tag\": \"indie\"}}"));
-        QCOMPARE(psych.plays, -1);
-        QList<StatEntry> genres {psych, indie};
-        StatsFmClient::weighGenres(genres, {artist, other});
-        QCOMPARE(genres.first().name, QStringLiteral("indie"));
-        QCOMPARE(genres.first().plays, 40);
-        QCOMPARE(genres.at(1).plays, 36);
-    }
-
     void unknownCountsGetNoShare()
     {
         StatsListModel model;
@@ -555,52 +473,6 @@ private slots:
         model.setEntries({known, unknown}, false);
         QCOMPARE(model.data(model.index(0), StatsListModel::ShareRole).toDouble(), 1.0);
         QCOMPARE(model.data(model.index(1), StatsListModel::ShareRole).toDouble(), 0.0);
-    }
-
-    void daysAndHoursAreAskedForInThisTimeZone()
-    {
-        QVERIFY(!StatsFmClient::timeZoneName().isEmpty());
-        QVERIFY(QTimeZone(StatsFmClient::timeZoneName().toUtf8()).isValid());
-    }
-
-    void readsStatsFmArtistsGenresAndActivity()
-    {
-        const StatEntry artist = StatsFmClient::artist(parse(kArtistJson));
-        QCOMPARE(artist.artist.id, QStringLiteral("art1"));
-        QCOMPARE(artist.subtitle, QStringLiteral("indie, pop"));
-        QCOMPARE(artist.plays, 9);
-
-        const StatEntry genre = StatsFmClient::genre(parse(kGenreJson));
-        QCOMPARE(genre.name, QStringLiteral("shoegaze"));
-
-        StatsSnapshot snapshot;
-        StatsFmClient::readDates(parse(kDatesJson), snapshot);
-        QCOMPARE(snapshot.hourly[0], 2);
-        QCOMPARE(snapshot.hourly[21], 9);
-        QCOMPARE(snapshot.weekdays[0], 4);
-        QCOMPARE(snapshot.weekdays[6], 6);
-
-        StatsFmClient::readDays(parse(kDaysJson), snapshot);
-        QCOMPARE(snapshot.daily.value(QDate(2026, 10, 16)), 3);
-        QVERIFY(!snapshot.daily.contains(QDate(2026, 10, 17)));
-    }
-
-    void albumsComeFromTracksWithoutPlus()
-    {
-        StatEntry one;
-        one.song = makeSong(QStringLiteral("a"), QStringLiteral("A"), QStringLiteral("x"), QStringLiteral("X"), QStringLiteral("al1"));
-        one.plays = 2;
-        StatEntry two;
-        two.song = makeSong(QStringLiteral("b"), QStringLiteral("B"), QStringLiteral("y"), QStringLiteral("Y"), QStringLiteral("al2"));
-        two.plays = 5;
-        StatEntry three;
-        three.song = makeSong(QStringLiteral("c"), QStringLiteral("C"), QStringLiteral("x"), QStringLiteral("X"), QStringLiteral("al1"));
-        three.plays = 4;
-        const QList<StatEntry> albums = StatsFmClient::albumsFromTracks({one, two, three});
-        QCOMPARE(albums.size(), 2);
-        QCOMPARE(albums.first().key, QStringLiteral("al1"));
-        QCOMPARE(albums.first().plays, 6);
-        QCOMPARE(albums.first().album.id, QStringLiteral("al1"));
     }
 
     void calendarEndsOnTheWeekOfToday()
@@ -633,7 +505,7 @@ private slots:
         QVERIFY(settings.trackListening());
         PlayHistory history(QString {});
         PlayTracker tracker(nullptr, &history);
-        StatsStore store(&settings, nullptr, nullptr, &history, &tracker);
+        StatsStore store(&settings, nullptr, &history, &tracker);
         QVERIFY(!store.hasData());
 
         const Song song = makeSong(QStringLiteral("a"), QStringLiteral("A"), QStringLiteral("x"), QStringLiteral("X"));
@@ -648,13 +520,24 @@ private slots:
         QVERIFY(!settings.trackListening());
         QVERIFY(!tracker.isEnabled());
 
-        // stats.fm with no username shows nothing, and asks nothing of the network
+        // switching between "local" and "lastfm" updates the source, and legacy
+        // or unrecognized values are safely ignored
+        QSignalSpy sourceChanged(&store, &StatsStore::sourceChanged);
+        store.setSource(QStringLiteral("lastfm"));
+        QCOMPARE(store.source(), QStringLiteral("lastfm"));
+        QCOMPARE(settings.statsSource(), QStringLiteral("lastfm"));
+        QCOMPARE(sourceChanged.count(), 1);
+
         store.setSource(QStringLiteral("statsfm"));
-        QCOMPARE(store.source(), QStringLiteral("statsfm"));
-        QVERIFY(!store.hasData());
-        QVERIFY(!store.isLoading());
-        store.setUsername(QStringLiteral("not a name"));
-        QVERIFY(store.username().isEmpty());
+        QCOMPARE(store.source(), QStringLiteral("lastfm"));
+        QCOMPARE(sourceChanged.count(), 1);
+
+        // plays recorded while viewing Last.fm show up once switched back to local
+        QVERIFY(history.record(song, QDateTime::currentDateTimeUtc(), 90'000));
+        QCOMPARE(store.historyCount(), 2);
+        store.setSource(QStringLiteral("local"));
+        QCOMPARE(store.source(), QStringLiteral("local"));
+        QCOMPARE(store.plays(), 2);
     }
 
     // a pause stops the tracker for a while, outlives a restart, ends on
@@ -665,7 +548,7 @@ private slots:
         Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
         PlayHistory history(QString {});
         PlayTracker tracker(nullptr, &history);
-        StatsStore store(&settings, nullptr, nullptr, &history, &tracker);
+        StatsStore store(&settings, nullptr, &history, &tracker);
         HistoryPause pause(&settings);
         QVERIFY(!pause.isPaused());
         QVERIFY(tracker.isEnabled());
@@ -728,7 +611,7 @@ private slots:
         SpotifySession session(&core, nullptr, &network, nullptr, nullptr, false);
         PlayHistory history(QString {});
         PlayTracker tracker(nullptr, &history);
-        StatsStore store(&settings, &session, &network, &history, &tracker);
+        StatsStore store(&settings, &session, &history, &tracker);
 
         Song one = makeSong(QStringLiteral("vid1"), QStringLiteral("Song 1"), QStringLiteral("UCartist1"), QStringLiteral("Yorushika"));
         one.uri = QStringLiteral("youtube:track:vid1");
@@ -757,7 +640,7 @@ private slots:
         // Cached artist artwork survives reload without issuing another network lookup.
         testing::FakeCore core2;
         SpotifySession session2(&core2, nullptr, &network, nullptr, nullptr, false);
-        StatsStore store2(&settings, &session2, &network, &history, &tracker);
+        StatsStore store2(&settings, &session2, &history, &tracker);
         QTRY_COMPARE(store2.topArtists()->count(), 2);
         QVERIFY(store2.topArtists()->data(store2.topArtists()->index(0), StatsListModel::ArtworkUrlRole).toUrl().isValid());
         QVERIFY(store2.topArtists()->data(store2.topArtists()->index(1), StatsListModel::ArtworkUrlRole).toUrl().isValid());

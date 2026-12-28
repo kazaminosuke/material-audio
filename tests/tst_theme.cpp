@@ -141,6 +141,47 @@ private slots:
                      - QColor::fromRgba(Theme::kAccent).hueF()) < 0.05);
     }
 
+    void artworkSeedSchemesAvoidNeonAndMuddyContrast()
+    {
+        using Role = MaterialScheme::Role;
+        using material_color_utilities::Hct;
+        const auto hctOf = [](const QColor &color) { return Hct(color.rgba() | 0xff000000u); };
+
+        for (const QColor &seed : {QColor(0, 255, 50), QColor(255, 20, 140), QColor(255, 0, 0),
+                                   QColor(255, 240, 0), QColor(90, 85, 32), QColor(10, 20, 64),
+                                   QColor(128, 128, 128), QColor(255, 255, 255), QColor(0, 0, 0)}) {
+            for (const bool dark : {true, false}) {
+                const MaterialScheme::Roles roles = Theme::artworkRolesFromSeed(seed, dark);
+                const auto role = [&roles](Role which) { return roles[static_cast<std::size_t>(which)]; };
+
+                QVERIFY2(themes::contrast(role(Role::OnSurface), role(Role::SurfaceContainerHigh)) >= 4.5,
+                         qPrintable(seed.name()));
+                QVERIFY2(themes::contrast(role(Role::OnSurface), role(Role::SurfaceContainerLow)) >= 4.5,
+                         qPrintable(seed.name()));
+                QVERIFY2(themes::contrast(role(Role::OnSurfaceVariant), role(Role::SurfaceContainerHigh)) >= 3.0,
+                         qPrintable(seed.name()));
+                QVERIFY2(themes::contrast(role(Role::OnPrimary), role(Role::Primary)) >= 4.5,
+                         qPrintable(seed.name()));
+                QVERIFY2(themes::contrast(role(Role::OnSecondaryContainer), role(Role::SecondaryContainer)) >= 4.5,
+                         qPrintable(seed.name()));
+
+                // Primary stays expressive without screaming neon, and dialog
+                // surfaces keep neutral chroma low so covers never tint dialogs garishly.
+                QVERIFY2(hctOf(role(Role::Primary)).get_chroma() <= 48.0, qPrintable(seed.name()));
+                QVERIFY2(hctOf(role(Role::SurfaceContainerHigh)).get_chroma() <= 8.0, qPrintable(seed.name()));
+            }
+        }
+
+        // Genuinely monochrome covers produce clean neutral schemes.
+        for (const QColor &gray : {QColor(0, 0, 0), QColor(128, 128, 128), QColor(255, 255, 255)}) {
+            const MaterialScheme::Roles dark = Theme::artworkRolesFromSeed(gray, true);
+            const QColor primary = dark[static_cast<std::size_t>(Role::Primary)];
+            const QColor surface = dark[static_cast<std::size_t>(Role::SurfaceContainerHigh)];
+            QVERIFY2(hctOf(primary).get_chroma() <= 2.0, qPrintable(primary.name()));
+            QVERIFY2(hctOf(surface).get_chroma() <= 2.0, qPrintable(surface.name()));
+        }
+    }
+
     // The reference values of upstream's temperature_cache_test.cc. The content
     // scheme takes its tertiary colour from these analogous colours. An `abs`
     // that truncates to int made every temperature difference zero, so the

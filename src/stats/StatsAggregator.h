@@ -25,8 +25,7 @@
 
 namespace swiftify {
 
-/// stats worked out from the plays kept on this computer, the way stats.fm
-/// works them out from its own
+/// stats worked out from the plays kept on this computer
 class StatsAggregator {
 public:
     /// how many places each top list keeps

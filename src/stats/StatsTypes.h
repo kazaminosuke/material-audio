@@ -32,7 +32,7 @@
 
 namespace swiftify {
 
-/// the stretch of listening the stats cover, as stats.fm names them
+/// the stretch of listening the local stats cover
 enum class StatsPeriod { Today, Weeks, Months, Lifetime };
 
 /// one song heard for long enough to count, as the play history keeps it
@@ -51,13 +51,9 @@ struct StatEntry {
     QString name;
     QString subtitle;
     QUrl artworkUrl;
-    /// -1 when the source does not say: stats.fm leaves the counts of its top
-    /// lists out for accounts without plus, until they are asked for one by one
+    /// -1 when the count is unknown
     int plays = 0;
     qint64 listenedMs = 0;
-    /// stats.fm's own id for it (and a song's album), to ask for its counts
-    qint64 statsFmId = 0;
-    qint64 statsFmAlbumId = 0;
     /// an artist's genres, where the source gives them
     QStringList genres;
     /// when it played, for the recent ones
@@ -67,7 +63,7 @@ struct StatEntry {
     Album album;
 };
 
-/// all there is to show for a period, from either source
+/// all there is to show for a period
 struct StatsSnapshot {
     int plays = 0;
     qint64 listenedMs = 0;

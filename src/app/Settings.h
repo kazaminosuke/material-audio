@@ -59,6 +59,8 @@ class Settings : public QObject {
     Q_PROPERTY(bool tempoAnalysis READ tempoAnalysis WRITE setTempoAnalysis NOTIFY tempoAnalysisChanged FINAL)
     Q_PROPERTY(bool artistInfo READ artistInfo WRITE setArtistInfo NOTIFY artistInfoChanged FINAL)
     Q_PROPERTY(bool artistInfoAsked READ artistInfoAsked WRITE setArtistInfoAsked NOTIFY artistInfoAskedChanged FINAL)
+    Q_PROPERTY(bool artistLogos READ artistLogos WRITE setArtistLogos NOTIFY artistLogosChanged FINAL)
+    Q_PROPERTY(QString fanartTvApiKey READ fanartTvApiKey WRITE setFanartTvApiKey NOTIFY fanartTvApiKeyChanged FINAL)
     Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
     Q_PROPERTY(int lyricsLookahead READ lyricsLookahead WRITE setLyricsLookahead NOTIFY lyricsPreparationChanged FINAL)
     Q_PROPERTY(int automaticLyricsTiming READ automaticLyricsTiming WRITE setAutomaticLyricsTiming NOTIFY lyricsPreparationChanged FINAL)
@@ -97,6 +99,8 @@ class Settings : public QObject {
     Q_PROPERTY(QString replayGainMode READ replayGainMode WRITE setReplayGainMode NOTIFY replayGainModeChanged FINAL)
     /// a song of 15 minutes or more played again starts where it was left
     Q_PROPERTY(bool youtubeAutoplay READ youtubeAutoplay WRITE setYoutubeAutoplay NOTIFY youtubeAutoplayChanged FINAL)
+    /// "radio" (related-track radio) or "library" (library & picks shuffle)
+    Q_PROPERTY(QString youtubeAutoplayMode READ youtubeAutoplayMode WRITE setYoutubeAutoplayMode NOTIFY youtubeAutoplayModeChanged FINAL)
     Q_PROPERTY(bool resumeLongSongs READ resumeLongSongs WRITE setResumeLongSongs NOTIFY resumeLongSongsChanged FINAL)
     /// a desktop notification names each song as it starts, while the
     /// window is in the background
@@ -135,9 +139,8 @@ class Settings : public QObject {
     Q_PROPERTY(int lyricsPanelWidth READ lyricsPanelWidth WRITE setLyricsPanelWidth NOTIFY lyricsPanelWidthChanged FINAL)
     Q_PROPERTY(int minimumLyricsPanelWidth READ minimumLyricsPanelWidth CONSTANT FINAL)
     Q_PROPERTY(int maximumLyricsPanelWidth READ maximumLyricsPanelWidth CONSTANT FINAL)
-    /// where the stats page reads from: "statsfm" or "local"
+    /// where the stats page reads from: "local" or "lastfm"
     Q_PROPERTY(QString statsSource READ statsSource WRITE setStatsSource NOTIFY statsSourceChanged FINAL)
-    Q_PROPERTY(QString statsFmUsername READ statsFmUsername WRITE setStatsFmUsername NOTIFY statsFmUsernameChanged FINAL)
     /// whether songs played here are kept for the local stats
     Q_PROPERTY(bool trackListening READ trackListening WRITE setTrackListening NOTIFY trackListeningChanged FINAL)
     Q_PROPERTY(bool nativeTitleBar READ nativeTitleBar WRITE setNativeTitleBar NOTIFY nativeTitleBarChanged FINAL)
@@ -216,6 +219,10 @@ public:
     void setArtistInfo(bool value);
     bool artistInfoAsked() const { return m_artistInfoAsked; }
     void setArtistInfoAsked(bool value);
+    bool artistLogos() const { return m_artistLogos; }
+    void setArtistLogos(bool value);
+    QString fanartTvApiKey() const { return m_fanartTvApiKey; }
+    void setFanartTvApiKey(const QString &value);
     bool externalLyricsEnabled() const { return m_externalLyricsEnabled; }
     void setExternalLyricsEnabled(bool value);
     int lyricsLookahead() const { return m_lyricsLookahead; }
@@ -288,6 +295,8 @@ public:
     void setReplayGainMode(const QString &value);
     bool youtubeAutoplay() const { return m_youtubeAutoplay; }
     void setYoutubeAutoplay(bool value);
+    QString youtubeAutoplayMode() const { return m_youtubeAutoplayMode; }
+    void setYoutubeAutoplayMode(const QString &value);
     bool resumeLongSongs() const { return m_resumeLongSongs; }
     void setResumeLongSongs(bool value);
     bool songNotifications() const { return m_songNotifications; }
@@ -340,8 +349,6 @@ public:
     bool windowControlsOnRight() const { return m_windowControlsOnRight; }
     QString statsSource() const { return m_statsSource; }
     void setStatsSource(const QString &value);
-    QString statsFmUsername() const { return m_statsFmUsername; }
-    void setStatsFmUsername(const QString &value);
     bool trackListening() const { return m_trackListening; }
     void setTrackListening(bool value);
     void setWindowControlsOnRight(bool value);
@@ -397,6 +404,8 @@ signals:
     void tempoAnalysisChanged();
     void artistInfoChanged();
     void artistInfoAskedChanged();
+    void artistLogosChanged();
+    void fanartTvApiKeyChanged();
     void externalLyricsEnabledChanged();
     void lyricsPreparationChanged();
     void lyricsTextScaleChanged();
@@ -419,6 +428,7 @@ signals:
     void replayGainPreampDbChanged();
     void replayGainModeChanged();
     void youtubeAutoplayChanged();
+    void youtubeAutoplayModeChanged();
     void resumeLongSongsChanged();
     void songNotificationsChanged();
     void lyricsGlobalOffsetMsChanged();
@@ -442,7 +452,6 @@ signals:
     void sidebarWidthChanged();
     void lyricsPanelWidthChanged();
     void statsSourceChanged();
-    void statsFmUsernameChanged();
     void trackListeningChanged();
     void nativeTitleBarChanged();
     void trayIconChanged();
@@ -474,6 +483,8 @@ private:
     bool m_tempoAnalysis = true;
     bool m_artistInfo = false;
     bool m_artistInfoAsked = false;
+    bool m_artistLogos = true;
+    QString m_fanartTvApiKey;
     bool m_externalLyricsEnabled = false;
     int m_lyricsLookahead = 1;
     int m_automaticLyricsTiming = NoTiming;
@@ -499,6 +510,7 @@ private:
     double m_replayGainPreampDb = 0.0;
     QString m_replayGainMode = QStringLiteral("auto");
     bool m_youtubeAutoplay = false;
+    QString m_youtubeAutoplayMode = QStringLiteral("radio");
     bool m_resumeLongSongs = true;
     bool m_songNotifications = false;
     int m_lyricsGlobalOffsetMs = 0;
@@ -524,7 +536,6 @@ private:
     int m_lyricsPanelWidth = 320;
     bool m_windowControlsOnRight = false;
     QString m_statsSource = QStringLiteral("local");
-    QString m_statsFmUsername;
     bool m_trackListening = true;
 #ifdef Q_OS_WIN
     bool m_nativeTitleBar = false;

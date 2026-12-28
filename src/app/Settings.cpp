@@ -83,19 +83,31 @@ namespace {
 void adoptNewLyricsSources(QSettings &store, QStringList &order, QStringList &enabled)
 {
     const QString key = QStringLiteral("externalLyricsSources");
-    constexpr int current = 2;
-    if (store.value(key).toInt() >= current) return;
+    constexpr int current = 4;
+    const int previous = store.value(key).toInt();
+    if (previous >= current) return;
     store.setValue(key, current);
-    const QStringList before {QStringLiteral("petitlyrics"), QStringLiteral("lyricsplus"), QStringLiteral("lrclib"),
-                              QStringLiteral("netease"), QStringLiteral("qqmusic"), QStringLiteral("kugou")};
+    if (previous >= 3) return;
+    const QStringList v1 {QStringLiteral("petitlyrics"), QStringLiteral("lyricsplus"), QStringLiteral("lrclib"),
+                          QStringLiteral("netease"), QStringLiteral("qqmusic"), QStringLiteral("kugou")};
+    const QStringList v2 {QStringLiteral("lyricsplus"), QStringLiteral("amll"), QStringLiteral("petitlyrics"),
+                          QStringLiteral("kugou"), QStringLiteral("netease"), QStringLiteral("lrclib"),
+                          QStringLiteral("qqmusic"), QStringLiteral("vocadb")};
     const QStringList now = Settings::defaultExternalLyricsProviders();
+    const auto hasPrefix = [](const QStringList &list, const QStringList &prefix) {
+        return list.size() >= prefix.size() && list.first(prefix.size()) == prefix;
+    };
+    const auto containsAll = [](const QStringList &list, const QStringList &expected) {
+        return std::all_of(expected.cbegin(), expected.cend(),
+                           [&](const QString &id) { return list.contains(id); });
+    };
     const auto isOneOfThem = [&](const QString &id) { return now.contains(id); };
-    if (order.first(std::min(order.size(), before.size())) == before) {
+    if (hasPrefix(order, v1) || hasPrefix(order, v2)) {
         order.removeIf(isOneOfThem);
         order = now + order;
         store.setValue(QStringLiteral("externalLyricsOrder"), order);
     }
-    if (std::all_of(before.cbegin(), before.cend(), [&](const QString &id) { return enabled.contains(id); })) {
+    if (containsAll(enabled, v1) || containsAll(enabled, v2)) {
         for (const QString &id : now) {
             if (!enabled.contains(id)) enabled.append(id);
         }
@@ -204,6 +216,8 @@ void Settings::load()
     }
     m_artistInfo = stored<bool>(m_store, "artistInfo", m_artistInfo);
     m_artistInfoAsked = stored<bool>(m_store, "artistInfoAsked", m_artistInfoAsked);
+    m_artistLogos = stored<bool>(m_store, "artistLogos", m_artistLogos);
+    m_fanartTvApiKey = stored<QString>(m_store, "fanartTvApiKey", QString()).trimmed().left(256);
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
     m_smoothLyrics = stored<bool>(m_store, "smoothLyrics", m_smoothLyrics);
     m_lyricsLookahead = std::clamp(stored<int>(m_store, "lyricsLookahead", m_lyricsLookahead), 0, 3);
@@ -266,6 +280,9 @@ void Settings::load()
     m_replayGainPreampDb = loadReplayGain("replayGainPreampDb", m_replayGainPreampDb);
     m_replayGainMode = oneOf(stored<QString>(m_store, "replayGainMode", m_replayGainMode), {QStringLiteral("auto"), QStringLiteral("album"), QStringLiteral("track")}, QStringLiteral("auto"));
     m_youtubeAutoplay = stored<bool>(m_store, "youtubeAutoplay", m_youtubeAutoplay);
+    m_youtubeAutoplayMode = oneOf(stored<QString>(m_store, "youtubeAutoplayMode", m_youtubeAutoplayMode),
+                                  {QStringLiteral("radio"), QStringLiteral("library")},
+                                  QStringLiteral("radio"));
     m_resumeLongSongs = stored<bool>(m_store, "resumeLongSongs", m_resumeLongSongs);
     m_songNotifications = stored<bool>(m_store, "songNotifications", m_songNotifications);
     m_lyricsGlobalOffsetMs = std::clamp(stored<int>(m_store, "lyricsGlobalOffsetMs", m_lyricsGlobalOffsetMs), -2000, 2000);
@@ -314,11 +331,9 @@ void Settings::load()
     m_sidebarWidth = std::clamp(stored<int>(m_store, "sidebarWidth", m_sidebarWidth), 0, kWidestSidebar);
     m_lyricsPanelWidth = std::clamp(stored<int>(m_store, "lyricsPanelWidth", m_lyricsPanelWidth),
                                   minimumLyricsPanelWidth(), maximumLyricsPanelWidth());
-    if (const QString source = stored<QString>(m_store, "statsSource", m_statsSource);
-        source == QLatin1StringView("statsfm") || source == QLatin1StringView("local")) {
-        m_statsSource = source;
-    }
-    m_statsFmUsername = stored<QString>(m_store, "statsFmUsername", m_statsFmUsername).trimmed();
+    m_statsSource = oneOf(stored<QString>(m_store, "statsSource", m_statsSource),
+                          {QStringLiteral("local"), QStringLiteral("lastfm")},
+                          QStringLiteral("local"));
     m_trackListening = stored<bool>(m_store, "trackListening", m_trackListening);
     m_nativeTitleBar = stored<bool>(m_store, "nativeTitleBar", m_nativeTitleBar);
     m_trayIcon = stored<bool>(m_store, "trayIcon", m_trayIcon);
@@ -506,6 +521,31 @@ void Settings::setArtistInfoAsked(bool value)
     emit artistInfoAskedChanged();
 }
 
+void Settings::setArtistLogos(bool value)
+{
+    if (m_artistLogos == value) {
+        return;
+    }
+    m_artistLogos = value;
+    m_store.setValue(QStringLiteral("artistLogos"), value);
+    emit artistLogosChanged();
+}
+
+void Settings::setFanartTvApiKey(const QString &raw)
+{
+    const QString value = raw.trimmed().left(256);
+    if (m_fanartTvApiKey == value) {
+        return;
+    }
+    m_fanartTvApiKey = value;
+    if (value.isEmpty()) {
+        m_store.remove(QStringLiteral("fanartTvApiKey"));
+    } else {
+        m_store.setValue(QStringLiteral("fanartTvApiKey"), value);
+    }
+    emit fanartTvApiKeyChanged();
+}
+
 void Settings::setExternalLyricsEnabled(bool value)
 {
     if (m_externalLyricsEnabled == value) {
@@ -518,30 +558,39 @@ void Settings::setExternalLyricsEnabled(bool value)
 
 QStringList Settings::allExternalLyricsProviders()
 {
-    // those that had lines nearest to where they are sung come first, of
-    // those that are asked unless told otherwise
-    return defaultExternalLyricsProviders() + QStringList {
-        QStringLiteral("paxsenix"),
-        QStringLiteral("binilyrics"),
-        QStringLiteral("lrcred"),
-        QStringLiteral("betterlyrics"),
-        QStringLiteral("unison"),
-        QStringLiteral("youtube_captions"),
-        QStringLiteral("followlyrics"),
-    };
+    QStringList all = defaultExternalLyricsProviders();
+    // Optional web scrapers: visible at the end of the list, off by default.
+    all.append({
+        QStringLiteral("genius"),
+        QStringLiteral("utaten"),
+        QStringLiteral("utanet"),
+        QStringLiteral("jlyric"),
+    });
+    return all;
 }
 
 QStringList Settings::defaultExternalLyricsProviders()
 {
+    // High-accuracy word/line-synced sources come first, plain/auxiliary sources last.
+    // All alternative providers are enabled by default.
     return {
         QStringLiteral("lyricsplus"),
         QStringLiteral("amll"),
+        QStringLiteral("betterlyrics"),
+        QStringLiteral("portato"),
+        QStringLiteral("paxsenix"),
         QStringLiteral("petitlyrics"),
-        QStringLiteral("kugou"),
-        QStringLiteral("netease"),
-        QStringLiteral("lrclib"),
         QStringLiteral("qqmusic"),
+        QStringLiteral("netease"),
+        QStringLiteral("kugou"),
+        QStringLiteral("lrclib"),
+        QStringLiteral("lrcred"),
+        QStringLiteral("binilyrics"),
+        QStringLiteral("unison"),
         QStringLiteral("vocadb"),
+        QStringLiteral("mytyping"),
+        QStringLiteral("youtube_captions"),
+        QStringLiteral("followlyrics"),
     };
 }
 
@@ -863,6 +912,17 @@ void Settings::setYoutubeAutoplay(bool value)
     emit youtubeAutoplayChanged();
 }
 
+void Settings::setYoutubeAutoplayMode(const QString &value)
+{
+    if (m_youtubeAutoplayMode == value
+        || (value != QLatin1StringView("radio") && value != QLatin1StringView("library"))) {
+        return;
+    }
+    m_youtubeAutoplayMode = value;
+    m_store.setValue(QStringLiteral("youtubeAutoplayMode"), value);
+    emit youtubeAutoplayModeChanged();
+}
+
 void Settings::setResumeLongSongs(bool raw)
 {
     const bool value = raw;
@@ -1121,23 +1181,13 @@ void Settings::setWindowControlsOnRight(bool value)
 
 void Settings::setStatsSource(const QString &value)
 {
-    if (m_statsSource == value || (value != QLatin1StringView("statsfm") && value != QLatin1StringView("local"))) {
+    if (m_statsSource == value
+        || (value != QLatin1StringView("local") && value != QLatin1StringView("lastfm"))) {
         return;
     }
     m_statsSource = value;
     m_store.setValue(QStringLiteral("statsSource"), value);
     emit statsSourceChanged();
-}
-
-void Settings::setStatsFmUsername(const QString &value)
-{
-    const QString trimmed = value.trimmed();
-    if (m_statsFmUsername == trimmed) {
-        return;
-    }
-    m_statsFmUsername = trimmed;
-    m_store.setValue(QStringLiteral("statsFmUsername"), trimmed);
-    emit statsFmUsernameChanged();
 }
 
 void Settings::setTrackListening(bool value)

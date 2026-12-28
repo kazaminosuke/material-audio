@@ -21,6 +21,7 @@
 #include "app/Fonts.h"
 #include "app/Settings.h"
 #include "cpp/cam/hct.h"
+#include "cpp/dislike/dislike.h"
 #include "cpp/scheme/scheme_content.h"
 #include "cpp/scheme/scheme_tonal_spot.h"
 #include "theme/ColorMath.h"
@@ -35,6 +36,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include <algorithm>
 #include <functional>
 
 namespace swiftify {
@@ -259,6 +261,22 @@ MaterialScheme::Roles Theme::rolesFromSeed(QColor seed, bool dark, bool fidelity
         return MaterialScheme::fromDynamicScheme(SchemeContent(hct, dark, 0.0));
     }
     return MaterialScheme::fromDynamicScheme(SchemeTonalSpot(hct, dark, 0.0));
+}
+
+MaterialScheme::Roles Theme::artworkRolesFromSeed(QColor seed, bool dark)
+{
+    using namespace material_color_utilities;
+    Hct hct(seed.rgba() | 0xff000000u);
+    hct = FixIfDisliked(hct);
+    // Keep genuinely neutral/monochrome covers clean; otherwise cap chroma so
+    // SchemeContent's neutral dialog surfaces stay subtle (chroma <= 5.5),
+    // tonal containers stay refined (<= 22), and primary accents never look
+    // garishly neon. Clamp tone to a balanced mid-range so fidelity containers
+    // never blow out or turn muddy while keeping FixIfDisliked's lifted tone.
+    const double chroma = hct.get_chroma() < 6.0 ? 0.0 : std::min(hct.get_chroma(), 44.0);
+    const double tone = std::clamp(hct.get_tone(), 36.0, 70.0);
+    const Hct refined(hct.get_hue(), chroma, tone);
+    return MaterialScheme::fromDynamicScheme(SchemeContent(refined, dark, 0.0));
 }
 
 QColor Theme::mix(const QColor &a, const QColor &b, qreal amountOfA)

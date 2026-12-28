@@ -72,6 +72,11 @@ public:
     /// material 3 roles built from a seed colour, the way the fallback scheme is.
     /// `fidelity` keeps the seed's own chroma (artwork); otherwise tonal spot.
     static MaterialScheme::Roles rolesFromSeed(QColor seed, bool dark, bool fidelity);
+    /// material 3 roles built from an artwork cover's dominant colour: refines
+    /// HCT chroma and tone (and lifts disliked muddy olive tones) so immersive
+    /// dialogs and accents stay expressive without turning neon or muddy, while
+    /// preserving genuinely neutral/monochrome covers.
+    static MaterialScheme::Roles artworkRolesFromSeed(QColor seed, bool dark);
 
     /// every colour source the settings offer, as swatches in light or dark:
     /// Matugen's scheme, the app's own, then the rice themes

@@ -105,43 +105,4 @@ SettingsPage {
             }
         }
     }
-
-    ContentSection {
-        // what stats.fm keeps comes from spotify
-        available: Session.enabled
-        title: qsTr("Listening Stats")
-        symbol: "insights"
-
-        ConfigSelection {
-            text: qsTr("Stats from")
-            currentIndex: Stats.source === "statsfm" ? 0 : 1
-            segments: [
-                Segment { text: "stats.fm" },
-                Segment { text: qsTr("This computer") }
-            ]
-            onActivated: (index) => Stats.source = index === 0 ? "statsfm" : "local"
-        }
-        SettingRow {
-            available: Stats.source === "statsfm"
-            text: qsTr("stats.fm username")
-
-            OutlinedTextField {
-                id: statsFmUsername
-                width: Math.min(460, parent.width)
-                placeholder: qsTr("stats.fm username")
-                text: Stats.username
-                onAccepted: Stats.username = text
-
-                // kept on leaving the field too, not on every key
-                Connections {
-                    target: statsFmUsername.inputItem
-                    function onActiveFocusChanged() {
-                        if (!statsFmUsername.inputItem.activeFocus) {
-                            Stats.username = statsFmUsername.text
-                        }
-                    }
-                }
-            }
-        }
-    }
 }

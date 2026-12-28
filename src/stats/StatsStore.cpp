@@ -46,7 +46,6 @@ namespace {
 
 StatsStore *s_instance = nullptr;
 
-const QString kStatsFm = QStringLiteral("statsfm");
 const QString kLocal = QStringLiteral("local");
 
 /// artists asked about at a time for their genres: the top ones are what the
@@ -70,14 +69,13 @@ QList<Song> songsOf(const QList<StatEntry> &entries)
 
 } // namespace
 
-StatsStore::StatsStore(Settings *settings, SpotifySession *session, QNetworkAccessManager *network,
-                       PlayHistory *history, PlayTracker *tracker, QObject *parent)
+StatsStore::StatsStore(Settings *settings, SpotifySession *session, PlayHistory *history, PlayTracker *tracker,
+                       QObject *parent)
     : QObject(parent)
     , m_settings(settings)
     , m_session(session)
     , m_history(history)
     , m_tracker(tracker)
-    , m_statsFm(network)
     , m_topTracks(new StatsListModel(this))
     , m_topArtists(new StatsListModel(this))
     , m_topAlbums(new StatsListModel(this))
@@ -94,7 +92,7 @@ StatsStore::StatsStore(Settings *settings, SpotifySession *session, QNetworkAcce
     m_localRefresh.setSingleShot(true);
     m_localRefresh.setInterval(800);
     connect(&m_localRefresh, &QTimer::timeout, this, [this] {
-        if (!usesStatsFm()) {
+        if (usesLocal()) {
             computeLocal();
         }
     });
@@ -112,11 +110,9 @@ StatsStore::StatsStore(Settings *settings, SpotifySession *session, QNetworkAcce
         });
         connect(m_settings, &Settings::statsSourceChanged, this, [this] {
             emit sourceChanged();
-            refresh();
-        });
-        connect(m_settings, &Settings::statsFmUsernameChanged, this, [this] {
-            emit sourceChanged();
-            if (usesStatsFm()) refresh();
+            if (usesLocal()) {
+                refresh();
+            }
         });
         // a pause stops the tracker without turning tracking off
         const auto followTracking = [this] {
@@ -132,7 +128,7 @@ StatsStore::StatsStore(Settings *settings, SpotifySession *session, QNetworkAcce
     if (m_session) {
         // the genres of the local stats come through the library login
         connect(m_session, &SpotifySession::libraryConnectedChanged, this, [this] {
-            if (!usesStatsFm() && m_session->isLibraryConnected()) {
+            if (usesLocal() && m_session->isLibraryConnected()) {
                 m_genresAsked.clear();
                 computeLocal();
             }
@@ -143,7 +139,6 @@ StatsStore::StatsStore(Settings *settings, SpotifySession *session, QNetworkAcce
 
 StatsStore::~StatsStore()
 {
-    m_load.cancel();
     m_genreLoad.cancel();
     if (s_instance == this) {
         s_instance = nullptr;
@@ -169,16 +164,6 @@ QString StatsStore::source() const
 void StatsStore::setSource(const QString &source)
 {
     if (m_settings) m_settings->setStatsSource(source);
-}
-
-QString StatsStore::username() const
-{
-    return m_settings ? m_settings->statsFmUsername() : QString();
-}
-
-void StatsStore::setUsername(const QString &username)
-{
-    if (m_settings) m_settings->setStatsFmUsername(StatsFmClient::normalizeUsername(username));
 }
 
 bool StatsStore::tracking() const
@@ -212,9 +197,9 @@ void StatsStore::setRankByTime(bool byTime)
     reorder();
 }
 
-bool StatsStore::usesStatsFm() const
+bool StatsStore::usesLocal() const
 {
-    return source() == kStatsFm;
+    return source() == kLocal;
 }
 
 int StatsStore::historyCount() const
@@ -242,36 +227,9 @@ QVariantList StatsStore::weekdays() const
     return list;
 }
 
-void StatsStore::setLoading(bool loading)
-{
-    if (m_loading != loading) {
-        m_loading = loading;
-        emit loadingChanged();
-    }
-}
-
-void StatsStore::setError(const QString &message)
-{
-    if (m_errorMessage != message) {
-        m_errorMessage = message;
-        emit errorChanged();
-    }
-}
-
 void StatsStore::refresh()
 {
-    m_load.cancel();
-    if (usesStatsFm()) {
-        if (username().isEmpty()) {
-            setError({});
-            setLoading(false);
-            apply({});
-            return;
-        }
-        detach(loadStatsFm(m_load.renew()));
-    } else {
-        setError({});
-        setLoading(false);
+    if (usesLocal()) {
         computeLocal();
     }
 }
@@ -395,7 +353,7 @@ QCoro::Task<> StatsStore::fillYoutubeArtistArtworks(QList<Artist> artists, Cance
             saveGenreCache();
         }
         m_genreLoad.finish(token);
-        if (updated && !usesStatsFm()) {
+        if (updated && usesLocal()) {
             computeLocal();
         }
     } catch (const Cancelled &) {
@@ -422,7 +380,7 @@ QCoro::Task<> StatsStore::fillGenres(QStringList artistIds, CancelToken token)
         }
         saveGenreCache();
         m_genreLoad.finish(token);
-        if (!usesStatsFm()) {
+        if (usesLocal()) {
             computeLocal();
         }
     } catch (const Cancelled &) {
@@ -430,41 +388,6 @@ QCoro::Task<> StatsStore::fillGenres(QStringList artistIds, CancelToken token)
         // the genres stay empty; the rest of the stats do not need them
         qCWarning(lcStats).noquote() << "artist genres:" << error.message();
         m_genreLoad.finish(token);
-    }
-}
-
-QCoro::Task<> StatsStore::loadStatsFm(CancelToken token)
-{
-    const QString name = username();
-    setLoading(true);
-    setError({});
-    try {
-        if (m_profileFor != name) {
-            const StatsFmProfile profile = co_await m_statsFm.profile(name, token);
-            throwIfCancelled(token);
-            m_profile = profile;
-            m_profileFor = name;
-            emit profileChanged();
-        }
-        const StatsSnapshot snapshot = co_await m_statsFm.snapshot(name, m_period, m_profile.isPlus, token);
-        throwIfCancelled(token);
-        apply(snapshot);
-        setLoading(false);
-        m_load.finish(token);
-    } catch (const Cancelled &) {
-    } catch (const StatsFmError &error) {
-        if (isCancelled(token)) {
-            co_return;
-        }
-        if (error.kind() == StatsFmError::Kind::NotFound) {
-            m_profile = {};
-            m_profileFor.clear();
-            emit profileChanged();
-        }
-        apply({});
-        setError(error.message());
-        setLoading(false);
-        m_load.finish(token);
     }
 }
 

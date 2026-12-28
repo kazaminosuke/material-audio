@@ -21,10 +21,10 @@ import QtQuick
 import QtQuick.Controls.Basic
 import Swiftify
 
-// what the person has been listening to (listening-stats for spicetify):
-// the figures of a period, the top songs, artists, albums and genres, when
-// in the day and the week the listening happens, and a year of it on a
-// calendar. from stats.fm, or from the plays kept on this computer
+// what the person has been listening to: the figures of a period, the top
+// songs, artists, albums and genres, when in the day and the week the
+// listening happens, and a year of it on a calendar — from the plays kept
+// on this PC, or from Last.fm.
 Flickable {
     id: root
 
@@ -32,8 +32,7 @@ Flickable {
 
     readonly property real margin: Appearance.sizes.pageMargin
     readonly property real innerWidth: width - 2 * margin
-    readonly property bool usesStatsFm: Stats.source === "statsfm"
-    readonly property bool needsUsername: usesStatsFm && Stats.username.length === 0
+    readonly property bool usesLastFm: Stats.source === "lastfm"
     readonly property bool wide: innerWidth >= 860
     property bool allTracks: false
     readonly property list<string> periodNames: [qsTr("today"), qsTr("the last 4 weeks"), qsTr("the last 6 months"), qsTr("all time")]
@@ -133,16 +132,19 @@ Flickable {
                     anchors.verticalCenter: parent.verticalCenter
                     size: 30
                     iconSize: 17
-                    shape: root.usesStatsFm ? "softBurst" : "clamShell"
-                    symbol: root.usesStatsFm ? "query_stats" : "computer"
+                    shape: root.usesLastFm ? "burst" : "clamShell"
+                    symbol: root.usesLastFm ? "graphic_eq" : "computer"
                     color: Appearance.colors.tertiaryContainer
                     iconColor: Appearance.colors.onTertiaryContainer
                 }
                 StyledText {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: root.usesStatsFm
-                          ? (Stats.profileName.length > 0 ? qsTr("%1 on stats.fm").arg(Stats.profileName) : qsTr("From stats.fm"))
-                            + (Stats.isPlus ? " · Plus" : "")
+                    width: Math.max(0, root.innerWidth - 40)
+                    elide: Text.ElideRight
+                    text: root.usesLastFm
+                          ? (LastFm.connected
+                             ? qsTr("Plays from this PC and your iPad come together in this account.")
+                             : qsTr("Not connected"))
                           : qsTr("Played in Material Audio") + " · " + (Stats.historyCount === 1 ? qsTr("%n play", "", Stats.historyCount) : qsTr("%n plays", "", Stats.historyCount))
                             + (Stats.tracking ? "" : " · " + qsTr("tracking paused"))
                     color: Appearance.colors.onSurfaceVariant
@@ -156,16 +158,16 @@ Flickable {
             spacing: 12
 
             SegmentedControl {
-                // stats.fm counts what spotify played
-                visible: Session.enabled || root.usesStatsFm
-                currentIndex: root.usesStatsFm ? 0 : 1
+                objectName: "statsSourcePicker"
+                currentIndex: root.usesLastFm ? 1 : 0
                 segments: [
-                    Segment { text: "stats.fm"; symbol: "query_stats" },
-                    Segment { text: qsTr("This computer"); symbol: "computer" }
+                    Segment { text: qsTr("This PC"); symbol: "computer" },
+                    Segment { text: "Last.fm"; symbol: "graphic_eq" }
                 ]
-                onActivated: (index) => Stats.source = index === 0 ? "statsfm" : "local"
+                onActivated: (index) => Stats.source = index === 1 ? "lastfm" : "local"
             }
             SegmentedControl {
+                visible: !root.usesLastFm
                 currentIndex: Stats.period
                 segments: [
                     Segment { text: qsTr("Today") },
@@ -176,6 +178,7 @@ Flickable {
                 onActivated: (index) => Stats.period = index
             }
             SegmentedControl {
+                visible: !root.usesLastFm
                 currentIndex: Stats.rankByTime ? 1 : 0
                 segments: [
                     Segment { symbol: "leaderboard"; tooltip: qsTr("Rank by plays") },
@@ -183,23 +186,14 @@ Flickable {
                 ]
                 onActivated: (index) => Stats.rankByTime = index === 1
             }
-            TextButton {
-                objectName: "lastFmJump"
-                visible: lastFm.visible
-                variant: TextButton.Tonal
-                symbol: "graphic_eq"
-                text: "Last.fm"
-                onClicked: root.contentY = Math.max(0, Math.min(column.y + lastFm.y - Appearance.sizes.topBarHeight - 12,
-                                                                 root.contentHeight - root.height))
-            }
             IconButton {
+                visible: !root.usesLastFm
                 symbol: "refresh"
                 tooltip: qsTr("Refresh")
-                enabled: !Stats.loading && !root.needsUsername
                 onClicked: Stats.refresh()
             }
             IconButton {
-                visible: !root.usesStatsFm && Stats.historyCount > 0
+                visible: !root.usesLastFm && Stats.historyCount > 0
                 symbol: "download"
                 tooltip: qsTr("Export listening history as CSV")
                 onClicked: {
@@ -209,102 +203,97 @@ Flickable {
             }
         }
 
-        // --- connecting stats.fm ----------------------------------------------------------
+        // --- connecting Last.fm -----------------------------------------------------------
         StatCard {
+            objectName: "lastFmConnectCard"
             x: root.margin
             width: Math.min(root.innerWidth, 640)
-            visible: root.usesStatsFm && (root.needsUsername || Stats.errorMessage.length > 0)
-            title: root.needsUsername ? qsTr("Connect stats.fm") : "stats.fm"
-            symbol: "link"
-            iconShape: "clover4"
+            visible: root.usesLastFm && !LastFm.connected
+            title: qsTr("Connect Last.fm")
+            symbol: "graphic_eq"
+            iconShape: "burst"
 
             StyledText {
                 width: parent.width
-                visible: Stats.errorMessage.length > 0
-                text: qsTranslate("Stats", Stats.errorMessage)
+                visible: LastFm.problem.length > 0
+                text: LastFm.problem
                 wrapMode: Text.Wrap
                 color: Appearance.colors.error
             }
             StyledText {
                 width: parent.width
-                text: qsTr("Type your stats.fm username, or paste your profile link. Your profile's stats have to be public.")
+                text: !LastFm.available
+                      ? qsTr("Connecting Last.fm requires a desktop keyring.")
+                      : LastFm.connecting
+                        ? qsTr("Allow Material Audio on the page that opened in your browser. This notices by itself.")
+                        : qsTr("Connect your Last.fm account in Settings to view combined listening stats from this PC and your iPad.")
                 wrapMode: Text.Wrap
                 color: Appearance.colors.onSurfaceVariant
             }
             Item { width: 1; height: 6 }
-            Row {
+            Flow {
                 width: parent.width
                 spacing: 10
+                visible: LastFm.available
 
-                OutlinedTextField {
-                    id: usernameField
-                    width: parent.width - connectButton.width - 10
-                    placeholder: qsTr("stats.fm username")
-                    text: Stats.username
-                    onAccepted: Stats.username = text
+                TextButton {
+                    objectName: "lastFmOpenSettings"
+                    variant: LastFm.configured ? TextButton.Tonal : TextButton.Filled
+                    symbol: "settings"
+                    text: qsTr("Open Account Settings")
+                    onClicked: UiState.openSettings("account")
                 }
                 TextButton {
-                    id: connectButton
-                    anchors.verticalCenter: parent.verticalCenter
-                    variant: TextButton.Tonal
-                    symbol: "query_stats"
-                    text: qsTr("Show Stats")
-                    enabled: usernameField.text.trim().length > 0
-                    onClicked: {
-                        Stats.username = usernameField.text
-                        if (Stats.username === usernameField.text.trim()) {
-                            Stats.refresh()
-                        }
-                    }
+                    objectName: "lastFmQuickConnect"
+                    visible: LastFm.configured && !LastFm.connecting
+                    enabled: !LastFm.busy
+                    variant: TextButton.Filled
+                    symbol: "login"
+                    text: qsTr("Connect Last.fm")
+                    onClicked: LastFm.connectAccount()
                 }
-            }
-            StyledText {
-                width: parent.width
-                topPadding: 4
-                text: qsTr("stats.fm sees what Spotify records as played. If songs played in Material Audio do not show up there, the stats from this computer still count them.")
-                wrapMode: Text.Wrap
-                font.pixelSize: Appearance.fontSize.smaller
-                color: Appearance.colors.outline
+                TextButton {
+                    objectName: "lastFmCancelConnect"
+                    visible: LastFm.connecting
+                    variant: TextButton.Tonal
+                    text: qsTr("Cancel")
+                    onClicked: LastFm.cancelConnect()
+                }
             }
         }
 
-        Item {
-            width: root.width
-            height: 200
-            visible: Stats.loading && !Stats.hasData
-
-            Column {
-                anchors.centerIn: parent
-                spacing: 12
-                LoadingSpinner { anchors.horizontalCenter: parent.horizontalCenter }
-                StyledText {
-                    text: qsTr("Counting your plays…")
-                    color: Appearance.colors.onSurfaceVariant
-                }
-            }
+        // --- the Last.fm account --------------------------------------------------------------
+        Loader {
+            id: lastFm
+            objectName: "lastFmSection"
+            x: root.margin
+            width: root.innerWidth
+            active: root.usesLastFm && LastFm.connected
+            visible: active
+            sourceComponent: LastFmSection {}
         }
 
         EmptyState {
+            objectName: "localEmptyState"
             x: root.margin
             width: root.innerWidth
-            visible: !Stats.loading && !Stats.hasData && !root.needsUsername && Stats.errorMessage.length === 0
+            visible: !root.usesLastFm && !Stats.hasData
             symbol: "insights"
-            title: root.usesStatsFm ? qsTr("Nothing for %1").arg(root.periodNames[Stats.period]) : qsTr("No plays yet")
-            description: root.usesStatsFm
-                ? qsTr("stats.fm has no plays for this period. Try a longer one.")
-                : Stats.tracking
-                  ? (Stats.historyCount > 0
-                     ? qsTr("Nothing played %1. Try a longer period.").arg(root.periodNames[Stats.period])
-                     : qsTr("Songs you listen to for 30 seconds or more show up here."))
-                  : qsTr("Listening tracking is off. Turn it on in Settings to collect stats.")
+            title: qsTr("No plays yet")
+            description: Stats.tracking
+                ? (Stats.historyCount > 0
+                   ? qsTr("Nothing played %1. Try a longer period.").arg(root.periodNames[Stats.period])
+                   : qsTr("Songs you listen to for 30 seconds or more show up here."))
+                : qsTr("Listening tracking is off. Turn it on in Settings to collect stats.")
         }
 
         // --- the overview -------------------------------------------------------------------
         Flow {
             id: overview
+            objectName: "localOverview"
             x: root.margin
             width: root.innerWidth
-            visible: Stats.hasData
+            visible: !root.usesLastFm && Stats.hasData
             spacing: 12
 
             readonly property int columns: width >= 900 ? 6 : width >= 560 ? 3 : 2
@@ -359,7 +348,7 @@ Flickable {
         StatCard {
             x: root.margin
             width: root.innerWidth
-            visible: Stats.topTracks.count > 0
+            visible: !root.usesLastFm && Stats.topTracks.count > 0
             title: qsTr("Top Songs")
             symbol: "music_note"
             iconShape: "heart"
@@ -402,7 +391,7 @@ Flickable {
             width: root.width
             onScreen: root.reaches(column.y + y, height, 0)
             nearScreen: root.reaches(column.y + y, height, root.height / 2)
-            visible: Stats.topArtists.count > 0
+            visible: !root.usesLastFm && Stats.topArtists.count > 0
             title: qsTr("Top Artists")
             symbol: "person"
             iconShape: "cookie12"
@@ -429,7 +418,7 @@ Flickable {
             width: root.width
             onScreen: root.reaches(column.y + y, height, 0)
             nearScreen: root.reaches(column.y + y, height, root.height / 2)
-            visible: Stats.topAlbums.count > 0
+            visible: !root.usesLastFm && Stats.topAlbums.count > 0
             title: qsTr("Top Albums")
             symbol: "album"
             iconShape: "sunny"
@@ -456,11 +445,11 @@ Flickable {
         StatCard {
             x: root.margin
             width: root.innerWidth
-            visible: Stats.topGenres.count > 0 || (!root.usesStatsFm && Stats.hasData)
+            visible: !root.usesLastFm && (Stats.topGenres.count > 0 || Stats.hasData)
             title: qsTr("Top Genres")
             symbol: "sell"
             iconShape: "clover8"
-            note: !root.usesStatsFm && Stats.topGenres.count === 0
+            note: Stats.topGenres.count === 0
                   ? (Session.libraryConnected ? qsTr("Looking up your artists…") : qsTr("Connect your library to see genres")) : ""
 
             Flow {
@@ -528,7 +517,7 @@ Flickable {
             id: activity
             x: root.margin
             width: root.innerWidth
-            visible: Stats.hasData
+            visible: !root.usesLastFm && Stats.hasData
             spacing: 16
 
             readonly property real cardWidth: root.wide ? (width - spacing) / 2 : width
@@ -578,7 +567,7 @@ Flickable {
         StatCard {
             x: root.margin
             width: root.innerWidth
-            visible: Stats.calendarTotal > 0
+            visible: !root.usesLastFm && Stats.calendarTotal > 0
             title: qsTr("Listening Calendar")
             symbol: "calendar_month"
             iconShape: "squircle"
@@ -596,7 +585,7 @@ Flickable {
         StatCard {
             x: root.margin
             width: root.innerWidth
-            visible: Stats.recent.count > 0
+            visible: !root.usesLastFm && Stats.recent.count > 0
             title: qsTr("Recently Played")
             symbol: "history"
             iconShape: "clamShell"
@@ -620,17 +609,6 @@ Flickable {
                     onSecondaryClicked: SongMenus.open(model.song, false)
                 }
             }
-        }
-
-        // --- the Last.fm account --------------------------------------------------------------
-        Loader {
-            id: lastFm
-            objectName: "lastFmSection"
-            x: root.margin
-            width: root.innerWidth
-            active: LastFm.connected
-            visible: active
-            sourceComponent: LastFmSection {}
         }
     }
 }

@@ -20,7 +20,6 @@
 
 #include "core/Async.h"
 #include "library/SongListModel.h"
-#include "stats/StatsFmClient.h"
 #include "stats/StatsListModel.h"
 #include "stats/StatsTypes.h"
 
@@ -31,7 +30,6 @@
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
-class QNetworkAccessManager;
 class QQmlEngine;
 class QJSEngine;
 
@@ -42,31 +40,23 @@ class PlayTracker;
 class Settings;
 class SpotifySession;
 
-/// the stats page (listening-stats for spicetify, after stats.fm): the top
-/// songs, artists, albums and genres of a period, when the listening
-/// happened, and the plays of the last year on a calendar. read from stats.fm
-/// by username, or worked out from the plays kept on this computer
+/// the stats page: the top songs, artists, albums and genres of a period,
+/// when the listening happened, and the plays of the last year on a calendar,
+/// worked out from the plays kept on this computer
 class StatsStore : public QObject {
     Q_OBJECT
     QML_NAMED_ELEMENT(Stats)
     QML_SINGLETON
 
-    /// "statsfm" or "local"
+    /// "local" or "lastfm"
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged FINAL)
-    Q_PROPERTY(QString username READ username WRITE setUsername NOTIFY sourceChanged FINAL)
     Q_PROPERTY(bool tracking READ tracking WRITE setTracking NOTIFY trackingChanged FINAL)
     /// 0 today, 1 the last four weeks, 2 the last six months, 3 all time
     Q_PROPERTY(int period READ period WRITE setPeriod NOTIFY periodChanged FINAL)
     /// rank the lists by time heard rather than by plays
     Q_PROPERTY(bool rankByTime READ rankByTime WRITE setRankByTime NOTIFY rankByTimeChanged FINAL)
 
-    Q_PROPERTY(bool loading READ isLoading NOTIFY loadingChanged FINAL)
-    Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorChanged FINAL)
     Q_PROPERTY(bool hasData READ hasData NOTIFY snapshotChanged FINAL)
-
-    Q_PROPERTY(QString profileName READ profileName NOTIFY profileChanged FINAL)
-    Q_PROPERTY(QUrl profileImage READ profileImage NOTIFY profileChanged FINAL)
-    Q_PROPERTY(bool isPlus READ isPlus NOTIFY profileChanged FINAL)
 
     Q_PROPERTY(int plays READ plays NOTIFY snapshotChanged FINAL)
     Q_PROPERTY(double listenedMs READ listenedMs NOTIFY snapshotChanged FINAL)
@@ -104,8 +94,8 @@ class StatsStore : public QObject {
     Q_PROPERTY(int historyCount READ historyCount NOTIFY historyChanged FINAL)
 
 public:
-    StatsStore(Settings *settings, SpotifySession *session, QNetworkAccessManager *network, PlayHistory *history,
-               PlayTracker *tracker, QObject *parent = nullptr);
+    StatsStore(Settings *settings, SpotifySession *session, PlayHistory *history, PlayTracker *tracker,
+               QObject *parent = nullptr);
     ~StatsStore() override;
 
     static StatsStore *instance();
@@ -113,8 +103,6 @@ public:
 
     QString source() const;
     void setSource(const QString &source);
-    QString username() const;
-    void setUsername(const QString &username);
     bool tracking() const;
     void setTracking(bool tracking);
     int period() const { return int(m_period); }
@@ -122,13 +110,7 @@ public:
     bool rankByTime() const { return m_rankByTime; }
     void setRankByTime(bool byTime);
 
-    bool isLoading() const { return m_loading; }
-    QString errorMessage() const { return m_errorMessage; }
     bool hasData() const { return m_snapshot.plays > 0 || !m_snapshot.topTracks.isEmpty(); }
-
-    QString profileName() const { return m_profile.displayName; }
-    QUrl profileImage() const { return m_profile.imageUrl; }
-    bool isPlus() const { return m_profile.isPlus; }
 
     int plays() const { return m_snapshot.plays; }
     double listenedMs() const { return double(m_snapshot.listenedMs); }
@@ -171,20 +153,14 @@ signals:
     void trackingChanged();
     void periodChanged();
     void rankByTimeChanged();
-    void loadingChanged();
-    void errorChanged();
-    void profileChanged();
     void snapshotChanged();
     void historyChanged();
 
 private:
-    bool usesStatsFm() const;
-    void setLoading(bool loading);
-    void setError(const QString &message);
+    bool usesLocal() const;
     void apply(const StatsSnapshot &snapshot);
     void reorder();
     void computeLocal();
-    QCoro::Task<> loadStatsFm(CancelToken token);
     QCoro::Task<> fillGenres(QStringList artistIds, CancelToken token);
     QCoro::Task<> fillYoutubeArtistArtworks(QList<Artist> artists, CancelToken token);
     void loadGenreCache();
@@ -194,15 +170,9 @@ private:
     SpotifySession *m_session;
     PlayHistory *m_history;
     PlayTracker *m_tracker;
-    StatsFmClient m_statsFm;
     StatsPeriod m_period = StatsPeriod::Weeks;
     bool m_rankByTime = false;
-    bool m_loading = false;
-    QString m_errorMessage;
-    StatsFmProfile m_profile;
-    QString m_profileFor;
     StatsSnapshot m_snapshot;
-    TaskSlot m_load;
     TaskSlot m_genreLoad;
     /// a recorded play folds into the local stats a moment later, with any
     /// others that land in the meantime

@@ -121,30 +121,99 @@ private slots:
         const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
         const QString order = QStringLiteral("externalLyricsOrder");
         const QString enabled = QStringLiteral("externalLyricsEnabledProviders");
-        const QStringList before {QStringLiteral("petitlyrics"), QStringLiteral("lyricsplus"), QStringLiteral("lrclib"),
-                                  QStringLiteral("netease"), QStringLiteral("qqmusic"), QStringLiteral("kugou")};
+        const QStringList v1 {QStringLiteral("petitlyrics"), QStringLiteral("lyricsplus"), QStringLiteral("lrclib"),
+                              QStringLiteral("netease"), QStringLiteral("qqmusic"), QStringLiteral("kugou")};
+        const QStringList v2 {QStringLiteral("lyricsplus"), QStringLiteral("amll"), QStringLiteral("petitlyrics"),
+                              QStringLiteral("kugou"), QStringLiteral("netease"), QStringLiteral("lrclib"),
+                              QStringLiteral("qqmusic"), QStringLiteral("vocadb")};
         const QStringList now = Settings::defaultExternalLyricsProviders();
-        const QString chosen = QStringLiteral("unison");
-        const auto save = [&](const QStringList &order_, const QStringList &enabled_) {
+        const QStringList all = Settings::allExternalLyricsProviders();
+        const QStringList optIn {QStringLiteral("genius"), QStringLiteral("utaten"),
+                                 QStringLiteral("utanet"), QStringLiteral("jlyric")};
+        // All 17 core alternative providers are enabled by default (synced first,
+        // plain/auxiliary at tail), while the 4 optional web scrapers stay OFF by default.
+        QCOMPARE(now.size(), 17);
+        QCOMPARE(all, now + optIn);
+        QVERIFY(now.contains(QStringLiteral("portato")));
+        QVERIFY(now.contains(QStringLiteral("mytyping")));
+        for (const QString &id : optIn) {
+            QVERIFY(!now.contains(id));
+            QVERIFY(all.contains(id));
+        }
+        QVERIFY(now.indexOf(QStringLiteral("portato")) == now.indexOf(QStringLiteral("betterlyrics")) + 1);
+        QVERIFY(now.indexOf(QStringLiteral("mytyping")) == now.indexOf(QStringLiteral("vocadb")) + 1);
+        QVERIFY(now.indexOf(QStringLiteral("unison")) < now.indexOf(QStringLiteral("vocadb")));
+        QVERIFY(now.indexOf(QStringLiteral("mytyping")) < now.indexOf(QStringLiteral("youtube_captions")));
+        QVERIFY(now.indexOf(QStringLiteral("youtube_captions")) < now.indexOf(QStringLiteral("followlyrics")));
+
+        const auto save = [&](const QStringList &order_, const QStringList &enabled_, int version = 0) {
             QSettings settings(path, QSettings::IniFormat);
             settings.clear();
+            if (version > 0) settings.setValue(QStringLiteral("externalLyricsSources"), version);
             settings.setValue(order, order_);
             settings.setValue(enabled, enabled_);
         };
-        save(before + QStringList(chosen), before + QStringList(chosen));
+        // v1 default setup migrates to the 17 default-ON providers without auto-enabling opt-in web sources
+        save(v1 + QStringList(QStringLiteral("unison")), v1 + QStringList(QStringLiteral("unison")));
         {
             Settings settings(path);
-            QCOMPARE(settings.activeExternalLyricsProviders(), now + QStringList(chosen));
+            QCOMPARE(settings.activeExternalLyricsProviders(), now);
+            QCOMPARE(settings.externalLyricsOrder(), all);
+            for (const QString &id : optIn) {
+                QVERIFY(!settings.isExternalLyricsProviderEnabled(id));
+            }
             settings.setExternalLyricsProviderEnabled(now.last(), false);
         }
-        // once
+        // migration runs once; subsequent opt-out stays off
         QVERIFY(!Settings(path).isExternalLyricsProviderEnabled(now.last()));
 
-        // what was arranged or turned off is as it was
+        // v2 default setup migrates to the 17 default-ON providers; v3 keeps user opt-outs and appends opt-in sources unchecked
+        save(v2 + QStringList {QStringLiteral("paxsenix"), QStringLiteral("followlyrics")}, v2, 2);
+        {
+            Settings settings(path);
+            QCOMPARE(settings.activeExternalLyricsProviders(), now);
+            settings.setExternalLyricsProviderEnabled(QStringLiteral("mytyping"), false);
+            settings.setExternalLyricsProviderEnabled(QStringLiteral("genius"), true);
+        }
+        {
+            Settings reopened(path);
+            QVERIFY(!reopened.isExternalLyricsProviderEnabled(QStringLiteral("mytyping")));
+            QVERIFY(reopened.isExternalLyricsProviderEnabled(QStringLiteral("genius")));
+            QVERIFY(!reopened.isExternalLyricsProviderEnabled(QStringLiteral("utaten")));
+        }
+
+        // v3 config preserves existing enabled list and appends the 4 opt-in sources unchecked
+        QStringList v3Enabled = now;
+        v3Enabled.removeAll(QStringLiteral("followlyrics"));
+        save(now, v3Enabled, 3);
+        {
+            Settings settings(path);
+            QCOMPARE(settings.activeExternalLyricsProviders(), v3Enabled);
+            QCOMPARE(settings.externalLyricsOrder(), all);
+            for (const QString &id : optIn) {
+                QVERIFY(!settings.isExternalLyricsProviderEnabled(id));
+            }
+        }
+
+        // what was arranged or turned off is preserved, while new providers remain visible in order
         const QStringList few {QStringLiteral("lrclib"), QStringLiteral("petitlyrics")};
         save(few, few);
-        QCOMPARE(Settings(path).activeExternalLyricsProviders(), few);
-        QCOMPARE(Settings(directory.filePath(QStringLiteral("new.conf"))).activeExternalLyricsProviders(), now);
+        {
+            Settings settings(path);
+            QCOMPARE(settings.activeExternalLyricsProviders(), few);
+            QVERIFY(settings.externalLyricsOrder().contains(QStringLiteral("portato")));
+            QVERIFY(settings.externalLyricsOrder().contains(QStringLiteral("mytyping")));
+            for (const QString &id : optIn) {
+                QVERIFY(settings.externalLyricsOrder().contains(id));
+                QVERIFY(!settings.isExternalLyricsProviderEnabled(id));
+            }
+        }
+        Settings fresh(directory.filePath(QStringLiteral("new.conf")));
+        QCOMPARE(fresh.activeExternalLyricsProviders(), now);
+        QCOMPARE(fresh.externalLyricsOrder(), all);
+        for (const QString &id : optIn) {
+            QVERIFY(!fresh.isExternalLyricsProviderEnabled(id));
+        }
     }
 
     void theWaveformAndTheTempoAreSetApart()
@@ -510,6 +579,76 @@ private slots:
         }
         Settings reopened(path);
         QVERIFY(reopened.windowControlsOnRight());
+    }
+
+    void statsSourcePersistsAndFallsBackFromLegacyStatsFm()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            Settings settings(path);
+            QCOMPARE(settings.statsSource(), QStringLiteral("local"));
+            QSignalSpy spy(&settings, &Settings::statsSourceChanged);
+            settings.setStatsSource(QStringLiteral("lastfm"));
+            settings.setStatsSource(QStringLiteral("lastfm"));
+            QCOMPARE(spy.count(), 1);
+            QCOMPARE(settings.statsSource(), QStringLiteral("lastfm"));
+            // legacy or unknown source values are safely ignored
+            settings.setStatsSource(QStringLiteral("statsfm"));
+            settings.setStatsSource(QStringLiteral("unknown"));
+            QCOMPARE(spy.count(), 1);
+            QCOMPARE(settings.statsSource(), QStringLiteral("lastfm"));
+        }
+        {
+            Settings reopened(path);
+            QCOMPARE(reopened.statsSource(), QStringLiteral("lastfm"));
+        }
+        // legacy config containing statsSource = "statsfm" falls back safely to "local"
+        {
+            QSettings raw(path, QSettings::IniFormat);
+            raw.setValue(QStringLiteral("statsSource"), QStringLiteral("statsfm"));
+            raw.setValue(QStringLiteral("statsFmUsername"), QStringLiteral("legacy-user"));
+        }
+        {
+            Settings migrated(path);
+            QCOMPARE(migrated.statsSource(), QStringLiteral("local"));
+        }
+        {
+            QSettings raw(path, QSettings::IniFormat);
+            raw.setValue(QStringLiteral("statsSource"), QStringLiteral("unrecognized"));
+        }
+        Settings fallback(path);
+        QCOMPARE(fallback.statsSource(), QStringLiteral("local"));
+    }
+
+    void youtubeAutoplayModePersistsAndFallsBackToRadio()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            Settings settings(path);
+            QCOMPARE(settings.youtubeAutoplayMode(), QStringLiteral("radio"));
+            QSignalSpy spy(&settings, &Settings::youtubeAutoplayModeChanged);
+            settings.setYoutubeAutoplayMode(QStringLiteral("library"));
+            settings.setYoutubeAutoplayMode(QStringLiteral("library"));
+            QCOMPARE(spy.count(), 1);
+            QCOMPARE(settings.youtubeAutoplayMode(), QStringLiteral("library"));
+            // invalid mode values are safely ignored without crashing or emitting
+            settings.setYoutubeAutoplayMode(QStringLiteral("bogus"));
+            settings.setYoutubeAutoplayMode(QString());
+            QCOMPARE(spy.count(), 1);
+            QCOMPARE(settings.youtubeAutoplayMode(), QStringLiteral("library"));
+        }
+        {
+            Settings reopened(path);
+            QCOMPARE(reopened.youtubeAutoplayMode(), QStringLiteral("library"));
+        }
+        {
+            QSettings raw(path, QSettings::IniFormat);
+            raw.setValue(QStringLiteral("youtubeAutoplayMode"), QStringLiteral("unrecognized"));
+        }
+        Settings fallback(path);
+        QCOMPARE(fallback.youtubeAutoplayMode(), QStringLiteral("radio"));
     }
 };
 
