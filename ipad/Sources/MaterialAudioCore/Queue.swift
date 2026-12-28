@@ -57,6 +57,8 @@ public struct PlayQueue: Sendable {
     /// Unified upcoming queue in exact play order (manual + context/appended + autoplay).
     public private(set) var upNext: [QueueItem] = []
     private var context: [QueueItem] = []
+    /// What was chosen to play, in its own order.
+    var chosen: [QueueItem] { context }
     /// How many songs one lap of repeat-all has.
     var lapCount: Int { context.count }
     public private(set) var shuffled = false
@@ -77,6 +79,18 @@ public struct PlayQueue: Sendable {
         z = (z ^ (z >> 27)) &* 0x94d0_49bb_1331_11eb
         z ^= z >> 31
         random = z == 0 ? 1 : z
+    }
+
+    /// Everything as it was at an earlier launch.
+    mutating func takeUp(current: QueueItem, history: [QueueItem], upNext: [QueueItem], context: [QueueItem],
+                         shuffled: Bool, repeatMode: RepeatMode) {
+        self.current = current
+        self.history = history
+        self.upNext = upNext
+        self.context = context
+        self.shuffled = shuffled
+        self.repeatMode = repeatMode
+        nextID = max(nextID, ([current] + history + upNext + context).map(\.id).max() ?? 0)
     }
 
     public func isManuallyQueued(_ id: Int) -> Bool {

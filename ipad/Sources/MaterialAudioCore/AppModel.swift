@@ -386,6 +386,14 @@ public final class AppModel {
         observeSearchSettings()
         observeArtistInfoSettings()
         observePCLink()
+
+        // Last, with everything that follows the player there. Lyrics that are
+        // to be asked for wait until the song is played.
+        player.restorePlaybackState()
+        if let track = player.current, !track.isYouTubeMusic {
+            lyrics.trackChanged(to: track, durationMs: player.durationMs)
+            syncLyricsPlayback()
+        }
     }
 
     /// Once per launch, however often the system makes a new window: taking up

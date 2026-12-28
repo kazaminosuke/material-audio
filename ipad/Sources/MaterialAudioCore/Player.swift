@@ -178,7 +178,9 @@ public final class Player {
     public private(set) var durationMs = 0 {
         didSet { cachedDurationMs = durationMs }
     }
-    public private(set) var queue: PlayQueue
+    public private(set) var queue: PlayQueue {
+        didSet { queueUnsaved = true; saveSoon() }
+    }
     public private(set) var streamFormat = ""
     public private(set) var reconnecting = false
     public private(set) var volume = 1.0
@@ -219,6 +221,7 @@ public final class Player {
     private static let minLoopMs = 350
     private static let loopEndMarginMs = 200
     private static let crossfadeStreamLeadMs = 1_500
+    private static let positionSaveSeconds = 5.0
     private static let longSongMs = 15 * 60 * 1000
     private static let longSongResumeMinMs = 30_000
     private static let longSongEndMarginMs = 10_000
@@ -240,6 +243,16 @@ public final class Player {
     @ObservationIgnored private let radioPageProvider: RadioPageProvider?
     @ObservationIgnored private let settings: Settings?
     @ObservationIgnored private let longSongsURL: URL?
+    @ObservationIgnored private let stateURL: URL?
+    @ObservationIgnored private let positionURL: URL?
+    /// Set by `restorePlaybackState()`: only then is what plays kept.
+    @ObservationIgnored private var keepsState = false
+    /// Taken up from an earlier launch, and nothing asked of anyone for it yet.
+    @ObservationIgnored private var restored = false
+    @ObservationIgnored private var queueUnsaved = false
+    @ObservationIgnored private var savedPosition: PlaybackPosition?
+    @ObservationIgnored private var positionSavedAt = Date.distantPast
+    @ObservationIgnored private var savingTask: Task<Void, Never>?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let sleep: @Sendable (Int) async throws -> Void
     /// Every song the queue may name.
@@ -338,6 +351,8 @@ public final class Player {
         self.radioPageProvider = radioPage
         self.settings = settings
         self.longSongsURL = directory?.appendingPathComponent("long-songs.json")
+        self.stateURL = directory?.appendingPathComponent("playback-state.json")
+        self.positionURL = directory?.appendingPathComponent("playback-position.json")
         self.queue = queue
         self.now = now
         self.sleep = sleep
@@ -384,6 +399,7 @@ public final class Player {
         loadingTask?.cancel()
         fillingTask?.cancel()
         crossfadeClearTask?.cancel()
+        savingTask?.cancel()
     }
 
     private func wireSleepTimer() {
@@ -700,6 +716,7 @@ public final class Player {
     private func loadCurrent(autoplaying: Bool, initialPositionMs: Int = 0, crossfadeDurationMs: Int = 0,
                              steppingBack: Bool = false) {
         self.steppingBack = steppingBack
+        restored = false
         if let previous = current {
             rememberLongSongPosition(previous, positionMs: positionMs, durationMs: durationMs)
         }
@@ -787,6 +804,13 @@ public final class Player {
     /// Loads the current song and lets it sound from `positionMs`.
     private func start(after delay: Int = 0, crossfadeDurationMs: Int = 0) {
         guard let track = current else { return }
+        if restored {
+            // now it plays, all that follows a song follows this one
+            restored = false
+            activeListen?.startedAt = now()
+            notifyTrackObservers()
+            refill()
+        }
         generation += 1
         let ticket = generation
         loadingTask?.cancel()
@@ -991,6 +1015,7 @@ public final class Player {
             anchorClock(at: Double(positionMs))
             state = .paused
             if let current { rememberLongSongPosition(current, positionMs: positionMs, durationMs: durationMs) }
+            saveSoon()
         case .loading:
             abandon()
             state = .paused
@@ -1023,6 +1048,7 @@ public final class Player {
         finished = false
         seekSerial += 1
         if loaded { engine.seek(ms: positionMs) }
+        saveSoon()
         if sleepTimer.atSongEnd { sleepTimer.tick() }
     }
 
@@ -1247,6 +1273,7 @@ public final class Player {
         if position != positionMs {
             positionMs = position
             anchorClock(at: Double(position))
+            if keepsState, abs(now().timeIntervalSince(positionSavedAt)) >= Self.positionSaveSeconds { savePosition() }
         }
         if let problem = status.problem {
             loaded = false
@@ -1510,6 +1537,78 @@ public final class Player {
         try? data.write(to: longSongsURL, options: .atomic)
     }
 
+    // MARK: What played last
+
+    /// Takes up what an earlier launch left, paused where it was, and keeps
+    /// what plays from now on. No sound, no loading and no request comes of it
+    /// before it is played.
+    public func restorePlaybackState() {
+        guard !keepsState, let stateURL, let positionURL else { return }
+        keepsState = true
+        guard current == nil, let state = PlaybackState.load(from: stateURL) else { return }
+        let tracks = Dictionary(state.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let track = tracks[state.queue.current.track],
+              queue.restore(state.queue, known: Set(tracks.keys)) else { return }
+        known.merge(tracks) { _, kept in kept }
+        queueUnsaved = false
+        savingTask?.cancel()
+        savingTask = nil
+        restored = true
+        current = track
+        let position = load(PlaybackPosition.self, from: positionURL)
+            .flatMap { $0.item == state.queue.current.id && $0.track == track.id ? $0 : nil }
+        savedPosition = position
+        durationMs = max(0, position.map { $0.durationMs > 0 ? $0.durationMs : track.durationMs } ?? track.durationMs)
+        positionMs = max(0, durationMs > 0 ? min(position?.positionMs ?? 0, durationMs) : position?.positionMs ?? 0)
+        anchorClock(at: Double(positionMs))
+        setPlayingCollection(state.collection.map { PlayContext(id: $0, name: state.collectionName) })
+        activeListen = ActiveListen(queueItemID: state.queue.current.id, track: track, startedAt: now(),
+                                    context: playingCollection, accumulatedMs: 0, playingSince: nil)
+        self.state = .paused
+    }
+
+    private func saveSoon() {
+        guard keepsState, savingTask == nil else { return }
+        savingTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            self?.savePlaybackState()
+        }
+    }
+
+    /// At once, as when the app may not come back from the background.
+    public func savePlaybackState() {
+        savingTask?.cancel()
+        savingTask = nil
+        guard keepsState, let stateURL, let positionURL else { return }
+        guard let saved = queue.saved else {
+            guard queueUnsaved else { return }
+            queueUnsaved = false
+            savedPosition = nil
+            try? FileManager.default.removeItem(at: stateURL)
+            try? FileManager.default.removeItem(at: positionURL)
+            return
+        }
+        if queueUnsaved {
+            queueUnsaved = false
+            let ids = saved.trackIDs
+            let state = PlaybackState(queue: saved, tracks: ids.sorted().compactMap { known[$0] },
+                                      collection: playingCollection, collectionName: playingCollectionName)
+            try? saveJSON(state, to: stateURL)
+        }
+        savePosition()
+    }
+
+    private func savePosition() {
+        // not the developer's loading test, which is in no queue
+        guard keepsState, let positionURL, let item = queue.current, let current, current.id == item.trackID else { return }
+        positionSavedAt = now()
+        let position = PlaybackPosition(item: item.id, track: item.trackID, positionMs: positionMs, durationMs: durationMs)
+        guard position != savedPosition else { return }
+        savedPosition = position
+        try? saveJSON(position, to: positionURL)
+    }
+
     // MARK: Autoplay refill
 
     private func cancelAndResetAutoplay() {
@@ -1521,7 +1620,7 @@ public final class Player {
     }
 
     private func refill() {
-        guard autoplay, !sleepTimer.running, fillingTask == nil, queue.repeatMode == .off,
+        guard autoplay, !restored, !sleepTimer.running, fillingTask == nil, queue.repeatMode == .off,
               queue.upcoming.count < 2, let current, current.videoID != nil else { return }
 
         switch autoplayMode {

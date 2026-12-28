@@ -812,6 +812,102 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(engine3.starts.last, 0)
     }
 
+    func testWhatPlayedLastComesBackPausedWhereItWas() async throws {
+        let settings = Settings(directory: directory)
+        let (player, engine, _) = makePlayer(settings: settings)
+        player.autoplay = false
+        player.restorePlaybackState()
+        XCTAssertNil(player.current)
+        player.play(Array(tracks.prefix(4)), at: 1, shuffle: false, from: PlayContext(id: "album:x", name: "Album"))
+        await player.waitForLoad()
+        player.skipForward()
+        await player.waitForLoad()
+        player.cycleRepeatMode()
+        player.addToQueue(tracks[0])
+        engine.durationMs = 200_000
+        engine.positionMs = 61_000
+        player.tick()
+        player.savePlaybackState()
+
+        let again = MockPlaybackEngine()
+        let radio = MockRadio(pool: tracks)
+        let (next, _, _) = makePlayer(engine: again, radio: radio, settings: settings)
+        XCTAssertNil(next.current)
+        var changes = 0
+        next.onTrackChange { changes += 1 }
+        next.restorePlaybackState()
+        XCTAssertEqual(next.current, tracks[2])
+        XCTAssertEqual(next.state, .paused)
+        XCTAssertEqual(next.positionMs, 61_000)
+        XCTAssertEqual(next.exactPositionMs(), 61_000)
+        XCTAssertEqual(next.durationMs, 200_000)
+        XCTAssertEqual(next.upNext, player.upNext)
+        XCTAssertEqual(next.upNext.map(\.manual), [true, false])
+        XCTAssertEqual(next.previouslyPlayed, player.previouslyPlayed)
+        XCTAssertEqual(next.repeatMode, .all)
+        XCTAssertEqual(next.playingCollection, "album:x")
+        XCTAssertEqual(next.playingCollectionName, "Album")
+        await settle(next)
+        XCTAssertEqual(again.loaded, [], "nothing is loaded before it is played")
+        XCTAssertEqual(changes, 0)
+
+        // a song queued now has an ID of its own
+        next.playNext(tracks[4])
+        XCTAssertEqual(Set(next.upNext.map(\.id)).count, next.upNext.count)
+        next.togglePlayback()
+        await next.waitForLoad()
+        XCTAssertEqual(again.loaded, [tracks[2].id])
+        XCTAssertEqual(again.starts, [61_000])
+        XCTAssertEqual(next.state, .playing)
+        XCTAssertEqual(changes, 1)
+    }
+
+    func testAKeptPositionIsOfItsSongAndABrokenStateIsNone() async throws {
+        let (player, engine, _) = makePlayer()
+        player.autoplay = false
+        player.restorePlaybackState()
+        player.play(Array(tracks.prefix(3)))
+        await player.waitForLoad()
+        engine.positionMs = 50_000
+        player.tick()
+        player.savePlaybackState()
+        let positionFile = directory.appendingPathComponent("playback-position.json")
+        let stateFile = directory.appendingPathComponent("playback-state.json")
+        let old = try Data(contentsOf: positionFile)
+        player.skipForward()
+        await player.waitForLoad()
+        player.savePlaybackState()
+        // the app ended between the two files
+        try old.write(to: positionFile)
+        let (other, _, _) = makePlayer()
+        other.restorePlaybackState()
+        XCTAssertEqual(other.current?.id, tracks[1].id)
+        XCTAssertEqual(other.positionMs, 0)
+
+        try Data("{\"version\":1}".utf8).write(to: stateFile)
+        let (none, _, _) = makePlayer()
+        none.restorePlaybackState()
+        XCTAssertNil(none.current)
+        XCTAssertEqual(none.state, .idle)
+    }
+
+    func testAQueueBeyondMeasureIsKeptAroundTheSong() throws {
+        var queue = PlayQueue(randomSeed: 3)
+        queue.start((0 ..< 5000).map { "t\($0)" }, at: 3000, shuffle: false)
+        let saved = try XCTUnwrap(queue.saved)
+        XCTAssertEqual(saved.context.count, PlayQueue.savedLimit)
+        XCTAssertTrue(saved.context.contains { $0.track == "t3000" })
+        var restored = PlayQueue(randomSeed: 4)
+        XCTAssertTrue(restored.restore(saved, known: saved.trackIDs.subtracting(["t3001"])))
+        XCTAssertEqual(restored.current, queue.current)
+        XCTAssertEqual(restored.upNext.first?.trackID, "t3002")
+        XCTAssertFalse(restored.restore(saved, known: ["t1"]))
+        // shuffled and back, the chosen order goes on from the song
+        restored.setShuffle(true)
+        restored.setShuffle(false)
+        XCTAssertEqual(restored.upNext.first?.trackID, "t3002")
+    }
+
     func testSpectrumDelegationAndStreamFormatAndArtworkUpgrade() async {
         let (player, engine, _) = makePlayer()
         engine.streamInfoByTrack[tracks[0].id] = LoadedStreamInfo(
