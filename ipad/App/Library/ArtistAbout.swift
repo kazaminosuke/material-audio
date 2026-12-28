@@ -50,7 +50,7 @@ struct ArtistAbout: View {
                             lines: nil
                         )
                         StyledText(
-                            tr("The artist's name and YouTube channel are sent to Wikimedia. Nothing about you is sent, and you can turn it off in Settings."),
+                            tr("The artist's name and YouTube channel are sent to Wikimedia, and the name to Apple Music, Fanart.tv and TheAudioDB for the logo. Nothing about you is sent, and you can turn it off in Settings."),
                             size: Appearance.fontSize.small,
                             color: colors.onSurfaceVariant,
                             lines: nil

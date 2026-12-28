@@ -87,6 +87,7 @@ public:
     void truncate(int count);
 
     Q_INVOKABLE swiftify::Song at(int row) const;
+    Q_INVOKABLE QStringList titles() const;
     Q_INVOKABLE int indexOfInstance(quint64 instanceId) const;
 
 signals:

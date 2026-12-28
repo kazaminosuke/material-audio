@@ -62,6 +62,8 @@ constexpr int kMaxDownloads = 6;
 constexpr int kMaxPending = 256;
 constexpr int kMaxWaiters = 32;
 constexpr qint64 kMaxRemoteBytes = 8 * 1024 * 1024;
+/// Wikimedia asks every client to say what it is and where it lives
+constexpr auto kUserAgent = "Swiftify/" SWIFTIFY_VERSION " (https://github.com/swiftify-org/swiftify) Qt";
 constexpr qint64 kMaxDecodingBytes = 64 * 1024 * 1024;
 
 // A whole album can share a download or decode. Don't let cancelled
@@ -153,7 +155,8 @@ bool ArtworkCache::isArtistLogoHost(const QString &host)
     return isWikimediaHost(lower)
         || lower == QLatin1StringView("r2.theaudiodb.com")
         || lower == QLatin1StringView("www.theaudiodb.com")
-        || lower == QLatin1StringView("assets.fanart.tv");
+        || lower == QLatin1StringView("assets.fanart.tv")
+        || lower.endsWith(QLatin1StringView(".mzstatic.com"));
 }
 
 bool ArtworkCache::allowsRemote(const QUrl &url, Remote remote)
@@ -242,6 +245,8 @@ void ArtworkCache::pumpDownloads()
         privateRequest(request);
         request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
         request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, true);
+        // Wikimedia answers a client that does not name itself with 403
+        request.setHeader(QNetworkRequest::UserAgentHeader, QByteArray(kUserAgent));
         request.setTransferTimeout(15'000);
         auto *reply = boundReply(m_network->get(request), kMaxRemoteBytes, 20'000);
         m_replies.insert(url, reply);

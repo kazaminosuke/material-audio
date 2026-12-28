@@ -101,7 +101,7 @@ struct LibraryPage: View {
 
                 ConfigSwitch(
                     text: tr("Artist logos"),
-                    note: tr("Show artist wordmarks in the artist header using TheAudioDB, Fanart.tv and Wikimedia Commons."),
+                    note: tr("Show artist wordmarks in the artist header using Apple Music, Fanart.tv, Wikimedia Commons and TheAudioDB. The artist's name is sent to them."),
                     available: settings.artistInfo,
                     rowKey: "artistLogosSwitch",
                     checked: settings.artistLogos

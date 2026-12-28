@@ -194,7 +194,15 @@ struct ArtistView: View {
             heroShowsLogo = false
             model.load()
             app.artistInfo.lookUp(artist)
+            tellSongs(of: model)
         }
+        .onChange(of: model.loading) { tellSongs(of: model) }
+    }
+
+    /// What tells the artist from others of the name, for the logo.
+    private func tellSongs(of model: CollectionModel) {
+        guard !model.loading else { return }
+        app.artistInfo.knowSongs((model.topSongs + model.videos).map(\.title) + model.releases.map(\.title), of: artist.id)
     }
 
     private func sectionHeading(

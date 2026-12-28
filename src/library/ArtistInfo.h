@@ -39,7 +39,7 @@ namespace swiftify {
 
 class Settings;
 
-/// a free picture from Wikimedia Commons and who to credit for it
+/// a picture, free ones from Wikimedia Commons, and who to credit for it
 struct CommonsFile {
     QString name;
     QUrl url;
@@ -123,7 +123,7 @@ LogoPresentation classifyLogo(const QImage &image, const QColor &surface);
 /// only with the setting on: nothing is asked of Wikimedia otherwise.
 /// matched by the YouTube channel id (Wikidata P2397) where it is known,
 /// else by name when exactly one music artist has it. kept on disk for 30
-/// days, and a miss for 7.
+/// days, a miss for 7, and one without the logo looked for for half a day.
 class ArtistInfo : public QObject {
     Q_OBJECT
     QML_NAMED_ELEMENT(ArtistInfo)
@@ -201,6 +201,9 @@ public:
     /// the last lookup
     Q_INVOKABLE void lookUp(const swiftify::Artist &artist);
     Q_INVOKABLE void clear();
+    /// the page's songs, once they are known: an artist whose name several
+    /// have at Apple Music is looked for again with them
+    Q_INVOKABLE void knowSongs(const QString &artistId, const QStringList &titles);
     /// asks again for the artist last asked about: the setting or the
     /// language changed
     void refresh();
@@ -212,8 +215,10 @@ public:
 
     /// what is kept on disk for an artist in a language, while it is fresh:
     /// an empty item is a miss
-    std::optional<ArtistFacts> cached(const QString &artistId, const QString &language) const;
-    void keep(const QString &artistId, const QString &language, const ArtistFacts &facts) const;
+    /// `undecided`: several at Apple Music have the name, and the artist's songs
+    /// were not known to tell them apart
+    std::optional<ArtistFacts> cached(const QString &artistId, const QString &language, bool *undecided = nullptr) const;
+    void keep(const QString &artistId, const QString &language, const ArtistFacts &facts, bool undecided = false) const;
 
 signals:
     void changed();
@@ -222,8 +227,17 @@ signals:
 
 private:
     QCoro::Task<> run(Artist artist, QString language, CancelToken token);
-    QCoro::Task<> resolveLogoSources(const Artist &artist, ArtistFacts &facts, CancelToken token);
+    QCoro::Task<ArtistFacts> wikimediaFacts(Artist artist, QString language, CancelToken token);
+    /// false where a source could not be asked and none had it
+    QCoro::Task<bool> resolveLogoSources(const Artist &artist, QString language, ArtistFacts &facts, CancelToken token);
+    /// what Apple Music has; m_appleUndecided tells whether songs are needed
+    /// to know which of several artists with one name is meant
+    QCoro::Task<CommonsFile> appleLogo(QString name, QString language, CancelToken token);
+    QCoro::Task<> decideLogo(Artist artist, QString language, CancelToken token);
+    /// asks Apple Music again once both the songs and the rest are there
+    void decideLogoWithSongs();
     QCoro::Task<QJsonObject> getJson(QUrl url, CancelToken token);
+    QCoro::Task<QByteArray> get(QUrl url, QByteArray accept, CancelToken token);
     QCoro::Task<QString> resolve(const Artist &artist, const QString &language, CancelToken token);
     QString cachePath(const QString &artistId, const QString &language) const;
     void show(const ArtistFacts &facts);
@@ -236,6 +250,10 @@ private:
     Artist m_artist;
     ArtistFacts m_facts;
     bool m_loading = false;
+    QStringList m_songTitles;
+    bool m_appleUndecided = false;
+    /// a source did not answer, so what is shown is not kept
+    bool m_unsettled = false;
     QCache<QUrl, artistinfo::LogoMetrics> m_logoMetrics {128};
     QSet<QUrl> m_pendingLogoMetrics;
     int m_logoMetricsRevision = 0;

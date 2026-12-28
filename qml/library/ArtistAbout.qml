@@ -41,8 +41,22 @@ Column {
     onArtistChanged: {
         root.expanded = false
         ArtistInfo.lookUp(root.artist)
+        Qt.callLater(root.tellSongs)
     }
-    Component.onCompleted: ArtistInfo.lookUp(root.artist)
+    Component.onCompleted: {
+        ArtistInfo.lookUp(root.artist)
+        Qt.callLater(root.tellSongs)
+    }
+
+    /// what tells the artist from others of the name, for the logo. called
+    /// later, once the page's lists are this artist's
+    function tellSongs() {
+        if (Library.loadingArtist) return
+        ArtistInfo.knowSongs(root.artist.id, Library.artistTopSongs.titles().concat(Library.artistVideos.titles()))
+    }
+
+    readonly property bool loaded: !Library.loadingArtist
+    onLoadedChanged: Qt.callLater(root.tellSongs)
 
     component Plate: Rectangle {
         id: plate
@@ -136,7 +150,7 @@ Column {
             }
             StyledText {
                 width: parent.width
-                text: qsTr("The artist's name and YouTube channel are sent to Wikimedia. Nothing about you is sent, and you can turn it off in Settings.")
+                text: qsTr("The artist's name and YouTube channel are sent to Wikimedia, and the name to Apple Music, Fanart.tv and TheAudioDB for the logo. Nothing about you is sent, and you can turn it off in Settings.")
                 wrapMode: Text.Wrap
                 font.pixelSize: Appearance.fontSize.small
                 color: Appearance.colors.onSurfaceVariant

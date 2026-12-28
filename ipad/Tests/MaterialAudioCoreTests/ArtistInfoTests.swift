@@ -3,6 +3,18 @@ import Foundation
 import XCTest
 @testable import MaterialAudioCore
 
+private final class FetchClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = Date(timeIntervalSince1970: 1_800_000_000)
+    private var asked: [String] = []
+    var now: Date {
+        get { lock.withLock { time } }
+        set { lock.withLock { time = newValue } }
+    }
+    var urls: [String] { lock.withLock { asked } }
+    func record(_ url: URL) { lock.withLock { asked.append(url.absoluteString) } }
+}
+
 @MainActor
 final class ArtistInfoTests: XCTestCase {
     func testParserTimeFormattingAndCandidateSelection() {
@@ -352,7 +364,7 @@ final class ArtistInfoTests: XCTestCase {
         let info = ArtistInfo(settings: settings, cacheDirectory: cacheDir, fetch: mockFetch)
         let card = Card(kind: .artist, id: "UC" + String(repeating: "b", count: 22), title: "Harbor Index")
 
-        // 1. TheAudioDB wins over Commons; blank API key makes zero Fanart.tv calls
+        // 1. Commons wins over TheAudioDB; blank API key makes zero Fanart.tv calls
         state.configure(
             wikidata: true,
             adb: #"{"artists":[{"idArtist":"55","strArtist":"Harbor Index","strArtistLogo":"https://r2.TheAudioDB.com/images/media/artist/logo/adb.png"}]}"#,
@@ -360,8 +372,12 @@ final class ArtistInfoTests: XCTestCase {
         )
         info.lookUp(card)
         await info.waitForLookup()
-        XCTAssertEqual(info.logoUrl?.absoluteString, "https://r2.theaudiodb.com/images/media/artist/logo/adb.png")
+        XCTAssertEqual(info.logoUrl?.absoluteString,
+                       "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c0/Commons_Logo.svg/640px-Commons_Logo.svg.png")
         XCTAssertFalse(state.hosts().contains("webservice.fanart.tv"))
+        XCTAssertEqual(state.hosts().filter { $0.contains("audiodb") }, [])
+        // Apple Music was asked before any of them
+        XCTAssertLessThan(state.hosts().lastIndex(of: "itunes.apple.com") ?? .max, state.hosts().count)
 
         // 2. When TheAudioDB misses and fanartTvApiKey is set, Fanart.tv wins over Commons
         info.clearCache()
@@ -376,16 +392,15 @@ final class ArtistInfoTests: XCTestCase {
         await info.waitForLookup()
         XCTAssertEqual(info.logoUrl?.absoluteString, "https://assets.fanart.tv/fanart/music/x/hdmusiclogo/hi.png")
 
-        // 3. When TheAudioDB misses and fanartTvApiKey is blank, Wikimedia Commons P154 fallback wins
+        // 3. Fanart.tv without a logo leaves it to Commons
         info.clearCache()
         info.clear()
-        settings.fanartTvApiKey = ""
         state.configure(wikidata: true, adb: #"{"artists":null}"#, fanart: "{}")
         info.lookUp(card)
         await info.waitForLookup()
         XCTAssertEqual(info.logoUrl?.absoluteString,
                        "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c0/Commons_Logo.svg/640px-Commons_Logo.svg.png")
-        XCTAssertFalse(state.hosts().contains("webservice.fanart.tv"))
+        settings.fanartTvApiKey = ""
 
         // 4. Wikidata miss still resolves logo + MBID from TheAudioDB strict name match
         info.clearCache()
@@ -414,5 +429,118 @@ final class ArtistInfoTests: XCTestCase {
         await info.waitForLookup()
         XCTAssertFalse(state.hosts().contains("www.theaudiodb.com"))
         XCTAssertFalse(state.hosts().contains("webservice.fanart.tv"))
+        XCTAssertFalse(state.hosts().contains { $0.hasSuffix("apple.com") })
+    }
+
+    private static func applePage(_ id: Int, logo: Bool = true) -> Data {
+        let picture = logo ? """
+        {"dictionary":{"url":"https://is1-ssl.mzstatic.com/image/thumb/abc/{w}x{h}{c}.{f}","width":3084,"height":555},"cropStyle":"bb"}
+        """ : "null"
+        return Data("""
+        <html><script type="application/json" id="serialized-server-data">{"data":[{"data":{"sections":[
+        {"items":[{"artistLogo":{},"contentDescriptor":{"identifiers":{"storeAdamID":"1"}}},
+        {"title":"x","contentDescriptor":{"identifiers":{"storeAdamID":"\(id)"}},"artistLogo":\(picture)}]}]}}]}</script></html>
+        """.utf8)
+    }
+
+    func testAnAppleMusicArtistIsTheOneMeant() throws {
+        XCTAssertEqual(AppleArtistLogo.matchKey("ＹＯＡＳＯＢＩ"), "yoasobi")
+        XCTAssertEqual(AppleArtistLogo.matchKey("Beyoncé KR$NA!"), "beyoncekrsna")
+        XCTAssertNotEqual(AppleArtistLogo.matchKey("ガガガ"), AppleArtistLogo.matchKey("カカカ"))
+        let search: [String: Any] = ["results": [
+            ["artistName": "sakanaction", "artistId": 252_312_257,
+             "artistLinkUrl": "https://music.apple.com/jp/artist/%E3%82%B5%E3%82%AB%E3%83%8A%E3%82%AF%E3%82%B7%E3%83%A7%E3%83%B3/252312257?uo=4"],
+            ["artistName": "Someone", "artistId": 7, "artistLinkUrl": "https://music.apple.com/jp/artist/someone/7?uo=4"],
+        ]]
+        XCTAssertEqual(AppleArtistLogo.candidates(search, name: "サカナクション"), [252_312_257])
+        XCTAssertEqual(AppleArtistLogo.candidates(search, name: "Sakanaction"), [252_312_257])
+        XCTAssertEqual(AppleArtistLogo.candidates(search, name: "サカナ"), [])
+
+        let songs: [String: Any] = ["results": [
+            ["artistId": 1, "trackName": "新時代 (ウタ from ONE PIECE FILM RED)"],
+            ["artistId": 1, "trackName": "うっせぇわ"],
+            ["artistId": 2, "trackName": "Intro"], ["artistId": 2, "trackName": "新時代"],
+            ["artistId": 9, "trackName": "踊り子"],
+        ]]
+        XCTAssertEqual(AppleArtistLogo.artist(songs, among: [1, 2], titles: ["新時代", "うっせぇわ"]), 1)
+        XCTAssertNil(AppleArtistLogo.artist(songs, among: [1, 2], titles: ["新時代"]), "as many songs of each")
+        XCTAssertNil(AppleArtistLogo.artist(songs, among: [1, 2], titles: ["踊り子", "唱"]))
+
+        let logo = AppleArtistLogo.logo(page: Self.applePage(5), artist: 5, storefront: "jp")
+        XCTAssertEqual(logo.url?.absoluteString, "https://is1-ssl.mzstatic.com/image/thumb/abc/1000x180bb.png")
+        XCTAssertEqual(logo.page?.absoluteString, "https://music.apple.com/jp/artist/5")
+        XCTAssertEqual(ArtistFacts(logo: logo).validated().logo, logo)
+        XCTAssertNil(AppleArtistLogo.logo(page: Self.applePage(6), artist: 5, storefront: "jp").url)
+        XCTAssertNil(AppleArtistLogo.logo(page: Self.applePage(5, logo: false), artist: 5, storefront: "jp").url)
+        XCTAssertNil(AppleArtistLogo.logo(page: Data("<html>".utf8), artist: 5, storefront: "jp").url)
+        XCTAssertTrue(ArtistInfoParser.isArtistLogoHost("is1-ssl.mzstatic.com"))
+        XCTAssertFalse(ArtistInfoParser.isArtistLogoHost("mzstatic.com.evil.example"))
+    }
+
+    func testAppleMusicComesFirstAndAMissIsAskedAgainSoon() async throws {
+        let dir = libraryTempDirectory()
+        let settings = Settings(directory: dir)
+        settings.artistInfo = true
+        settings.language = "ja"
+        let cacheDir = dir.appendingPathComponent("artist-info-apple", isDirectory: true)
+        let clock = FetchClock()
+        let page = Self.applePage(5)
+        let fetch: ArtistInfo.Fetch = { url in
+            clock.record(url)
+            let address = url.absoluteString
+            if address.hasPrefix("https://itunes.apple.com/search") {
+                if address.contains("Lonely") { return Data("{}".utf8) }
+                let several = address.contains("Twin") ? #",{"artistName":"Twin","artistId":6}"# : ""
+                let name = address.contains("Twin") ? "Twin" : "Harbor"
+                return Data(#"{"results":[{"artistName":"\#(name)","artistId":5}\#(several)]}"#.utf8)
+            }
+            if address.hasPrefix("https://itunes.apple.com/lookup") {
+                return Data(#"{"results":[{"artistId":5,"trackName":"Morning Light"},{"artistId":6,"trackName":"Other"}]}"#.utf8)
+            }
+            if address == "https://music.apple.com/jp/artist/5" { return page }
+            // Wikimedia is out of reach but for the one of two
+            if address.contains("wiki"), !address.contains("Twin") { throw URLError(.cannotConnectToHost) }
+            return Data("{}".utf8)
+        }
+        let info = ArtistInfo(settings: settings, cacheDirectory: cacheDir, fetch: fetch, now: { clock.now })
+        info.lookUp(Card(kind: .artist, id: "harbor", title: "Harbor"))
+        await info.waitForLookup()
+        XCTAssertEqual(info.logoUrl?.host, "is1-ssl.mzstatic.com")
+        XCTAssertFalse(clock.urls.contains { $0.contains("audiodb") })
+
+        // two of one name: told apart by the page's songs, whenever they are known
+        info.lookUp(Card(kind: .artist, id: "twin", title: "Twin"))
+        await info.waitForLookup()
+        XCTAssertNil(info.logoUrl)
+        // undecided, but not asked for at every visit
+        info.clear()
+        let asked = clock.urls.count
+        info.lookUp(Card(kind: .artist, id: "twin", title: "Twin"))
+        XCTAssertFalse(info.loading)
+        XCTAssertEqual(clock.urls.count, asked)
+        info.knowSongs(["Morning Light"], of: "someone else")
+        info.knowSongs(["Morning Light"], of: "twin")
+        await info.waitForLookup()
+        XCTAssertEqual(info.logoUrl?.host, "is1-ssl.mzstatic.com")
+
+        // what has no logo is asked for again after half a day, not a month
+        var facts = ArtistFacts(item: "Q1")
+        info.keep(artistID: "lonely", language: "ja", facts: facts)
+        XCTAssertNotNil(info.cached(artistID: "lonely", language: "ja"))
+        clock.now += 13 * 3600
+        XCTAssertNil(info.cached(artistID: "lonely", language: "ja"))
+        facts.logo = CommonsFile(url: URL(string: "https://is1-ssl.mzstatic.com/a.png"))
+        info.keep(artistID: "lonely", language: "ja", facts: facts)
+        clock.now += 29 * 86400
+        XCTAssertNotNil(info.cached(artistID: "lonely", language: "ja"))
+
+        // what an earlier version kept is not believed
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil).first)
+        for case let file as URL in FileManager.default.enumerator(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)! {
+            var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            record["version"] = nil
+            try JSONSerialization.data(withJSONObject: record).write(to: file)
+        }
+        XCTAssertNil(info.cached(artistID: "lonely", language: "ja"))
     }
 }

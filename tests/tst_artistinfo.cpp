@@ -18,6 +18,7 @@
 
 #include "app/Settings.h"
 #include "artwork/ArtworkCache.h"
+#include "library/AppleArtistLogo.h"
 #include "library/ArtistInfo.h"
 #include "ArtistInfoFixtures.h"
 
@@ -159,6 +160,8 @@ private slots:
     void audioDbAndFanartParsersValidateAndNormalize();
     void logoContrastAndMonochromeClassification();
     void multiSourceLogoPriorityAndSettings();
+    void anAppleMusicArtistIsTheOneMeant();
+    void appleMusicComesFirstAndAMissIsAskedAgainSoon();
     void theLiveServicesAnswerAsExpected();
 };
 
@@ -455,14 +458,19 @@ void ArtistInfoTest::multiSourceLogoPriorityAndSettings()
     artist.id = QStringLiteral("UCaaaaaaaaaaaaaaaaaaaaaa");
     artist.name = QStringLiteral("Perfume");
 
-    // 1. TheAudioDB wins over Wikimedia Commons; blank fanartTvApiKey makes zero Fanart.tv requests
+    const QUrl commons(QStringLiteral("https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Perfume_logo.svg/960px-Perfume_logo.svg.png"));
+    const auto asked = [&network](const char *service) {
+        return std::ranges::any_of(network.urls, [service](const QUrl &u) { return u.host().contains(QLatin1StringView(service)); });
+    };
+    // 1. Wikimedia Commons wins over TheAudioDB, Apple Music having been asked
+    // first; a blank fanartTvApiKey makes no Fanart.tv request
     adbResponse = QByteArray(R"({"artists":[{"idArtist":"123","strArtist":"Perfume","strArtistLogo":"https://r2.TheAudioDB.com/images/media/artist/logo/adb.png"}]})");
     info.lookUp(artist);
     QTRY_VERIFY(!info.isLoading());
-    QCOMPARE(info.logoUrl(), QUrl(QStringLiteral("https://r2.theaudiodb.com/images/media/artist/logo/adb.png")));
-    QVERIFY(std::ranges::none_of(network.urls, [](const QUrl &u) { return u.host().contains(QStringLiteral("fanart.tv")); }));
+    QCOMPARE(info.logoUrl(), commons);
+    QVERIFY(asked("itunes.apple.com") && !asked("fanart.tv") && !asked("theaudiodb.com"));
 
-    // 2. When TheAudioDB has no logo and fanartTvApiKey is set, Fanart.tv wins over Commons
+    // 2. When fanartTvApiKey is set, Fanart.tv wins over Commons
     info.clearCache();
     info.clear();
     network.urls.clear();
@@ -473,15 +481,16 @@ void ArtistInfoTest::multiSourceLogoPriorityAndSettings()
     QTRY_VERIFY(!info.isLoading());
     QCOMPARE(info.logoUrl(), QUrl(QStringLiteral("https://assets.fanart.tv/fanart/music/x/hdmusiclogo/hi.png")));
 
-    // 3. When TheAudioDB has no logo and fanartTvApiKey is blank, Wikimedia Commons P154 is fallback
+    // 3. Fanart.tv without a logo leaves it to Wikimedia Commons
     info.clearCache();
     info.clear();
     network.urls.clear();
-    settings.setFanartTvApiKey(QString());
+    fanartResponse = QByteArray("{}");
     info.lookUp(artist);
     QTRY_VERIFY(!info.isLoading());
-    QCOMPARE(info.logoUrl(), QUrl(QStringLiteral("https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Perfume_logo.svg/960px-Perfume_logo.svg.png")));
-    QVERIFY(std::ranges::none_of(network.urls, [](const QUrl &u) { return u.host().contains(QStringLiteral("fanart.tv")); }));
+    QCOMPARE(info.logoUrl(), commons);
+    QVERIFY(asked("fanart.tv"));
+    settings.setFanartTvApiKey(QString());
 
     // 4. Wikidata miss still resolves logo + MBID from TheAudioDB strict name match
     info.clearCache();
@@ -506,8 +515,140 @@ void ArtistInfoTest::multiSourceLogoPriorityAndSettings()
     info.lookUp(artist);
     QTRY_VERIFY(!info.isLoading());
     QVERIFY(std::ranges::none_of(network.urls, [](const QUrl &u) {
-        return u.host().contains(QStringLiteral("theaudiodb.com")) || u.host().contains(QStringLiteral("fanart.tv"));
+        return u.host().contains(QStringLiteral("theaudiodb.com")) || u.host().contains(QStringLiteral("fanart.tv"))
+            || u.host().endsWith(QStringLiteral("apple.com"));
     }));
+}
+
+namespace {
+
+QByteArray applePage(int id, bool logo = true)
+{
+    const QByteArray picture = logo
+        ? QByteArray(R"({"dictionary":{"url":"https://is1-ssl.mzstatic.com/image/thumb/abc/{w}x{h}{c}.{f}","width":3084,"height":555},"cropStyle":"bb"})")
+        : QByteArray("null");
+    return R"(<html><script type="application/json" id="serialized-server-data">{"data":[{"data":{"sections":[
+        {"items":[{"artistLogo":{},"contentDescriptor":{"identifiers":{"storeAdamID":"1"}}},
+        {"title":"x","contentDescriptor":{"identifiers":{"storeAdamID":")" + QByteArray::number(id)
+        + R"("}},"artistLogo":)" + picture + "}]}]}}]}</script></html>";
+}
+
+} // namespace
+
+void ArtistInfoTest::anAppleMusicArtistIsTheOneMeant()
+{
+    QCOMPARE(applelogo::matchKey(QStringLiteral("ＹＯＡＳＯＢＩ")), QStringLiteral("yoasobi"));
+    QCOMPARE(applelogo::matchKey(QStringLiteral("Beyoncé KR$NA!")), QStringLiteral("beyoncekrsna"));
+    QVERIFY(applelogo::matchKey(QStringLiteral("ガガガ")) != applelogo::matchKey(QStringLiteral("カカカ")));
+    QCOMPARE(applelogo::storefronts(QStringLiteral("サカナクション"), QStringLiteral("en")).first(), QStringLiteral("jp"));
+    QCOMPARE(applelogo::storefronts(QStringLiteral("Queen"), QStringLiteral("de")).first(), QStringLiteral("us"));
+    QVERIFY(applelogo::searchUrl(QStringLiteral("Simon & Garfunkel+"), QStringLiteral("us")).toEncoded()
+                .contains("term=Simon%20%26%20Garfunkel%2B"));
+
+    const QJsonObject search = json(R"({"results":[
+        {"artistName":"sakanaction","artistId":252312257,
+         "artistLinkUrl":"https://music.apple.com/jp/artist/%E3%82%B5%E3%82%AB%E3%83%8A%E3%82%AF%E3%82%B7%E3%83%A7%E3%83%B3/252312257?uo=4"},
+        {"artistName":"Someone","artistId":7,"artistLinkUrl":"https://music.apple.com/jp/artist/someone/7?uo=4"}]})");
+    QCOMPARE(applelogo::candidates(search, QStringLiteral("サカナクション")), QList<qint64> {252312257});
+    QCOMPARE(applelogo::candidates(search, QStringLiteral("Sakanaction")), QList<qint64> {252312257});
+    QVERIFY(applelogo::candidates(search, QStringLiteral("サカナ")).isEmpty());
+
+    const QJsonObject songs = json(R"j({"results":[
+        {"artistId":1,"trackName":"新時代 (ウタ from ONE PIECE FILM RED)"},{"artistId":1,"trackName":"うっせぇわ"},
+        {"artistId":2,"trackName":"Intro"},{"artistId":2,"trackName":"新時代"},{"artistId":9,"trackName":"踊り子"}]})j");
+    const QString era = QStringLiteral("新時代");
+    QCOMPARE(applelogo::artist(songs, {1, 2}, {era, QStringLiteral("うっせぇわ")}), std::optional<qint64>(1));
+    QVERIFY(!applelogo::artist(songs, {1, 2}, {era})); // as many songs of each
+    QVERIFY(!applelogo::artist(songs, {1, 2}, {QStringLiteral("踊り子"), QStringLiteral("唱")}));
+
+    const QString jp = QStringLiteral("jp");
+    ArtistFacts facts;
+    facts.logo = applelogo::logo(applePage(5), 5, jp);
+    QCOMPARE(facts.logo.url, QUrl(QStringLiteral("https://is1-ssl.mzstatic.com/image/thumb/abc/1000x180bb.png")));
+    QCOMPARE(facts.logo.page, QUrl(QStringLiteral("https://music.apple.com/jp/artist/5")));
+    QCOMPARE(ArtistFacts::fromJson(facts.toJson()).toJson(), facts.toJson());
+    QVERIFY(applelogo::logo(applePage(6), 5, jp).url.isEmpty());
+    QVERIFY(applelogo::logo(applePage(5, false), 5, jp).url.isEmpty());
+    QVERIFY(applelogo::logo("<html>", 5, jp).url.isEmpty());
+    QVERIFY(ArtworkCache::isArtistLogoHost(QStringLiteral("is1-ssl.mzstatic.com")));
+    QVERIFY(!ArtworkCache::isArtistLogoHost(QStringLiteral("mzstatic.com.evil.example")));
+}
+
+void ArtistInfoTest::appleMusicComesFirstAndAMissIsAskedAgainSoon()
+{
+    QTemporaryDir directory;
+    Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+    settings.setArtistInfo(true);
+    StubNetwork network;
+    network.responder = [](const QUrl &url) -> std::pair<int, QByteArray> {
+        const QString address = url.toString();
+        if (address.startsWith(QStringLiteral("https://itunes.apple.com/search"))) {
+            if (address.contains(QStringLiteral("Twin"))) {
+                return {200, R"({"results":[{"artistName":"Twin","artistId":5},{"artistName":"Twin","artistId":6}]})"};
+            }
+            return {200, R"({"results":[{"artistName":"Harbor","artistId":5}]})"};
+        }
+        if (address.startsWith(QStringLiteral("https://itunes.apple.com/lookup"))) {
+            return {200, R"({"results":[{"artistId":5,"trackName":"Morning Light"},{"artistId":6,"trackName":"Other"}]})"};
+        }
+        if (address == QStringLiteral("https://music.apple.com/jp/artist/5")) return {200, applePage(5)};
+        // Wikimedia is out of reach but for the one of two
+        if (address.contains(QStringLiteral("wiki")) && !address.contains(QStringLiteral("Twin"))) return {503, QByteArray()};
+        return {200, "{}"};
+    };
+    const QString cache = directory.filePath(QStringLiteral("artist-info"));
+    ArtistInfo info(&settings, &network, cache);
+    const QString ja = QStringLiteral("ja");
+    info.setLanguage(ja);
+    Artist artist;
+    artist.id = artist.name = QStringLiteral("Harbor");
+    info.lookUp(artist);
+    QTRY_VERIFY(!info.isLoading());
+    QCOMPARE(info.logoUrl().host(), QStringLiteral("is1-ssl.mzstatic.com"));
+    QCOMPARE(info.logoCredit(), QStringLiteral("Apple Music"));
+
+    // two of one name: told apart by the page's songs, whenever they are known
+    artist.id = artist.name = QStringLiteral("Twin");
+    info.lookUp(artist);
+    QTRY_VERIFY(!info.isLoading());
+    QVERIFY(!info.hasLogo());
+    // undecided, but not asked for at every visit
+    info.clear();
+    network.urls.clear();
+    info.lookUp(artist);
+    QVERIFY(!info.isLoading());
+    QVERIFY(network.urls.isEmpty());
+    info.knowSongs(QStringLiteral("someone else"), {QStringLiteral("Morning Light")});
+    info.knowSongs(artist.id, {QStringLiteral("Morning Light")});
+    QTRY_COMPARE(info.logoUrl().host(), QStringLiteral("is1-ssl.mzstatic.com"));
+
+    // what has no logo is asked for again after half a day, not a month
+    const QString lonely = QStringLiteral("lonely");
+    const auto age = [&](qint64 seconds, int version) {
+        for (const QFileInfo &entry : QDir(cache).entryInfoList(QDir::Files)) {
+            QFile file(entry.filePath());
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QJsonObject record = QJsonDocument::fromJson(file.readAll()).object();
+            record.insert(QStringLiteral("fetched"), QDateTime::currentSecsSinceEpoch() - seconds);
+            record.insert(QStringLiteral("version"), version);
+            file.resize(0);
+            file.write(QJsonDocument(record).toJson());
+        }
+    };
+    ArtistFacts facts;
+    facts.item = QStringLiteral("Q1");
+    info.keep(lonely, ja, facts);
+    age(11 * 3600, 2);
+    QVERIFY(info.cached(lonely, ja));
+    age(13 * 3600, 2);
+    QVERIFY(!info.cached(lonely, ja));
+    facts.logo.url = QUrl(QStringLiteral("https://is1-ssl.mzstatic.com/a.png"));
+    info.keep(lonely, ja, facts);
+    age(29 * 86400, 2);
+    QVERIFY(info.cached(lonely, ja));
+    // what an earlier version kept is not believed
+    age(60, 1);
+    QVERIFY(!info.cached(lonely, ja));
 }
 
 // against Wikimedia itself, when asked for: SWIFTIFY_LIVE_WIKIMEDIA=1. an
@@ -544,6 +685,17 @@ void ArtistInfoTest::theLiveServicesAnswerAsExpected()
     QCOMPARE(info.wikidataUrl(), QUrl(QStringLiteral("https://www.wikidata.org/wiki/Q2831")));
     QVERIFY(ArtworkCache::isWikimediaHost(info.signatureUrl().host()));
     QVERIFY(!info.signatureCredit().isEmpty());
+
+    // the wordmark of an artist whose name is in Japanese
+    Artist japanese;
+    japanese.id = QStringLiteral("local:sakanaction");
+    japanese.name = QStringLiteral("サカナクション");
+    info.lookUp(japanese);
+    QTRY_VERIFY_WITH_TIMEOUT(!info.isLoading(), 30'000);
+    qInfo() << info.logoUrl() << info.logoCredit();
+    QVERIFY(info.logoUrl().host().endsWith(QStringLiteral(".mzstatic.com")));
+    info.lookUp(named);
+    QVERIFY(info.isFound());
 
     // the second time comes from the disk
     info.clear();

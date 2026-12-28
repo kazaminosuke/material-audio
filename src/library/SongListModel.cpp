@@ -287,6 +287,14 @@ Song SongListModel::at(int row) const
     return row >= 0 && row < m_songs.size() ? m_songs.at(row) : Song {};
 }
 
+QStringList SongListModel::titles() const
+{
+    QStringList names;
+    names.reserve(m_songs.size());
+    for (const Song &song : m_songs) names.append(song.name);
+    return names;
+}
+
 int SongListModel::indexOfInstance(quint64 instanceId) const
 {
     for (qsizetype row = 0; row < m_songs.size(); ++row) {

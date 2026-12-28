@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Artist biography, logo and signature from Wikidata, Wikipedia and Commons (src/library/ArtistInfo.cpp).
+// Artist biography, logo and signature from Wikidata, Wikipedia, Commons and Apple Music (src/library/ArtistInfo.cpp).
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -168,6 +168,7 @@ public enum ArtistInfoParser {
     public static func isArtistLogoHost(_ host: String) -> Bool {
         let lower = host.lowercased()
         return isWikimediaHost(lower)
+            || AppleArtistLogo.isImageHost(lower)
             || lower == "r2.theaudiodb.com"
             || lower == "www.theaudiodb.com"
             || lower == "assets.fanart.tv"
@@ -186,7 +187,7 @@ public enum ArtistInfoParser {
         return components.url
     }
 
-    /// Validates and normalizes an artist logo URL from Wikimedia Commons, TheAudioDB, or Fanart.tv.
+    /// Validates and normalizes an artist logo URL from Apple Music, Wikimedia Commons, TheAudioDB, or Fanart.tv.
     public static func logoURL(_ text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: trimmed),
@@ -205,7 +206,7 @@ public enum ArtistInfoParser {
     }
 
     public static func logoPageURL(_ text: String) -> URL? {
-        for host in ["wikimedia.org", "theaudiodb.com", "fanart.tv"] {
+        for host in ["music.apple.com", "wikimedia.org", "theaudiodb.com", "fanart.tv"] {
             if let url = pageURL(text, host: host) { return url }
         }
         return nil
@@ -660,6 +661,10 @@ public final class ArtistInfo {
     private nonisolated static let maxReplyBytes = 4 * 1024 * 1024
     private static let foundLifetimeSeconds: TimeInterval = 30 * 24 * 60 * 60
     private static let missedLifetimeSeconds: TimeInterval = 7 * 24 * 60 * 60
+    /// A logo not found is looked for again soon: a source may get one any day.
+    private static let missedLogoLifetimeSeconds: TimeInterval = 12 * 60 * 60
+    /// 2: Apple Music was asked first. What was kept before is asked for anew.
+    private static let cacheVersion = 2
     private nonisolated static let userAgent = "Swiftify/iPad (https://github.com/swiftify-org/swiftify) MaterialAudio"
 
     public private(set) var loading = false
@@ -721,10 +726,21 @@ public final class ArtistInfo {
     @ObservationIgnored private var currentCard: Card?
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
+    /// Songs of the artist on the page, which tell apart those of one name.
+    @ObservationIgnored private var songTitles: [String] = []
+    @ObservationIgnored private var appleUndecided = false
+    /// A source did not answer, so what is shown is not kept.
+    @ObservationIgnored private var unsettled = false
     @ObservationIgnored private var observedArtistLogos: Bool
     @ObservationIgnored private var observedFanartKey: String
 
     private struct CacheRecord: Codable {
+        var version: Int?
+        /// whether a logo was looked for
+        var logos: Bool?
+        /// Several at Apple Music have the name, and the artist's songs were
+        /// not known to tell them apart.
+        var undecided: Bool?
         var fetched: Int64
         var facts: ArtistFacts
     }
@@ -792,6 +808,9 @@ public final class ArtistInfo {
 
     public func lookUp(_ card: Card) {
         if card.id == artistId && (loading || found || hasLogo) { return }
+        if card.id != artistId { songTitles = [] }
+        appleUndecided = false
+        unsettled = false
         lookupTask?.cancel()
         lookupTask = nil
         generation += 1
@@ -804,8 +823,10 @@ public final class ArtistInfo {
         guard settings.artistInfo, !card.id.isEmpty, !name.isEmpty else { return }
 
         let lang = effectiveLanguage
-        if let known = cached(artistID: card.id, language: lang) {
-            storedFacts = known
+        if let known = record(artistID: card.id, language: lang) {
+            storedFacts = known.facts
+            appleUndecided = known.undecided ?? false
+            decideLogo()
             return
         }
         let ticket = generation
@@ -815,7 +836,34 @@ public final class ArtistInfo {
         }
     }
 
+    /// The page's songs, once they are known. An artist whose name several have
+    /// at Apple Music is looked for again with them.
+    public func knowSongs(_ titles: [String], of id: String) {
+        guard !titles.isEmpty, id == artistId, songTitles.isEmpty else { return }
+        songTitles = Array(titles.prefix(50))
+        decideLogo()
+    }
+
+    private func decideLogo() {
+        guard appleUndecided, !songTitles.isEmpty, !loading, let card = currentCard, artistLogosEnabled else { return }
+        appleUndecided = false
+        let lang = effectiveLanguage
+        let ticket = generation
+        lookupTask = Task { [weak self] in
+            guard let self else { return }
+            let name = String(card.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+            guard let found = try? await self.appleLogo(name: name, language: lang), self.generation == ticket else { return }
+            if found.logo.url != nil { self.storedFacts.logo = found.logo }
+            if !self.unsettled { self.keep(artistID: card.id, language: lang, facts: self.storedFacts) }
+        }
+    }
+
     public func refresh() {
+        let titles = songTitles
+        defer {
+            songTitles = titles
+            decideLogo()
+        }
         let card = currentCard
         lookupTask?.cancel()
         lookupTask = nil
@@ -843,27 +891,33 @@ public final class ArtistInfo {
 
     public func waitForLookup() async {
         while let task = lookupTask {
-            let ticket = generation
             await task.value
-            if generation == ticket { break }
+            if lookupTask == nil || lookupTask == task { break }
         }
     }
 
     public func cached(artistID: String, language: String) -> ArtistFacts? {
+        record(artistID: artistID, language: language)?.facts
+    }
+
+    private func record(artistID: String, language: String) -> CacheRecord? {
         let url = cachePath(artistID: artistID, language: language)
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = attrs[.size] as? Int, size <= 256 * 1024,
-              let record = load(CacheRecord.self, from: url) else { return nil }
+              var record = load(CacheRecord.self, from: url), record.version == Self.cacheVersion,
+              record.logos == true || !artistLogosEnabled else { return nil }
         let validated = record.facts.validated()
         let age = now().timeIntervalSince1970 - Double(record.fetched)
-        let anyFound = !validated.item.isEmpty || validated.logo.url != nil
-        let lifetime = anyFound ? Self.foundLifetimeSeconds : Self.missedLifetimeSeconds
+        let lifetime = artistLogosEnabled && validated.logo.url == nil ? Self.missedLogoLifetimeSeconds
+            : validated.item.isEmpty && validated.logo.url == nil ? Self.missedLifetimeSeconds : Self.foundLifetimeSeconds
         guard age >= 0 && age <= lifetime else { return nil }
-        return validated
+        record.facts = validated
+        return record
     }
 
-    public func keep(artistID: String, language: String, facts: ArtistFacts) {
-        let record = CacheRecord(fetched: Int64(now().timeIntervalSince1970), facts: facts.validated())
+    public func keep(artistID: String, language: String, facts: ArtistFacts, undecided: Bool = false) {
+        let record = CacheRecord(version: Self.cacheVersion, logos: artistLogosEnabled, undecided: undecided,
+                                 fetched: Int64(now().timeIntervalSince1970), facts: facts.validated())
         try? save(record, to: cachePath(artistID: artistID, language: language))
     }
 
@@ -875,179 +929,227 @@ public final class ArtistInfo {
 
     private func run(card: Card, language: String, ticket: Int) async {
         do {
-            let item = try await resolve(card: card)
-            try Task.checkCancellation()
+            // Wikimedia out of reach leaves the logo to the others.
+            var reached = true
+            var facts = ArtistFacts()
+            do {
+                facts = try await wikimediaFacts(card: card, language: language, ticket: ticket)
+            } catch {
+                if Task.isCancelled || error is CancellationError { throw CancellationError() }
+                reached = false
+            }
             guard generation == ticket else { return }
 
-            var facts = ArtistFacts()
-            if let item, !item.isEmpty {
-                let entityURL = Self.apiURL("https://www.wikidata.org/w/api.php", query: [
-                    ("action", "wbgetentities"),
-                    ("ids", item),
-                    ("props", "claims|descriptions|sitelinks"),
-                    ("languages", "\(language)|en"),
-                    ("sitefilter", "\(language)wiki|enwiki"),
-                    ("format", "json"),
-                    ("formatversion", "2"),
-                ])
-                let entityReply = try await fetchJSON(entityURL)
-                try Task.checkCancellation()
-                guard generation == ticket else { return }
-
-                let entity = ((entityReply["entities"] as? [String: Any])?[item] as? [String: Any]) ?? [:]
-                let claims = entity["claims"] as? [String: Any] ?? [:]
-                var referenced: [String] = []
-                for property in ["P740", "P19", "P495", "P27"] {
-                    referenced += ArtistInfoParser.itemValues(claims, property, limit: 1)
-                }
-                referenced += ArtistInfoParser.itemValues(claims, "P136", limit: 3)
-                var seen = Set<String>()
-                referenced = referenced.filter { seen.insert($0).inserted }
-
-                var labels: [String: Any] = [:]
-                if !referenced.isEmpty {
-                    let labelsURL = Self.apiURL("https://www.wikidata.org/w/api.php", query: [
-                        ("action", "wbgetentities"),
-                        ("ids", referenced.joined(separator: "|")),
-                        ("props", "labels"),
-                        ("languages", "\(language)|en"),
-                        ("format", "json"),
-                        ("formatversion", "2"),
-                    ])
-                    labels = (try await fetchJSON(labelsURL))["entities"] as? [String: Any] ?? [:]
-                    try Task.checkCancellation()
-                    guard generation == ticket else { return }
-                }
-
-                facts = ArtistInfoParser.readEntity(entity, labels: labels, language: language)
-
-                let sitelinks = entity["sitelinks"] as? [String: Any] ?? [:]
-                var wiki = language
-                var title = (sitelinks["\(language)wiki"] as? [String: Any])?["title"] as? String ?? ""
-                if title.isEmpty {
-                    wiki = "en"
-                    title = (sitelinks["enwiki"] as? [String: Any])?["title"] as? String ?? ""
-                }
-                if !title.isEmpty, let summaryURL = Self.wikipediaSummaryURL(wiki: wiki, title: title) {
-                    let page = try await fetchJSON(summaryURL)
-                    try Task.checkCancellation()
-                    guard generation == ticket else { return }
-                    if page["type"] as? String == "standard" {
-                        facts.summary = String((page["extract"] as? String ?? "").prefix(ArtistInfoParser.summaryLimit))
-                        let desktop = ((page["content_urls"] as? [String: Any])?["desktop"] as? [String: Any])?["page"] as? String ?? ""
-                        facts.article = ArtistInfoParser.pageURL(desktop, host: "wikipedia.org")
-                    }
-                }
-
-                let files = [facts.signature, facts.logo, facts.image]
-                    .map(\.name)
-                    .filter { !$0.isEmpty }
-                    .map { "File:" + $0 }
-                if !files.isEmpty {
-                    let commonsURL = Self.apiURL("https://commons.wikimedia.org/w/api.php", query: [
-                        ("action", "query"),
-                        ("titles", files.joined(separator: "|")),
-                        ("prop", "imageinfo"),
-                        ("iiprop", "url|extmetadata"),
-                        ("iiurlwidth", "640"),
-                        ("iiextmetadatafilter", "Artist|LicenseShortName"),
-                        ("format", "json"),
-                        ("formatversion", "2"),
-                    ])
-                    let reply = try await fetchJSON(commonsURL)
-                    try Task.checkCancellation()
-                    guard generation == ticket else { return }
-                    ArtistInfoParser.readCommons(reply, into: &facts)
-                } else {
-                    ArtistInfoParser.readCommons([:], into: &facts)
-                }
-            }
-
             if artistLogosEnabled {
-                try await resolveLogoSources(card: card, facts: &facts)
-                try Task.checkCancellation()
+                if try await !resolveLogoSources(card: card, language: language, facts: &facts) { reached = false }
                 guard generation == ticket else { return }
             }
 
             facts = facts.validated()
-            keep(artistID: card.id, language: language, facts: facts)
-            guard generation == ticket else { return }
+            // Kept once all is answered.
+            unsettled = !reached
+            if reached { keep(artistID: card.id, language: language, facts: facts, undecided: appleUndecided) }
             storedFacts = facts
             loading = false
-        } catch is CancellationError {
-            return
+            decideLogo()
         } catch {
-            guard generation == ticket else { return }
+            guard generation == ticket, !Task.isCancelled, !(error is CancellationError) else { return }
             storedFacts = ArtistFacts()
             loading = false
         }
     }
 
-    private func resolveLogoSources(card: Card, facts: inout ArtistFacts) async throws {
+    private func wikimediaFacts(card: Card, language: String, ticket: Int) async throws -> ArtistFacts {
+        let item = try await resolve(card: card)
+        try Task.checkCancellation()
+        guard generation == ticket else { throw CancellationError() }
+
+        var facts = ArtistFacts()
+        if let item, !item.isEmpty {
+            let entityURL = Self.apiURL("https://www.wikidata.org/w/api.php", query: [
+                ("action", "wbgetentities"),
+                ("ids", item),
+                ("props", "claims|descriptions|sitelinks"),
+                ("languages", "\(language)|en"),
+                ("sitefilter", "\(language)wiki|enwiki"),
+                ("format", "json"),
+                ("formatversion", "2"),
+            ])
+            let entityReply = try await fetchJSON(entityURL)
+            try Task.checkCancellation()
+            guard generation == ticket else { throw CancellationError() }
+
+            let entity = ((entityReply["entities"] as? [String: Any])?[item] as? [String: Any]) ?? [:]
+            let claims = entity["claims"] as? [String: Any] ?? [:]
+            var referenced: [String] = []
+            for property in ["P740", "P19", "P495", "P27"] {
+                referenced += ArtistInfoParser.itemValues(claims, property, limit: 1)
+            }
+            referenced += ArtistInfoParser.itemValues(claims, "P136", limit: 3)
+            var seen = Set<String>()
+            referenced = referenced.filter { seen.insert($0).inserted }
+
+            var labels: [String: Any] = [:]
+            if !referenced.isEmpty {
+                let labelsURL = Self.apiURL("https://www.wikidata.org/w/api.php", query: [
+                    ("action", "wbgetentities"),
+                    ("ids", referenced.joined(separator: "|")),
+                    ("props", "labels"),
+                    ("languages", "\(language)|en"),
+                    ("format", "json"),
+                    ("formatversion", "2"),
+                ])
+                labels = (try await fetchJSON(labelsURL))["entities"] as? [String: Any] ?? [:]
+                try Task.checkCancellation()
+                guard generation == ticket else { throw CancellationError() }
+            }
+
+            facts = ArtistInfoParser.readEntity(entity, labels: labels, language: language)
+
+            let sitelinks = entity["sitelinks"] as? [String: Any] ?? [:]
+            var wiki = language
+            var title = (sitelinks["\(language)wiki"] as? [String: Any])?["title"] as? String ?? ""
+            if title.isEmpty {
+                wiki = "en"
+                title = (sitelinks["enwiki"] as? [String: Any])?["title"] as? String ?? ""
+            }
+            if !title.isEmpty, let summaryURL = Self.wikipediaSummaryURL(wiki: wiki, title: title) {
+                let page = try await fetchJSON(summaryURL)
+                try Task.checkCancellation()
+                guard generation == ticket else { throw CancellationError() }
+                if page["type"] as? String == "standard" {
+                    facts.summary = String((page["extract"] as? String ?? "").prefix(ArtistInfoParser.summaryLimit))
+                    let desktop = ((page["content_urls"] as? [String: Any])?["desktop"] as? [String: Any])?["page"] as? String ?? ""
+                    facts.article = ArtistInfoParser.pageURL(desktop, host: "wikipedia.org")
+                }
+            }
+
+            let files = [facts.signature, facts.logo, facts.image]
+                .map(\.name)
+                .filter { !$0.isEmpty }
+                .map { "File:" + $0 }
+            if !files.isEmpty {
+                let commonsURL = Self.apiURL("https://commons.wikimedia.org/w/api.php", query: [
+                    ("action", "query"),
+                    ("titles", files.joined(separator: "|")),
+                    ("prop", "imageinfo"),
+                    ("iiprop", "url|extmetadata"),
+                    ("iiurlwidth", "640"),
+                    ("iiextmetadatafilter", "Artist|LicenseShortName"),
+                    ("format", "json"),
+                    ("formatversion", "2"),
+                ])
+                let reply = try await fetchJSON(commonsURL)
+                try Task.checkCancellation()
+                guard generation == ticket else { throw CancellationError() }
+                ArtistInfoParser.readCommons(reply, into: &facts)
+            } else {
+                ArtistInfoParser.readCommons([:], into: &facts)
+            }
+        }
+        return facts
+    }
+
+    /// What Apple Music has, and whether songs are needed to tell which of
+    /// several artists with one name is meant.
+    private func appleLogo(name: String, language: String) async throws -> (logo: CommonsFile, undecided: Bool) {
+        for storefront in AppleArtistLogo.storefronts(name: name, language: language) {
+            guard let searchURL = AppleArtistLogo.searchURL(name: name, storefront: storefront) else { break }
+            let artists = AppleArtistLogo.candidates(try await fetchJSON(searchURL), name: name)
+            try Task.checkCancellation()
+            guard var artist = artists.first else { continue }
+            if artists.count > 1 {
+                if songTitles.isEmpty { return (CommonsFile(), true) }
+                guard let songsURL = AppleArtistLogo.songsURL(artists: artists, storefront: storefront) else { break }
+                let titles = songTitles
+                guard let meant = AppleArtistLogo.artist(try await fetchJSON(songsURL), among: artists, titles: titles)
+                else { break }
+                try Task.checkCancellation()
+                artist = meant
+            }
+            guard let pageURL = AppleArtistLogo.pageURL(artist: artist, storefront: storefront) else { break }
+            let page = try await fetch(pageURL)
+            try Task.checkCancellation()
+            guard page.count <= Self.maxReplyBytes else { break }
+            let id = artist
+            return (await Task.detached(priority: .utility) {
+                AppleArtistLogo.logo(page: page, artist: id, storefront: storefront)
+            }.value, false)
+        }
+        return (CommonsFile(), false)
+    }
+
+    /// Apple Music, Fanart.tv with a key of one's own, Wikimedia Commons, then
+    /// TheAudioDB. False where one could not be asked and none had it.
+    private func resolveLogoSources(card: Card, language: String, facts: inout ArtistFacts) async throws -> Bool {
         let commonsLogo = facts.logo
-
-        // 1. TheAudioDB (public keyless key 123): MBID first, fallback strict name match
-        if !facts.musicBrainzId.isEmpty {
+        let name = String(card.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        var settled = true
+        /// nil where the source did not answer; one not answering leaves the others
+        func asked<Answer>(_ ask: () async throws -> Answer) async throws -> Answer? {
             do {
-                let url = Self.apiURL("https://www.theaudiodb.com/api/v1/json/123/artist-mb.php", query: [
-                    ("i", facts.musicBrainzId),
-                ])
-                let reply = try await fetchJSON(url)
+                let answer = try await ask()
                 try Task.checkCancellation()
-                let adb = ArtistInfoParser.readAudioDB(reply)
-                if adb.logo.url != nil {
-                    facts.logo = adb.logo
-                    return
-                }
-            } catch is CancellationError {
-                throw CancellationError()
+                return answer
             } catch {
+                if Task.isCancelled || error is CancellationError { throw CancellationError() }
+                settled = false
+                return nil
             }
         }
 
-        let trimmedName = String(card.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
-        if !trimmedName.isEmpty {
-            do {
-                let url = Self.apiURL("https://www.theaudiodb.com/api/v1/json/123/search.php", query: [
-                    ("s", trimmedName),
-                ])
-                let reply = try await fetchJSON(url)
-                try Task.checkCancellation()
-                let adb = ArtistInfoParser.readAudioDB(reply, requireStrictName: trimmedName)
-                if facts.musicBrainzId.isEmpty && !adb.musicBrainzId.isEmpty {
-                    facts.musicBrainzId = adb.musicBrainzId
-                }
-                if adb.logo.url != nil {
-                    facts.logo = adb.logo
-                    return
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
+        // 1. Apple Music, without a key
+        if !name.isEmpty, let apple = try await asked({ try await appleLogo(name: name, language: language) }) {
+            appleUndecided = apple.undecided
+            if apple.logo.url != nil {
+                facts.logo = apple.logo
+                return true
             }
         }
 
-        // 2. Fanart.tv (only when optional API key + MBID are present; never log the key)
-        if !fanartTvApiKey.isEmpty && ArtistInfoParser.isMusicBrainzID(facts.musicBrainzId) {
-            do {
-                let url = Self.apiURL("https://webservice.fanart.tv/v3/music/\(facts.musicBrainzId)", query: [
-                    ("api_key", fanartTvApiKey),
-                ])
-                let reply = try await fetchJSON(url)
-                try Task.checkCancellation()
-                let fanart = ArtistInfoParser.readFanartTV(reply, musicBrainzId: facts.musicBrainzId)
-                if fanart.url != nil {
+        func audioDB(_ path: String, _ item: (String, String), strictName: String? = nil) async throws -> (logo: CommonsFile, musicBrainzId: String)? {
+            let url = Self.apiURL("https://www.theaudiodb.com/api/v1/json/123/" + path, query: [item])
+            let found = try await asked {
+                ArtistInfoParser.readAudioDB(try await fetchJSON(url), requireStrictName: strictName)
+            }
+            if facts.musicBrainzId.isEmpty, let id = found?.musicBrainzId, !id.isEmpty { facts.musicBrainzId = id }
+            return found
+        }
+        var byName: (logo: CommonsFile, musicBrainzId: String)?
+        var askedByName = false
+
+        // 2. Fanart.tv (only with an API key and a MusicBrainz ID; never log the key)
+        if !fanartTvApiKey.isEmpty {
+            if facts.musicBrainzId.isEmpty, !name.isEmpty {
+                byName = try await audioDB("search.php", ("s", name), strictName: name)
+                askedByName = true
+            }
+            if ArtistInfoParser.isMusicBrainzID(facts.musicBrainzId) {
+                let id = facts.musicBrainzId
+                let url = Self.apiURL("https://webservice.fanart.tv/v3/music/\(id)", query: [("api_key", fanartTvApiKey)])
+                if let fanart = try await asked({ ArtistInfoParser.readFanartTV(try await fetchJSON(url), musicBrainzId: id) }),
+                   fanart.url != nil {
                     facts.logo = fanart
-                    return
+                    return true
                 }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
             }
         }
 
-        // 3. Fallback to Wikidata P154 / Wikimedia Commons logo
-        facts.logo = commonsLogo
+        // 3. Wikidata P154 on Wikimedia Commons
+        if commonsLogo.url != nil {
+            facts.logo = commonsLogo
+            return true
+        }
+
+        // 4. TheAudioDB (public key 123): by MusicBrainz ID, else by the very name
+        if !facts.musicBrainzId.isEmpty, !askedByName,
+           let found = try await audioDB("artist-mb.php", ("i", facts.musicBrainzId)), found.logo.url != nil {
+            facts.logo = found.logo
+            return true
+        }
+        if !askedByName, !name.isEmpty { byName = try await audioDB("search.php", ("s", name), strictName: name) }
+        facts.logo = byName?.logo ?? CommonsFile()
+        return facts.logo.url != nil || settled
     }
 
     private func resolve(card: Card) async throws -> String? {

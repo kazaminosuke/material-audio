@@ -232,6 +232,8 @@ final class ArtworkLoader {
                 var request = URLRequest(url: url)
                 request.cachePolicy = .returnCacheDataElseLoad
                 request.timeoutInterval = 15
+                // Wikimedia answers a client that does not name itself with 403
+                request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
                 do {
                     let (bytes, response) = try await self.session.data(for: request)
                     let ok = (response as? HTTPURLResponse).map { (200 ..< 300).contains($0.statusCode) } ?? true
@@ -263,10 +265,13 @@ final class ArtworkLoader {
         return payload.removingPercentEncoding?.data(using: .utf8)
     }
 
+    private static let userAgent = "Swiftify/iPad (https://github.com/swiftify-org/swiftify) MaterialAudio"
+
     private static func allowsRemote(_ url: URL) -> Bool {
         guard url.scheme == "https", let host = url.host?.lowercased(), url.user == nil,
               (url.port ?? 443) == 443, url.absoluteString.utf8.count <= 4096 else { return false }
-        let suffixes = [".ytimg.com", ".ggpht.com", ".googleusercontent.com", ".scdn.co", ".spotifycdn.com"]
+        let suffixes = [".ytimg.com", ".ggpht.com", ".googleusercontent.com", ".scdn.co", ".spotifycdn.com",
+                        ".mzstatic.com"]
         let exact = [
             "ytimg.com", "ggpht.com", "googleusercontent.com",
             "upload.wikimedia.org", "thumb.wikimedia.org",

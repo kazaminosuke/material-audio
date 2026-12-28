@@ -21,6 +21,7 @@
 #include "app/Settings.h"
 #include "artwork/ArtworkCache.h"
 #include "core/BoundedRead.h"
+#include "library/AppleArtistLogo.h"
 #include "network/BoundedReply.h"
 
 #include <QCoroNetworkReply>
@@ -56,8 +57,13 @@ ArtistInfo *s_instance = nullptr;
 /// Wikimedia asks every client to say what it is and where it lives
 constexpr auto kUserAgent = "Swiftify/" SWIFTIFY_VERSION " (https://github.com/swiftify-org/swiftify) Qt";
 constexpr qint64 kMaxReplyBytes = 4 * 1024 * 1024;
-constexpr qint64 kFoundDays = 30;
-constexpr qint64 kMissedDays = 7;
+constexpr qint64 kHour = 60 * 60;
+constexpr qint64 kFoundSeconds = 30 * 24 * kHour;
+constexpr qint64 kMissedSeconds = 7 * 24 * kHour;
+/// a logo not found is looked for again soon: a source may get one any day
+constexpr qint64 kMissedLogoSeconds = 12 * kHour;
+/// 2: Apple Music was asked first. what was kept before is asked for anew
+constexpr int kCacheVersion = 2;
 constexpr int kSummaryCharacters = 2'400;
 constexpr int kCreditCharacters = 240;
 constexpr int kMaxLogoAnalyzePixels = 256;
@@ -163,7 +169,8 @@ QUrl pageUrl(const QString &text, const QString &host)
 
 QUrl logoPageUrl(const QString &text)
 {
-    for (const QString &host : {QStringLiteral("wikimedia.org"), QStringLiteral("theaudiodb.com"), QStringLiteral("fanart.tv")}) {
+    for (const QString &host : {QStringLiteral("wikimedia.org"), QStringLiteral("theaudiodb.com"), QStringLiteral("fanart.tv"),
+                                QStringLiteral("music.apple.com")}) {
         const QUrl url = pageUrl(text, host);
         if (!url.isEmpty()) return url;
     }
@@ -632,6 +639,9 @@ void ArtistInfo::lookUp(const Artist &artist)
 {
     if (artist.id == m_artist.id && (m_loading || isFound() || hasLogo())) return;
     m_lookup.cancel();
+    if (artist.id != m_artist.id) m_songTitles.clear();
+    m_appleUndecided = false;
+    m_unsettled = false;
     // the artist asked about is kept while the setting is off, so turning
     // it on shows the page's artist at once
     m_artist = artist;
@@ -641,8 +651,9 @@ void ArtistInfo::lookUp(const Artist &artist)
         emit changed();
         return;
     }
-    if (const std::optional<ArtistFacts> known = cached(artist.id, m_language)) {
+    if (const std::optional<ArtistFacts> known = cached(artist.id, m_language, &m_appleUndecided)) {
         show(*known);
+        decideLogoWithSongs();
         return;
     }
     m_loading = true;
@@ -652,11 +663,16 @@ void ArtistInfo::lookUp(const Artist &artist)
 
 void ArtistInfo::refresh()
 {
-    const Artist artist = std::exchange(m_artist, {});
+    const Artist artist = m_artist;
+    const QStringList titles = m_songTitles;
+    m_artist = {};
     m_lookup.cancel();
     m_facts = {};
     m_loading = false;
     lookUp(artist);
+    // the lookup starts at once, but reads the songs only after an answer
+    m_songTitles = titles;
+    decideLogoWithSongs();
 }
 
 void ArtistInfo::clear()
@@ -684,86 +700,110 @@ void ArtistInfo::show(const ArtistFacts &facts)
     emit changed();
 }
 
+QCoro::Task<ArtistFacts> ArtistInfo::wikimediaFacts(Artist artist, QString language, CancelToken token)
+{
+    const QPointer<ArtistInfo> self(this);
+    const QString item = co_await resolve(artist, language, token);
+    if (!self) throw Cancelled();
+    ArtistFacts facts;
+    if (!item.isEmpty()) {
+        QUrl url(QStringLiteral("https://www.wikidata.org/w/api.php"));
+        url.setQuery(QUrlQuery {{key("action"), key("wbgetentities")}, {key("ids"), item},
+                                {key("props"), key("claims|descriptions|sitelinks")},
+                                {key("languages"), language + QStringLiteral("|en")},
+                                {key("sitefilter"), language + QStringLiteral("wiki|enwiki")},
+                                {key("format"), key("json")}, {key("formatversion"), key("2")}});
+        const QJsonObject entity = (co_await getJson(url, token)).value(key("entities")).toObject().value(item).toObject();
+        if (!self) throw Cancelled();
+        // the places and genres it points at, named in one more request
+        const QJsonObject claims = entity.value(key("claims")).toObject();
+        QStringList referenced;
+        for (const char *property : {"P740", "P19", "P495", "P27"}) referenced += itemValues(claims, property, 1);
+        referenced += itemValues(claims, "P136", 3);
+        referenced.removeDuplicates();
+        QJsonObject labels;
+        if (!referenced.isEmpty()) {
+            QUrl names(QStringLiteral("https://www.wikidata.org/w/api.php"));
+            names.setQuery(QUrlQuery {{key("action"), key("wbgetentities")}, {key("ids"), referenced.join(QLatin1Char('|'))},
+                                      {key("props"), key("labels")}, {key("languages"), language + QStringLiteral("|en")},
+                                      {key("format"), key("json")}, {key("formatversion"), key("2")}});
+            labels = (co_await getJson(names, token)).value(key("entities")).toObject();
+            if (!self) throw Cancelled();
+        }
+        facts = artistinfo::readEntity(entity, labels, language);
+
+        // the article in the app's language, else the English one
+        const QJsonObject sitelinks = entity.value(key("sitelinks")).toObject();
+        QString wiki = language;
+        QString title = sitelinks.value(language + QStringLiteral("wiki")).toObject().value(key("title")).toString();
+        if (title.isEmpty()) {
+            wiki = QStringLiteral("en");
+            title = sitelinks.value(key("enwiki")).toObject().value(key("title")).toString();
+        }
+        if (!title.isEmpty()) {
+            // a title with a slash in it (AC/DC) is one segment of the path
+            const QUrl summary = QUrl::fromEncoded(
+                "https://" + wiki.toLatin1() + ".wikipedia.org/api/rest_v1/page/summary/"
+                + QUrl::toPercentEncoding(QString(title).replace(QLatin1Char(' '), QLatin1Char('_'))));
+            const QJsonObject page = co_await getJson(summary, token);
+            if (!self) throw Cancelled();
+            if (page.value(key("type")).toString() == QLatin1StringView("standard")) {
+                facts.summary = page.value(key("extract")).toString().left(kSummaryCharacters);
+                facts.article = pageUrl(page.value(key("content_urls")).toObject().value(key("desktop")).toObject()
+                                            .value(key("page")).toString(),
+                                        QStringLiteral("wikipedia.org"));
+            }
+        }
+
+        QStringList files;
+        for (const CommonsFile *file : {&facts.signature, &facts.logo, &facts.image}) {
+            if (!file->name.isEmpty()) files.append(QStringLiteral("File:") + file->name);
+        }
+        if (!files.isEmpty()) {
+            QUrl commons(QStringLiteral("https://commons.wikimedia.org/w/api.php"));
+            commons.setQuery(QUrlQuery {{key("action"), key("query")}, {key("titles"), files.join(QLatin1Char('|'))},
+                                        {key("prop"), key("imageinfo")}, {key("iiprop"), key("url|extmetadata")},
+                                        {key("iiurlwidth"), key("640")},
+                                        {key("iiextmetadatafilter"), key("Artist|LicenseShortName")},
+                                        {key("format"), key("json")}, {key("formatversion"), key("2")}});
+            artistinfo::readCommons(co_await getJson(commons, token), facts);
+            if (!self) throw Cancelled();
+        } else {
+            artistinfo::readCommons({}, facts);
+        }
+    }
+    co_return facts;
+}
+
 QCoro::Task<> ArtistInfo::run(Artist artist, QString language, CancelToken token)
 {
     const QPointer<ArtistInfo> self(this);
     try {
-        const QString item = co_await resolve(artist, language, token);
-        if (!self) co_return;
+        // Wikimedia out of reach leaves the logo to the others
         ArtistFacts facts;
-        if (!item.isEmpty()) {
-            QUrl url(QStringLiteral("https://www.wikidata.org/w/api.php"));
-            url.setQuery(QUrlQuery {{key("action"), key("wbgetentities")}, {key("ids"), item},
-                                    {key("props"), key("claims|descriptions|sitelinks")},
-                                    {key("languages"), language + QStringLiteral("|en")},
-                                    {key("sitefilter"), language + QStringLiteral("wiki|enwiki")},
-                                    {key("format"), key("json")}, {key("formatversion"), key("2")}});
-            const QJsonObject entity = (co_await getJson(url, token)).value(key("entities")).toObject().value(item).toObject();
-            if (!self) co_return;
-            // the places and genres it points at, named in one more request
-            const QJsonObject claims = entity.value(key("claims")).toObject();
-            QStringList referenced;
-            for (const char *property : {"P740", "P19", "P495", "P27"}) referenced += itemValues(claims, property, 1);
-            referenced += itemValues(claims, "P136", 3);
-            referenced.removeDuplicates();
-            QJsonObject labels;
-            if (!referenced.isEmpty()) {
-                QUrl names(QStringLiteral("https://www.wikidata.org/w/api.php"));
-                names.setQuery(QUrlQuery {{key("action"), key("wbgetentities")}, {key("ids"), referenced.join(QLatin1Char('|'))},
-                                          {key("props"), key("labels")}, {key("languages"), language + QStringLiteral("|en")},
-                                          {key("format"), key("json")}, {key("formatversion"), key("2")}});
-                labels = (co_await getJson(names, token)).value(key("entities")).toObject();
-                if (!self) co_return;
-            }
-            facts = artistinfo::readEntity(entity, labels, language);
-
-            // the article in the app's language, else the English one
-            const QJsonObject sitelinks = entity.value(key("sitelinks")).toObject();
-            QString wiki = language;
-            QString title = sitelinks.value(language + QStringLiteral("wiki")).toObject().value(key("title")).toString();
-            if (title.isEmpty()) {
-                wiki = QStringLiteral("en");
-                title = sitelinks.value(key("enwiki")).toObject().value(key("title")).toString();
-            }
-            if (!title.isEmpty()) {
-                // a title with a slash in it (AC/DC) is one segment of the path
-                const QUrl summary = QUrl::fromEncoded(
-                    "https://" + wiki.toLatin1() + ".wikipedia.org/api/rest_v1/page/summary/"
-                    + QUrl::toPercentEncoding(QString(title).replace(QLatin1Char(' '), QLatin1Char('_'))));
-                const QJsonObject page = co_await getJson(summary, token);
-                if (!self) co_return;
-                if (page.value(key("type")).toString() == QLatin1StringView("standard")) {
-                    facts.summary = page.value(key("extract")).toString().left(kSummaryCharacters);
-                    facts.article = pageUrl(page.value(key("content_urls")).toObject().value(key("desktop")).toObject()
-                                                .value(key("page")).toString(),
-                                            QStringLiteral("wikipedia.org"));
-                }
-            }
-
-            QStringList files;
-            for (const CommonsFile *file : {&facts.signature, &facts.logo, &facts.image}) {
-                if (!file->name.isEmpty()) files.append(QStringLiteral("File:") + file->name);
-            }
-            if (!files.isEmpty()) {
-                QUrl commons(QStringLiteral("https://commons.wikimedia.org/w/api.php"));
-                commons.setQuery(QUrlQuery {{key("action"), key("query")}, {key("titles"), files.join(QLatin1Char('|'))},
-                                            {key("prop"), key("imageinfo")}, {key("iiprop"), key("url|extmetadata")},
-                                            {key("iiurlwidth"), key("640")},
-                                            {key("iiextmetadatafilter"), key("Artist|LicenseShortName")},
-                                            {key("format"), key("json")}, {key("formatversion"), key("2")}});
-                artistinfo::readCommons(co_await getJson(commons, token), facts);
-                if (!self) co_return;
-            } else {
-                artistinfo::readCommons({}, facts);
-            }
+        bool reached = true;
+        try {
+            facts = co_await wikimediaFacts(artist, language, token);
+        } catch (const Cancelled &) {
+            throw;
+        } catch (const std::exception &error) {
+            qCDebug(lcArtistInfo) << "Wikimedia could not be read:" << error.what();
+            reached = false;
         }
+        if (!self) co_return;
         if (artistLogosEnabled()) {
-            co_await resolveLogoSources(artist, facts, token);
+            const bool settled = co_await resolveLogoSources(artist, language, facts, token);
             if (!self) co_return;
+            reached = reached && settled;
         }
-        keep(artist.id, language, facts);
+        // kept once all is answered
+        m_unsettled = !reached;
+        if (reached) keep(artist.id, language, facts, m_appleUndecided);
         m_lookup.finish(token);
-        if (m_artist.id == artist.id) show(facts);
+        if (m_artist.id == artist.id) {
+            show(facts);
+            decideLogoWithSongs();
+        }
     } catch (const Cancelled &) {
     } catch (const std::exception &error) {
         qCDebug(lcArtistInfo) << "Artist information could not be read:" << error.what();
@@ -774,68 +814,145 @@ QCoro::Task<> ArtistInfo::run(Artist artist, QString language, CancelToken token
     }
 }
 
-QCoro::Task<> ArtistInfo::resolveLogoSources(const Artist &artist, ArtistFacts &facts, CancelToken token)
+QCoro::Task<CommonsFile> ArtistInfo::appleLogo(QString name, QString language, CancelToken token)
 {
     const QPointer<ArtistInfo> self(this);
-    const CommonsFile commonsLogo = facts.logo;
-
-    // 1. TheAudioDB (public keyless key 123): MBID first, fallback strict name match
-    if (!facts.musicBrainzId.isEmpty()) {
-        try {
-            QUrl url(QStringLiteral("https://www.theaudiodb.com/api/v1/json/123/artist-mb.php"));
-            url.setQuery(QUrlQuery {{key("i"), facts.musicBrainzId}});
-            const artistinfo::AudioDbResult adb = artistinfo::readAudioDb(co_await getJson(url, token));
-            if (!self) co_return;
-            if (!adb.logo.url.isEmpty()) {
-                facts.logo = adb.logo;
-                co_return;
+    m_appleUndecided = false;
+    for (const QString &storefront : applelogo::storefronts(name, language)) {
+        const QList<qint64> artists = applelogo::candidates(
+            co_await getJson(applelogo::searchUrl(name, storefront), token), name);
+        if (!self) throw Cancelled();
+        if (artists.isEmpty()) continue;
+        qint64 artist = artists.first();
+        if (artists.size() > 1) {
+            if (m_songTitles.isEmpty()) {
+                m_appleUndecided = true;
+                co_return CommonsFile();
             }
+            const QStringList titles = m_songTitles;
+            const std::optional<qint64> meant = applelogo::artist(
+                co_await getJson(applelogo::songsUrl(artists, storefront), token), artists, titles);
+            if (!self) throw Cancelled();
+            if (!meant) break;
+            artist = *meant;
+        }
+        const QByteArray page = co_await get(applelogo::pageUrl(artist, storefront), "text/html", token);
+        if (!self) throw Cancelled();
+        co_return applelogo::logo(page, artist, storefront);
+    }
+    co_return CommonsFile();
+}
+
+void ArtistInfo::knowSongs(const QString &artistId, const QStringList &titles)
+{
+    if (titles.isEmpty() || artistId != m_artist.id || !m_songTitles.isEmpty()) return;
+    m_songTitles = titles.first(std::min<qsizetype>(titles.size(), 50));
+    decideLogoWithSongs();
+}
+
+void ArtistInfo::decideLogoWithSongs()
+{
+    if (!m_appleUndecided || m_songTitles.isEmpty() || m_loading || !artistLogosEnabled()) return;
+    m_appleUndecided = false;
+    detach(decideLogo(m_artist, m_language, m_lookup.renew()));
+}
+
+QCoro::Task<> ArtistInfo::decideLogo(Artist artist, QString language, CancelToken token)
+{
+    const QPointer<ArtistInfo> self(this);
+    try {
+        const CommonsFile found = co_await appleLogo(artist.name.trimmed().left(120), language, token);
+        if (!self) co_return;
+        m_lookup.finish(token);
+        if (m_artist.id != artist.id) co_return;
+        if (!found.url.isEmpty()) {
+            m_facts.logo = found;
+            emit changed();
+        }
+        if (!m_unsettled) keep(artist.id, language, m_facts);
+    } catch (const Cancelled &) {
+    } catch (const std::exception &error) {
+        qCDebug(lcArtistInfo) << "Apple Music could not be read:" << error.what();
+        if (self) m_lookup.finish(token);
+    }
+}
+
+QCoro::Task<bool> ArtistInfo::resolveLogoSources(const Artist &artist, QString language, ArtistFacts &facts, CancelToken token)
+{
+    const QPointer<ArtistInfo> self(this);
+    const CommonsFile commonsLogo = std::exchange(facts.logo, {});
+    const QString name = artist.name.trimmed().left(120);
+    // one source not answering leaves the others
+    bool settled = true;
+
+    // 1. Apple Music, without a key
+    if (!name.isEmpty()) {
+        try {
+            facts.logo = co_await appleLogo(name, language, token);
         } catch (const Cancelled &) {
             throw;
         } catch (const std::exception &) {
+            settled = false;
         }
+        if (!self) co_return false;
+        if (!facts.logo.url.isEmpty()) co_return true;
     }
 
-    const QString trimmedName = artist.name.trimmed().left(120);
-    if (!trimmedName.isEmpty()) {
+    const auto audioDb = [this, self, token, &facts, &settled](const char *path, QString item, QString value,
+                                                                QString strictName) -> QCoro::Task<CommonsFile> {
+        artistinfo::AudioDbResult found;
         try {
-            QUrl url(QStringLiteral("https://www.theaudiodb.com/api/v1/json/123/search.php"));
-            url.setQuery(QUrlQuery {{key("s"), trimmedName}});
-            const artistinfo::AudioDbResult adb = artistinfo::readAudioDb(co_await getJson(url, token), trimmedName);
-            if (!self) co_return;
-            if (facts.musicBrainzId.isEmpty() && !adb.musicBrainzId.isEmpty()) {
-                facts.musicBrainzId = adb.musicBrainzId;
-            }
-            if (!adb.logo.url.isEmpty()) {
-                facts.logo = adb.logo;
-                co_return;
-            }
+            QUrl url(QStringLiteral("https://www.theaudiodb.com/api/v1/json/123/") + key(path));
+            url.setQuery(QUrlQuery {{item, value}});
+            found = artistinfo::readAudioDb(co_await getJson(url, token), strictName);
         } catch (const Cancelled &) {
             throw;
         } catch (const std::exception &) {
+            settled = false;
         }
-    }
+        if (!self) throw Cancelled();
+        if (facts.musicBrainzId.isEmpty()) facts.musicBrainzId = found.musicBrainzId;
+        co_return found.logo;
+    };
+    CommonsFile byName;
+    bool askedByName = name.isEmpty();
 
-    // 2. Fanart.tv (only when optional API key + MBID are present; never log the key)
+    // 2. Fanart.tv (only with an API key and a MusicBrainz ID; never log the key)
     const QString fanartKey = fanartTvApiKey();
-    if (!fanartKey.isEmpty() && isValidMbid(facts.musicBrainzId)) {
-        try {
-            QUrl url(QStringLiteral("https://webservice.fanart.tv/v3/music/") + facts.musicBrainzId);
-            url.setQuery(QUrlQuery {{key("api_key"), fanartKey}});
-            const CommonsFile fanart = artistinfo::readFanartTv(co_await getJson(url, token), facts.musicBrainzId);
-            if (!self) co_return;
-            if (!fanart.url.isEmpty()) {
-                facts.logo = fanart;
-                co_return;
+    if (!fanartKey.isEmpty()) {
+        if (facts.musicBrainzId.isEmpty() && !askedByName) {
+            byName = co_await audioDb("search.php", key("s"), name, name);
+            askedByName = true;
+        }
+        if (isValidMbid(facts.musicBrainzId)) {
+            try {
+                QUrl url(QStringLiteral("https://webservice.fanart.tv/v3/music/") + facts.musicBrainzId);
+                url.setQuery(QUrlQuery {{key("api_key"), fanartKey}});
+                facts.logo = artistinfo::readFanartTv(co_await getJson(url, token), facts.musicBrainzId);
+            } catch (const Cancelled &) {
+                throw;
+            } catch (const std::exception &) {
+                settled = false;
             }
-        } catch (const Cancelled &) {
-            throw;
-        } catch (const std::exception &) {
+            if (!self) co_return false;
+            if (!facts.logo.url.isEmpty()) co_return true;
         }
     }
 
-    // 3. Fallback to Wikidata P154 / Wikimedia Commons logo
-    facts.logo = commonsLogo;
+    // 3. Wikidata P154 on Wikimedia Commons
+    if (!commonsLogo.url.isEmpty()) {
+        facts.logo = commonsLogo;
+        co_return true;
+    }
+
+    // 4. TheAudioDB (public key 123): by MusicBrainz ID, else by the very name
+    if (!facts.musicBrainzId.isEmpty() && byName.url.isEmpty()) {
+        facts.logo = co_await audioDb("artist-mb.php", key("i"), facts.musicBrainzId, QString());
+        if (!facts.logo.url.isEmpty()) co_return true;
+    }
+    if (!askedByName) byName = co_await audioDb("search.php", key("s"), name, name);
+    facts.logo = byName;
+    co_return settled || !facts.logo.url.isEmpty();
 }
 
 QCoro::Task<QString> ArtistInfo::resolve(const Artist &artist, const QString &language, CancelToken token)
@@ -875,12 +992,17 @@ QCoro::Task<QString> ArtistInfo::resolve(const Artist &artist, const QString &la
 
 QCoro::Task<QJsonObject> ArtistInfo::getJson(QUrl url, CancelToken token)
 {
+    co_return QJsonDocument::fromJson(co_await get(url, "application/json", token)).object();
+}
+
+QCoro::Task<QByteArray> ArtistInfo::get(QUrl url, QByteArray accept, CancelToken token)
+{
     throwIfCancelled(token);
     QNetworkRequest request(url);
     privateRequest(request);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, QByteArray(kUserAgent));
-    request.setRawHeader("Accept", "application/json");
+    request.setRawHeader("Accept", accept);
     request.setTransferTimeout(15'000);
     const QPointer<QNetworkReply> reply(boundReply(m_network->get(request), kMaxReplyBytes, 20'000));
     const auto dispose = qScopeGuard([reply] { if (reply) reply->deleteLater(); });
@@ -892,9 +1014,9 @@ QCoro::Task<QJsonObject> ArtistInfo::getJson(QUrl url, CancelToken token)
     if (replyLimit(*reply, kMaxReplyBytes) != ReplyLimit::None || status == 0) {
         throw std::runtime_error("Service could not be reached");
     }
-    if (status == 404) co_return QJsonObject();
+    if (status == 404) co_return QByteArray();
     if (status != 200) throw std::runtime_error("Service answered " + std::to_string(status));
-    co_return QJsonDocument::fromJson(readBounded(*reply, kMaxReplyBytes).value_or(QByteArray())).object();
+    co_return readBounded(*reply, kMaxReplyBytes).value_or(QByteArray());
 }
 
 QString ArtistInfo::cachePath(const QString &artistId, const QString &language) const
@@ -904,25 +1026,33 @@ QString ArtistInfo::cachePath(const QString &artistId, const QString &language) 
     return m_cacheDirectory + QLatin1Char('/') + QString::fromLatin1(name) + QStringLiteral(".json");
 }
 
-std::optional<ArtistFacts> ArtistInfo::cached(const QString &artistId, const QString &language) const
+std::optional<ArtistFacts> ArtistInfo::cached(const QString &artistId, const QString &language, bool *undecided) const
 {
     QFile file(cachePath(artistId, language));
     if (!file.open(QIODevice::ReadOnly) || file.size() > 256 * 1024) return std::nullopt;
     const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
     const ArtistFacts facts = ArtistFacts::fromJson(json.value(key("facts")).toObject());
     const qint64 age = QDateTime::currentSecsSinceEpoch() - json.value(key("fetched")).toInteger();
-    const bool anyFound = !facts.item.isEmpty() || !facts.logo.url.isEmpty();
-    const qint64 lifetime = (anyFound ? kFoundDays : kMissedDays) * 24 * 60 * 60;
+    const bool logos = json.value(key("logos")).toBool();
+    if (json.value(key("version")).toInt() != kCacheVersion || (artistLogosEnabled() && !logos)) return std::nullopt;
+    const bool noLogo = facts.logo.url.isEmpty();
+    const qint64 lifetime = artistLogosEnabled() && noLogo ? kMissedLogoSeconds
+        : facts.item.isEmpty() && noLogo ? kMissedSeconds
+                                         : kFoundSeconds;
     if (age < 0 || age > lifetime) return std::nullopt;
+    if (undecided) *undecided = json.value(key("undecided")).toBool();
     return facts;
 }
 
-void ArtistInfo::keep(const QString &artistId, const QString &language, const ArtistFacts &facts) const
+void ArtistInfo::keep(const QString &artistId, const QString &language, const ArtistFacts &facts,
+                      bool undecided) const
 {
     if (!QDir().mkpath(m_cacheDirectory)) return;
     QSaveFile file(cachePath(artistId, language));
     if (!file.open(QIODevice::WriteOnly)) return;
-    const QJsonObject json {{key("fetched"), QDateTime::currentSecsSinceEpoch()}, {key("facts"), facts.toJson()}};
+    const QJsonObject json {{key("version"), kCacheVersion}, {key("logos"), artistLogosEnabled()},
+                            {key("undecided"), undecided},
+                            {key("fetched"), QDateTime::currentSecsSinceEpoch()}, {key("facts"), facts.toJson()}};
     file.write(QJsonDocument(json).toJson(QJsonDocument::Compact));
     file.commit();
 }

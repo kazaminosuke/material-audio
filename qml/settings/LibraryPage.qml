@@ -104,7 +104,7 @@ SettingsPage {
             objectName: "artistLogosSwitch"
             available: Settings.artistInfo
             text: qsTr("Artist logos")
-            note: qsTr("Show artist wordmarks in the artist header using TheAudioDB, Fanart.tv and Wikimedia Commons.")
+            note: qsTr("Show artist wordmarks in the artist header using Apple Music, Fanart.tv, Wikimedia Commons and TheAudioDB. The artist's name is sent to them.")
             checked: Settings.artistLogos
             onToggledTo: (checked) => Settings.artistLogos = checked
         }
