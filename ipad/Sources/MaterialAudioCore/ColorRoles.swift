@@ -38,21 +38,28 @@ public struct ColorRoles: Hashable, Sendable {
         set { values[role.rawValue] = newValue }
     }
 
-    /// The roles built from a seed colour. `fidelity` keeps the seed's own
-    /// chroma, as a cover's schemes do; without, the scheme is tonal spot. It
-    /// takes tens of milliseconds, so keep it off the main thread.
+    /// The roles built from a seed colour, as Material 3 tones them: a theme is
+    /// shown with the tint and the steps between its surfaces that it has.
+    /// `fidelity` keeps the seed's own chroma; without, the scheme is tonal
+    /// spot. It takes tens of milliseconds, so keep it off the main thread.
     public static func seeded(_ seed: ColorValue, dark: Bool, fidelity: Bool) -> ColorRoles {
         var colors = [UInt32](repeating: 0, count: ColorRole.allCases.count)
         material_scheme_roles(seed.argb, dark ? 1 : 0, fidelity ? 1 : 0, &colors)
         var roles = ColorRoles()
         roles.values = colors.map(ColorValue.init)
-        roles.sanitize(dark: dark)
         return roles
     }
 
-    /// Tames extreme surface tinting and neon accent chroma on seeded schemes
-    /// while preserving WCAG legibility across immersive dialogs and controls.
-    private mutating func sanitize(dark: Bool) {
+    /// The roles built from a cover's colour, for the immersive player and what
+    /// is opened from it. A cover may be of any colour, so the accents are kept
+    /// from glaring and every text readable; the surfaces keep their tones.
+    public static func cover(_ seed: ColorValue, dark: Bool) -> ColorRoles {
+        var roles = seeded(seed, dark: dark, fidelity: true)
+        roles.temperAccents(dark: dark)
+        return roles
+    }
+
+    private mutating func temperAccents(dark: Bool) {
         func capSaturation(_ role: ColorRole, limit: Double, yellowGreenLimit: Double? = nil,
                            lightnessRange: ClosedRange<Double>? = nil) {
             let value = self[role]
@@ -84,14 +91,6 @@ public struct ColorRoles: Hashable, Sendable {
         }
 
         if dark {
-            let darkSurfaces: [ColorRole] = [
-                .background, .surface, .surfaceDim, .surfaceBright,
-                .surfaceContainerLowest, .surfaceContainerLow, .surfaceContainer,
-                .surfaceContainerHigh, .surfaceContainerHighest, .surfaceVariant
-            ]
-            for role in darkSurfaces {
-                capSaturation(role, limit: 0.16, yellowGreenLimit: 0.12)
-            }
             for role in [ColorRole.primary, .secondary, .tertiary] {
                 capSaturation(role, limit: 0.68, yellowGreenLimit: 0.58, lightnessRange: 0.64 ... 0.86)
             }

@@ -447,7 +447,7 @@ struct ImmersiveNowPlaying: View {
                             peaks: app.analysis.peaks,
                             bucketMs: app.analysis.bucketMs,
                             durationMs: durationMs,
-                            color: Color.white.opacity(0.24)
+                            color: Color(playerStyle.progress.remaining)
                         )
                         .frame(width: seekW, height: 32)
 
@@ -455,7 +455,7 @@ struct ImmersiveNowPlaying: View {
                             peaks: app.analysis.peaks,
                             bucketMs: app.analysis.bucketMs,
                             durationMs: durationMs,
-                            color: Color.white.opacity(0.92)
+                            color: Color(playerStyle.progress.played)
                         )
                         .frame(width: seekW, height: 32)
                         .mask(alignment: .leading) {
@@ -487,8 +487,8 @@ struct ImmersiveNowPlaying: View {
                     .frame(width: 42, alignment: .trailing)
 
                 SeekBar(
-                    activeColor: Color.white.opacity(0.92),
-                    trackColor: Color.white.opacity(0.24),
+                    activeColor: Color(playerStyle.progress.played),
+                    trackColor: Color(playerStyle.progress.remaining),
                     showsPreview: true,
                     scrubbing: $scrubPosition,
                     followsCrossfade: true

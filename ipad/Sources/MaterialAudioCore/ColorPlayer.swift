@@ -20,8 +20,8 @@ public struct PlayerColors: Hashable, Sendable {
         let seed = Self.schemeSeed(from: palette, weights: weights)
         self.palette = palette
         self.weights = weights
-        darkRoles = .seeded(seed, dark: true, fidelity: true)
-        roles = dark ? darkRoles : .seeded(seed, dark: false, fidelity: true)
+        darkRoles = .cover(seed, dark: true)
+        roles = dark ? darkRoles : .cover(seed, dark: false)
     }
 
     /// Selects and conditions the cover seed colour so Material 3 `SchemeContent`
@@ -89,5 +89,40 @@ public struct PlayerColors: Hashable, Sendable {
         colors.roles = .blended(from: from.roles, to: to.roles, progress: progress)
         colors.darkRoles = .blended(from: from.darkRoles, to: to.darkRoles, progress: progress)
         return colors
+    }
+}
+
+/// What the immersive player draws a song's progress in: the cover's colour,
+/// and white faintly for what is left.
+public struct ProgressColors: Hashable, Sendable {
+    public var played: ColorValue
+    public var remaining: ColorValue
+
+    static let colouredContrast = 3.0
+    static let greyContrast = 7.0
+
+    public init(roles: ColorRoles) {
+        let backdrop = roles[.background]
+        let accent = roles[.primary]
+        func remaining(_ opacity: Double) -> ColorValue { ColorValue.white.withAlpha(opacity) }
+        func contrast(_ played: ColorValue, _ opacity: Double) -> Double {
+            ColorValue.contrast(played, .mix(.white, backdrop, opacity))
+        }
+        // Colour tells the two apart as well as lightness does. A grey cover
+        // has only the lightness, and needs more of it.
+        let wanted = accent.hsl.saturation < 0.18 ? Self.greyContrast : Self.colouredContrast
+        guard contrast(accent, 0.24) < wanted else {
+            played = accent
+            self.remaining = remaining(0.24)
+            return
+        }
+        var lifted = accent
+        var share = 0.0
+        while share < 0.94, contrast(lifted, 0.14) < wanted + 2 {
+            share += 0.1
+            lifted = .mix(.white, accent, share)
+        }
+        played = lifted
+        self.remaining = remaining(0.14)
     }
 }

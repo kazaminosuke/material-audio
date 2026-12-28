@@ -298,6 +298,8 @@ final class PlayerStyle {
     private(set) var scheme: MaterialScheme
     /// Always dark, for the immersive player.
     private(set) var darkScheme: MaterialScheme
+    /// How far the song is, in the immersive player.
+    private(set) var progress: ProgressColors
 
     @ObservationIgnored private let theme: Theme
     @ObservationIgnored private var currentURL: String = ""
@@ -322,6 +324,7 @@ final class PlayerStyle {
         self.weights = initial.weights
         self.scheme = MaterialScheme(roles: initial.roles, dark: theme.dark)
         self.darkScheme = MaterialScheme(roles: initial.darkRoles, dark: true)
+        self.progress = ProgressColors(roles: initial.darkRoles)
     }
 
     func syncTheme() {
@@ -419,5 +422,6 @@ final class PlayerStyle {
         weights = colors.weights
         scheme = MaterialScheme(roles: colors.roles, dark: dark)
         darkScheme = MaterialScheme(roles: colors.darkRoles, dark: true)
+        progress = ProgressColors(roles: colors.darkRoles)
     }
 }

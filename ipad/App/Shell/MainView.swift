@@ -688,9 +688,9 @@ struct MainView: View {
                 if let dialog = ui.dialog {
                     dialogHost(dialog)
                         .id(dialog)
-                        // over the immersive player it is in the artwork's colours, too
-                        .environment(\.scheme, ui.immersiveOpen ? playerStyle.darkScheme : colors)
-                        .environment(\.colorScheme, ui.immersiveOpen ? .dark : systemScheme)
+                        // opened from the immersive player it is in the artwork's colours, too
+                        .environment(\.scheme, ui.dialogOverImmersive ? playerStyle.darkScheme : colors)
+                        .environment(\.colorScheme, ui.dialogOverImmersive ? .dark : systemScheme)
                         .zIndex(4)
                 }
 

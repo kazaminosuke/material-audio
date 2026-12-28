@@ -49,6 +49,48 @@ final class ColorTests: XCTestCase {
         XCTAssertEqual(mid.palette.count, ArtworkPalette.count)
     }
 
+    func testAThemeKeepsItsTintAndTheStepsBetweenSurfaces() {
+        let surfaces: [ColorRole] = [.surfaceContainerLowest, .surfaceContainerLow, .surfaceContainer,
+                                     .surfaceContainerHigh, .surfaceContainerHighest]
+        let roles = ColorRoles.seeded(ColorTheme.accent, dark: true, fidelity: true)
+        // Material's own tones: not all greyed down to one saturation
+        XCTAssertGreaterThan(roles[.surfaceContainerLow].hsl.saturation, 0.17)
+        for (lower, higher) in zip(surfaces, surfaces.dropFirst()) {
+            XCTAssertLessThan(roles[lower].luminance709, roles[higher].luminance709)
+        }
+    }
+
+    func testProgressIsTheCoversColourAndTellsWhatIsLeft() {
+        func colours(_ cover: [UInt32]) -> (roles: ColorRoles, progress: ProgressColors) {
+            let colors = PlayerColors(cover: WeightedPalette(colors: cover.map(ColorValue.init),
+                                                             weights: cover.map { _ in 1 / Double(cover.count) }), dark: true)
+            return (colors.darkRoles, ProgressColors(roles: colors.darkRoles))
+        }
+        func contrast(_ made: (roles: ColorRoles, progress: ProgressColors)) -> Double {
+            let left = made.progress.remaining
+            let shown = ColorValue.mix(left.withAlpha(1), made.roles[.background], left.alphaUnit)
+            return ColorValue.contrast(made.progress.played, shown)
+        }
+        for cover: UInt32 in [0xffd0_3050, 0xff20_60c0, 0xff30_a060, 0xffe0_b020] {
+            let made = colours([cover])
+            XCTAssertEqual(made.progress.played, made.roles[.primary], "\(String(cover, radix: 16))")
+            XCTAssertGreaterThanOrEqual(contrast(made), 3)
+        }
+        for cover: UInt32 in [0xff80_8080, 0xff10_1010, 0xfff4_f4f4, 0xff70_7476] {
+            let made = colours([cover])
+            XCTAssertGreaterThanOrEqual(contrast(made), 7, "\(String(cover, radix: 16))")
+            XCTAssertLessThanOrEqual(made.progress.remaining.alphaUnit, 0.241)
+        }
+        // a grey accent of middling lightness: what is played goes lighter, what is left fainter
+        var dull = ColorRoles()
+        dull[.background] = ColorValue(0xff14_1414)
+        dull[.primary] = ColorValue(0xff8a_8a8a)
+        let lifted = ProgressColors(roles: dull)
+        XCTAssertGreaterThan(lifted.played.luminance709, dull[.primary].luminance709)
+        XCTAssertLessThan(lifted.remaining.alphaUnit, 0.2)
+        XCTAssertGreaterThanOrEqual(contrast((dull, lifted)), 7)
+    }
+
     func testArtworkPaletteExtraction() {
         let side = 32
         var rgba = [UInt8](repeating: 0, count: side * side * 4)

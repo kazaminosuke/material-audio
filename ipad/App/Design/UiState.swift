@@ -169,8 +169,13 @@ final class UiState {
     var dialog: Dialog? {
         didSet {
             if dialog == nil { dialogReturnStack.removeAll() }
+            // one that leads to the next stays where the first was opened
+            if oldValue == nil { dialogOverImmersive = immersiveOpen }
         }
     }
+    /// Opened from the immersive player, and so in the cover's colours. Others
+    /// are in the theme's.
+    private(set) var dialogOverImmersive = false
     @ObservationIgnored private var dialogReturnStack: [Dialog] = []
     /// the page the settings open at, and were last left at
     var settingsPage = "playback"
@@ -219,7 +224,7 @@ final class UiState {
     func popup(_ entries: [MenuEntry], at anchor: CGRect) {
         guard !entries.isEmpty else { return }
         lastMenuCenter = CGPoint(x: anchor.midX, y: anchor.midY)
-        menu = OpenMenu(entries: entries, anchor: anchor, immersive: immersiveOpen)
+        menu = OpenMenu(entries: entries, anchor: anchor, immersive: dialog == nil ? immersiveOpen : dialogOverImmersive)
     }
 
     // MARK: Small signs
