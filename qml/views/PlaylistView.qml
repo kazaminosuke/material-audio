@@ -18,6 +18,7 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Dialogs
 import Swiftify
 
 // a playlist (PlaylistDetailView)
@@ -69,6 +70,22 @@ Item {
         MusicPicker {
             id: trackPicker
             playlistId: root.playlist.isLocal ? root.playlist.id : ""
+        }
+
+        FileDialog {
+            id: m3uExportDialog
+            title: qsTr("Export M3U8 Playlist")
+            fileMode: FileDialog.SaveFile
+            defaultSuffix: "m3u8"
+            nameFilters: [qsTr("M3U8 Playlist (%1)").arg("*.m3u8"), qsTr("All files (*)")]
+            onAccepted: {
+                const result = Library.exportPlaylistM3u8(root.playlist.id, selectedFile)
+                if (result.ok) {
+                    UiState.toastRequested(qsTr("Saved to %1").arg(result.path))
+                } else {
+                    UiState.toastRequested(result.error.length > 0 ? result.error : qsTr("Could not export the playlist."))
+                }
+            }
         }
 
         hero: CollectionHero {
@@ -137,17 +154,31 @@ Item {
                     text: qsTr("Edit Rules")
                     onClicked: UiState.smartPlaylistRequested(root.playlist.id)
                 },
+                HeroButton {
+                    objectName: "exportM3uButton"
+                    visible: root.playlist.id.length > 0
+                    variant: TextButton.Tonal
+                    symbol: "file_save"
+                    text: qsTr("Export M3U8")
+                    enabled: Library.playlistSongs.count > 0
+                    onClicked: {
+                        m3uExportDialog.selectedFile = Library.suggestedM3u8Url(root.playlist.name)
+                        m3uExportDialog.open()
+                    }
+                },
                 // its own speed, curve, crossfade and silence skipping
                 TextButton {
                     objectName: "playlistProfileButton"
                     readonly property string collection: "playlist:" + root.playlist.id
+                    readonly property bool hasProfile: Profiles.revision >= 0 && Profiles.hasProfile(collection)
+                    readonly property string profileSummary: hasProfile ? Profiles.summary(collection) : ""
                     visible: root.playlist.id.length > 0
                     iconOnly: true
                     compactSize: playButton.iconOnly ? playButton.compactSize : 48
                     implicitHeight: compactSize
-                    variant: TextButton.Tonal
+                    variant: hasProfile ? TextButton.Filled : TextButton.Tonal
                     symbol: "tune"
-                    text: qsTr("Playback Profile")
+                    text: profileSummary.length > 0 ? qsTr("Playback Profile") + " — " + profileSummary : qsTr("Playback Profile")
                     tooltip: text
                     onClicked: UiState.playbackProfileRequested(collection, root.playlist.name)
                 }

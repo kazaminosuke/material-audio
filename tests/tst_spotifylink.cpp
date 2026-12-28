@@ -16,11 +16,15 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "library/YoutubeCards.h"
+#include "spotify/SpotifyJson.h"
 #include "spotify/SpotifyLink.h"
 #include "spotify/SpotifyTypes.h"
 
 #include "youtube/YouTubeMusicLink.h"
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QTest>
 
 using namespace swiftify;
@@ -255,6 +259,62 @@ private slots:
 
         // Then
         QVERIFY(!link);
+    }
+
+    void songAndAlbumExposeIndividualArtistItems()
+    {
+        Artist first {QStringLiteral("UCartist1"), QStringLiteral("DECO*27"), {}, QStringLiteral("youtube:artist:UCartist1")};
+        Artist second {QStringLiteral("UCartist2"), QStringLiteral("PinocchioP"), {}, QStringLiteral("youtube:artist:UCartist2")};
+        Artist unnamed {QStringLiteral("UCartist3"), QString(), {}, QStringLiteral("youtube:artist:UCartist3")};
+
+        Song song;
+        song.name = QStringLiteral("Collab");
+        song.artists = QStringLiteral("DECO*27, PinocchioP");
+        song.albumId = QStringLiteral("MPREb_collab");
+        song.albumName = QStringLiteral("Collab EP");
+        song.albumUri = QStringLiteral("youtube:album:MPREb_collab");
+        song.uri = QStringLiteral("youtube:track:abcdefghijk");
+        song.artistItems = {first, second, unnamed};
+
+        const QVariantList exposed = song.artistItemList();
+        QCOMPARE(exposed.size(), 2);
+        QCOMPARE(exposed.at(0).value<Artist>(), first);
+        QCOMPARE(exposed.at(1).value<Artist>(), second);
+
+        const Album destination = song.albumDestination();
+        QCOMPARE(destination.artistItems.size(), 3);
+        QCOMPARE(destination.artistItemList().size(), 2);
+        QCOMPARE(destination.artistItemList().at(1).value<Artist>(), second);
+
+        const QJsonObject ytCard {
+            {QStringLiteral("id"), QStringLiteral("MPREb_collab")},
+            {QStringLiteral("name"), QStringLiteral("Collab EP")},
+            {QStringLiteral("artists"), QStringLiteral("DECO*27, PinocchioP")},
+            {QStringLiteral("uri"), QStringLiteral("youtube:album:MPREb_collab")},
+            {QStringLiteral("artistItems"), QJsonArray {
+                QJsonObject {{QStringLiteral("id"), QStringLiteral("UCartist1")}, {QStringLiteral("name"), QStringLiteral("DECO*27")}},
+                QJsonObject {{QStringLiteral("id"), QStringLiteral("UCartist2")}, {QStringLiteral("name"), QStringLiteral("PinocchioP")}},
+            }},
+        };
+        const Album ytAlbum = youtubeAlbum(ytCard);
+        QCOMPARE(ytAlbum.artistItems.size(), 2);
+        QCOMPARE(ytAlbum.artistItems.at(0).uri, QStringLiteral("youtube:artist:UCartist1"));
+        QCOMPARE(ytAlbum.artistItems.at(1).name, QStringLiteral("PinocchioP"));
+
+        const QJsonObject spAlbumJson {
+            {QStringLiteral("id"), kId},
+            {QStringLiteral("uri"), QStringLiteral("spotify:album:") + kId},
+            {QStringLiteral("name"), QStringLiteral("Split")},
+            {QStringLiteral("artists"), QJsonArray {
+                QJsonObject {{QStringLiteral("id"), QStringLiteral("a1")}, {QStringLiteral("uri"), QStringLiteral("spotify:artist:a1")}, {QStringLiteral("name"), QStringLiteral("One")}},
+                QJsonObject {{QStringLiteral("id"), QStringLiteral("a2")}, {QStringLiteral("uri"), QStringLiteral("spotify:artist:a2")}, {QStringLiteral("name"), QStringLiteral("Two")}},
+            }},
+        };
+        const auto spAlbum = json::album(spAlbumJson);
+        QVERIFY(spAlbum);
+        QCOMPARE(spAlbum->artistItems.size(), 2);
+        QCOMPARE(spAlbum->artistItems.at(1).id, QStringLiteral("a2"));
+        QCOMPARE(spAlbum->artistItemList().at(1).value<Artist>().name, QStringLiteral("Two"));
     }
 };
 

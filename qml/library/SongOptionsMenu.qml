@@ -38,9 +38,69 @@ StyledMenu {
     readonly property bool saved: Library.savedRevision >= 0 && Library.isSaved(song.uri)
     property var editablePlaylists: []
     readonly property bool local: song.isLocalFile
+    readonly property var artistItems: song.artistItems
+    readonly property bool multipleArtists: !local && artistItems.length > 1
     readonly property bool canRemove: allowsPlaylistRemoval && removalPlaylistId.length > 0
                                      && Library.selectedPlaylistId === removalPlaylistId && Library.selectedPlaylistEditable
                                      && (!song.youtubeMusic || song.playlistOccurrenceKnown)
+
+    readonly property StyledMenu artistsMenu: StyledMenu {
+        id: artistsSubMenu
+        objectName: "songArtistsSubMenu"
+        title: qsTr("Go to Artist")
+
+        Instantiator {
+            model: root.artistItems
+
+            StyledMenuItem {
+                id: artistItem
+                required property var modelData
+                text: modelData.name
+                symbol: "person"
+                onTriggered: UiState.selectArtist(artistItem.modelData)
+            }
+
+            onObjectAdded: (index, object) => artistsSubMenu.insertItem(index, object as StyledMenuItem)
+            onObjectRemoved: (index, object) => artistsSubMenu.removeItem(object as StyledMenuItem)
+        }
+    }
+
+    function syncArtistsMenu() {
+        let existing = -1
+        for (let i = 0; i < count; ++i) {
+            if (menuAt(i) === artistsMenu) {
+                existing = i
+                break
+            }
+        }
+        if (multipleArtists && existing < 0) {
+            let at = count
+            for (let i = 0; i < count; ++i) {
+                if (itemAt(i) === singleArtistItem) {
+                    at = i + 1
+                    break
+                }
+            }
+            insertMenu(at, artistsMenu)
+            const entry = itemAt(at) as StyledMenuItem
+            if (entry) {
+                entry.objectName = "goToArtistSubMenuItem"
+                entry.symbol = "person"
+            }
+        } else if (!multipleArtists && existing >= 0) {
+            if (artistsMenu.visible) {
+                artistsMenu.close()
+            }
+            const stale = itemAt(existing)
+            if (stale) {
+                stale.objectName = ""
+            }
+            takeMenu(existing)
+        }
+    }
+
+    onMultipleArtistsChanged: syncArtistsMenu()
+    Component.onCompleted: syncArtistsMenu()
 
     Connections {
         target: Library
@@ -164,11 +224,19 @@ StyledMenu {
         onTriggered: UiState.goToAlbum(root.song)
     }
     StyledMenuItem {
-        visible: !root.local && root.song.artists.length > 0
+        id: singleArtistItem
+        objectName: "goToArtistItem"
+        visible: !root.local && !root.multipleArtists && (root.song.artists.length > 0 || root.artistItems.length > 0)
         height: visible ? implicitHeight : 0
         text: qsTr("Go to Artist")
         symbol: "person"
-        onTriggered: UiState.goToArtist(root.song)
+        onTriggered: {
+            if (root.artistItems.length === 1) {
+                UiState.selectArtist(root.artistItems[0])
+            } else {
+                UiState.goToArtist(root.song)
+            }
+        }
     }
     StyledMenuItem {
         visible: !root.local && root.song.shareUrl.length > 0

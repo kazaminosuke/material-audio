@@ -108,6 +108,20 @@ Item {
             spacing: 4
 
             ToolbarButton {
+                id: recognizeSong
+                objectName: "recognizeSongButton"
+                visible: Library.youtubeMusic || Session.libraryConnected
+                effect: ToolbarButton.Pop
+                size: root.buttonSize
+                iconSize: root.compact ? 20 : 26
+                shape: "sunny"
+                anchors.verticalCenter: parent.verticalCenter
+                symbol: "mic"
+                onClicked: UiState.songRecognitionRequested()
+                tooltip: qsTr("Recognize Song")
+            }
+
+            ToolbarButton {
                 id: overflow
                 effect: ToolbarButton.Spin
                 size: root.buttonSize
@@ -364,6 +378,13 @@ Item {
                 symbol: "open_in_new"
                 onTriggered: App.openUrl(root.playlistLink)
             }
+            StyledMenuItem {
+                visible: Library.selectedPlaylist.valid
+                height: visible ? implicitHeight : 0
+                text: qsTr("Playback Profile")
+                symbol: "tune"
+                onTriggered: UiState.playbackProfileRequested("playlist:" + Library.selectedPlaylist.id, Library.selectedPlaylist.name)
+            }
             StyledMenuSeparator {
                 visible: Library.selectedPlaylistEditable || Library.selectedPlaylist.isSmart
                 height: visible ? implicitHeight : 0
@@ -416,6 +437,21 @@ Item {
                     onTriggered: Library.togglePlaylistSortOrder(modelData.order)
                 }
             }
+        }
+    }
+
+    Loader {
+        id: songRecognitionDialog
+        active: false
+        sourceComponent: SongRecognitionDialog {}
+    }
+
+    Connections {
+        target: UiState
+        function onSongRecognitionRequested() {
+            songRecognitionDialog.active = true
+            const dialog = songRecognitionDialog.item as SongRecognitionDialog
+            dialog.open()
         }
     }
 }

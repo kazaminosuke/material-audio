@@ -52,6 +52,12 @@ void LibraryStore::initCollections()
     m_libraryArtists = new ArtistListModel(this);
     m_displayedPlaylists = new PlaylistListModel(this);
     m_playHistory = new SongListModel(this);
+    m_podcastShows = new PlaylistListModel(this);
+    m_podcastEpisodes = new SongListModel(this);
+    m_podcastEpisodes->setCollection(QStringLiteral("podcast:hub"), QStringLiteral("Podcasts"));
+    m_libraryPodcasts = new PlaylistListModel(this);
+    m_currentPodcastEpisodes = new SongListModel(this);
+    m_searchPodcasts = new PlaylistListModel(this);
     if (m_settings->saveSearchHistory()) m_recentSearches = m_settings->recentSearches();
     connect(this, &LibraryStore::destinationChanged, this, &LibraryStore::collectionStateChanged);
     connect(this, &LibraryStore::selectedPlaylistChanged, this, &LibraryStore::collectionStateChanged);
@@ -69,16 +75,33 @@ void LibraryStore::resetCollections()
     m_collectionWrites.clear();
     m_libraryAlbumList.clear();
     m_libraryArtistList.clear();
+    m_libraryPodcastList.clear();
+    m_podcastShowList.clear();
+    m_podcastEpisodeList.clear();
+    m_podcastsCursor.clear();
+    m_currentPodcastCursor.clear();
     m_hasLoadedLibraryAlbums = m_hasLoadedLibraryArtists = false;
+    m_hasLoadedPodcasts = m_hasLoadedLibraryPodcasts = false;
     setLoading(m_loadingLibraryAlbums, false);
     setLoading(m_loadingLibraryArtists, false);
     setLoading(m_loadingPlayHistory, false);
     setLoading(m_loadingArtistReleases, false);
     setLoading(m_playlistPagesLoading, false);
+    setLoading(m_loadingPodcasts, false);
+    setLoading(m_loadingMorePodcasts, false);
+    setLoading(m_loadingPodcast, false);
+    setLoading(m_loadingMorePodcastEpisodes, false);
+    m_podcastLoad.cancel();
     m_playHistory->clear();
+    m_podcastShows->setItems({});
+    m_podcastEpisodes->clear();
+    m_libraryPodcasts->setItems({});
+    m_currentPodcastEpisodes->clear();
+    if (m_searchPodcasts) m_searchPodcasts->setItems({});
     m_accountHandle.clear();
     refreshCollectionViews();
     emit collectionStateChanged();
+    emit podcastsStateChanged();
 }
 
 void LibraryStore::clearDetailCollectionState()
@@ -86,8 +109,11 @@ void LibraryStore::clearDetailCollectionState()
     m_albumSaved.reset();
     m_albumFacts.clear();
     m_artistSubscribed.reset();
+    m_podcastSaved.reset();
+    m_currentPodcastCursor.clear();
     m_artistInfo = {};
     emit collectionStateChanged();
+    emit podcastsStateChanged();
 }
 
 void LibraryStore::applyAlbumDetails(const QJsonObject &result)
@@ -103,16 +129,27 @@ void LibraryStore::applyAlbumDetails(const QJsonObject &result)
     const QString year = result.value(QStringLiteral("year")).toString().trimmed();
     if (!year.isEmpty() && year.size() <= 16) facts.append(year);
     m_albumFacts = facts.join(QStringLiteral("  •  "));
-    if (m_destination.page == Page::Album && m_destination.album.artists.isEmpty()) {
+    if (m_destination.page == Page::Album) {
+        QList<Artist> parsedArtists;
         QStringList names;
-        for (const QJsonValue &artist : result.value(QStringLiteral("artists")).toArray()) {
-            const QString name = artist.toObject().value(QStringLiteral("name")).toString();
-            if (!name.isEmpty()) names.append(name);
+        const QJsonArray artistArray = result.value(QStringLiteral("artistItems")).isArray()
+            ? result.value(QStringLiteral("artistItems")).toArray()
+            : result.value(QStringLiteral("artists")).toArray();
+        for (const QJsonValue &entry : artistArray) {
+            const Artist artist = youtubeArtistCard(entry.toObject());
+            if (!artist.name.isEmpty()) names.append(artist.name);
+            if (artist.isValid()) parsedArtists.append(artist);
         }
-        if (!names.isEmpty()) {
+        bool changed = false;
+        if (!parsedArtists.isEmpty() && m_destination.album.artistItems != parsedArtists) {
+            m_destination.album.artistItems = parsedArtists;
+            changed = true;
+        }
+        if (m_destination.album.artists.isEmpty() && !names.isEmpty()) {
             m_destination.album.artists = names.join(QStringLiteral(", "));
-            emit browseDetailsChanged();
+            changed = true;
         }
+        if (changed) emit browseDetailsChanged();
     }
     emit collectionStateChanged();
 }
@@ -187,6 +224,7 @@ QCoro::Task<> LibraryStore::runCollectionWrite(QString operation, QString id, bo
     emit collectionStateChanged();
     const bool album = operation.startsWith(QLatin1StringView("album"));
     const bool artist = operation.startsWith(QLatin1StringView("artist"));
+    const bool podcast = operation.startsWith(QLatin1StringView("podcast"));
     try {
         const QJsonObject result = co_await youtubePage({{QStringLiteral("operation"), operation},
                                                          {QStringLiteral("id"), id}});
@@ -201,6 +239,8 @@ QCoro::Task<> LibraryStore::runCollectionWrite(QString operation, QString id, bo
             m_albumSaved = desired;
         } else if (artist && m_destination.page == Page::Artist && m_destination.artist.id == id) {
             m_artistSubscribed = desired;
+        } else if (podcast && m_destination.page == Page::Podcast && m_destination.playlistId == id) {
+            m_podcastSaved = desired;
         }
         // the library lists are read again rather than edited here, so they show
         // the service's order and the change is confirmed by an independent read
@@ -214,6 +254,9 @@ QCoro::Task<> LibraryStore::runCollectionWrite(QString operation, QString id, bo
             if (page() == Page::Artists || !m_libraryArtistList.isEmpty()) {
                 detach(loadLibraryCollection(false, generation));
             }
+        } else if (podcast) {
+            m_hasLoadedLibraryPodcasts = false;
+            detach(loadLibraryPodcasts(generation));
         } else {
             detach(loadPlaylists());
         }
@@ -646,6 +689,229 @@ QCoro::Task<> LibraryStore::appendPlaylistPages(Playlist playlist, QJsonObject r
                         tr("Only part of the playlist could be loaded. %1").arg(error.message()));
         }
     }
+}
+
+// --- YouTube Music podcasts --------------------------------------------------------
+
+void LibraryStore::showPodcasts()
+{
+    cancelDetailLoads();
+    navigate({Page::Podcasts});
+    if (!m_youtubeMusic) return;
+    if (!m_hasLoadedPodcasts && !m_loadingPodcasts) {
+        detach(loadPodcastsHub(m_youtubeGeneration));
+    }
+    if (m_youtubeSignedIn && !m_hasLoadedLibraryPodcasts) {
+        detach(loadLibraryPodcasts(m_youtubeGeneration));
+    }
+}
+
+void LibraryStore::refreshPodcasts()
+{
+    if (!m_youtubeMusic || m_loadingPodcasts) return;
+    m_podcastsCursor.clear();
+    emit podcastsStateChanged();
+    detach(loadPodcastsHub(m_youtubeGeneration));
+    if (m_youtubeSignedIn) {
+        detach(loadLibraryPodcasts(m_youtubeGeneration));
+    }
+}
+
+void LibraryStore::loadMorePodcasts()
+{
+    if (!m_youtubeMusic || m_loadingPodcasts || m_loadingMorePodcasts || m_podcastsCursor.isEmpty()) return;
+    detach(loadPodcastsHub(m_youtubeGeneration, m_podcastsCursor));
+}
+
+QCoro::Task<> LibraryStore::loadPodcastsHub(quint64 generation, QString continuation)
+{
+    const QPointer<LibraryStore> owner(this);
+    const bool more = !continuation.isEmpty();
+    setLoading(more ? m_loadingMorePodcasts : m_loadingPodcasts, true);
+    try {
+        QJsonObject request {{QStringLiteral("operation"), QStringLiteral("podcasts")}};
+        if (more) request.insert(QStringLiteral("continuation"), continuation);
+        const QJsonObject result = co_await youtubePage(request);
+        if (!owner || generation != m_youtubeGeneration) co_return;
+
+        const QList<Playlist> incomingShows = youtubeCards<Playlist>(
+            result.value(QStringLiteral("shows")).toArray(), youtubePodcast);
+        const QList<Song> incomingEpisodes = youtubeSongs(result.value(QStringLiteral("episodes")).toArray());
+        if (!more) {
+            m_podcastShowList = incomingShows;
+            m_podcastEpisodeList = incomingEpisodes;
+        } else {
+            for (const Playlist &show : incomingShows) {
+                if (std::none_of(m_podcastShowList.cbegin(), m_podcastShowList.cend(),
+                                 [&](const Playlist &other) { return other.id == show.id; })) {
+                    m_podcastShowList.append(show);
+                }
+            }
+            for (const Song &ep : incomingEpisodes) {
+                if (std::none_of(m_podcastEpisodeList.cbegin(), m_podcastEpisodeList.cend(),
+                                 [&](const Song &other) { return other.uri == ep.uri; })) {
+                    m_podcastEpisodeList.append(ep);
+                }
+            }
+        }
+        m_podcastShows->setItems(m_podcastShowList);
+        m_podcastEpisodes->setSongs(m_podcastEpisodeList);
+        const QString next = result.value(QStringLiteral("continuation")).toString();
+        m_podcastsCursor = next != continuation ? next : QString {};
+        m_hasLoadedPodcasts = true;
+        setLoading(more ? m_loadingMorePodcasts : m_loadingPodcasts, false);
+        emit podcastsStateChanged();
+    } catch (const Cancelled &) {
+        if (owner) setLoading(more ? m_loadingMorePodcasts : m_loadingPodcasts, false);
+    } catch (const SpotifyError &error) {
+        if (!owner || generation != m_youtubeGeneration) co_return;
+        setLoading(more ? m_loadingMorePodcasts : m_loadingPodcasts, false);
+        reportError(QStringLiteral("Loading podcasts"), tr("Could not load podcasts. %1").arg(error.message()));
+    }
+}
+
+QCoro::Task<> LibraryStore::loadLibraryPodcasts(quint64 generation)
+{
+    const QPointer<LibraryStore> owner(this);
+    if (!m_youtubeSignedIn) co_return;
+    try {
+        const QJsonArray rows = co_await youtubePages(
+            {{QStringLiteral("operation"), QStringLiteral("libraryPodcasts")}}, {}, kCollectionPageLimit);
+        if (!owner || generation != m_youtubeGeneration) co_return;
+        m_libraryPodcastList = youtubeCards<Playlist>(rows, youtubePodcast);
+        m_hasLoadedLibraryPodcasts = true;
+        m_libraryPodcasts->setItems(m_libraryPodcastList);
+        if (m_destination.page == Page::Podcast && !m_destination.playlistId.isEmpty()) {
+            const bool saved = std::any_of(m_libraryPodcastList.cbegin(), m_libraryPodcastList.cend(),
+                                           [&](const Playlist &item) { return item.id == m_destination.playlistId; });
+            if (!m_podcastSaved.has_value() || *m_podcastSaved != saved) {
+                m_podcastSaved = saved;
+                emit collectionStateChanged();
+            }
+        }
+    } catch (const Cancelled &) {
+    } catch (const SpotifyError &error) {
+        if (!owner || generation != m_youtubeGeneration) co_return;
+        qCWarning(lcLibrary).noquote() << "loading library podcasts:" << error.message();
+    }
+}
+
+void LibraryStore::selectPodcast(const Playlist &podcast)
+{
+    if (podcast.id.isEmpty()) return;
+    cancelDetailLoads();
+    clearDetailCollectionState();
+    m_errors->clear();
+    Playlist target = podcast;
+    if (target.uri.isEmpty()) target.uri = QStringLiteral("youtube:podcast:") + target.id;
+    navigate({Page::Podcast, target.id, {}, {}, target});
+    m_currentPodcastEpisodes->setCollection(QStringLiteral("podcast:") + target.id, target.name);
+    m_currentPodcastEpisodes->clear();
+    if (m_youtubeSignedIn) {
+        m_podcastSaved = std::any_of(m_libraryPodcastList.cbegin(), m_libraryPodcastList.cend(),
+                                     [&](const Playlist &item) { return item.id == target.id; });
+        emit collectionStateChanged();
+    }
+    emit browseDetailsChanged();
+    setLoading(m_loadingPodcast, true);
+    detach(runPodcastLoad(target, m_podcastLoad.renew()));
+}
+
+void LibraryStore::selectPodcastById(const QString &id, const QString &title)
+{
+    if (id.isEmpty()) return;
+    Playlist podcast;
+    podcast.id = id;
+    podcast.uri = QStringLiteral("youtube:podcast:") + id;
+    podcast.name = title.isEmpty() ? tr("Podcast") : title;
+    selectPodcast(podcast);
+}
+
+void LibraryStore::loadMorePodcastEpisodes()
+{
+    if (m_destination.page != Page::Podcast || m_loadingPodcast || m_loadingMorePodcastEpisodes
+        || m_currentPodcastCursor.isEmpty()) {
+        return;
+    }
+    setLoading(m_loadingMorePodcastEpisodes, true);
+    detach(runPodcastLoad(m_destination.playlist, m_podcastLoad.renew(), m_currentPodcastCursor));
+}
+
+QCoro::Task<> LibraryStore::runPodcastLoad(Playlist podcast, CancelToken token, QString continuation)
+{
+    const QPointer<LibraryStore> owner(this);
+    const Destination target {Page::Podcast, podcast.id};
+    const bool more = !continuation.isEmpty();
+    try {
+        QJsonObject request {
+            {QStringLiteral("operation"), QStringLiteral("podcast")},
+            {QStringLiteral("id"), podcast.id},
+        };
+        if (more) request.insert(QStringLiteral("continuation"), continuation);
+        const QJsonObject result = co_await youtubePage(request, token);
+        if (!owner || isCancelled(token) || !(m_destination == target)) co_return;
+
+        if (!more) {
+            Playlist updated = m_destination.playlist;
+            const QString title = result.value(QStringLiteral("title")).toString().trimmed();
+            const QString ownerName = result.value(QStringLiteral("ownerName")).toString().trimmed();
+            const QString description = result.value(QStringLiteral("description")).toString().trimmed();
+            const QUrl cover(result.value(QStringLiteral("artworkURL")).toString());
+            if (!title.isEmpty()) updated.name = title;
+            if (!ownerName.isEmpty()) updated.ownerName = ownerName;
+            if (!description.isEmpty()) updated.description = description;
+            if (cover.isValid()) updated.artworkUrl = cover;
+            m_destination.playlist = updated;
+            m_currentPodcastEpisodes->setCollection(QStringLiteral("podcast:") + updated.id, updated.name);
+            if (m_youtubeSignedIn) {
+                const QJsonValue savedVal = result.value(QStringLiteral("saved"));
+                if (savedVal.isBool()) {
+                    m_podcastSaved = savedVal.toBool();
+                } else {
+                    m_podcastSaved = std::any_of(m_libraryPodcastList.cbegin(), m_libraryPodcastList.cend(),
+                                                 [&](const Playlist &item) { return item.id == updated.id; });
+                }
+            }
+            emit browseDetailsChanged();
+            emit collectionStateChanged();
+        }
+
+        const QList<Song> rows = youtubeSongs(result.value(QStringLiteral("items")).toArray());
+        if (!more) {
+            m_currentPodcastEpisodes->setSongs(rows);
+        } else {
+            QList<Song> merged = m_currentPodcastEpisodes->songs();
+            for (const Song &ep : rows) {
+                if (std::none_of(merged.cbegin(), merged.cend(), [&](const Song &other) { return other.uri == ep.uri; })) {
+                    merged.append(ep);
+                }
+            }
+            m_currentPodcastEpisodes->setSongs(merged);
+        }
+
+        const QString next = result.value(QStringLiteral("continuation")).toString();
+        m_currentPodcastCursor = next != continuation ? next : QString {};
+        setLoading(more ? m_loadingMorePodcastEpisodes : m_loadingPodcast, false);
+        emit podcastsStateChanged();
+    } catch (const Cancelled &) {
+        if (owner && !isCancelled(token)) setLoading(more ? m_loadingMorePodcastEpisodes : m_loadingPodcast, false);
+    } catch (const SpotifyError &error) {
+        if (!owner || isCancelled(token)) co_return;
+        setLoading(more ? m_loadingMorePodcastEpisodes : m_loadingPodcast, false);
+        if (m_destination == target) {
+            reportError(QStringLiteral("Loading podcast"), tr("Could not load this podcast. %1").arg(error.message()));
+        }
+    }
+    if (owner) m_podcastLoad.finish(token);
+}
+
+void LibraryStore::toggleCurrentPodcastSaved()
+{
+    if (!m_youtubeSignedIn || m_destination.page != Page::Podcast || !m_podcastSaved) return;
+    const QString id = m_destination.playlistId;
+    if (id.isEmpty() || m_collectionWrites.contains(id)) return;
+    detach(runCollectionWrite(*m_podcastSaved ? QStringLiteral("podcastUnsave") : QStringLiteral("podcastSave"),
+                              id, !*m_podcastSaved, m_youtubeGeneration));
 }
 
 } // namespace swiftify

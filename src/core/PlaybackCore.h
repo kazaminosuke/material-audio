@@ -106,6 +106,14 @@ public:
         throwIfCancelled(token);
         co_return QByteArray{};
     }
+    /// identifies a song from transient mono f32 PCM samples (at sampleRate Hz),
+    /// returning normalized JSON {matched, title, artist, coverUrl, shareUrl, query, retryMs?}.
+    virtual QCoro::Task<QString> recognizeAudio(QList<float> /*samples*/, quint32 /*sampleRate*/,
+                                                QString /*locale*/, CancelToken token)
+    {
+        throwIfCancelled(token);
+        co_return QStringLiteral(R"({"matched":false})");
+    }
     virtual QCoro::Task<QString> lyricsJson(QString spotifyUri) = 0;
     /// a playlist's songs read through the session, shaped like the web api's
     /// items page. the web api only gives the songs of the person's own and

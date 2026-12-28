@@ -19,6 +19,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import Swiftify
 
 // My Playlists, or the pinned ones (PlaylistGridView / PinnedPlaylistsView):
@@ -48,8 +49,33 @@ GridView {
     readonly property int columns: Math.max(1, Math.floor(available / 200))
     readonly property real tile: Math.max(100, available / columns - 20)
     property playlist menuPlaylist
+    property bool awaitingM3uImport: false
+    property string exportingPlaylistId
     readonly property bool canDelete: local || smart || menuPlaylist.isSmart || (Library.youtubeMusic && Library.youtubeSignedIn
         && Library.canEditPlaylist(menuPlaylist))
+
+    function showM3uImportToast(result) {
+        if (!result.ok) {
+            UiState.toastRequested(result.error.length > 0 ? result.error : qsTr("Could not import the playlist."))
+            return
+        }
+        if (result.unmatched > 0) {
+            UiState.toastRequested(qsTr("Imported %1 songs into “%2” (%3 unmatched)")
+                .arg(result.imported).arg(result.playlistName).arg(result.unmatched))
+        } else {
+            UiState.toastRequested(qsTr("Imported %1 songs into “%2”")
+                .arg(result.imported).arg(result.playlistName))
+        }
+    }
+
+    Connections {
+        target: Library
+        function onM3uImportFinished(result) {
+            if (!root.awaitingM3uImport) return
+            root.awaitingM3uImport = false
+            root.showM3uImportToast(result)
+        }
+    }
 
     leftMargin: margin - 10
     rightMargin: margin - 10
@@ -130,24 +156,66 @@ GridView {
             anchors.right: parent.right
             anchors.rightMargin: 10
             y: 32 - height / 2
-            visible: root.local && LocalFiles.sources.length > 0
-            spacing: 4
+            visible: !root.smart && !root.pinnedOnly
+            spacing: 6
 
             IconButton {
                 objectName: "rescanButton"
                 anchors.verticalCenter: parent.verticalCenter
+                visible: root.local && LocalFiles.sources.length > 0
                 symbol: "refresh"
                 tooltip: LocalFiles.scanning ? qsTr("Looking…") : qsTr("Look Again")
                 enabled: !LocalFiles.scanning
                 onClicked: LocalFiles.rescan()
             }
             TextButton {
+                objectName: "importM3uButton"
+                anchors.verticalCenter: parent.verticalCenter
+                variant: TextButton.Tonal
+                symbol: "upload_file"
+                text: qsTr("Import M3U")
+                onClicked: m3uImportDialog.open()
+            }
+            TextButton {
                 objectName: "addFolderButton"
                 anchors.verticalCenter: parent.verticalCenter
+                visible: root.local && LocalFiles.sources.length > 0
                 variant: TextButton.Tonal
                 symbol: "create_new_folder"
                 text: qsTr("Add Folder")
                 onClicked: picker.item.pickFolder()
+            }
+        }
+    }
+
+    FileDialog {
+        id: m3uImportDialog
+        title: qsTr("Import M3U Playlist")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("Playlists (%1)").arg("*.m3u *.m3u8"), qsTr("All files (*)")]
+        onAccepted: {
+            const result = Library.importM3uPlaylist(selectedFile, root.local)
+            if (result.pending) {
+                root.awaitingM3uImport = true
+                UiState.toastRequested(qsTr("Importing “%1”…").arg(result.playlistName))
+            } else {
+                root.showM3uImportToast(result)
+            }
+        }
+    }
+
+    FileDialog {
+        id: m3uExportDialog
+        title: qsTr("Export M3U8 Playlist")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "m3u8"
+        nameFilters: [qsTr("M3U8 Playlist (%1)").arg("*.m3u8"), qsTr("All files (*)")]
+        onAccepted: {
+            const result = Library.exportPlaylistM3u8(root.exportingPlaylistId, selectedFile)
+            if (result.ok) {
+                UiState.toastRequested(qsTr("Saved to %1").arg(result.path))
+            } else {
+                UiState.toastRequested(result.error.length > 0 ? result.error : qsTr("Could not export the playlist."))
             }
         }
     }
@@ -336,6 +404,17 @@ GridView {
                 text: qsTr("Edit Rules")
                 symbol: "edit"
                 onTriggered: UiState.smartPlaylistRequested(root.menuPlaylist.id)
+            }
+            StyledMenuItem {
+                visible: root.menuPlaylist.isLocal || root.menuPlaylist.isSmart
+                height: visible ? implicitHeight : 0
+                text: qsTr("Export M3U8")
+                symbol: "file_save"
+                onTriggered: {
+                    root.exportingPlaylistId = root.menuPlaylist.id
+                    m3uExportDialog.selectedFile = Library.suggestedM3u8Url(root.menuPlaylist.name)
+                    m3uExportDialog.open()
+                }
             }
             // spotify's are deleted from their own page, a local one from
             // here too: nothing else lists it

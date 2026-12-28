@@ -379,6 +379,19 @@ QCoro::Task<QByteArray> RustCore::hear(QString song, CancelToken token)
     co_return QByteArray::fromBase64(heard);
 }
 
+QCoro::Task<QString> RustCore::recognizeAudio(QList<float> samples, quint32 sampleRate, QString locale,
+                                              CancelToken token)
+{
+    const QByteArray encodedLocale = locale.toUtf8();
+    co_return co_await request(
+        [&](quint64 id) {
+            swiftify_core_recognize_audio(m_core, id, samples.isEmpty() ? nullptr : samples.constData(),
+                                          size_t(samples.size()), sampleRate,
+                                          encodedLocale.isEmpty() ? nullptr : encodedLocale.constData());
+        },
+        std::move(token));
+}
+
 QCoro::Task<> RustCore::setYoutubeSession(QByteArray payload)
 {
     co_await request([&](quint64 id) {

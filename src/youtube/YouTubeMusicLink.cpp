@@ -17,12 +17,14 @@ std::optional<YouTubeMusicLink> checkedLink(Kind kind, const QString &id)
     static const QRegularExpression album(QStringLiteral(R"(\AMPRE[A-Za-z0-9_-]{2,188}\z)"));
     static const QRegularExpression artist(QStringLiteral(R"(\AUC[A-Za-z0-9_-]{22}\z)"));
     static const QRegularExpression playlist(QStringLiteral(R"(\A[A-Za-z0-9_-]{2,192}\z)"));
+    static const QRegularExpression podcast(QStringLiteral(R"(\AMPSP[A-Za-z0-9_-]{2,188}\z)"));
     const QRegularExpression *pattern = &track;
     switch (kind) {
     case Kind::Track: break;
     case Kind::Album: pattern = &album; break;
     case Kind::Artist: pattern = &artist; break;
     case Kind::Playlist: pattern = &playlist; break;
+    case Kind::Podcast: pattern = &podcast; break;
     }
     if (!pattern->match(id).hasMatch()) return std::nullopt;
     return YouTubeMusicLink{kind, id};
@@ -38,6 +40,7 @@ std::optional<YouTubeMusicLink> typedLink(QStringView input)
     if (type == u"playlist") return checkedLink(Kind::Playlist, id);
     if (type == u"album") return checkedLink(Kind::Album, id);
     if (type == u"artist") return checkedLink(Kind::Artist, id);
+    if (type == u"podcast") return checkedLink(Kind::Podcast, id);
     return std::nullopt;
 }
 
@@ -79,6 +82,7 @@ std::optional<YouTubeMusicLink> parseYouTubeMusicLink(const QString &input)
         const auto id = path.mid(8);
         if (id.startsWith(QLatin1StringView("UC"))) return checkedLink(Kind::Artist, id);
         if (id.startsWith(QLatin1StringView("MPRE"))) return checkedLink(Kind::Album, id);
+        if (id.startsWith(QLatin1StringView("MPSP"))) return checkedLink(Kind::Podcast, id);
         if (id.startsWith(QLatin1StringView("VL"))) return checkedLink(Kind::Playlist, id);
     }
     return std::nullopt;
@@ -97,6 +101,7 @@ QString youtubeMusicShareLink(YouTubeMusicLink::Kind kind, const QString &id)
         if (listId.isEmpty()) return {};
         return origin + QStringLiteral("/playlist?list=") + listId;
     }
+    case Kind::Podcast: return origin + QStringLiteral("/browse/") + id;
     }
     return {};
 }

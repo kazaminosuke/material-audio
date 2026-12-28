@@ -134,6 +134,17 @@ Item {
                 onClicked: Library.showPlayHistory()
             }
             NavigationItem {
+                objectName: "podcastsNavItem"
+                width: parent.width
+                compact: root.rail
+                visible: Library.youtubeMusic
+                text: qsTr("Podcasts")
+                iconShape: "bun"
+                symbol: "podcasts"
+                selected: root.isSelected(Library.Page.Podcasts) || root.isSelected(Library.Page.Podcast)
+                onClicked: Library.showPodcasts()
+            }
+            NavigationItem {
                 width: parent.width
                 compact: root.rail
                 text: qsTr("Local Files")
@@ -384,6 +395,13 @@ Item {
                     }
                     Library.togglePinned(root.menuPlaylist)
                 }
+            }
+            StyledMenuItem {
+                visible: root.menuPlaylist.id.length > 0
+                height: visible ? implicitHeight : 0
+                text: qsTr("Playback Profile")
+                symbol: "tune"
+                onTriggered: UiState.playbackProfileRequested("playlist:" + root.menuPlaylist.id, root.menuPlaylist.name)
             }
             StyledMenuSeparator {
                 visible: root.menuPlaylistEditable

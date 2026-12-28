@@ -23,6 +23,7 @@
 #include <QMetaType>
 #include <QString>
 #include <QUrl>
+#include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
 namespace swiftify {
@@ -55,6 +56,7 @@ struct Album {
     Q_PROPERTY(QString id MEMBER id FINAL)
     Q_PROPERTY(QString name MEMBER name FINAL)
     Q_PROPERTY(QString artists MEMBER artists FINAL)
+    Q_PROPERTY(QVariantList artistItems READ artistItemList FINAL)
     Q_PROPERTY(QUrl artworkUrl MEMBER artworkUrl FINAL)
     Q_PROPERTY(QString releaseDate MEMBER releaseDate FINAL)
     Q_PROPERTY(int songCount MEMBER songCount FINAL)
@@ -69,8 +71,10 @@ public:
     QString releaseDate;
     int songCount = 0;
     QString uri;
+    QList<Artist> artistItems;
 
     bool isValid() const { return !id.isEmpty(); }
+    QVariantList artistItemList() const;
     bool operator==(const Album &) const = default;
 };
 
@@ -82,6 +86,7 @@ struct Song {
     Q_PROPERTY(quint64 instanceId MEMBER instanceId FINAL)
     Q_PROPERTY(QString name MEMBER name FINAL)
     Q_PROPERTY(QString artists MEMBER artists FINAL)
+    Q_PROPERTY(QVariantList artistItems READ artistItemList FINAL)
     Q_PROPERTY(QString albumName MEMBER albumName FINAL)
     Q_PROPERTY(QUrl artworkUrl MEMBER artworkUrl FINAL)
     Q_PROPERTY(QString uri MEMBER uri FINAL)
@@ -140,6 +145,7 @@ public:
     /// the album to open from this song, when spotify told us enough
     Album albumDestination() const;
     Artist primaryArtist() const { return artistItems.isEmpty() ? Artist {} : artistItems.first(); }
+    QVariantList artistItemList() const;
     /// a copy that counts as a new occurrence
     Song freshInstance() const;
 

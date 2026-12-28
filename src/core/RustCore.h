@@ -68,6 +68,8 @@ public:
     QCoro::Task<QString> youtubeRequest(QString json, CancelToken token) override;
     QCoro::Task<QByteArray> youtubeRequestBytes(QByteArray json, CancelToken token) override;
     QCoro::Task<QByteArray> hear(QString song, CancelToken token) override;
+    QCoro::Task<QString> recognizeAudio(QList<float> samples, quint32 sampleRate, QString locale,
+                                        CancelToken token) override;
     QCoro::Task<> setYoutubeSession(QByteArray json);
     /// One operation of lastfm.rs. Fails with its word for what went wrong.
     QCoro::Task<QByteArray> lastfmRequest(QByteArray json);

@@ -25,6 +25,7 @@
 #include "app/Settings.h"
 #include "artwork/ArtworkCache.h"
 #include "audio/AudioShaping.h"
+#include "audio/SongRecognizer.h"
 #include "playback/PlaybackProfiles.h"
 #include "library/ArtistInfo.h"
 #include "stats/HistoryPause.h"
@@ -92,6 +93,7 @@ struct ViewRig {
     PlaybackController player;
     DiscordPresence discord {&player, &settings};
     LibraryStore library;
+    SongRecognizer songRecognizer {&core, &player, &library};
     AudioShaping sound {&core, &settings, &session};
     PlaybackProfiles profiles {&settings, &sound, &player, &core};
     // nothing is asked of Wikimedia: the setting starts off
@@ -123,7 +125,7 @@ struct ViewRig {
     PlayHistory listeningHistory {QString {}};
     PlayTracker listeningTracker {&player, &listeningHistory};
     LyricsSearch lyricsSearch {&player, &localFiles, &listeningHistory, directory.filePath(QStringLiteral("lyrics"))};
-    StatsStore stats {&settings, &session, &network, &listeningHistory, &listeningTracker};
+    StatsStore stats {&settings, &session, &listeningHistory, &listeningTracker};
     FakeLastFm lastFmService;
     LastFm lastFm {lastFmService.send(), lastFmService.vault(), &settings, directory.path()};
     SmartPlaylists smartPlaylists {&listeningHistory, &localFiles, directory.filePath(QStringLiteral("smart.json"))};

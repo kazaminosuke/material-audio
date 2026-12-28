@@ -256,7 +256,23 @@ private slots:
         const auto stats = rig.show(QStringLiteral("StatsView"));
         QVERIFY(stats);
         const auto part = [&stats](const char *name) { return stats->findChild<QQuickItem *>(QLatin1StringView(name)); };
+        auto *sourcePicker = part("statsSourcePicker");
+        QVERIFY(sourcePicker);
+        QCOMPARE(rig.stats.source(), QStringLiteral("local"));
+        QCOMPARE(sourcePicker->property("currentIndex").toInt(), 0);
+        // When "This PC" is selected, only local content shows (never Last.fm)
+        QVERIFY(part("localEmptyState") && part("localEmptyState")->isVisible());
+        QVERIFY(part("lastFmSection") && !part("lastFmSection")->isVisible());
+        QVERIFY(part("lastFmConnectCard") && !part("lastFmConnectCard")->isVisible());
+
+        // Switching to Last.fm shows only the Last.fm section
+        QVERIFY(QMetaObject::invokeMethod(sourcePicker, "activated", Q_ARG(int, 1)));
+        QCOMPARE(rig.stats.source(), QStringLiteral("lastfm"));
+        QCOMPARE(sourcePicker->property("currentIndex").toInt(), 1);
         QTRY_COMPARE(rig.lastFm.stats().value(QStringLiteral("total")).toInt(), 1234);
+        QTRY_VERIFY(part("lastFmSection")->isVisible());
+        QVERIFY(!part("localEmptyState")->isVisible());
+        QVERIFY(!part("lastFmConnectCard")->isVisible());
         QTRY_VERIFY(part("lastFmTotalPlays"));
         QTRY_VERIFY(part("lastFmTotalPlays")->isVisible());
         // a figure the profile hides is left out, not shown as none
@@ -264,14 +280,30 @@ private slots:
         QVERIFY(part("lastFmTracks")->isVisible());
         QVERIFY(part("lastFmArtists")->isVisible());
         QVERIFY(!part("lastFmAlbums")->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(part("lastFmJump"), "clicked"));
-        QVERIFY(stats->property("contentY").toReal() >= 0);
         if (!frame.isEmpty()) {
             Rig::settle();
             rig.render().save(frame + QStringLiteral(".stats.png"));
         }
+
+        // Disconnecting shows the inline connect guidance card and opens Account settings
         rig.lastFm.disconnectAccount(true);
         QTRY_VERIFY(!part("lastFmSection")->isVisible());
+        QTRY_VERIFY(part("lastFmConnectCard")->isVisible());
+        auto *openSettings = part("lastFmOpenSettings");
+        QVERIFY(openSettings && openSettings->isVisible());
+        auto *ui = rig.engine.singletonInstance<QObject *>("Swiftify", "UiState");
+        QVERIFY(ui);
+        ui->setProperty("settingsPage", QStringLiteral("playback"));
+        QSignalSpy askedSettings(ui, SIGNAL(settingsRequested()));
+        QVERIFY(QMetaObject::invokeMethod(openSettings, "clicked"));
+        QCOMPARE(askedSettings.count(), 1);
+        QCOMPARE(ui->property("settingsPage").toString(), QStringLiteral("account"));
+
+        // Switching back to This PC hides the Last.fm card and shows local stats again
+        QVERIFY(QMetaObject::invokeMethod(sourcePicker, "activated", Q_ARG(int, 0)));
+        QCOMPARE(rig.stats.source(), QStringLiteral("local"));
+        QTRY_VERIFY(!part("lastFmConnectCard")->isVisible());
+        QVERIFY(part("localEmptyState")->isVisible());
     }
 
     void russianSleepTimerLabelsFitTheirSegments()
@@ -5753,7 +5785,8 @@ private slots:
             QVERIFY(end);
             auto *note = end->findChild<QQuickItem *>(QStringLiteral("lyricRest"));
             QVERIFY(note && note->isVisible());
-            QCOMPARE(note->property("text").toString(), QStringLiteral("♪"));
+            QCOMPARE(note->property("dotCount").toInt(), 3);
+            QCOMPARE(note->findChildren<QQuickItem *>(QStringLiteral("lyricRestDot")).size(), 3);
             QVERIFY(note->implicitWidth() > 0 && note->implicitHeight() > 0);
             QVERIFY(!end->findChild<QQuickItem *>(QStringLiteral("lyricText"))->isVisible());
             QVERIFY(!first->findChild<QQuickItem *>(QStringLiteral("lyricRest"))->isVisible());

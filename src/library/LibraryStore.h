@@ -33,6 +33,7 @@
 #include <QObject>
 #include <QSet>
 #include <QStringList>
+#include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
 #include <optional>
@@ -164,6 +165,7 @@ class LibraryStore : public QObject {
     Q_PROPERTY(swiftify::AlbumListModel *searchAlbums READ searchAlbums CONSTANT FINAL)
     Q_PROPERTY(swiftify::ArtistListModel *searchArtists READ searchArtists CONSTANT FINAL)
     Q_PROPERTY(swiftify::PlaylistListModel *searchPlaylists READ searchPlaylists CONSTANT FINAL)
+    Q_PROPERTY(swiftify::PlaylistListModel *searchPodcasts READ searchPodcasts CONSTANT FINAL)
     Q_PROPERTY(bool hasSearchResults READ hasSearchResults NOTIFY searchChanged FINAL)
     Q_PROPERTY(swiftify::SongListModel *searchHistory READ searchHistory CONSTANT FINAL)
     /// the first eight, which is what the search page shows
@@ -208,15 +210,30 @@ class LibraryStore : public QObject {
     Q_PROPERTY(QStringList recentSearches READ recentSearches NOTIFY recentSearchesChanged FINAL)
     Q_PROPERTY(QString accountHandle READ accountHandle NOTIFY profileChanged FINAL)
 
+    // YouTube Music podcasts (LibraryCollections.cpp)
+    Q_PROPERTY(swiftify::Playlist currentPodcast READ currentPodcast NOTIFY browseDetailsChanged FINAL)
+    Q_PROPERTY(swiftify::PlaylistListModel *podcastShows READ podcastShows CONSTANT FINAL)
+    Q_PROPERTY(swiftify::SongListModel *podcastEpisodes READ podcastEpisodes CONSTANT FINAL)
+    Q_PROPERTY(swiftify::PlaylistListModel *libraryPodcasts READ libraryPodcasts CONSTANT FINAL)
+    Q_PROPERTY(swiftify::SongListModel *currentPodcastEpisodes READ currentPodcastEpisodes CONSTANT FINAL)
+    Q_PROPERTY(bool loadingPodcasts READ isLoadingPodcasts NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(bool loadingMorePodcasts READ isLoadingMorePodcasts NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(bool podcastsHasMore READ podcastsHasMore NOTIFY podcastsStateChanged FINAL)
+    Q_PROPERTY(bool loadingPodcast READ isLoadingPodcast NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(bool loadingMorePodcastEpisodes READ isLoadingMorePodcastEpisodes NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(bool currentPodcastHasMore READ currentPodcastHasMore NOTIFY podcastsStateChanged FINAL)
+    Q_PROPERTY(bool currentPodcastSaveKnown READ currentPodcastSaveKnown NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool currentPodcastSaved READ currentPodcastSaved NOTIFY collectionStateChanged FINAL)
+
 public:
     /// LocalFiles is the grid of playlists made on this computer, opening on
     /// LocalTracks, every music file of the person's own as a list
     enum class Page { Home, Search, Songs, Playlists, PinnedPlaylists, Playlist, Album, Artist, LocalFiles, LocalTracks, Stats,
-                      Albums, Artists, History, SmartPlaylists };
+                      Albums, Artists, History, SmartPlaylists, Podcasts, Podcast };
     Q_ENUM(Page)
     enum class SortOrder { Playlist, Title, Artist, Album, Duration };
     Q_ENUM(SortOrder)
-    enum class SearchFilter { All, Songs, Albums, Artists, Playlists };
+    enum class SearchFilter { All, Songs, Albums, Artists, Playlists, Podcasts, Episodes };
     Q_ENUM(SearchFilter)
 
     LibraryStore(SpotifySession *session, Settings *settings, ErrorCenter *errors, QObject *parent = nullptr,
@@ -304,6 +321,7 @@ public:
     AlbumListModel *searchAlbums() const { return m_searchAlbums; }
     ArtistListModel *searchArtists() const { return m_searchArtists; }
     PlaylistListModel *searchPlaylists() const { return m_searchPlaylists; }
+    PlaylistListModel *searchPodcasts() const { return m_searchPodcasts; }
     bool hasSearchResults() const;
     SongListModel *searchHistory() const { return m_searchHistory; }
     SongListModel *searchHistoryPreview() const { return m_searchHistoryPreview; }
@@ -353,6 +371,29 @@ public:
     bool isLoadingPlayHistory() const { return m_loadingPlayHistory; }
     QStringList recentSearches() const { return m_recentSearches; }
     QString accountHandle() const { return m_accountHandle; }
+
+    // --- YouTube Music podcasts (LibraryCollections.cpp) ----------------------------
+    Playlist currentPodcast() const { return m_destination.page == Page::Podcast ? m_destination.playlist : Playlist {}; }
+    PlaylistListModel *podcastShows() const { return m_podcastShows; }
+    SongListModel *podcastEpisodes() const { return m_podcastEpisodes; }
+    PlaylistListModel *libraryPodcasts() const { return m_libraryPodcasts; }
+    SongListModel *currentPodcastEpisodes() const { return m_currentPodcastEpisodes; }
+    bool isLoadingPodcasts() const { return m_loadingPodcasts; }
+    bool isLoadingMorePodcasts() const { return m_loadingMorePodcasts; }
+    bool podcastsHasMore() const { return !m_podcastsCursor.isEmpty(); }
+    bool isLoadingPodcast() const { return m_loadingPodcast; }
+    bool isLoadingMorePodcastEpisodes() const { return m_loadingMorePodcastEpisodes; }
+    bool currentPodcastHasMore() const { return !m_currentPodcastCursor.isEmpty(); }
+    bool currentPodcastSaveKnown() const { return m_youtubeSignedIn && m_destination.page == Page::Podcast && m_podcastSaved.has_value(); }
+    bool currentPodcastSaved() const { return m_podcastSaved.value_or(false); }
+
+    Q_INVOKABLE void showPodcasts();
+    Q_INVOKABLE void refreshPodcasts();
+    Q_INVOKABLE void loadMorePodcasts();
+    Q_INVOKABLE void selectPodcast(const swiftify::Playlist &podcast);
+    Q_INVOKABLE void selectPodcastById(const QString &id, const QString &title = {});
+    Q_INVOKABLE void loadMorePodcastEpisodes();
+    Q_INVOKABLE void toggleCurrentPodcastSaved();
 
     Q_INVOKABLE void toggleCurrentAlbumSaved();
     Q_INVOKABLE void toggleSelectedPlaylistSaved();
@@ -433,6 +474,16 @@ public:
     /// one. reports through playlistSaveFinished.
     Q_INVOKABLE void saveLocalPlaylist(bool isNew, const QString &name, const QString &description,
                                        const QByteArray &coverJpeg, const QVariant &firstSong);
+    /// imports an `.m3u` / `.m3u8` file into a new playlist, matching local
+    /// paths strictly against already-indexed tracks. returns a map with `ok`,
+    /// `pending`, `imported`, `unmatched`, `total`, `playlistName`,
+    /// `playlistId`, `error`. async remote imports finish via `m3uImportFinished`.
+    Q_INVOKABLE QVariantMap importM3uPlaylist(const QUrl &fileUrl, bool localOnly = false);
+    /// exports a playlist (or the open one when `playlistId` is empty) to UTF-8
+    /// M3U8. returns `ok`, `exported`, `skipped`, `path`, `error`.
+    Q_INVOKABLE QVariantMap exportPlaylistM3u8(const QString &playlistId, const QUrl &destinationUrl) const;
+    /// suggested destination URL (`<Downloads>/<name>.m3u8`) for save dialogs
+    Q_INVOKABLE QUrl suggestedM3u8Url(const QString &playlistName) const;
 
     /// what a library login runs before it counts as done
     QCoro::Task<> loadInitialLibrary();
@@ -455,10 +506,12 @@ signals:
     void savedSongTotalChanged();
     void loadingChanged();
     void playlistSaveFinished(bool ok);
+    void m3uImportFinished(const QVariantMap &result);
     void playlistDeleted(const QString &id);
     void collectionStateChanged();
     void collectionViewChanged();
     void recentSearchesChanged();
+    void podcastsStateChanged();
 
 private:
     struct YoutubeRadio {
@@ -536,9 +589,14 @@ private:
     void queueAutoplayCheck();
     void checkAutoplay();
     bool canRefillAutoplay() const;
+    bool usesRadioAutoplay() const;
+    bool hasLibraryAutoplayCandidates() const;
     QList<Song> chooseAutoplaySongs() const;
-    QJsonObject nextAutoplaySource();
+    QList<Song> filterAutoplayRadioTracks(const QList<Song> &candidates, QSet<QString> &seenTracks) const;
+    QJsonObject nextAutoplaySource() const;
     QCoro::Task<> loadAutoplay(quint64 revision, CancelToken token);
+    QCoro::Task<bool> loadAutoplayRadio(quint64 revision, CancelToken token);
+    QCoro::Task<> loadAutoplayLibrary(quint64 revision, CancelToken token);
     void stopYoutubeRadio();
     void refillYoutubeRadio();
     QCoro::Task<> runYoutubeRadio(YoutubeRadio radio, quint64 currentSongInstance, CancelToken token);
@@ -573,6 +631,8 @@ private:
     void removeDeletedPlaylist(const Playlist &playlist);
     QCoro::Task<> runSaveYoutubePlaylist(bool isNew, Playlist target, QString name,
                                          QString description, QString privacy);
+    QCoro::Task<> runImportYoutubeM3u(QString playlistName, QStringList videoUris, int initialUnmatched);
+    QCoro::Task<> runImportSpotifyM3u(QString playlistName, QStringList trackUris, int initialUnmatched);
     QCoro::Task<bool> uploadCover(Playlist playlist, QByteArray jpeg);
 
     // YouTube Music collections (LibraryCollections.cpp)
@@ -594,6 +654,9 @@ private:
     void recordRecentSearch(const QString &term);
     QCoro::Task<> runCollectionWrite(QString operation, QString id, bool desired, quint64 generation);
     QCoro::Task<> loadLibraryCollection(bool albums, quint64 generation);
+    QCoro::Task<> loadPodcastsHub(quint64 generation, QString continuation = {});
+    QCoro::Task<> loadLibraryPodcasts(quint64 generation);
+    QCoro::Task<> runPodcastLoad(Playlist podcast, CancelToken token, QString continuation = {});
     QCoro::Task<> loadPlayHistory(quint64 generation);
     QCoro::Task<> runArtistReleases(Artist artist, ArtistInfo info, quint64 generation);
     QCoro::Task<> loadYoutubeAccount(quint64 generation);
@@ -715,6 +778,11 @@ private:
         QList<Song> pool;
         QStringList recent;
         QSet<QString> sources;
+        QString radioSeed;
+        QString radioContinuation;
+        QSet<QString> radioUsedCursors;
+        QSet<QString> radioSeenTracks;
+        int radioFailures = 0;
     } m_autoplay;
     bool m_autoplayCheckQueued = false;
     TaskSlot m_playlistCountLoad;
@@ -744,6 +812,25 @@ private:
     bool m_loadingPlayHistory = false;
     QStringList m_recentSearches;
     QString m_accountHandle;
+
+    PlaylistListModel *m_podcastShows = nullptr;
+    SongListModel *m_podcastEpisodes = nullptr;
+    PlaylistListModel *m_libraryPodcasts = nullptr;
+    SongListModel *m_currentPodcastEpisodes = nullptr;
+    PlaylistListModel *m_searchPodcasts = nullptr;
+    QList<Playlist> m_podcastShowList;
+    QList<Song> m_podcastEpisodeList;
+    QList<Playlist> m_libraryPodcastList;
+    QString m_podcastsCursor;
+    QString m_currentPodcastCursor;
+    std::optional<bool> m_podcastSaved;
+    bool m_hasLoadedPodcasts = false;
+    bool m_hasLoadedLibraryPodcasts = false;
+    bool m_loadingPodcasts = false;
+    bool m_loadingMorePodcasts = false;
+    bool m_loadingPodcast = false;
+    bool m_loadingMorePodcastEpisodes = false;
+    TaskSlot m_podcastLoad;
 };
 
 } // namespace swiftify

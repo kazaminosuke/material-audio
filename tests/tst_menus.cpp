@@ -288,6 +288,64 @@ private slots:
                                    QStringLiteral("last")};
         QCOMPARE(names, expected);
     }
+
+    void songMenuShowsIndividualArtistsWhenMultiple()
+    {
+        testing::ViewRig rig(false, true, testing::ViewRig::RenderMode::Window);
+        rig.settings.setPerformanceMode(true);
+        QQmlComponent component(&rig.engine);
+        component.loadFromModule("Swiftify", "SongOptionsMenu");
+        std::unique_ptr<QObject> menu(component.createWithInitialProperties(
+            {{QStringLiteral("parent"), QVariant::fromValue(rig.window->contentItem())}}));
+        QVERIFY2(menu, qPrintable(component.errorString()));
+        rig.window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(rig.window.get()));
+
+        Artist first {QStringLiteral("UCartist1"), QStringLiteral("DECO*27"), {}, QStringLiteral("youtube:artist:UCartist1")};
+        Artist second {QStringLiteral("UCartist2"), QStringLiteral("PinocchioP"), {}, QStringLiteral("youtube:artist:UCartist2")};
+
+        Song multi;
+        multi.uri = QStringLiteral("youtube:track:abcdefghijk");
+        multi.name = QStringLiteral("Collab");
+        multi.artists = QStringLiteral("DECO*27, PinocchioP");
+        multi.artistItems = {first, second};
+        QVERIFY(menu->setProperty("song", QVariant::fromValue(multi)));
+        QVERIFY(QMetaObject::invokeMethod(menu.get(), "popup"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+
+        auto *singleItem = menu->findChild<QQuickItem *>(QStringLiteral("goToArtistItem"));
+        auto *subMenuItem = menu->findChild<QQuickItem *>(QStringLiteral("goToArtistSubMenuItem"));
+        auto *subMenu = menu->property("artistsMenu").value<QObject *>();
+        QVERIFY(singleItem && subMenuItem && subMenu);
+        QCOMPARE(menu->property("multipleArtists").toBool(), true);
+        QVERIFY(!singleItem->isVisible());
+        QVERIFY(subMenuItem->isVisible());
+        QCOMPARE(subMenuItem->property("symbol").toString(), QStringLiteral("person"));
+        QCOMPARE(subMenu->property("count").toInt(), 2);
+
+        QQuickItem *secondEntry = nullptr;
+        QMetaObject::invokeMethod(subMenu, "itemAt", Q_RETURN_ARG(QQuickItem *, secondEntry), Q_ARG(int, 1));
+        QVERIFY(secondEntry);
+        QCOMPARE(secondEntry->property("text").toString(), QStringLiteral("PinocchioP"));
+        QVERIFY(QMetaObject::invokeMethod(secondEntry, "triggered"));
+        QCOMPARE(rig.library.page(), LibraryStore::Page::Artist);
+        QCOMPARE(rig.library.currentArtist().id, QStringLiteral("UCartist2"));
+
+        // Switching back to a single-artist track restores the single item and removes the submenu.
+        Song solo;
+        solo.uri = QStringLiteral("youtube:track:lmnopqrstuv");
+        solo.name = QStringLiteral("Solo");
+        solo.artists = QStringLiteral("DECO*27");
+        solo.artistItems = {first};
+        QVERIFY(menu->setProperty("song", QVariant::fromValue(solo)));
+        QVERIFY(QMetaObject::invokeMethod(menu.get(), "popup"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("multipleArtists").toBool(), false);
+        QVERIFY(singleItem->isVisible());
+        QVERIFY(!menu->findChild<QQuickItem *>(QStringLiteral("goToArtistSubMenuItem")));
+        QVERIFY(QMetaObject::invokeMethod(singleItem, "triggered"));
+        QCOMPARE(rig.library.currentArtist().id, QStringLiteral("UCartist1"));
+    }
 };
 QTEST_MAIN(MenuTest)
 #include "tst_menus.moc"

@@ -32,7 +32,24 @@ quint64 nextInstanceId()
     return ++counter;
 }
 
+QVariantList artistVariantList(const QList<Artist> &artists)
+{
+    QVariantList result;
+    result.reserve(artists.size());
+    for (const Artist &artist : artists) {
+        if (artist.isValid() && !artist.name.isEmpty()) {
+            result.append(QVariant::fromValue(artist));
+        }
+    }
+    return result;
+}
+
 } // namespace
+
+QVariantList Album::artistItemList() const
+{
+    return artistVariantList(artistItems);
+}
 
 QJsonObject Artist::toJson() const
 {
@@ -92,9 +109,15 @@ Album Song::albumDestination() const
     album.id = albumId;
     album.name = albumName;
     album.artists = artists;
+    album.artistItems = artistItems;
     album.artworkUrl = artworkUrl;
     album.uri = albumUri.isEmpty() ? QStringLiteral("spotify:album:") + albumId : albumUri;
     return album;
+}
+
+QVariantList Song::artistItemList() const
+{
+    return artistVariantList(artistItems);
 }
 
 Song Song::freshInstance() const

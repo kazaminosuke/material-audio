@@ -17,6 +17,8 @@ namespace {
 
 constexpr int batchSize = 6;
 constexpr int lowWater = 2;
+constexpr int maxPagesWithoutTracks = 3;
+constexpr int maxConsecutiveFailures = 3;
 
 QString artistKey(const Song &song)
 {
@@ -51,6 +53,19 @@ bool LibraryStore::canRefillAutoplay() const
         <= lowWater;
 }
 
+bool LibraryStore::usesRadioAutoplay() const
+{
+    return !m_settings || m_settings->youtubeAutoplayMode() != QLatin1StringView("library");
+}
+
+bool LibraryStore::hasLibraryAutoplayCandidates() const
+{
+    return m_hasLoadedHome || !m_autoplay.pool.isEmpty() || m_recommendedSongs->count() > 0
+        || m_likedSongs->count() > 0 || m_savedSongs->count() > 0
+        || m_recentlyPlayed->count() > 0 || m_playHistory->count() > 0
+        || !nextAutoplaySource().isEmpty();
+}
+
 void LibraryStore::checkAutoplay()
 {
     if (!m_attachedPlayer) return;
@@ -67,14 +82,17 @@ void LibraryStore::checkAutoplay()
         }
         return;
     }
-    if (!m_attachedPlayer->isPlaying() || m_autoplayLoad.isRunning() || m_loadingHome) return;
+    if (!m_attachedPlayer->isPlaying() || m_autoplayLoad.isRunning()) return;
+    const bool radioMode = usesRadioAutoplay();
+    if (!radioMode && m_loadingHome) return;
     const quint64 instance = m_attachedPlayer->currentSong().instanceId;
     if (instance == m_autoplay.lastAttempt) return;
     // Search can be the first page after session restoration. Allow a single
-    // signed-in liked page even without Home. Guests wait for real candidates.
-    if (!m_hasLoadedHome && m_autoplay.pool.isEmpty() && !m_recommendedSongs->count()
-        && !m_likedSongs->count() && !m_savedSongs->count() && !m_recentlyPlayed->count()
-        && !m_playHistory->count() && nextAutoplaySource().isEmpty()) return;
+    // signed-in liked page even without Home. Guests wait for real candidates
+    // in library mode, while related-track radio can always ask YouTube Music.
+    if (!radioMode && !hasLibraryAutoplayCandidates()) return;
+    if (radioMode && m_autoplay.radioFailures >= maxConsecutiveFailures
+        && (m_loadingHome || !hasLibraryAutoplayCandidates())) return;
     m_autoplay.lastAttempt = instance;
     detach(loadAutoplay(revision, m_autoplayLoad.renew()));
 }
@@ -140,7 +158,34 @@ QList<Song> LibraryStore::chooseAutoplaySongs() const
     return chosen;
 }
 
-QJsonObject LibraryStore::nextAutoplaySource()
+QList<Song> LibraryStore::filterAutoplayRadioTracks(const QList<Song> &candidates,
+                                                    QSet<QString> &seenTracks) const
+{
+    QSet<QString> blocked(m_autoplay.recent.cbegin(), m_autoplay.recent.cend());
+    if (m_attachedPlayer) {
+        for (const auto &song : m_attachedPlayer->activeQueue()) blocked.insert(song.uri);
+    }
+    const auto &history = m_playHistory->count() > 0 ? m_playHistory->songs() : m_recentlyPlayed->songs();
+    if (!m_settings->historyPaused()) {
+        for (int i = 0; i < 12 && i < history.size(); ++i) blocked.insert(history.at(i).uri);
+    }
+
+    QList<Song> filtered;
+    for (const Song &candidate : candidates) {
+        if (!candidate.isYoutubeMusic() || !candidate.isPlayable) continue;
+        if (seenTracks.contains(candidate.uri)) continue;
+        seenTracks.insert(candidate.uri);
+        if (blocked.contains(candidate.uri) || m_dislikedUris.contains(candidate.uri)) continue;
+        blocked.insert(candidate.uri);
+        Song song = candidate.freshInstance();
+        song.playlistItemId.clear();
+        song.historyToken.clear();
+        filtered.append(std::move(song));
+    }
+    return filtered;
+}
+
+QJsonObject LibraryStore::nextAutoplaySource() const
 {
     // Read ordinary collections only. Never request a station, an RD mix or
     // a track-seeded radio. Do not advance or refresh the visible Home feed.
@@ -165,17 +210,143 @@ QCoro::Task<> LibraryStore::loadAutoplay(quint64 revision, CancelToken token)
 {
     const QPointer<LibraryStore> owner(this);
     const auto player = m_attachedPlayer;
+    try {
+        if (usesRadioAutoplay()) {
+            if (co_await loadAutoplayRadio(revision, token)) {
+                if (owner && !isCancelled(token)) {
+                    m_autoplayLoad.finish(token);
+                    if (player && player->currentSong().instanceId != m_autoplay.lastAttempt) queueAutoplayCheck();
+                }
+                co_return;
+            }
+            if (!owner || !player || isCancelled(token) || player->queueRevision() != revision
+                || !canRefillAutoplay() || !usesRadioAutoplay()) {
+                throw Cancelled();
+            }
+            if (m_loadingHome) {
+                m_autoplayLoad.finish(token);
+                co_return;
+            }
+        }
+        co_await loadAutoplayLibrary(revision, token);
+    } catch (const Cancelled &) {
+    }
+    if (owner && !isCancelled(token)) {
+        m_autoplayLoad.finish(token);
+        if (player && player->currentSong().instanceId != m_autoplay.lastAttempt) queueAutoplayCheck();
+    }
+}
+
+QCoro::Task<bool> LibraryStore::loadAutoplayRadio(quint64 revision, CancelToken token)
+{
+    const QPointer<LibraryStore> owner(this);
+    const QPointer<PlaybackController> player(m_attachedPlayer);
+    if (!player || m_autoplay.radioFailures >= maxConsecutiveFailures) co_return false;
+
+    const QString currentUri = player->currentSong().uri;
+    if (currentUri.isEmpty()) co_return false;
+
+    QString seed = m_autoplay.radioSeed;
+    QString cursor = m_autoplay.radioContinuation;
+    QSet<QString> usedCursors = m_autoplay.radioUsedCursors;
+    QSet<QString> seenTracks = m_autoplay.radioSeenTracks;
+    bool reseeded = false;
+
+    if (seed.isEmpty()) {
+        seed = currentUri;
+        cursor.clear();
+        usedCursors.clear();
+    } else if (cursor.isEmpty()) {
+        // Continuation exhausted: re-seed from the currently playing track
+        // unless we are still on the exact same exhausted seed.
+        if (currentUri == seed) co_return false;
+        seed = currentUri;
+        usedCursors.clear();
+        reseeded = true;
+    }
+
+    QList<Song> tracks;
+    int pagesFetched = 0;
+
+    try {
+        while (tracks.isEmpty() && pagesFetched < maxPagesWithoutTracks) {
+            QJsonObject request {
+                {QStringLiteral("operation"), QStringLiteral("radio")},
+                {QStringLiteral("id"), seed},
+            };
+            if (!cursor.isEmpty()) {
+                usedCursors.insert(cursor);
+                request.insert(QStringLiteral("continuation"), cursor);
+            }
+            ++pagesFetched;
+            const QJsonObject page = co_await youtubePage(request, token);
+            if (!owner || !player || player->queueRevision() != revision || !canRefillAutoplay()
+                || !usesRadioAutoplay()) {
+                throw Cancelled();
+            }
+
+            const QList<Song> candidates = youtubeSongs(page.value(QStringLiteral("items")).toArray());
+            tracks = filterAutoplayRadioTracks(candidates, seenTracks);
+
+            cursor = page.value(QStringLiteral("continuation")).toString();
+            if (usedCursors.contains(cursor)) cursor.clear();
+
+            if (!tracks.isEmpty()) break;
+
+            if (cursor.isEmpty()) {
+                const QString latestUri = player->currentSong().uri;
+                if (!reseeded && !latestUri.isEmpty() && latestUri != seed) {
+                    seed = latestUri;
+                    usedCursors.clear();
+                    reseeded = true;
+                    pagesFetched = std::min(pagesFetched, maxPagesWithoutTracks - 1);
+                    continue;
+                }
+                break;
+            }
+        }
+        throwIfCancelled(token);
+
+        m_autoplay.radioSeed = seed;
+        m_autoplay.radioContinuation = cursor;
+        m_autoplay.radioUsedCursors = std::move(usedCursors);
+        m_autoplay.radioSeenTracks = std::move(seenTracks);
+        m_autoplay.radioFailures = 0;
+
+        if (!tracks.isEmpty() && canRefillAutoplay() && (player->isPlaying() || player->awaitingQueueExtension())) {
+            for (const Song &item : std::as_const(tracks)) m_autoplay.recent.append(item.uri);
+            while (m_autoplay.recent.size() > 48) m_autoplay.recent.removeFirst();
+            player->appendQueueTracks(revision, tracks);
+            co_return true;
+        }
+        co_return false;
+    } catch (const Cancelled &) {
+        throw;
+    } catch (const SpotifyError &) {
+        if (owner && !isCancelled(token) && player && player->queueRevision() == revision) {
+            ++m_autoplay.radioFailures;
+        }
+        co_return false;
+    }
+}
+
+QCoro::Task<> LibraryStore::loadAutoplayLibrary(quint64 revision, CancelToken token)
+{
+    const QPointer<LibraryStore> owner(this);
+    const auto player = m_attachedPlayer;
+    const bool expectedRadio = usesRadioAutoplay();
     bool fetchingLikes = false;
     try {
         QList<Song> tracks = chooseAutoplaySongs();
         // Use what is already in memory first. At most two empty pages per
         // playing occurrence; a transport failure waits for another song.
-        for (int page = 0; tracks.isEmpty() && page < 2 && m_autoplay.failures < 3; ++page) {
+        for (int page = 0; tracks.isEmpty() && page < 2 && m_autoplay.failures < maxConsecutiveFailures; ++page) {
             const QJsonObject request = nextAutoplaySource();
             if (request.isEmpty()) break;
             fetchingLikes = request.value(QStringLiteral("operation")).toString() == QLatin1StringView("liked");
             const QJsonObject result = co_await youtubePage(request, token);
-            if (!owner || !player || player->queueRevision() != revision || !canRefillAutoplay())
+            if (!owner || !player || player->queueRevision() != revision || !canRefillAutoplay()
+                || usesRadioAutoplay() != expectedRadio)
                 throw Cancelled();
             m_autoplay.sources.insert(QStringLiteral("youtube:") + request.value(QStringLiteral("operation")).toString()
                                       + u':' + request.value(QStringLiteral("id")).toString());
@@ -195,15 +366,12 @@ QCoro::Task<> LibraryStore::loadAutoplay(quint64 revision, CancelToken token)
             player->appendQueueTracks(revision, tracks);
         }
     } catch (const Cancelled &) {
+        throw;
     } catch (const SpotifyError &) {
         if (owner && !isCancelled(token)) {
             ++m_autoplay.failures;
             if (fetchingLikes) m_autoplay.sources.insert(QStringLiteral("youtube:liked:"));
         }
-    }
-    if (owner && !isCancelled(token)) {
-        m_autoplayLoad.finish(token);
-        if (player && player->currentSong().instanceId != m_autoplay.lastAttempt) queueAutoplayCheck();
     }
 }
 

@@ -91,6 +91,21 @@ Flickable {
             Item {
                 x: root.margin
                 width: root.width - 2 * root.margin
+                height: recognizeSongButton.implicitHeight + 14
+
+                TextButton {
+                    id: recognizeSongButton
+                    objectName: "searchRecognizeSongButton"
+                    variant: TextButton.Tonal
+                    symbol: "mic"
+                    text: qsTr("Recognize Song")
+                    onClicked: UiState.songRecognitionRequested()
+                }
+            }
+
+            Item {
+                x: root.margin
+                width: root.width - 2 * root.margin
                 height: 48
                 Reveal.shown: Library.recentSearches.length > 0
 
@@ -293,7 +308,9 @@ Flickable {
                         { title: qsTr("Songs"), filter: Library.SearchFilter.Songs },
                         { title: qsTr("Albums"), filter: Library.SearchFilter.Albums },
                         { title: qsTr("Artists"), filter: Library.SearchFilter.Artists },
-                        { title: qsTr("Playlists"), filter: Library.SearchFilter.Playlists }
+                        { title: qsTr("Playlists"), filter: Library.SearchFilter.Playlists },
+                        { title: qsTr("Podcasts"), filter: Library.SearchFilter.Podcasts },
+                        { title: qsTr("Episodes"), filter: Library.SearchFilter.Episodes }
                     ]
                     TextButton {
                         required property var modelData
@@ -424,8 +441,8 @@ Flickable {
                 x: root.margin
                 width: Math.max(0, root.width - 2 * root.margin)
                 Reveal.shown: Library.searchSongs.count > 0
-                title: qsTr("Songs")
-                symbol: "music_note"
+                title: Library.searchFilter === Library.SearchFilter.Episodes ? qsTr("Episodes") : qsTr("Songs")
+                symbol: Library.searchFilter === Library.SearchFilter.Episodes ? "podcasts" : "music_note"
                 iconShape: "pill"
             }
             Item { width: 1; height: 10; visible: Library.searchSongs.count > 0 }
@@ -554,6 +571,47 @@ Flickable {
                             title: playlist.name
                             subtitle: playlist.ownerDisplayName
                             onClicked: Library.selectPlaylist(playlist)
+                        }
+                    }
+                }
+            }
+
+            Column {
+                id: podcastsSection
+                objectName: "searchPodcastsGridSection"
+                width: root.width
+                topPadding: (Library.searchSongs.count > 0 || Library.searchAlbums.count > 0
+                             || Library.searchArtists.count > 0 || Library.searchPlaylists.count > 0) ? 28 : 0
+                spacing: 13
+                Reveal.shown: Library.searchPodcasts.count > 0
+
+                SectionHeader {
+                    x: root.margin
+                    width: Math.max(0, root.width - 2 * root.margin)
+                    title: qsTr("Podcasts")
+                    symbol: "podcasts"
+                    iconShape: "bun"
+                }
+
+                Flow {
+                    id: podcastsGrid
+                    objectName: "searchPodcastsGrid"
+                    x: root.margin
+                    width: Math.max(0, root.width - 2 * root.margin)
+                    spacing: root.gridGap
+
+                    Repeater {
+                        model: Library.searchPodcasts
+
+                        MediaCard {
+                            required property playlist playlist
+                            artworkSize: root.gridTile
+                            artworkUrl: playlist.artworkUrl
+                            fallbackKey: playlist.id.length > 0 ? playlist.id : playlist.name
+                            placeholderSymbol: "podcasts"
+                            title: playlist.name
+                            subtitle: playlist.ownerName
+                            onClicked: Library.selectPodcast(playlist)
                         }
                     }
                 }

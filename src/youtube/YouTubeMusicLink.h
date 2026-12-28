@@ -9,7 +9,7 @@
 namespace swiftify {
 
 struct YouTubeMusicLink {
-    enum class Kind { Track, Album, Artist, Playlist };
+    enum class Kind { Track, Album, Artist, Playlist, Podcast };
 
     Kind kind;
     QString id;

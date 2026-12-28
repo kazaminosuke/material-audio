@@ -100,6 +100,34 @@ SettingsPage {
                 Settings.artistInfo = checked
             }
         }
+        ConfigSwitch {
+            objectName: "artistLogosSwitch"
+            available: Settings.artistInfo
+            text: qsTr("Artist logos")
+            note: qsTr("Show artist wordmarks in the artist header using TheAudioDB, Fanart.tv and Wikimedia Commons.")
+            checked: Settings.artistLogos
+            onToggledTo: (checked) => Settings.artistLogos = checked
+        }
+        SettingRow {
+            objectName: "fanartTvApiKeyRow"
+            available: Settings.artistInfo && Settings.artistLogos
+            text: qsTr("Fanart.tv API key (optional)")
+            note: qsTr("Optional personal API key for higher-resolution HD logos from Fanart.tv. Leave empty to use keyless sources only.")
+
+            OutlinedTextField {
+                id: fanartKeyField
+                width: Math.min(460, parent.width)
+                placeholder: qsTr("API key")
+                text: Settings.fanartTvApiKey
+                onAccepted: Settings.fanartTvApiKey = text
+                Connections {
+                    target: fanartKeyField.inputItem
+                    function onActiveFocusChanged() {
+                        if (!fanartKeyField.inputItem.activeFocus) Settings.fanartTvApiKey = fanartKeyField.text
+                    }
+                }
+            }
+        }
         SettingRow {
             text: qsTr("Forget artist information")
             symbol: "delete_sweep"

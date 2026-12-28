@@ -27,6 +27,17 @@ SongListPage {
     /// the album it opened on. a page kept behind a newer one (PageHost)
     /// holds on to its own rather than following the library elsewhere
     property album album
+    onAlbumChanged: if (albumArtistMenu.visible) albumArtistMenu.close()
+
+    readonly property var artistItems: {
+        if (root.album.artistItems.length > 0) {
+            return root.album.artistItems
+        }
+        if (Library.albumSongs.count > 0 && Library.albumSongs.at(0).albumId === root.album.id) {
+            return Library.albumSongs.at(0).artistItems
+        }
+        return []
+    }
 
     Binding {
         target: root
@@ -45,6 +56,14 @@ SongListPage {
         kind: "ALBUM"
         title: root.album.name
         description: root.album.artists
+        descriptionInteractive: root.artistItems.length > 0
+        onDescriptionClicked: (anchor) => {
+            if (root.artistItems.length > 1) {
+                albumArtistMenu.popup(anchor, 0, anchor.height + 6)
+            } else if (root.artistItems.length === 1) {
+                UiState.selectArtist(root.artistItems[0])
+            }
+        }
         facts: Format.joined([Library.currentAlbumFacts.length > 0 ? Library.currentAlbumFacts : root.album.releaseDate, Format.songCount(Library.albumSongs.count), Format.totalDuration(Library.albumSongs.totalDurationMs)], "  •  ")
 
         actions: [
@@ -77,16 +96,38 @@ SongListPage {
             TextButton {
                 objectName: "albumProfileButton"
                 readonly property string collection: "album:" + root.album.id
+                readonly property bool hasProfile: Profiles.revision >= 0 && Profiles.hasProfile(collection)
+                readonly property string profileSummary: hasProfile ? Profiles.summary(collection) : ""
                 visible: root.album.id.length > 0
                 iconOnly: true
                 compactSize: albumPlayButton.iconOnly ? albumPlayButton.compactSize : 48
                 implicitHeight: compactSize
-                variant: TextButton.Tonal
+                variant: hasProfile ? TextButton.Filled : TextButton.Tonal
                 symbol: "tune"
-                text: qsTr("Playback Profile")
+                text: profileSummary.length > 0 ? qsTr("Playback Profile") + " — " + profileSummary : qsTr("Playback Profile")
                 tooltip: text
                 onClicked: UiState.playbackProfileRequested(collection, root.album.name)
             }
         ]
+    }
+
+    StyledMenu {
+        id: albumArtistMenu
+        objectName: "albumArtistMenu"
+
+        Instantiator {
+            model: root.artistItems
+
+            StyledMenuItem {
+                id: albumArtistEntry
+                required property var modelData
+                text: modelData.name
+                symbol: "person"
+                onTriggered: UiState.selectArtist(albumArtistEntry.modelData)
+            }
+
+            onObjectAdded: (index, object) => albumArtistMenu.insertItem(index, object as StyledMenuItem)
+            onObjectRemoved: (index, object) => albumArtistMenu.removeItem(object as StyledMenuItem)
+        }
     }
 }

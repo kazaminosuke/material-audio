@@ -148,14 +148,20 @@ std::optional<Album> album(const QJsonObject &object)
     if (id.isEmpty() || uri.isEmpty()) {
         return std::nullopt;
     }
+    const QJsonArray artistArray = object.value(QStringLiteral("artists")).toArray();
     Album result;
     result.id = id;
     result.name = string(object, "name");
-    result.artists = joinedNames(object.value(QStringLiteral("artists")).toArray());
+    result.artists = joinedNames(artistArray);
     result.artworkUrl = preferredArtworkUrl(object.value(QStringLiteral("images")).toArray(), 640);
     result.releaseDate = string(object, "release_date");
     result.songCount = object.value(QStringLiteral("total_tracks")).toInt();
     result.uri = uri;
+    for (const QJsonValue &value : artistArray) {
+        if (const auto parsed = artist(value.toObject())) {
+            result.artistItems.append(*parsed);
+        }
+    }
     return result;
 }
 
