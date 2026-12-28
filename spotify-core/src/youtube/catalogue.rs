@@ -11,6 +11,7 @@ use super::{Session, YoutubeError, is_video_id};
 mod artist;
 mod collection;
 mod playlist;
+mod podcast;
 use serde::Serialize;
 use serde_json::{Value, json};
 use ytmapi_rs::{
@@ -716,11 +717,16 @@ fn search_albums_fallback(response: &Value, continuing: bool) -> Result<Value, Y
                 [_, artist] => ((*artist).to_owned(), String::new()),
                 _ => (sub, String::new()),
             };
-            Some(json!({
+            let links = responsive_artist_links(mrlir);
+            let mut card = json!({
                 "kind": "album", "id": id, "uri": format!("youtube:album:{id}"),
                 "name": name, "artists": artists, "artworkURL": artwork(mrlir),
                 "releaseDate": release_date,
-            }))
+            });
+            if !links.is_empty() {
+                card["artistItems"] = json!(links);
+            }
+            Some(card)
         })
         .collect();
     Ok(json!({ "items": items, "continuation": next }))
@@ -779,6 +785,51 @@ fn enrich_search_songs(songs: &mut [Song], response: &Value, continuing: bool) {
             song.artist_items = links.clone();
         }
     }
+}
+
+fn enrich_search_albums_from_rows<'a>(albums: &mut [Value], rows: impl Iterator<Item = &'a Value>) {
+    let mut artist_map: HashMap<&'a str, Vec<ArtistLink>> = HashMap::new();
+    for item in rows {
+        let Some(mrlir) = item.get("musicResponsiveListItemRenderer") else {
+            continue;
+        };
+        let Some(id) = mrlir
+            .pointer("/navigationEndpoint/browseEndpoint/browseId")
+            .and_then(Value::as_str)
+            .filter(|id| valid_id(id))
+        else {
+            continue;
+        };
+        let links = responsive_artist_links(mrlir);
+        if !links.is_empty() {
+            artist_map.insert(id, links);
+        }
+    }
+    for album in albums {
+        let missing = album
+            .get("artistItems")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty);
+        if !missing {
+            continue;
+        }
+        let links = album
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|id| artist_map.get(id))
+            .cloned();
+        if let Some(links) = links {
+            album["artistItems"] = json!(links);
+        }
+    }
+}
+
+fn enrich_search_albums(albums: &mut [Value], response: &Value, continuing: bool) {
+    let Some(shelf) = find_search_shelf(response, continuing) else {
+        return;
+    };
+    let rows = shelf.get("contents").and_then(Value::as_array).into_iter().flatten();
+    enrich_search_albums_from_rows(albums, rows);
 }
 
 fn watch_row(row: &Value) -> Option<&Value> {
@@ -908,11 +959,10 @@ fn home_item(value: &Value) -> Option<Value> {
     let endpoint = item
         .get("navigationEndpoint")
         .or_else(|| title.pointer("/runs/0/navigationEndpoint"));
-    let subtitle = item
+    let subtitle_value = item
         .get("subtitle")
-        .or_else(|| item.pointer("/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text"))
-        .map(runs_text)
-        .unwrap_or_default();
+        .or_else(|| item.pointer("/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text"));
+    let subtitle = subtitle_value.map(runs_text).unwrap_or_default();
     if let Some(browse) = endpoint.and_then(|end| end.get("browseEndpoint")) {
         let raw_id = browse.get("browseId")?.as_str()?;
         if !valid_id(raw_id) {
@@ -933,10 +983,20 @@ fn home_item(value: &Value) -> Option<Value> {
             _ => return None,
         };
         let id = if kind == "artist" { normalized_artist_id(raw_id)? } else { raw_id };
-        return Some(
-            json!({ "kind": kind, "id": id, "uri": format!("youtube:{kind}:{id}"),
-            "name": name, "artists": subtitle, "artworkURL": artwork(item) }),
-        );
+        let mut card = json!({ "kind": kind, "id": id, "uri": format!("youtube:{kind}:{id}"),
+            "name": name, "artists": subtitle, "artworkURL": artwork(item) });
+        if kind == "album" {
+            let links = subtitle_value
+                .and_then(|value| value.get("runs"))
+                .and_then(Value::as_array)
+                .map(|runs| extract_artist_links(runs))
+                .filter(|links| !links.is_empty())
+                .unwrap_or_else(|| responsive_artist_links(item));
+            if !links.is_empty() {
+                card["artistItems"] = json!(links);
+            }
+        }
+        return Some(card);
     }
     parse_media_song(item)
         .filter(|song| song.is_playable)
@@ -1487,6 +1547,7 @@ impl Session {
                 collection.push(card);
             }
         }
+        enrich_search_albums_from_rows(&mut albums, search_section_rows(&raw));
         let mut songs = add_mixed_search_videos(&raw, tracks);
         for song in &mut songs {
             if song.artist_items.is_empty()
@@ -1552,9 +1613,10 @@ impl Session {
             .into_iter()
             .filter_map(|row| album_song(id, &album.title, &album.artists, cover.as_deref(), row))
             .collect();
+        let artists = artist_links(&album.artists);
         let mut result = json!({
             "id": id, "title": album.title, "description": album.description,
-            "artworkURL": cover, "artists": artist_links(&album.artists), "items": items,
+            "artworkURL": cover, "artists": &artists, "artistItems": &artists, "items": items,
             "year": album.year,
             "category": match album.category {
                 ytmapi_rs::common::AlbumType::Single => "single",
@@ -1848,6 +1910,9 @@ impl Session {
         if collection::operation(operation) {
             return self.catalogue_collection(operation, &request).await;
         }
+        if podcast::operation(operation) {
+            return self.catalogue_podcast_op(operation, &request).await;
+        }
         let continuation = request_cursor(&request)?;
         if playlist::write_operation(operation) {
             if continuation.is_some() {
@@ -1909,7 +1974,8 @@ impl Session {
                         let query = SearchQuery::new_filtered(term, AlbumsFilter);
                         let raw = self.catalogue_response(&query, continuation).await?;
                         if let Ok((items, next)) = parse_page(&query, raw.clone(), continuation.is_some()) {
-                            let items: Vec<_> = items.into_iter().filter_map(search_album).collect();
+                            let mut items: Vec<_> = items.into_iter().filter_map(search_album).collect();
+                            enrich_search_albums(&mut items, &raw, continuation.is_some());
                             Ok(json!({ "items": items, "continuation": next }))
                         } else {
                             search_albums_fallback(&raw, continuation.is_some())
@@ -1930,6 +1996,12 @@ impl Session {
                             search_playlist,
                         )
                         .await
+                    }
+                    Some(Some("podcasts")) => {
+                        self.catalogue_search_podcasts(term, false, continuation).await
+                    }
+                    Some(Some("episodes")) => {
+                        self.catalogue_search_podcasts(term, true, continuation).await
                     }
                     _ => Err(YoutubeError::InvalidRequest),
                 }
@@ -2524,5 +2596,85 @@ mod tests {
         let parsed = home_item(&home_card).unwrap();
         assert_eq!(parsed["song"]["artists"], "DECO*27");
         assert_eq!(parsed["song"]["artistItems"][0]["id"], "UCEAh-jw5U5L-Lx2zz0So-Eg");
+    }
+
+    #[test]
+    fn album_cards_extract_multiple_artist_links() {
+        let home_album = json!({
+            "musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": "Collab EP"}]},
+                "subtitle": {"runs": [
+                    {"text": "EP"},
+                    {"text": " • "},
+                    {
+                        "text": "DECO*27",
+                        "navigationEndpoint": {"browseEndpoint": {
+                            "browseId": "UCEAh-jw5U5L-Lx2zz0So-Eg",
+                            "browseEndpointContextSupportedConfigs": {
+                                "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}
+                            }
+                        }}
+                    },
+                    {"text": " & "},
+                    {
+                        "text": "PinocchioP",
+                        "navigationEndpoint": {"browseEndpoint": {
+                            "browseId": "UC4u00000000000000000002",
+                            "browseEndpointContextSupportedConfigs": {
+                                "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}
+                            }
+                        }}
+                    }
+                ]},
+                "navigationEndpoint": {"browseEndpoint": {
+                    "browseId": "MPREb_collab_ep",
+                    "browseEndpointContextSupportedConfigs": {
+                        "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}
+                    }
+                }}
+            }
+        });
+        let parsed = home_item(&home_album).unwrap();
+        assert_eq!(parsed["kind"], "album");
+        assert_eq!(parsed["artistItems"].as_array().unwrap().len(), 2);
+        assert_eq!(parsed["artistItems"][0]["id"], "UCEAh-jw5U5L-Lx2zz0So-Eg");
+        assert_eq!(parsed["artistItems"][1]["id"], "UC4u00000000000000000002");
+
+        let albums_json = json!({
+            "contents": {"tabbedSearchResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [
+                {"musicShelfRenderer": {"contents": [
+                    {"musicResponsiveListItemRenderer": {
+                        "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_split_album"}},
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Split Album"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                                {"text": "Album"},
+                                {"text": " • "},
+                                {"text": "Artist A", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC000000000000000000000A"}}},
+                                {"text": ", "},
+                                {"text": "Artist B", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC000000000000000000000B"}}},
+                                {"text": " • "},
+                                {"text": "2026"}
+                            ]}}}
+                        ]
+                    }}
+                ]}}]
+            }}}}]}}
+        });
+        let albums = search_albums_fallback(&albums_json, false).unwrap();
+        assert_eq!(albums["items"][0]["artistItems"].as_array().unwrap().len(), 2);
+        assert_eq!(albums["items"][0]["artistItems"][0]["name"], "Artist A");
+        assert_eq!(albums["items"][0]["artistItems"][1]["id"], "UC000000000000000000000B");
+
+        let mut typed = vec![json!({
+            "kind": "album",
+            "id": "MPREb_split_album",
+            "uri": "youtube:album:MPREb_split_album",
+            "name": "Split Album",
+            "artists": "Artist A, Artist B"
+        })];
+        enrich_search_albums(&mut typed, &albums_json, false);
+        assert_eq!(typed[0]["artistItems"].as_array().unwrap().len(), 2);
+        assert_eq!(typed[0]["artistItems"][1]["name"], "Artist B");
     }
 }

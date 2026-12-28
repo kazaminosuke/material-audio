@@ -112,6 +112,12 @@ void swiftify_core_youtube_set_locale(const SwiftifyCore *core, const char *lang
  * YouTube Music song's URI or a file's path. swiftify_core_youtube_cancel_request
  * cancels it. */
 void swiftify_core_hear(const SwiftifyCore *core, uint64_t request_id, const char *song);
+/* identifies a song from transient mono f32 PCM samples (at sample_rate Hz,
+ * capped at 12 s) and returns JSON {matched, title, artist, coverUrl, shareUrl,
+ * query, retryMs?}. Can be cancelled with swiftify_core_youtube_cancel_request. */
+void swiftify_core_recognize_audio(const SwiftifyCore *core, uint64_t request_id,
+                                   const float *samples, size_t count, uint32_t sample_rate,
+                                   const char *locale);
 void swiftify_core_restart_audio_output(const SwiftifyCore *core, uint64_t request_id);
 void swiftify_core_lyrics_json(const SwiftifyCore *core, uint64_t request_id,
                                const char *spotify_uri);

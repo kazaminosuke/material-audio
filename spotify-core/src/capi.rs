@@ -762,6 +762,52 @@ pub unsafe extern "C" fn swiftify_core_hear(core: *const SwiftifyCore, request_i
     });
 }
 
+/// Identifies a song from transient mono `f32` microphone audio using a
+/// Shazam-compatible acoustic fingerprint. Copies `samples` on the calling
+/// thread; can be cancelled with `swiftify_core_youtube_cancel_request`.
+///
+/// # Safety
+/// `core` is null or live; `samples` points to `count` readable `f32` values
+/// (when `count > 0`); `locale` is null or a valid nul-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_recognize_audio(
+    core: *const SwiftifyCore,
+    request_id: u64,
+    samples: *const f32,
+    count: usize,
+    sample_rate: u32,
+    locale: *const c_char,
+) {
+    const MAX_INPUT_SAMPLES: usize = 192_000 * 15;
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    if samples.is_null() || count == 0 {
+        return handle.completions.push(request_id, Err("no audio samples provided".to_owned()));
+    }
+    if count > MAX_INPUT_SAMPLES {
+        return handle.completions.push(request_id, Err("audio sample buffer exceeds maximum length".to_owned()));
+    }
+    let pcm = unsafe { std::slice::from_raw_parts(samples, count) }.to_vec();
+    let locale = if locale.is_null() {
+        "en".to_owned()
+    } else {
+        match unsafe { read_str(locale) } {
+            Ok(text) => text,
+            Err(_) => "en".to_owned(),
+        }
+    };
+    let Some(cancelled) = register_cancellable(handle, request_id) else { return };
+    let pending = PendingYoutubeRequest { id: request_id, requests: Arc::clone(&handle.youtube_requests) };
+    handle.spawn(request_id, |_| async move {
+        let _pending = pending;
+        let operation = crate::recognition::recognize_audio(pcm, sample_rate, locale);
+        tokio::select! {
+            biased;
+            _ = cancelled => Err("cancelled".to_owned()),
+            result = operation => result,
+        }
+    });
+}
+
 /// Validates and sets a consented YouTube Music session in this process. The
 /// empty string signs out. A later call replaces one still being validated,
 /// which then ends as superseded. The caller owns any OS keychain storage.

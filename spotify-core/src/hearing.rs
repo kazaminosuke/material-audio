@@ -26,7 +26,7 @@ use swiftify_native_audio::media::MediaCancellation;
 
 use crate::file_playback::PlaybackMedia;
 
-const RATE: u32 = 16_000;
+pub(crate) const RATE: u32 = 16_000;
 /// a song longer than this isn't heard to its end
 const LONGEST_SECONDS: usize = 15 * 60;
 /// how many zero crossings of the filter lie to either side
@@ -88,7 +88,7 @@ fn read(media: &PlaybackMedia, cancellation: &MediaCancellation) -> Result<(Vec<
 
 /// one channel at any rate to 16 kHz: a windowed sinc, worked out once for
 /// each of the places an output sample can fall between two input samples
-struct Converter {
+pub(crate) struct Converter {
     /// `rate` is to 16 kHz as `step` is to `phases`
     step: usize,
     phases: usize,
@@ -100,7 +100,7 @@ struct Converter {
 }
 
 impl Converter {
-    fn new(rate: u32) -> Self {
+    pub(crate) fn new(rate: u32) -> Self {
         let rate = rate.max(1);
         let shared = gcd(rate, RATE);
         let step = (rate / shared) as usize;
@@ -129,7 +129,7 @@ impl Converter {
         Self { step, phases, taps, filter, waiting: vec![0.0; half - 1], at: 0 }
     }
 
-    fn push(&mut self, samples: &[f32], heard: &mut Vec<i16>) {
+    pub(crate) fn push(&mut self, samples: &[f32], heard: &mut Vec<i16>) {
         self.waiting.extend_from_slice(samples);
         loop {
             let first = self.at / self.phases;
@@ -145,7 +145,7 @@ impl Converter {
         self.at -= spent * self.phases;
     }
 
-    fn finish(mut self, heard: &mut Vec<i16>) {
+    pub(crate) fn finish(mut self, heard: &mut Vec<i16>) {
         let rest = vec![0.0; self.taps / 2];
         self.push(&rest, heard);
     }
