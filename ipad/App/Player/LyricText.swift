@@ -15,6 +15,7 @@ private final class LyricShapedLine: @unchecked Sendable {
         let x: CGFloat
         let y: CGFloat
         let ascent: CGFloat
+        let halfLeading: CGFloat
         let height: CGFloat
     }
 
@@ -92,7 +93,11 @@ private final class LyricShapedLine: @unchecked Sendable {
             let rawAdvance = CGFloat(CTLineGetTypographicBounds(ctLine, &ascent, &descent, &leading))
             let trailingWS = CGFloat(CTLineGetTrailingWhitespaceWidth(ctLine))
             let rowAdvance = max(0, rawAdvance - trailingWS)
-            let rowHeight = ceil(max(mainFont.lineHeight, ascent + descent + max(0, leading)))
+            let typographicHeight = ascent + descent
+            let rowHeight = ceil(max(mainFont.lineHeight, typographicHeight + max(0, leading)))
+            // Center the shaped glyph box vertically within rowHeight so fallback
+            // scripts (e.g. CJK with smaller ascent+descent than mainFont) don't ride high.
+            let halfLeading = max(0, (rowHeight - typographicHeight) / 2)
 
             y += over
             let rowX: CGFloat
@@ -111,6 +116,7 @@ private final class LyricShapedLine: @unchecked Sendable {
                 x: rowX,
                 y: y,
                 ascent: ascent,
+                halfLeading: halfLeading,
                 height: rowHeight
             ))
             cumulativeAdvance += rowAdvance
@@ -144,7 +150,7 @@ private final class LyricShapedLine: @unchecked Sendable {
                 builtKana.append(KanaRun(
                     ctLine: kanaLine,
                     x: clampedX,
-                    y: row.y - over + 1,
+                    y: row.y + row.halfLeading - over + 1,
                     ascent: kAscent,
                     rowIndex: rowIndex
                 ))
@@ -521,7 +527,7 @@ struct LyricCanvas: View {
 
     private func drawRow(_ rowIndex: Int, shaped: LyricShapedLine, color: UIColor, in cg: CGContext) {
         let row = shaped.rows[rowIndex]
-        drawCTLine(row.ctLine, at: CGPoint(x: row.x, y: row.y + row.ascent), color: color, in: cg)
+        drawCTLine(row.ctLine, at: CGPoint(x: row.x, y: row.y + row.halfLeading + row.ascent), color: color, in: cg)
         for kana in shaped.kana where kana.rowIndex == rowIndex {
             drawCTLine(kana.ctLine, at: CGPoint(x: kana.x, y: kana.y + kana.ascent), color: color, in: cg)
         }

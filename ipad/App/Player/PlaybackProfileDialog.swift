@@ -44,7 +44,12 @@ struct PlaybackProfileDialog: View {
         tempo = existing?.tempo ?? app.sound.tempo
         ownCurve = existing?.gains != nil
         gains = existing?.gains ?? app.sound.gains
-        curveName = ownCurve ? (existing?.curveName ?? "") : app.sound.activePresetName
+        if ownCurve {
+            let savedName = existing?.curveName ?? ""
+            curveName = savedName.isEmpty ? app.profiles.matchedPresetName(for: gains) : savedName
+        } else {
+            curveName = app.sound.activePresetName
+        }
         if let cf = existing?.crossfade {
             crossfade = cf
         } else {

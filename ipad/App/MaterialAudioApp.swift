@@ -10,6 +10,7 @@ struct MaterialAudioApp: App {
     @State private var playerStyle: PlayerStyle
     @State private var speaker: SpeakerHost
     @State private var audio: AudioController
+    @State private var recognizer: MicrophoneRecognizer
     private let bridge: CoreBridge
 
     init() {
@@ -81,6 +82,7 @@ struct MaterialAudioApp: App {
 
         let ui = UiState()
         model.search.onOpenPage = { [weak ui] page in ui?.open(page) }
+        model.lyricsTools.setAppLanguage(Self.resolveTranslationBaseLanguage(settings.language))
 
         let systemDark = UITraitCollection.current.userInterfaceStyle != .light
         let theme = Theme(settings: model.settings, systemDark: systemDark)
@@ -90,6 +92,12 @@ struct MaterialAudioApp: App {
         let speaker = SpeakerHost()
         let audio = AudioController(engine: engine)
         audio.attach(model)
+        let recognizer = MicrophoneRecognizer(
+            bridge: bridge,
+            player: model.player,
+            audio: audio,
+            locale: { MaterialAudioApp.resolveLanguage(model.settings.language) }
+        )
 
         #if DEBUG
         if DemoLibrary.wanted {
@@ -104,6 +112,7 @@ struct MaterialAudioApp: App {
         _playerStyle = State(initialValue: playerStyle)
         _speaker = State(initialValue: speaker)
         _audio = State(initialValue: audio)
+        _recognizer = State(initialValue: recognizer)
     }
 
     var body: some Scene {
@@ -114,6 +123,7 @@ struct MaterialAudioApp: App {
                 .environment(theme)
                 .environment(playerStyle)
                 .environment(speaker)
+                .environment(recognizer)
         }
         .commands {
             MacMenuBar(
@@ -150,6 +160,12 @@ struct MaterialAudioApp: App {
             let preferred = Locale.preferredLanguages.first?.lowercased() ?? "en"
             return preferred.hasPrefix("ja") ? "ja" : "en"
         }
+    }
+
+    static func resolveTranslationBaseLanguage(_ setting: String) -> String {
+        let trimmed = setting.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return Locale.preferredLanguages.first ?? Strings.language
     }
 
     static func applyLanguage(_ setting: String, bridge: CoreBridge) {
@@ -240,6 +256,7 @@ private struct AppRootContainer: View {
             }
             .onChange(of: app.settings.language) { _, next in
                 MaterialAudioApp.applyLanguage(next, bridge: bridge)
+                app.lyricsTools.setAppLanguage(MaterialAudioApp.resolveTranslationBaseLanguage(next))
                 app.stats.refresh()
                 app.artistInfo.refresh()
                 languageRevision += 1

@@ -7,6 +7,7 @@ import SwiftUI
 struct LyricsEditorRow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scheme) private var colors
+    @Environment(\.stillness) private var still
 
     var index: Int
     var row: LyricsEditor.Row
@@ -20,6 +21,7 @@ struct LyricsEditorRow: View {
     var onAddBelow: () -> Void
 
     @State private var hovered = false
+    @State private var pressed = false
     @State private var draft = ""
     @State private var originalBeforeEdit = ""
     @FocusState private var editingWords: Bool
@@ -68,6 +70,66 @@ struct LyricsEditorRow: View {
     }
 
     var body: some View {
+        Group {
+            if selected {
+                rowContent
+                    .onTapGesture {
+                        editingWords = true
+                    }
+            } else {
+                Button {
+                    TouchTracker.shared.press(onChosen)
+                } label: {
+                    rowContent
+                }
+                .buttonStyle(PlainPressStyle(pressed: $pressed))
+            }
+        }
+        .frame(minHeight: selected && narrow ? 92 : 44, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .circular)
+                .fill(
+                    selected ? colors.secondaryContainer
+                        : (pressed ? colors.layer1Active : (hovered ? colors.layer1Hover : .clear))
+                )
+                .padding(.bottom, 2)
+                .animation(still.performance ? nil : Motion.fast, value: selected)
+                .animation(still.performance ? nil : Motion.fast, value: hovered)
+                .animation(still.performance ? nil : Motion.fast, value: pressed)
+        )
+        .scaleEffect(!selected && pressed ? 0.985 : 1)
+        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: pressed)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .onAppear {
+            draft = row.words
+            originalBeforeEdit = row.words
+            if autoFocus && selected {
+                Task { @MainActor in
+                    await Task.yield()
+                    editingWords = true
+                }
+            }
+        }
+        .onChange(of: autoFocus) { _, wantsFocus in
+            if wantsFocus && selected {
+                editingWords = true
+            }
+        }
+        .onChange(of: row.words) { _, next in
+            if !editingWords { draft = next }
+        }
+        .onChange(of: selected) { _, isSelected in
+            if isSelected { pressed = false }
+            if !isSelected && editingWords {
+                commitWords()
+                editingWords = false
+            }
+        }
+        .onDisappear { pressed = false }
+    }
+
+    private var rowContent: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
                 // Active sung indicator bar
@@ -147,48 +209,7 @@ struct LyricsEditorRow: View {
                 .padding(.bottom, 4)
             }
         }
-        .frame(minHeight: selected && narrow ? 92 : 44, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .circular)
-                .fill(
-                    selected ? colors.secondaryContainer
-                        : (hovered ? colors.layer1Hover : .clear)
-                )
-                .padding(.bottom, 2)
-        )
         .contentShape(Rectangle())
-        .onHover { hovered = $0 }
-        .onTapGesture {
-            if selected {
-                editingWords = true
-            } else {
-                onChosen()
-            }
-        }
-        .onAppear {
-            draft = row.words
-            originalBeforeEdit = row.words
-            if autoFocus && selected {
-                Task { @MainActor in
-                    await Task.yield()
-                    editingWords = true
-                }
-            }
-        }
-        .onChange(of: autoFocus) { _, wantsFocus in
-            if wantsFocus && selected {
-                editingWords = true
-            }
-        }
-        .onChange(of: row.words) { _, next in
-            if !editingWords { draft = next }
-        }
-        .onChange(of: selected) { _, isSelected in
-            if !isSelected && editingWords {
-                commitWords()
-                editingWords = false
-            }
-        }
     }
 
     private var toolsRow: some View {

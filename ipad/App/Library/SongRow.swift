@@ -14,6 +14,7 @@ struct SongRow: View {
     var allowsPlaylistRemoval: Bool
     var removalPlaylist: Card?
     var artworkWanted: Bool
+    var totalCount: Int?
 
     init(
         index: Int,
@@ -24,7 +25,8 @@ struct SongRow: View {
         fromSearch: Bool = false,
         allowsPlaylistRemoval: Bool = false,
         removalPlaylist: Card? = nil,
-        artworkWanted: Bool = true
+        artworkWanted: Bool = true,
+        totalCount: Int? = nil
     ) {
         self.index = index
         self.song = song
@@ -35,6 +37,16 @@ struct SongRow: View {
         self.allowsPlaylistRemoval = allowsPlaylistRemoval
         self.removalPlaylist = removalPlaylist
         self.artworkWanted = artworkWanted
+        self.totalCount = totalCount
+    }
+
+    static func numberSlotWidth(for count: Int) -> CGFloat {
+        switch count {
+        case ..<100: return 24
+        case 100 ..< 1000: return 34
+        case 1000 ..< 10_000: return 42
+        default: return 50
+        }
     }
 
     @Environment(AppModel.self) private var app
@@ -59,6 +71,10 @@ struct SongRow: View {
 
     private var expanded: Bool {
         hovered || isCurrent
+    }
+
+    private var numberSlotWidth: CGFloat {
+        Self.numberSlotWidth(for: max(totalCount ?? 0, songs.count, index + 1))
     }
 
     /// A song without a length among others that have one leaves its place
@@ -116,14 +132,14 @@ struct SongRow: View {
 
     var body: some View {
         let baseScale = expanded ? 1 + min(0.025, 10 / max(rowWidth, 1)) : 1
-        let scale = baseScale - (pressed ? 0.012 : 0)
+        let scale = baseScale - (pressed ? 0.018 : 0)
 
         HStack(spacing: 0) {
             Button { TouchTracker.shared.press(playRow) } label: {
                 HStack(spacing: 0) {
                     if showsNumber {
                         numberSlot
-                            .frame(width: 22, height: 58)
+                            .frame(width: numberSlotWidth, height: 58)
                     }
 
                     // Artwork 44x44 with optional live CompactMeter overlay
@@ -262,24 +278,32 @@ struct SongRow: View {
         .background(
             RoundedRectangle(cornerRadius: 8, style: .circular)
                 .fill(
-                    isCurrent ? colors.primary.opacity(0.07)
+                    isCurrent
+                        ? colors.primary.opacity(pressed ? 0.12 : 0.07)
+                        : pressed ? colors.onSurface.opacity(0.08)
                         : hovered ? colors.onSurface.opacity(0.05)
                         : colors.onSurface.opacity(0)
                 )
                 .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
+                .animation(still.performance ? nil : .easeOut(duration: 0.12), value: pressed)
                 .animation(still.performance ? nil : .easeOut(duration: 0.12), value: isCurrent)
         )
         .scaleEffect(scale)
-        .animation(still.performance ? nil : Motion.bounce, value: scale)
+        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: scale)
         .zIndex(expanded ? 2 : 1)
         .offeredWidth { rowWidth = $0 }
         .onHover { hovered = $0 }
-        .onDisappear { starPopTask?.cancel() }
+        .onDisappear {
+            pressed = false
+            starPopTask?.cancel()
+        }
         .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
     private var numberSlot: some View {
+        let showsPlay = hovered || (pressed && !isCurrent)
+
         ZStack(alignment: .trailing) {
             if isCurrent && !hovered {
                 PlayingCookie(active: app.player.playing)
@@ -288,12 +312,12 @@ struct SongRow: View {
                     .transition(.pageReveal(still))
             }
 
-            if hovered || isCurrent {
+            if showsPlay || isCurrent {
                 Symbol(
-                    hovered ? "play_arrow" : "volume_up",
+                    showsPlay ? "play_arrow" : "volume_up",
                     size: 16,
                     fill: 1,
-                    color: hovered ? colors.onSurface : colors.onPrimaryContainer
+                    color: showsPlay ? colors.onSurface : colors.onPrimaryContainer
                 )
                 .offset(x: 3)
                 .transition(.pageReveal(still))
@@ -305,10 +329,13 @@ struct SongRow: View {
                     lines: 1,
                     tabular: true
                 )
+                .allowsTightening(true)
+                .minimumScaleFactor(0.75)
                 .transition(.pageReveal(still))
             }
         }
         .animation(still.performance ? nil : Motion.fast, value: hovered)
+        .animation(still.performance ? nil : Motion.fast, value: pressed)
         .animation(still.performance ? nil : Motion.fast, value: isCurrent)
     }
 }

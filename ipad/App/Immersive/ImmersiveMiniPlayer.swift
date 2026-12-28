@@ -6,7 +6,6 @@ import SwiftUI
 /// (qml/immersive/ImmersiveMiniPlayer.qml).
 struct ImmersiveMiniPlayer: View {
     @Environment(AppModel.self) private var app
-    @Environment(PlayerStyle.self) private var playerStyle
 
     var coverInFlight: Bool
     var onArtworkRequested: () -> Void
@@ -19,8 +18,8 @@ struct ImmersiveMiniPlayer: View {
     var body: some View {
         VStack(spacing: 10) {
             SeekBar(
-                activeColor: playerStyle.primary,
-                trackColor: Color.white.opacity(0.2),
+                activeColor: Color.white.opacity(0.92),
+                trackColor: Color.white.opacity(0.24),
                 showsPreview: true,
                 followsCrossfade: true
             )

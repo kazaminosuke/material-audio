@@ -14,6 +14,13 @@ struct ThemeSwatch: View {
 
     @State private var hovered = false
     @State private var pressed = false
+    @State private var pressSeen = false
+    @State private var pressBeganAt: Date?
+    @State private var pressEndedAt: Date?
+    @State private var tapBouncing = false
+    @State private var tapBounceTask: Task<Void, Never>?
+
+    private static let tapBounceMs = 150
 
     init(option: ThemeOption, selected: Bool = false, action: @escaping () -> Void) {
         self.option = option
@@ -24,13 +31,45 @@ struct ThemeSwatch: View {
     private var matugen: Bool { option.id == "system" }
 
     var body: some View {
+        let squished = pressed || tapBouncing
+
         RippleButton(
             radius: Appearance.rounding.normal,
             background: .clear,
             bounce: false,
-            onPress: { pressed = $0 },
-            action: action
+            onPress: { down in
+                pressed = down
+                if down {
+                    pressSeen = true
+                    pressBeganAt = Date()
+                    pressEndedAt = nil
+                    tapBounceTask?.cancel()
+                    tapBounceTask = nil
+                    tapBouncing = false
+                } else {
+                    pressEndedAt = Date()
+                }
+            }
         ) {
+            if !still.performance {
+                let now = Date()
+                let seenForTap = pressed || (pressSeen && pressEndedAt.map { now.timeIntervalSince($0) < 0.25 } ?? false)
+                let heldMs = seenForTap ? max(0, Int((pressBeganAt.map { now.timeIntervalSince($0) } ?? 0) * 1000)) : 0
+                let remainingMs = max(0, Self.tapBounceMs - heldMs)
+                if remainingMs >= 16 {
+                    tapBounceTask?.cancel()
+                    tapBouncing = true
+                    tapBounceTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(remainingMs))
+                        if !Task.isCancelled { tapBouncing = false }
+                    }
+                }
+            }
+            pressSeen = false
+            pressBeganAt = nil
+            pressEndedAt = nil
+            action()
+        } label: {
             VStack(spacing: 6) {
                 ZStack(alignment: .topTrailing) {
                     ZStack(alignment: .topLeading) {
@@ -43,9 +82,10 @@ struct ThemeSwatch: View {
                                     .fill(Color.clear)
                                     .softShadow(radius: 16, blur: 12, x: 3, y: 0, color: option.tertiary.opacity(0.6))
                             }
-                            .opacity(selected ? 0.65 : (hovered ? 0.55 : 0.35))
+                            .opacity(selected ? 0.65 : ((hovered || squished) ? 0.55 : 0.35))
                             .animation(still.reduceMotion ? nil : Motion.fast, value: selected)
                             .animation(still.reduceMotion ? nil : Motion.fast, value: hovered)
+                            .animation(still.reduceMotion ? nil : Motion.fast, value: squished)
                         }
 
                         RoundedRectangle(cornerRadius: 16, style: .circular)
@@ -137,10 +177,19 @@ struct ThemeSwatch: View {
             }
             .frame(width: 124, height: 104, alignment: .top)
         }
-        .scaleEffect(pressed ? 0.94 : (hovered ? 1.04 : 1))
-        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: pressed)
+        .scaleEffect(squished ? 0.94 : (hovered ? 1.04 : 1))
+        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: squished)
         .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: hovered)
         .onHover { hovered = $0 }
+        .onDisappear {
+            pressed = false
+            pressSeen = false
+            pressBeganAt = nil
+            pressEndedAt = nil
+            tapBouncing = false
+            tapBounceTask?.cancel()
+            tapBounceTask = nil
+        }
         .accessibilityLabel(tr(option.name))
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }

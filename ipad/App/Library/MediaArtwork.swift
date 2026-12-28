@@ -12,6 +12,7 @@ struct MediaArtwork: View {
     var badgeSymbol: String
     var current: Bool
     var hovered: Bool
+    var pressed: Bool
     /// The cover's edge turns to scallops, springing in.
     var wavy: Bool
     var cardID: String
@@ -25,6 +26,7 @@ struct MediaArtwork: View {
         badgeSymbol: String = "arrow_forward",
         current: Bool = false,
         hovered: Bool = false,
+        pressed: Bool = false,
         wavy: Bool = false,
         cardID: String = ""
     ) {
@@ -36,6 +38,7 @@ struct MediaArtwork: View {
         self.badgeSymbol = badgeSymbol
         self.current = current
         self.hovered = hovered
+        self.pressed = pressed
         self.wavy = wavy
         self.cardID = cardID
     }
@@ -56,6 +59,8 @@ struct MediaArtwork: View {
     }
 
     var body: some View {
+        let engaged = hovered || pressed
+
         GeometryReader { geo in
             let effectiveRadius = circular ? geo.size.width / 2 : radius
 
@@ -68,7 +73,7 @@ struct MediaArtwork: View {
                     fallbackKey: effectiveFallbackKey,
                     crop: circular,
                     squiggle: true,
-                    squiggleTurning: hovered,
+                    squiggleTurning: engaged,
                     border: false,
                     waviness: wavy && !circular ? 3.5 : 0
                 )
@@ -82,9 +87,10 @@ struct MediaArtwork: View {
                         }
                     }
                 }
-                .scaleEffect(hovered ? 1.015 : 1)
+                .scaleEffect(hovered && !pressed ? 1.015 : 1)
                 .opacity(hiddenForHeroReturn ? 0 : 1)
                 .animation(still.performance ? nil : .easeOut(duration: 0.16), value: hovered)
+                .animation(still.performance ? nil : .easeOut(duration: 0.16), value: pressed)
                 .softShadow(
                     radius: effectiveRadius,
                     blur: hovered ? 13 : 7,
@@ -100,9 +106,9 @@ struct MediaArtwork: View {
                 }
                 .frame(width: 34, height: 34)
                 .padding(10)
-                .opacity(hovered ? 1 : 0)
-                .scaleEffect(hovered ? 1 : 0.82)
-                .animation(still.performance ? nil : .easeOut(duration: 0.16), value: hovered)
+                .opacity(engaged ? 1 : 0)
+                .scaleEffect(engaged ? 1 : 0.82)
+                .animation(still.performance ? nil : .easeOut(duration: 0.16), value: engaged)
                 .allowsHitTesting(false)
             }
         }

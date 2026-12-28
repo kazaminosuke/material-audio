@@ -25,6 +25,7 @@ struct MediaCard<BadgeOverlay: View>: View {
     @Environment(\.scheme) private var colors: MaterialScheme
     @Environment(\.stillness) private var still
     @State private var hovered = false
+    @State private var pressed = false
     @State private var tiltAcross: Double = 0
     @State private var tiltDown: Double = 0
     @State private var artworkFrame: CGRect = .zero
@@ -99,7 +100,8 @@ struct MediaCard<BadgeOverlay: View>: View {
                         badgeSymbol: badgeSymbol,
                         current: current,
                         hovered: hovered,
-                        wavy: effectiveWavyOnHover && hovered,
+                        pressed: pressed,
+                        wavy: effectiveWavyOnHover && (hovered || pressed),
                         cardID: cardID.isEmpty ? effectiveFallbackKey : cardID
                     )
                     .frame(width: artworkSize, height: artworkSize)
@@ -143,7 +145,7 @@ struct MediaCard<BadgeOverlay: View>: View {
             .frame(width: artworkSize)
             .contentShape(Rectangle())
         }
-        .buttonStyle(MediaCardButtonStyle(hovered: hovered, still: still, menu: menuEntries))
+        .buttonStyle(MediaCardButtonStyle(hovered: hovered, pressed: $pressed, still: still, menu: menuEntries))
         .rotation3DEffect(.degrees(tiltAcross), axis: (x: 0, y: 1, z: 0))
         .rotation3DEffect(.degrees(tiltDown), axis: (x: 1, y: 0, z: 0))
         .animation(still.performance ? nil : Motion.defaultSpatial, value: tiltAcross)
@@ -163,6 +165,7 @@ struct MediaCard<BadgeOverlay: View>: View {
                 tiltDown = 0
             }
         }
+        .onDisappear { pressed = false }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Format.joined([title, subtitle], ", "))
     }
@@ -210,6 +213,7 @@ extension MediaCard where BadgeOverlay == EmptyView {
 
 private struct MediaCardButtonStyle: ButtonStyle {
     let hovered: Bool
+    @Binding var pressed: Bool
     let still: Stillness
     let menu: (() -> [MenuEntry])?
 
@@ -217,8 +221,9 @@ private struct MediaCardButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.95 : (hovered ? 1.03 : 1))
             .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(still.performance ? nil : Motion.bounce, value: configuration.isPressed)
-            .animation(still.performance ? nil : Motion.bounce, value: hovered)
+            .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: configuration.isPressed)
+            .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: hovered)
+            .onChange(of: configuration.isPressed) { _, down in pressed = down }
             .menuOnHold(pressed: configuration.isPressed, menu)
     }
 }

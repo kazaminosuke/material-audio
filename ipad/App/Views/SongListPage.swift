@@ -22,6 +22,7 @@ struct SongListPage<Hero: View>: View {
     var loadingMore: Bool
     var loadingMoreText: String
     var onLoadMore: (() -> Void)?
+    var totalCount: Int?
     @ViewBuilder let hero: () -> Hero
 
     init(
@@ -43,6 +44,7 @@ struct SongListPage<Hero: View>: View {
         loadingMore: Bool = false,
         loadingMoreText: String = tr("Loading more songs…"),
         onLoadMore: (() -> Void)? = nil,
+        totalCount: Int? = nil,
         @ViewBuilder hero: @escaping () -> Hero
     ) {
         self.songs = songs
@@ -63,6 +65,7 @@ struct SongListPage<Hero: View>: View {
         self.loadingMore = loadingMore
         self.loadingMoreText = loadingMoreText
         self.onLoadMore = onLoadMore
+        self.totalCount = totalCount
         self.hero = hero
     }
 
@@ -123,6 +126,8 @@ struct SongListPage<Hero: View>: View {
                 .animation(still.performance ? nil : Motion.fast, value: showsEmpty)
 
                 if !loading && !showsEmpty {
+                    let effectiveCount = max(totalCount ?? 0, songs.count)
+                    let handleWidth = max(44, 14 + SongRow.numberSlotWidth(for: effectiveCount))
                     ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
                         SongRow(
                             index: index,
@@ -130,7 +135,8 @@ struct SongListPage<Hero: View>: View {
                             songs: songs,
                             context: context,
                             allowsPlaylistRemoval: allowsPlaylistRemoval,
-                            removalPlaylist: removalPlaylist
+                            removalPlaylist: removalPlaylist,
+                            totalCount: effectiveCount
                         )
                         .padding(.horizontal, margin)
                         .overlay(alignment: .top) {
@@ -148,6 +154,7 @@ struct SongListPage<Hero: View>: View {
                             enabled: reorderable,
                             index: index,
                             totalCount: songs.count,
+                            handleWidth: handleWidth,
                             draggedIndex: $draggedIndex,
                             dropTargetIndex: $dropTargetIndex,
                             onMove: onMove
@@ -205,6 +212,7 @@ private struct ReorderDragModifier: ViewModifier {
     let enabled: Bool
     let index: Int
     let totalCount: Int
+    let handleWidth: CGFloat
     @Binding var draggedIndex: Int?
     @Binding var dropTargetIndex: Int?
     let onMove: ((Int, Int) -> Void)?
@@ -218,7 +226,7 @@ private struct ReorderDragModifier: ViewModifier {
                 .overlay(alignment: .leading) {
                     // Holding the leading slot takes the row along; the list stands still meanwhile.
                     Color.clear
-                        .frame(width: 44, height: rowHeight)
+                        .frame(width: handleWidth, height: rowHeight)
                         .allowsHitTesting(false)
                         .onHoldDrag(after: 0.2) { event in
                             switch event {

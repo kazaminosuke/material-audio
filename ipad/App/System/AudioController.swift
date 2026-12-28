@@ -15,6 +15,8 @@ final class AudioController: NSObject {
     private var interruptedWhilePlaying = false
     /// iOS wanted the time for this load back
     private var expired = false
+    /// Microphone song recognition currently owns the audio session.
+    private(set) var isRecording = false
     /// This iPad is the PC's speaker, whose sound and audio session are not
     /// this player's.
     var isSpeaker = false {
@@ -45,6 +47,29 @@ final class AudioController: NSObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default)
         try? session.setActive(true)
+    }
+
+    /// Switches the audio session into `.record` / `.measurement` for transient
+    /// microphone song recognition. Always pair with `endMicrophoneCapture()`.
+    func beginMicrophoneCapture() throws {
+        interruptedWhilePlaying = false
+        isRecording = true
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.record, mode: .measurement, options: [])
+            try session.setActive(true)
+        } catch {
+            isRecording = false
+            activate()
+            throw error
+        }
+    }
+
+    /// Restores the `.playback` audio session after microphone capture ends.
+    func endMicrophoneCapture() {
+        guard isRecording else { return }
+        isRecording = false
+        activate()
     }
 
     func attach(_ model: AppModel) {
@@ -183,6 +208,10 @@ final class AudioController: NSObject {
         let shouldResume = AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
         Task { @MainActor [weak self] in
             guard let self, let player = self.model?.player else { return }
+            if self.isRecording {
+                self.interruptedWhilePlaying = false
+                return
+            }
             if began {
                 // a second one may begin before the first has ended
                 if player.playing { self.interruptedWhilePlaying = true }
@@ -201,8 +230,9 @@ final class AudioController: NSObject {
             .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
         if reason == .oldDeviceUnavailable {
             Task { @MainActor [weak self] in
-                self?.interruptedWhilePlaying = false
-                self?.model?.player.engineStopped()
+                guard let self, !self.isRecording else { return }
+                self.interruptedWhilePlaying = false
+                self.model?.player.engineStopped()
             }
         }
     }

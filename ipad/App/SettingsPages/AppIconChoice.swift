@@ -15,6 +15,7 @@ struct AppIconChoice: View {
     let action: () -> Void
 
     @State private var hovered = false
+    @State private var pressed = false
 
     private let plate: CGFloat = 88
 
@@ -33,6 +34,8 @@ struct AppIconChoice: View {
     }
 
     var body: some View {
+        let engaged = hovered || pressed
+
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
                 ZStack {
@@ -43,7 +46,9 @@ struct AppIconChoice: View {
                     .fill(
                         selected
                             ? colors.secondaryContainer
-                            : hovered ? colors.layer1Hover : Color.clear
+                            : pressed ? colors.layer1Active
+                            : hovered ? colors.layer1Hover
+                            : Color.clear
                     )
                     .overlay(
                         RoundedRectangle(
@@ -57,6 +62,7 @@ struct AppIconChoice: View {
                     )
                     .animation(still.performance ? nil : Motion.elementMove, value: selected)
                     .animation(still.performance ? nil : Motion.fast, value: hovered)
+                    .animation(still.performance ? nil : Motion.fast, value: pressed)
 
                     Image(source)
                         .resizable()
@@ -64,9 +70,9 @@ struct AppIconChoice: View {
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .circular))
-                        .scaleEffect(selected ? 1.06 : (hovered ? 1.02 : 0.96))
+                        .scaleEffect(selected ? 1.06 : (engaged ? 1.02 : 0.96))
                         .animation(still.performance ? nil : Motion.small, value: selected)
-                        .animation(still.performance ? nil : Motion.small, value: hovered)
+                        .animation(still.performance ? nil : Motion.small, value: engaged)
                 }
                 .frame(width: plate, height: plate)
 
@@ -83,8 +89,9 @@ struct AppIconChoice: View {
                 .animation(still.performance ? nil : Motion.small, value: selected)
             }
         }
-        .buttonStyle(AppIconPressStyle(still: still.performance, caption: captionLabel))
+        .buttonStyle(AppIconPressStyle(pressed: $pressed, still: still, caption: captionLabel))
         .onHover { hovered = $0 }
+        .onDisappear { pressed = false }
         .accessibilityLabel(accessibilityName.isEmpty ? caption : accessibilityName)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
@@ -106,16 +113,18 @@ struct AppIconChoice: View {
 
 /// A press dips the tile; its name stays where it is.
 private struct AppIconPressStyle<Caption: View>: ButtonStyle {
-    let still: Bool
+    @Binding var pressed: Bool
+    let still: Stillness
     let caption: Caption
 
     func makeBody(configuration: Configuration) -> some View {
         VStack(spacing: 6) {
             configuration.label
                 .scaleEffect(configuration.isPressed ? 0.94 : 1)
-                .animation(still ? nil : Motion.fast, value: configuration.isPressed)
+                .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: configuration.isPressed)
             caption
         }
         .contentShape(Rectangle())
+        .onChange(of: configuration.isPressed) { _, down in pressed = down }
     }
 }

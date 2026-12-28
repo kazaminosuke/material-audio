@@ -29,10 +29,42 @@ struct HomeShortcut: View {
     @Environment(\.scheme) private var colors: MaterialScheme
     @Environment(\.stillness) private var still
     @State private var hovered = false
+    @State private var pressed = false
+    @State private var pressSeen = false
+    @State private var pressBeganAt: Date?
+    @State private var pressEndedAt: Date?
+    @State private var tapBouncing = false
+    @State private var tapBounceTask: Task<Void, Never>?
+
+    private static let tapBounceMs = 150
 
     var body: some View {
-        Button { TouchTracker.shared.press(action) } label: {
-            WavyClip(radius: 16, wavy: hovered, depth: 2.5, wavelength: 18) {
+        let squished = pressed || tapBouncing
+        let engaged = hovered || squished
+
+        Button {
+            TouchTracker.shared.press {
+                if !still.performance {
+                    let now = Date()
+                    let seenForTap = pressed || (pressSeen && pressEndedAt.map { now.timeIntervalSince($0) < 0.25 } ?? false)
+                    let heldMs = seenForTap ? max(0, Int((pressBeganAt.map { now.timeIntervalSince($0) } ?? 0) * 1000)) : 0
+                    let remainingMs = max(0, Self.tapBounceMs - heldMs)
+                    if remainingMs >= 16 {
+                        tapBounceTask?.cancel()
+                        tapBouncing = true
+                        tapBounceTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(remainingMs))
+                            if !Task.isCancelled { tapBouncing = false }
+                        }
+                    }
+                }
+                pressSeen = false
+                pressBeganAt = nil
+                pressEndedAt = nil
+                action()
+            }
+        } label: {
+            WavyClip(radius: 16, wavy: engaged, depth: 2.5, wavelength: 18) {
                 HStack(spacing: 12) {
                     ShapeIcon(
                         symbol,
@@ -42,7 +74,7 @@ struct HomeShortcut: View {
                         color: colors.primaryContainer,
                         iconColor: colors.onPrimaryContainer,
                         keepsShape: keepsShape,
-                        hovered: hovered
+                        hovered: engaged
                     )
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -64,6 +96,8 @@ struct HomeShortcut: View {
                     .padding(.trailing, -12)
 
                     Symbol("chevron_right", size: 18, color: colors.outline)
+                        .offset(x: engaged ? 2 : 0)
+                        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: engaged)
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 12)
@@ -71,13 +105,34 @@ struct HomeShortcut: View {
                 .frame(height: 64)
                 .background(
                     RoundedRectangle(cornerRadius: 16, style: .circular)
-                        .fill(hovered ? colors.surfaceContainerHighest : colors.surfaceContainerHigh)
-                        .animation(still.performance ? nil : Motion.fast, value: hovered)
+                        .fill(engaged ? colors.surfaceContainerHighest : colors.surfaceContainerHigh)
+                        .animation(still.performance ? nil : Motion.fast, value: engaged)
                 )
             }
         }
-        .buttonStyle(HomeShortcutButtonStyle(hovered: hovered, still: still))
+        .buttonStyle(HomeShortcutButtonStyle(hovered: hovered, tapBouncing: tapBouncing, pressed: $pressed, still: still))
         .onHover { hovered = $0 }
+        .onChange(of: pressed) { _, down in
+            if down {
+                pressSeen = true
+                pressBeganAt = Date()
+                pressEndedAt = nil
+                tapBounceTask?.cancel()
+                tapBounceTask = nil
+                tapBouncing = false
+            } else {
+                pressEndedAt = Date()
+            }
+        }
+        .onDisappear {
+            pressed = false
+            pressSeen = false
+            pressBeganAt = nil
+            pressEndedAt = nil
+            tapBouncing = false
+            tapBounceTask?.cancel()
+            tapBounceTask = nil
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Format.joined([title, subtitle], ", "))
     }
@@ -85,12 +140,16 @@ struct HomeShortcut: View {
 
 private struct HomeShortcutButtonStyle: ButtonStyle {
     let hovered: Bool
+    let tapBouncing: Bool
+    @Binding var pressed: Bool
     let still: Stillness
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : (hovered ? 1.02 : 1))
-            .animation(still.performance ? nil : Motion.bounce, value: configuration.isPressed)
-            .animation(still.performance ? nil : Motion.bounce, value: hovered)
+        let squished = configuration.isPressed || tapBouncing
+        return configuration.label
+            .scaleEffect(squished ? 0.95 : (hovered ? 1.02 : 1))
+            .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: squished)
+            .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: hovered)
+            .onChange(of: configuration.isPressed) { _, down in pressed = down }
     }
 }

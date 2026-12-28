@@ -164,6 +164,21 @@ struct PlayerPage: View {
                     settings.tempoAnalysis = checked
                 }
             }
+
+            ContentSection(title: tr("Player Bar"), symbol: "play_circle") {
+                ConfigSelection(
+                    text: tr("Controls"),
+                    note: tr("Which side of the player bar holds the playback buttons."),
+                    rowKey: "playerBarControlsSide",
+                    currentIndex: settings.playerBarControlsSide == .right ? 1 : 0,
+                    segments: [
+                        Segment(text: tr("Left")),
+                        Segment(text: tr("Right")),
+                    ]
+                ) { index in
+                    settings.playerBarControlsSide = index == 1 ? .right : .left
+                }
+            }
         }
     }
 }

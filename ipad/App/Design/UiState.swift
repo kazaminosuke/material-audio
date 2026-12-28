@@ -76,10 +76,55 @@ final class UiState {
         open(.album(Card(kind: .album, id: track.albumID, title: track.album, detail: track.artist, artworkURL: track.artworkURL)))
     }
 
+    func goToArtist(_ card: Card) {
+        let id = card.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        immersiveOpen = false
+        open(.artist(Card(
+            kind: .artist,
+            id: id,
+            title: card.title,
+            detail: card.detail,
+            artworkURL: card.artworkURL
+        )))
+    }
+
     func goToArtist(of track: Track) {
+        if let first = track.navigableArtists.first {
+            goToArtist(first)
+            return
+        }
         guard !track.artistID.isEmpty else { return }
         immersiveOpen = false
         open(.artist(Card(kind: .artist, id: track.artistID, title: track.artist)))
+    }
+
+    /// Menu rows for choosing among multiple artists (reused by `SongOptionsMenu`
+    /// and `openArtists(_:at:)`).
+    func artistMenuEntries(for artists: [Card]) -> [MenuEntry] {
+        Card.navigableArtists(from: artists).map { artist in
+            .item(MenuItem(
+                text: artist.title.isEmpty ? artist.id : artist.title,
+                symbol: "person",
+                action: { self.goToArtist(artist) }
+            ))
+        }
+    }
+
+    /// Jumps straight to the artist when there is one, or opens a compact artist
+    /// picker menu anchored at `anchor` when there are multiple artists.
+    func openArtists(_ artists: [Card], at anchor: CGRect) {
+        let targets = Card.navigableArtists(from: artists)
+        guard !targets.isEmpty else { return }
+        if targets.count == 1 {
+            goToArtist(targets[0])
+            return
+        }
+        popup(artistMenuEntries(for: targets), at: anchor)
+    }
+
+    func openArtists(of track: Track, at anchor: CGRect) {
+        openArtists(track.navigableArtists, at: anchor)
     }
 
     // MARK: The immersive player
@@ -116,6 +161,7 @@ final class UiState {
         case smartPlaylist(id: String?, template: String?)
         case editTrack(Track)
         case saveEqPreset
+        case recognizeSong
         case signIn, pairPC, speaker
         var id: Self { self }
     }

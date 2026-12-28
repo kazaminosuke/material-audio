@@ -6,7 +6,17 @@ import SwiftUI
 struct PlaybackPage: View {
     @Environment(AppModel.self) private var app
 
+    private let autoplayModes: [AutoplayMode] = [.radio, .library]
     private let shuffleModes: [ShuffleMode] = [.random, .favourites, .spread]
+
+    static func autoplayModeNote(_ mode: AutoplayMode) -> String {
+        switch mode {
+        case .radio:
+            return tr("Follows related tracks from YouTube Music radio based on what you are playing.")
+        case .library:
+            return tr("Shuffles suggestions from your library, play history, and YouTube Music picks.")
+        }
+    }
 
     static func shuffleNote(_ mode: ShuffleMode) -> String {
         switch mode {
@@ -81,6 +91,22 @@ struct PlaybackPage: View {
                     checked: settings.youtubeAutoplay
                 ) { checked in
                     settings.youtubeAutoplay = checked
+                }
+
+                ConfigSelection(
+                    text: tr("Autoplay mode"),
+                    note: Self.autoplayModeNote(settings.youtubeAutoplayMode),
+                    available: settings.youtubeAutoplay,
+                    rowKey: "youtubeAutoplayModeSelection",
+                    currentIndex: autoplayModes.firstIndex(of: settings.youtubeAutoplayMode) ?? 0,
+                    segments: [
+                        Segment(text: tr("Related Radio")),
+                        Segment(text: tr("Library & Picks")),
+                    ]
+                ) { index in
+                    if autoplayModes.indices.contains(index) {
+                        settings.youtubeAutoplayMode = autoplayModes[index]
+                    }
                 }
 
                 ConfigSelection(

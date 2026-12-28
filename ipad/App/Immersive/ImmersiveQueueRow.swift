@@ -60,7 +60,8 @@ struct ImmersiveQueueRow: View {
                     label: tr("Queue options"),
                     size: 36,
                     iconSize: 20,
-                    color: nil
+                    color: Color.white.opacity(0.72),
+                    hoverBackground: Color.white.opacity(0.12)
                 ) {
                     queueMenuEntries()
                 }
@@ -75,7 +76,10 @@ struct ImmersiveQueueRow: View {
                 .animation(still.performance ? nil : Motion.fast, value: hovered)
                 .animation(still.performance ? nil : Motion.fast, value: pressed)
         )
+        .scaleEffect(!current && pressed ? 0.98 : 1)
+        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: pressed)
         .onHover { hovered = $0 }
+        .onDisappear { pressed = false }
     }
 
     private var song: some View {
@@ -94,7 +98,7 @@ struct ImmersiveQueueRow: View {
                     size: Appearance.fontSize.small,
                     weight: current ? .bold : .semibold,
                     alignment: .leading,
-                    running: current || hovered
+                    running: current || hovered || pressed
                 )
                 if !track.artist.isEmpty {
                     StyledText(

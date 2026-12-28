@@ -9,6 +9,16 @@ struct LibraryPage: View {
 
     @State private var folderPickerPresented = false
     @State private var filesPickerPresented = false
+    @State private var fanartKey = ""
+    @State private var fanartKeyFocused = false
+
+    private func commitFanartKey() {
+        let cleaned = fanartKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned != fanartKey { fanartKey = cleaned }
+        if app.settings.fanartTvApiKey != cleaned {
+            app.settings.fanartTvApiKey = cleaned
+        }
+    }
 
     private func isAudioFileName(_ name: String) -> Bool {
         let ext = (name as NSString).pathExtension
@@ -89,6 +99,35 @@ struct LibraryPage: View {
                     settings.artistInfo = checked
                 }
 
+                ConfigSwitch(
+                    text: tr("Artist logos"),
+                    note: tr("Show artist wordmarks in the artist header using TheAudioDB, Fanart.tv and Wikimedia Commons."),
+                    available: settings.artistInfo,
+                    rowKey: "artistLogosSwitch",
+                    checked: settings.artistLogos
+                ) { checked in
+                    settings.artistLogos = checked
+                }
+
+                SettingRow(
+                    text: tr("Fanart.tv API key (optional)"),
+                    note: tr("Optional personal API key for higher-resolution HD logos from Fanart.tv. Leave empty to use keyless sources only."),
+                    keywords: "fanart logo api key",
+                    available: settings.artistInfo && settings.artistLogos,
+                    rowKey: "fanartTvApiKeyRow",
+                    content: {
+                        OutlinedTextField(
+                            text: $fanartKey,
+                            placeholder: tr("API key"),
+                            focus: $fanartKeyFocused,
+                            accepted: commitFanartKey
+                        )
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .frame(maxWidth: 460)
+                    }
+                )
+
                 SettingRow(
                     text: tr("Forget artist information"),
                     symbol: "delete_sweep",
@@ -100,6 +139,20 @@ struct LibraryPage: View {
                     }
                 )
             }
+        }
+        .onAppear {
+            fanartKey = app.settings.fanartTvApiKey
+        }
+        .onChange(of: app.settings.fanartTvApiKey) { _, updated in
+            if !fanartKeyFocused && fanartKey != updated {
+                fanartKey = updated
+            }
+        }
+        .onChange(of: fanartKeyFocused) { _, focused in
+            if !focused { commitFanartKey() }
+        }
+        .onDisappear {
+            commitFanartKey()
         }
     }
 }

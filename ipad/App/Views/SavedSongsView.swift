@@ -45,7 +45,8 @@ struct SavedSongsView: View {
             emptyActionSymbol: "login",
             onEmptyAction: { ui.openSettings("account") },
             loadingMore: model.loadingMore,
-            onLoadMore: model.hasMore ? { model.loadMore() } : nil
+            onLoadMore: model.hasMore ? { model.loadMore() } : nil,
+            totalCount: query.isEmpty && !liked ? max(app.library.savedSongTotal, shownSongs.count) : shownSongs.count
         ) {
             CollectionHero(
                 kind: "PLAYLIST",

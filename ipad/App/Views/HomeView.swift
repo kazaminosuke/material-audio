@@ -10,6 +10,9 @@ struct HomeView: View {
 
     @State private var containerWidth: CGFloat = 900
     @State private var greetingHovered = false
+    @State private var greetingPressed = false
+    @State private var greetingPulsed = false
+    @State private var greetingPulseTask: Task<Void, Never>?
 
     init() {}
 
@@ -94,23 +97,41 @@ struct HomeView: View {
                         StyledText("Material Audio", size: Appearance.fontSize.display, weight: .bold, rounded: true)
                             .tracking(-0.8)
 
-                        HStack(spacing: 10) {
-                            ShapeIcon(
-                                greetingSymbol,
-                                shape: greetingShape,
-                                size: 30,
-                                iconSize: 17,
-                                color: colors.tertiaryContainer,
-                                iconColor: colors.onTertiaryContainer,
-                                hovered: greetingHovered
-                            )
-                            StyledText(
-                                greetingText,
-                                size: Appearance.fontSize.small,
-                                color: colors.onSurfaceVariant,
-                                lines: 1
-                            )
+                        Button {
+                            TouchTracker.shared.press {
+                                guard !still.performance && !still.reduceMotion else { return }
+                                greetingPulseTask?.cancel()
+                                greetingPulsed = true
+                                greetingPulseTask = Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(340))
+                                    if !Task.isCancelled { greetingPulsed = false }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                ShapeIcon(
+                                    greetingSymbol,
+                                    shape: greetingShape,
+                                    size: 30,
+                                    iconSize: 17,
+                                    color: colors.tertiaryContainer,
+                                    iconColor: colors.onTertiaryContainer,
+                                    hovered: greetingHovered || greetingPressed || greetingPulsed
+                                )
+                                .scaleEffect(greetingPressed ? 0.9 : 1)
+                                .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: greetingPressed)
+                                StyledText(
+                                    greetingText,
+                                    size: Appearance.fontSize.small,
+                                    color: colors.onSurfaceVariant,
+                                    lines: 1
+                                )
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(PlainPressStyle(pressed: $greetingPressed))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityRemoveTraits(.isButton)
                         .onHover { greetingHovered = $0 }
                     }
                     .padding(.horizontal, margin)
@@ -370,6 +391,12 @@ struct HomeView: View {
         }
         .coordinateSpace(name: "homeScroll")
         .offeredWidth { containerWidth = $0 }
+        .onDisappear {
+            greetingPressed = false
+            greetingPulsed = false
+            greetingPulseTask?.cancel()
+            greetingPulseTask = nil
+        }
     }
 
     private func firstShortcut(signedOut: Bool) -> some View {

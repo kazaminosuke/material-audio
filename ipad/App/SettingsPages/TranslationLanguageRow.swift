@@ -2,52 +2,76 @@
 import SwiftUI
 
 /// The language lyrics are translated into (qml/settings/TranslationLanguageRow.qml).
-/// On iPad, translation models are not bundled, so this row defaults to unavailable.
 struct TranslationLanguageRow: View {
-    var available: Bool = false
-    var languages: [(code: String, name: String)] = []
-    var selectedCode: String = ""
-    var onSelect: (String) -> Void = { _ in }
-
+    @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
 
+    var available: Bool = true
+    var rowKey: String? = nil
+    var languages: [(code: String, name: String)]? = nil
+    var selectedCode: String? = nil
+    var onSelect: ((String) -> Void)? = nil
+
+    @State private var buttonFrame: CGRect = .zero
+
     init(
-        available: Bool = false,
-        languages: [(code: String, name: String)] = [],
-        selectedCode: String = "",
-        onSelect: @escaping (String) -> Void = { _ in }
+        available: Bool = true,
+        rowKey: String? = nil,
+        languages: [(code: String, name: String)]? = nil,
+        selectedCode: String? = nil,
+        onSelect: ((String) -> Void)? = nil
     ) {
         self.available = available
+        self.rowKey = rowKey
         self.languages = languages
         self.selectedCode = selectedCode
         self.onSelect = onSelect
     }
 
+    private var activeLanguages: [(code: String, name: String)] {
+        languages ?? LyricsTools.languages.map { ($0.code, $0.name) }
+    }
+
+    private var activeCode: String {
+        selectedCode ?? app.lyricsTools.translationLanguage
+    }
+
     private var selectedName: String {
-        languages.first(where: { $0.code == selectedCode })?.name ?? ""
+        activeLanguages.first(where: { $0.code == activeCode })?.name ?? ""
     }
 
     var body: some View {
         SettingRow(
             text: tr("Translate into"),
             available: available,
+            rowKey: rowKey,
             control: {
-                GeometryReader { proxy in
-                    TextButton(selectedName, variant: .tonal) {
-                        let rect = proxy.frame(in: UiState.space)
-                        let anchor = CGRect(x: rect.minX, y: rect.maxY + 4, width: rect.width, height: 0)
-                        let entries: [MenuEntry] = languages.map { language in
-                            .item(MenuItem(
-                                text: language.name,
-                                checked: language.code == selectedCode,
-                                action: { onSelect(language.code) }
-                            ))
-                        }
-                        ui.popup(entries, at: anchor)
+                TextButton(selectedName, variant: .tonal) {
+                    let anchor = CGRect(
+                        x: buttonFrame.minX,
+                        y: buttonFrame.maxY + 4,
+                        width: buttonFrame.width,
+                        height: 0
+                    )
+                    let chosenCode = activeCode
+                    let handler = onSelect ?? { app.lyricsTools.translationLanguage = $0 }
+                    let entries: [MenuEntry] = activeLanguages.map { language in
+                        .item(MenuItem(
+                            text: language.name,
+                            checked: language.code == chosenCode,
+                            action: { handler(language.code) }
+                        ))
                     }
-                    .accessibilityLabel(tr("Translate into") + ", " + selectedName)
+                    ui.popup(entries, at: anchor)
                 }
-                .frame(height: 40)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { buttonFrame = proxy.frame(in: UiState.space) }
+                            .onChange(of: proxy.frame(in: UiState.space)) { _, rect in buttonFrame = rect }
+                    }
+                )
+                .accessibilityLabel(tr("Translate into") + ", " + selectedName)
             }
         )
     }

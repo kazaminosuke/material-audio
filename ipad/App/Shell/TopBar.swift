@@ -128,6 +128,13 @@ struct TopBar: View {
                 }
             )))
         }
+        entries.append(.item(MenuItem(
+            text: tr("Playback Profile"),
+            symbol: "tune",
+            action: {
+                ui.dialog = .playbackProfile(id: "playlist:\(card.id)", name: card.title)
+            }
+        )))
         if playlistEditable || card.isSmart {
             entries.append(.separator)
             entries.append(.item(MenuItem(
@@ -166,8 +173,10 @@ struct TopBar: View {
             let compact = width < 600
             let buttonSize: CGFloat = width < 420 ? 26 : (compact ? 34 : 46)
             let rightInset: CGFloat = 12
+            let rightSpacing: CGFloat = 4
+            let rightControlsWidth = buttonSize * 2 + rightSpacing
             let searchLeftEdge = 12 + buttonSize + 8
-            let searchRightEdge = width - rightInset - buttonSize - 8
+            let searchRightEdge = width - rightInset - rightControlsWidth - 8
             let actionCount: CGFloat = {
                 guard onPlaylist, let card = selectedPlaylist else { return 0 }
                 var count: CGFloat = 3 // new, more, sort
@@ -304,19 +313,32 @@ struct TopBar: View {
                     .animation(still.performance ? nil : Motion.small, value: editingSearch)
                 }
 
-                // Right overflow playback menu button
-                ToolbarButton(
-                    "more_vert",
-                    label: tr("Playback"),
-                    shape: "cookie9",
-                    effect: .spin,
-                    size: buttonSize,
-                    iconSize: compact ? 20 : 26
-                ) {
-                    ui.popup(PlaybackMenu.entries(app: app, ui: ui), at: overflowFrame)
+                // Right controls: song recognition & overflow playback menu
+                HStack(spacing: rightSpacing) {
+                    ToolbarButton(
+                        "mic",
+                        label: tr("Recognize Song"),
+                        shape: "sunny",
+                        effect: .pop,
+                        size: buttonSize,
+                        iconSize: compact ? 20 : 26
+                    ) {
+                        ui.dialog = .recognizeSong
+                    }
+
+                    ToolbarButton(
+                        "more_vert",
+                        label: tr("Playback"),
+                        shape: "cookie9",
+                        effect: .spin,
+                        size: buttonSize,
+                        iconSize: compact ? 20 : 26
+                    ) {
+                        ui.popup(PlaybackMenu.entries(app: app, ui: ui), at: overflowFrame)
+                    }
+                    .background(frameReader($overflowFrame))
                 }
-                .background(frameReader($overflowFrame))
-                .position(x: width - rightInset - buttonSize / 2, y: geo.size.height / 2)
+                .position(x: width - rightInset - rightControlsWidth / 2, y: geo.size.height / 2)
                 .zIndex(3)
             }
         }

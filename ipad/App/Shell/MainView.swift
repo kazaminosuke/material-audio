@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// The main window: sidebar drawer, content sheet with top bar and page host,
 /// floating player bar, immersive player reveal, dialogs, snackbar, toast,
@@ -33,20 +36,27 @@ struct MainView: View {
     @State private var barContainer = false
     @State private var barProgress: Double = 0
     @State private var barOrigin: CGRect = .zero
+    /// The latest live cover rectangle reported by `PlayerBar` in `UiState.space`.
+    @State private var latestBarCoverFrame: CGRect = .zero
     /// The cover on its way between the bar (0) and the player (1).
     @State private var coverFlying = false
     @State private var coverProgress: CGFloat = 0
-    @State private var coverSong: String?
     @State private var coverSpots: [PlayerCoverSpot.Place: PlayerCoverSpot] = [:]
+    @State private var waitingForCoverLanding = false
+    @State private var flightGeneration = 0
 
-    /// How far down a finger has the open player, and whether it has it.
-    @State private var immersivePull: CGFloat = 0
-    @State private var immersivePulled = false
-    /// Let go low enough, it goes the rest of the way by itself.
-    @State private var immersiveGoing = false
+    /// Bumped on open/resize so `ImmersiveSwipeLayer` clears any lingering drag transform.
+    @State private var swipeResetToken = 0
+    /// Starting visual transform for `BarClipShape` and `PlayerCoverFlight` when a
+    /// downward swipe seamlessly hands off into `closeIntoBar()`.
+    @State private var closeClipOffsetY: CGFloat = 0
+    @State private var closeClipScale: CGFloat = 1
+    @State private var closeCoverStart: PlayerCoverSpot? = nil
+    @State private var pendingSwipeClose: SwipeCloseSeed? = nil
 
-    // Drag resize anchor
+    // Drag resize anchor & live width (committed to settings once on drag end)
     @State private var sidebarDragStartWidth: CGFloat?
+    @State private var draggingSidebarWidth: CGFloat?
 
     init() {}
 
@@ -64,84 +74,59 @@ struct MainView: View {
         return false
     }
 
-    /// The open player follows a finger down, and goes when it is let go low
-    /// enough or flung; the window behind it is there from the start.
-    private func pullImmersive(_ event: SwipeEvent, height: CGFloat) {
-        switch event {
-        case let .moved(by):
-            if !immersivePulled {
-                immersiveMotionTask?.cancel()
-                coverFlying = false
-                immersivePulled = true
-                immersiveReveal = 0.99
-            }
-            immersivePull = max(0, by.height)
-        case let .ended(by, flung):
-            guard immersivePulled else { return }
-            if by.height > 0, flung.height > min(260, height * 0.28) {
-                immersiveGoing = true
-                let left = max(0, height - immersivePull)
-                let seconds = still.reduceMotion || still.performance ? 0 : min(0.32, max(0.16, Double(left) / 2600))
-                immersiveMotionTask = Task { @MainActor in
-                    if seconds > 0 {
-                        withAnimation(.easeOut(duration: seconds)) { immersivePull = height }
-                        try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
-                    }
-                    ui.immersiveOpen = false
-                }
-            } else {
-                returnImmersive()
-            }
-        case .cancelled:
-            returnImmersive()
-        }
-    }
-
-    private func returnImmersive() {
-        guard immersivePulled, !immersiveGoing else { return }
-        withAnimation(Motion.animation(Motion.expressiveFastSpatial(0.35), still: still)) { immersivePull = 0 }
-        immersiveMotionTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(still.performance ? 0 : 350))
-            guard !Task.isCancelled else { return }
-            immersivePulled = false
-            immersiveReveal = 1
-        }
+    private func commitSwipeDismiss(_ seed: SwipeCloseSeed) {
+        guard ui.immersiveOpen else { return }
+        pendingSwipeClose = seed
+        ui.immersiveOpen = false
     }
 
     private func runImmersiveTransition(opening: Bool) {
+        flightGeneration += 1
         immersiveMotionTask?.cancel()
-        let slidOut = immersiveGoing
-        immersiveGoing = false
-        immersivePulled = false
-        immersivePull = 0
-        if slidOut, !opening {
-            ui.immersiveOrigin = nil
-            immersiveReveal = 0
-            revealReach = 0
-            immersiveFade = 1
-            barContainer = false
-            coverFlying = false
-            coverSpots = [:]
-            return
+        immersiveMotionTask = nil
+        waitingForCoverLanding = false
+        let swipeClose = opening ? nil : pendingSwipeClose
+        pendingSwipeClose = nil
+        if opening {
+            swipeResetToken += 1
+            closeClipOffsetY = 0
+            closeClipScale = 1
+            closeCoverStart = nil
         }
         let origin = ui.immersiveOrigin
         ui.immersiveOrigin = nil
         if still.performance {
             barContainer = false
+            coverFlying = false
             immersiveFade = 1
             revealReach = opening ? 1 : 0
             immersiveReveal = opening ? 1 : 0
+            closeClipOffsetY = 0
+            closeClipScale = 1
+            closeCoverStart = nil
+            if !opening { coverSpots = [:] }
             return
         }
         if opening, !still.reduceMotion, app.player.hasSong, let origin {
             openFromBar(origin)
             return
         }
-        if !opening, barContainer, !still.reduceMotion {
-            closeIntoBar()
-            return
+        if !opening, !still.reduceMotion {
+            if !barContainer, swipeClose != nil, !latestBarCoverFrame.isEmpty {
+                barContainer = true
+                barProgress = 1
+                barOrigin = latestBarCoverFrame
+            }
+            if barContainer {
+                closeIntoBar(from: swipeClose)
+                return
+            }
         }
         barContainer = false
+        coverFlying = false
+        closeClipOffsetY = 0
+        closeClipScale = 1
+        closeCoverStart = nil
 
         revealSpinStart = revealSpin.truncatingRemainder(dividingBy: 2 * .pi)
         revealSpin = revealSpinStart
@@ -212,73 +197,165 @@ struct MainView: View {
 
     /// Where the open player shows its cover, large or in its strip.
     private var coverLanding: PlayerCoverSpot? { coverSpots[.artwork] ?? coverSpots[.strip] }
-    private var coverInFlight: Bool { coverFlying && coverLanding != nil }
+    private var activeCoverTarget: PlayerCoverSpot? { closeCoverStart ?? coverLanding }
+    private var coverInFlight: Bool {
+        coverFlying && !barOrigin.isEmpty && (activeCoverTarget != nil || waitingForCoverLanding)
+    }
 
     /// `immersiveCover` of Main.qml.
     @ViewBuilder
     private var coverFlight: some View {
-        if coverFlying, let landing = coverLanding {
+        if coverInFlight {
+            let fromSpot = PlayerCoverSpot(frame: barOrigin, radius: Appearance.sizes.smallArtworkRadius)
             PlayerCoverFlight(
-                from: PlayerCoverSpot(frame: barOrigin, radius: Appearance.sizes.smallArtworkRadius),
-                to: landing,
+                from: fromSpot,
+                to: activeCoverTarget ?? fromSpot,
                 progress: coverProgress
             )
+            .ignoresSafeArea()
         }
     }
 
     /// `barMotion` of Main.qml: the reveal edge runs from the cover to the window.
     private func openFromBar(_ origin: CGRect) {
+        flightGeneration += 1
+        let gen = flightGeneration
+        immersiveMotionTask?.cancel()
+        immersiveMotionTask = nil
+        closeClipOffsetY = 0
+        closeClipScale = 1
+        closeCoverStart = nil
+
+        if immersiveReveal <= 0 {
+            coverSpots = [:]
+            immersiveReveal = 0.01
+        }
         if !barContainer {
             barOrigin = origin
             barProgress = 0
+        } else if !origin.isEmpty {
+            barOrigin = origin
         }
         if !coverFlying { coverProgress = 0 }
-        coverSong = app.player.current?.id
         coverFlying = true
         barContainer = true
         immersiveFade = 1
         revealReach = 1
-        if immersiveReveal <= 0 { immersiveReveal = 0.01 }
-        immersiveMotionTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(16))
-            guard !Task.isCancelled else { return }
-            withAnimation(Motion.emphasized(0.44)) {
-                barProgress = 1
+
+        if coverLanding != nil {
+            waitingForCoverLanding = false
+            startBarOpenFlight(generation: gen)
+        } else {
+            // Wait until ImmersivePlayer reports its landing cover spot so the
+            // flight never warps mid-air; fall back cleanly if none is reported.
+            waitingForCoverLanding = true
+            immersiveMotionTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled, flightGeneration == gen, waitingForCoverLanding else { return }
+                waitingForCoverLanding = false
+                if coverLanding == nil { coverFlying = false }
+                startBarOpenFlight(generation: gen)
             }
-            withAnimation(Motion.expressiveDefaultSpatial(0.44)) {
-                coverProgress = 1
-            }
-            try? await Task.sleep(for: .milliseconds(440))
-            guard !Task.isCancelled else { return }
-            coverFlying = false
-            immersiveReveal = 1
         }
     }
 
-    private func closeIntoBar() {
-        immersiveReveal = min(immersiveReveal, 0.99)
-        if app.player.hasSong, app.player.current?.id == coverSong {
-            if !coverFlying { coverProgress = 1 }
-            coverFlying = true
-        } else {
-            coverFlying = false
-        }
+    private func startBarOpenFlight(generation gen: Int) {
+        immersiveMotionTask?.cancel()
         immersiveMotionTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(16))
-            guard !Task.isCancelled else { return }
-            withAnimation(Motion.expressiveDefaultSpatial(0.38)) {
-                coverProgress = 0
+            await Task.yield()
+            guard !Task.isCancelled, flightGeneration == gen else { return }
+            let finish = {
+                guard flightGeneration == gen, ui.immersiveOpen else { return }
+                coverFlying = false
+                immersiveReveal = 1
             }
-            withAnimation(Motion.emphasized(0.38)) {
-                barProgress = 0
+            if coverInFlight {
+                withAnimation(Motion.emphasized(0.44)) {
+                    barProgress = 1
+                }
+                withAnimation(Motion.expressiveDefaultSpatial(0.44), completionCriteria: .logicallyComplete) {
+                    coverProgress = 1
+                } completion: {
+                    finish()
+                }
+            } else {
+                withAnimation(Motion.emphasized(0.44), completionCriteria: .logicallyComplete) {
+                    barProgress = 1
+                } completion: {
+                    finish()
+                }
             }
-            try? await Task.sleep(for: .milliseconds(380))
-            guard !Task.isCancelled else { return }
+        }
+    }
+
+    private func closeIntoBar(from swipe: SwipeCloseSeed? = nil) {
+        flightGeneration += 1
+        let gen = flightGeneration
+        waitingForCoverLanding = false
+        immersiveMotionTask?.cancel()
+        immersiveMotionTask = nil
+        immersiveReveal = min(immersiveReveal, 0.99)
+
+        // Fly back to the latest live PlayerBar cover frame rather than a stale
+        // opening origin (e.g. after sidebar resize, rotation, or Left/Right swap).
+        if !latestBarCoverFrame.isEmpty {
+            barOrigin = latestBarCoverFrame
+        }
+        guard !barOrigin.isEmpty else {
             immersiveReveal = 0
             revealReach = 0
             barContainer = false
             coverFlying = false
             coverSpots = [:]
+            closeClipOffsetY = 0
+            closeClipScale = 1
+            closeCoverStart = nil
+            return
+        }
+
+        closeClipOffsetY = swipe?.offsetY ?? 0
+        closeClipScale = swipe?.scale ?? 1
+        let startCover = swipe?.coverStart ?? coverLanding
+        closeCoverStart = startCover
+
+        let canFlyCover = app.player.hasSong && startCover != nil
+        if canFlyCover {
+            if !coverFlying { coverProgress = 1 }
+            coverFlying = true
+        } else {
+            coverFlying = false
+        }
+
+        immersiveMotionTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, flightGeneration == gen else { return }
+            let finish = {
+                guard flightGeneration == gen, !ui.immersiveOpen else { return }
+                immersiveReveal = 0
+                revealReach = 0
+                barContainer = false
+                coverFlying = false
+                coverSpots = [:]
+                closeClipOffsetY = 0
+                closeClipScale = 1
+                closeCoverStart = nil
+            }
+            if canFlyCover {
+                withAnimation(Motion.emphasized(0.38)) {
+                    barProgress = 0
+                }
+                withAnimation(Motion.expressiveDefaultSpatial(0.38), completionCriteria: .logicallyComplete) {
+                    coverProgress = 0
+                } completion: {
+                    finish()
+                }
+            } else {
+                withAnimation(Motion.emphasized(0.38), completionCriteria: .logicallyComplete) {
+                    barProgress = 0
+                } completion: {
+                    finish()
+                }
+            }
         }
     }
 
@@ -318,13 +395,21 @@ struct MainView: View {
     var body: some View {
         GeometryReader { outer in
             let layoutWidth = max(1, outer.size.width)
-            let sidebarIsRail = app.settings.sidebarWidth < 160 || layoutWidth < 924
+            let maxSidebarWidth = min(270, layoutWidth * 0.28)
+            let activeSidebarWidth = draggingSidebarWidth ?? CGFloat(app.settings.sidebarWidth)
+            let sidebarIsRail = activeSidebarWidth < 160 || layoutWidth < 924
             let effectiveSidebarWidth: CGFloat = !sidebarIsRail
-                ? min(CGFloat(app.settings.sidebarWidth), layoutWidth * 0.28)
+                ? max(160, min(activeSidebarWidth, maxSidebarWidth))
                 : 64
             let sheetWidth = max(0, layoutWidth - effectiveSidebarWidth - 24)
             let playerBarWidth: CGFloat = max(0, min(720, sheetWidth - 36))
             let playerBarHeight: CGFloat = playerBarWidth < 400 ? 56 : 64
+            let effectiveTopInset = WindowSafeArea.effectiveTopInset(reportedTopInset: outer.safeAreaInsets.top)
+            let unappliedTopInset = WindowSafeArea.unappliedTopInset(in: outer)
+            let shellTopPadding: CGFloat = unappliedTopInset + (effectiveTopInset > 0 ? 12 : 8)
+            let resolvedInsets = WindowSafeArea.resolvedInsets(reported: outer.safeAreaInsets)
+            let fullHeight = max(1, outer.size.height + outer.safeAreaInsets.top + outer.safeAreaInsets.bottom)
+            let shellOpacity: Double = immersiveReveal >= 1 ? 0 : 1
 
             ZStack {
                 colors.layer0.ignoresSafeArea()
@@ -334,7 +419,7 @@ struct MainView: View {
                     HStack(spacing: 0) {
                         Sidebar(rail: sidebarIsRail)
                             .frame(width: effectiveSidebarWidth)
-                            .padding(.top, 8)
+                            .padding(.top, shellTopPadding)
                             .padding(.leading, 8)
 
                         // Sidebar resize divider (drag down to rail or up to 270 pt)
@@ -342,15 +427,37 @@ struct MainView: View {
                             .frame(width: 8)
                             .contentShape(Rectangle())
                             .gesture(
-                                DragGesture(minimumDistance: 2)
+                                DragGesture(minimumDistance: 2, coordinateSpace: .named("root"))
                                     .onChanged { value in
                                         guard layoutWidth >= 924 else { return }
                                         let start = sidebarDragStartWidth ?? effectiveSidebarWidth
                                         if sidebarDragStartWidth == nil { sidebarDragStartWidth = start }
                                         let wanted = start + value.translation.width
-                                        app.settings.sidebarWidth = wanted < 130 ? 0 : Int(max(160, min(270, wanted)))
+                                        let wasRail = (draggingSidebarWidth ?? CGFloat(app.settings.sidebarWidth)) < 160
+                                        let nextIsRail = wasRail ? (wanted <= 148) : (wanted < 120)
+                                        let nextWidth: CGFloat = nextIsRail ? 0 : max(160, min(maxSidebarWidth, wanted))
+                                        if nextIsRail != wasRail {
+                                            #if canImport(UIKit)
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            #endif
+                                            withAnimation(Motion.animation(Motion.expressiveFastSpatial(0.26), still: still)) {
+                                                draggingSidebarWidth = nextWidth
+                                            }
+                                        } else {
+                                            var tx = Transaction()
+                                            tx.disablesAnimations = true
+                                            withTransaction(tx) {
+                                                draggingSidebarWidth = nextWidth
+                                            }
+                                        }
                                     }
-                                    .onEnded { _ in sidebarDragStartWidth = nil }
+                                    .onEnded { _ in
+                                        if let finalWidth = draggingSidebarWidth {
+                                            app.settings.sidebarWidth = finalWidth < 160 ? 0 : Int(finalWidth.rounded())
+                                        }
+                                        sidebarDragStartWidth = nil
+                                        draggingSidebarWidth = nil
+                                    }
                             )
 
                         // Content sheet
@@ -368,7 +475,7 @@ struct MainView: View {
                                 .overlay(alignment: .topLeading) {
                                     HeroFlight(destination: heroDestination, cardOrigins: heroCardOrigins)
                                         .frame(width: outer.size.width, height: outer.size.height)
-                                        .offset(x: -(effectiveSidebarWidth + 16), y: -8)
+                                        .offset(x: -(effectiveSidebarWidth + 16), y: -shellTopPadding)
                                 }
                                 .allowsHitTesting(false)
 
@@ -405,10 +512,16 @@ struct MainView: View {
                                 PlayerBar(externalArtworkFlight: coverInFlight)
                                     .frame(width: playerBarWidth)
                                     .padding(.bottom, 12)
+                                    .onPreferenceChange(PlayerCoverKey.self) { spots in
+                                        if let bar = spots[.bar], !bar.frame.isEmpty {
+                                            latestBarCoverFrame = bar.frame
+                                        }
+                                    }
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular))
-                        .padding(.vertical, 8)
+                        .padding(.top, shellTopPadding)
+                        .padding(.bottom, 8)
                         .padding(.trailing, 8)
                     }
                     .overlay {
@@ -419,7 +532,9 @@ struct MainView: View {
                                     RoundedRectangle(cornerRadius: Appearance.rounding.large, style: .circular)
                                         .strokeBorder(colors.primary, lineWidth: 2)
                                 )
-                                .padding(8)
+                                .padding(.top, shellTopPadding)
+                                .padding(.bottom, 8)
+                                .padding(.horizontal, 8)
 
                             VStack(spacing: 14) {
                                 ShapeIcon(
@@ -463,7 +578,7 @@ struct MainView: View {
                     // over any list, and goes when the list is scrolled
                     .scrollDismissesKeyboard(.immediately)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
-                    .opacity(immersiveReveal >= 1 ? 0 : 1)
+                    .opacity(shellOpacity)
                     .allowsHitTesting(immersiveReveal < 1)
                     .accessibilityHidden(immersiveReveal >= 1)
                 }
@@ -478,17 +593,29 @@ struct MainView: View {
                 // Immersive player overlay with two-stage Material shape reveal
                 if immersiveReveal > 0 {
                     let diag = hypot(outer.size.width, outer.size.height)
-                    let immersiveCorner = min(36, max(0, immersivePull) / 4)
-                    ImmersivePlayer(
-                        externalArtworkFlight: coverInFlight,
-                        insets: outer.safeAreaInsets,
-                        onClose: { ui.immersiveOpen = false }
-                    )
-                    .environment(\.scheme, playerStyle.darkScheme)
-                    .opacity(immersiveFade)
+                    ImmersiveSwipeLayer(
+                        enabled: {
+                            ui.immersiveOpen && ui.dialog == nil && ui.menu == nil && immersiveReveal >= 1
+                        },
+                        height: fullHeight,
+                        reduceMotion: still.reduceMotion,
+                        performance: still.performance,
+                        resetToken: swipeResetToken,
+                        onCommitDismiss: { seed in
+                            commitSwipeDismiss(seed)
+                        }
+                    ) {
+                        ImmersivePlayer(
+                            externalArtworkFlight: coverInFlight,
+                            insets: resolvedInsets,
+                            onClose: { ui.immersiveOpen = false }
+                        )
+                        .environment(\.scheme, playerStyle.darkScheme)
+                        .opacity(immersiveFade)
+                    }
                     .mask {
-                        if immersiveReveal >= 1 || immersivePulled || (immersiveFades && !barContainer) {
-                            RoundedRectangle(cornerRadius: immersiveCorner, style: .circular)
+                        if immersiveReveal >= 1 || (immersiveFades && !barContainer) {
+                            Rectangle()
                         } else if barContainer {
                             GeometryReader { geo in
                                 barClip(in: geo)
@@ -504,18 +631,38 @@ struct MainView: View {
                         }
                     }
                     .ignoresSafeArea()
-                    .offset(y: max(0, immersivePull))
-                    .onSwipe(to: .bottom, enabled: {
-                        ui.immersiveOpen && !immersiveGoing && ui.dialog == nil && ui.menu == nil && immersiveReveal >= 1
-                    }) { event in
-                        pullImmersive(event, height: outer.size.height + outer.safeAreaInsets.top + outer.safeAreaInsets.bottom)
+                    .onPreferenceChange(PlayerCoverKey.self) { spots in
+                        coverSpots = spots
+                        if waitingForCoverLanding, (spots[.artwork] != nil || spots[.strip] != nil) {
+                            waitingForCoverLanding = false
+                            startBarOpenFlight(generation: flightGeneration)
+                        }
                     }
-                    .onPreferenceChange(PlayerCoverKey.self) { coverSpots = $0 }
                     .onChange(of: app.player.current?.id) { _, _ in coverFlying = false }
                     .onChange(of: outer.size) { _, _ in
-                        // the bar's cover is somewhere else now: close the ordinary way
-                        coverFlying = false
-                        barContainer = false
+                        // Cancel any in-progress flight across a resize; close will
+                        // still use `latestBarCoverFrame` once layout settles.
+                        if coverFlying {
+                            flightGeneration += 1
+                            immersiveMotionTask?.cancel()
+                            immersiveMotionTask = nil
+                            waitingForCoverLanding = false
+                            coverFlying = false
+                            closeClipOffsetY = 0
+                            closeClipScale = 1
+                            closeCoverStart = nil
+                            swipeResetToken += 1
+                            if ui.immersiveOpen {
+                                barProgress = 1
+                                immersiveReveal = 1
+                            } else {
+                                barProgress = 0
+                                immersiveReveal = 0
+                                revealReach = 0
+                                barContainer = false
+                                coverSpots = [:]
+                            }
+                        }
                     }
                     .transition(.identity)
                     .zIndex(2)
@@ -533,6 +680,7 @@ struct MainView: View {
                     .zIndex(3)
 
                 BurstHost()
+                    .environment(\.scheme, ui.immersiveOpen ? playerStyle.darkScheme : colors)
                     .zIndex(3)
 
                 // Active dialog modal
@@ -550,6 +698,12 @@ struct MainView: View {
                     .zIndex(5)
             }
             .coordinateSpace(name: "root")
+            .onChange(of: layoutWidth < 924) { _, narrow in
+                if narrow {
+                    sidebarDragStartWidth = nil
+                    draggingSidebarWidth = nil
+                }
+            }
             .onChange(of: outer.frame(in: .global).origin, initial: true) { _, origin in
                 TouchTracker.shared.root = origin
             }
@@ -580,21 +734,24 @@ struct MainView: View {
         .onChange(of: ui.immersiveOpen) { _, opening in
             runImmersiveTransition(opening: opening)
         }
-        .onDisappear { immersiveMotionTask?.cancel() }
+        .onDisappear {
+            immersiveMotionTask?.cancel()
+            sidebarDragStartWidth = nil
+            draggingSidebarWidth = nil
+        }
     }
 
     /// `barClip` of Main.qml, between the bar's cover and the whole window.
     private func barClip(in geo: GeometryProxy) -> some View {
         let frame = geo.frame(in: UiState.space)
         let from = barOrigin.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        let grown = CGFloat(barProgress)
-        let width: CGFloat = from.width + (geo.size.width - from.width) * grown
-        let height: CGFloat = from.height + (geo.size.height - from.height) * grown
-        let x: CGFloat = from.midX + (geo.size.width / 2 - from.midX) * grown
-        let y: CGFloat = from.midY + (geo.size.height / 2 - from.midY) * grown
-        return Rectangle()
-            .frame(width: width, height: height)
-            .position(x: x, y: y)
+        return BarClipShape(
+            from: from,
+            fromRadius: Appearance.sizes.smallArtworkRadius,
+            toOffsetY: closeClipOffsetY,
+            toScale: closeClipScale,
+            progress: CGFloat(barProgress)
+        )
     }
 
     @ViewBuilder
@@ -624,6 +781,8 @@ struct MainView: View {
             LocalTrackEditor(track: track)
         case .saveEqPreset:
             SaveEqPresetDialog()
+        case .recognizeSong:
+            SongRecognitionSheet()
         case .signIn:
             SignInView()
         case .pairPC:
@@ -631,6 +790,241 @@ struct MainView: View {
         case .speaker:
             SpeakerDialog()
         }
+    }
+}
+
+private struct SwipeCloseSeed {
+    var offsetY: CGFloat
+    var scale: CGFloat
+    var coverStart: PlayerCoverSpot?
+}
+
+/// Isolates downward swipe-to-minimize tracking from `MainView` so dragging
+/// updates only lightweight rubber-band offset/scale transforms on the
+/// immersive layer itself (zero `MainView` state updates, zero dynamic corner
+/// masking, zero shell redraws) before handing off seamlessly into `closeIntoBar()`.
+private struct ImmersiveSwipeLayer<Content: View>: View {
+    let enabled: () -> Bool
+    let height: CGFloat
+    let reduceMotion: Bool
+    let performance: Bool
+    let resetToken: Int
+    let onCommitDismiss: (SwipeCloseSeed) -> Void
+    let content: Content
+
+    @State private var pullY: CGFloat = 0
+    @State private var pullScale: CGFloat = 1
+    @State private var dragging = false
+    @State private var dragBaseDy: CGFloat = 0
+    @State private var layerCenter: CGPoint = .zero
+    @State private var restingSpots: [PlayerCoverSpot.Place: PlayerCoverSpot] = [:]
+    @State private var settleTask: Task<Void, Never>?
+
+    private static var maxRubberOffset: CGFloat { 120 }
+    private static var rubberReference: CGFloat { 140 }
+    private static var maxScaleShrink: CGFloat { 0.045 }
+
+    init(
+        enabled: @escaping () -> Bool,
+        height: CGFloat,
+        reduceMotion: Bool,
+        performance: Bool,
+        resetToken: Int,
+        onCommitDismiss: @escaping (SwipeCloseSeed) -> Void,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.enabled = enabled
+        self.height = height
+        self.reduceMotion = reduceMotion
+        self.performance = performance
+        self.resetToken = resetToken
+        self.onCommitDismiss = onCommitDismiss
+        self.content = content()
+    }
+
+    private func rubberOffset(for rawDy: CGFloat) -> CGFloat {
+        let dy = max(0, rawDy)
+        return Self.maxRubberOffset * (1 - 1 / (1 + dy / Self.rubberReference))
+    }
+
+    private func inverseRubber(_ offset: CGFloat) -> CGFloat {
+        let clamped = min(max(0, offset), Self.maxRubberOffset - 1)
+        return Self.rubberReference * clamped / max(1, Self.maxRubberOffset - clamped)
+    }
+
+    private func scaleFor(rawDy: CGFloat) -> CGFloat {
+        guard !reduceMotion, !performance else { return 1 }
+        let progress = min(1, max(0, rawDy) / 260)
+        return 1 - Self.maxScaleShrink * progress
+    }
+
+    private func transformedCoverSpot(offsetY: CGFloat, scale: CGFloat) -> PlayerCoverSpot? {
+        guard let resting = restingSpots[.artwork] ?? restingSpots[.strip] else { return nil }
+        guard layerCenter != .zero else { return resting }
+        let cx = layerCenter.x
+        let cy = layerCenter.y
+        let midX = cx + (resting.frame.midX - cx) * scale
+        let midY = cy + (resting.frame.midY - cy) * scale + offsetY
+        let w = resting.frame.width * scale
+        let h = resting.frame.height * scale
+        return PlayerCoverSpot(
+            frame: CGRect(x: midX - w / 2, y: midY - h / 2, width: w, height: h),
+            radius: resting.radius * scale
+        )
+    }
+
+    private func handleSwipe(_ event: SwipeEvent) {
+        switch event {
+        case let .moved(by):
+            settleTask?.cancel()
+            settleTask = nil
+            if !dragging {
+                dragging = true
+                dragBaseDy = pullY > 0.5 ? inverseRubber(pullY) : 0
+            }
+            let rawDy = max(0, dragBaseDy + by.height)
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                pullY = rubberOffset(for: rawDy)
+                pullScale = scaleFor(rawDy: rawDy)
+            }
+        case let .ended(by, flung):
+            let base = dragBaseDy
+            let wasDragging = dragging
+            dragging = false
+            dragBaseDy = 0
+            guard wasDragging else { return }
+            let totalDy = base + by.height
+            let projectedDy = base + flung.height
+            let distanceThreshold = min(140, height * 0.16)
+            let flickThreshold = min(220, height * 0.24)
+            if totalDy > 12, (totalDy > distanceThreshold || projectedDy > flickThreshold) {
+                let committedY = pullY
+                let committedScale = pullScale
+                let coverStart = transformedCoverSpot(offsetY: committedY, scale: committedScale)
+                onCommitDismiss(SwipeCloseSeed(offsetY: committedY, scale: committedScale, coverStart: coverStart))
+                settleAfterCommit()
+            } else {
+                springBack()
+            }
+        case .cancelled:
+            dragging = false
+            dragBaseDy = 0
+            springBack()
+        }
+    }
+
+    private func springBack() {
+        settleTask?.cancel()
+        settleTask = nil
+        if performance {
+            pullY = 0
+            pullScale = 1
+            return
+        }
+        let anim: Animation = reduceMotion
+            ? .easeOut(duration: 0.22)
+            : Motion.expressiveFastSpatial(0.35)
+        withAnimation(anim) {
+            pullY = 0
+            pullScale = 1
+        }
+    }
+
+    private func settleAfterCommit() {
+        settleTask?.cancel()
+        if performance {
+            pullY = 0
+            pullScale = 1
+            return
+        }
+        settleTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            let anim: Animation = reduceMotion
+                ? .easeIn(duration: 0.20)
+                : Motion.emphasized(0.38)
+            withAnimation(anim) {
+                pullY = 0
+                pullScale = 1
+            }
+        }
+    }
+
+    var body: some View {
+        content
+            .scaleEffect(pullScale)
+            .offset(y: pullY)
+            .onPreferenceChange(PlayerCoverKey.self) { spots in
+                if !dragging && pullY == 0 && pullScale == 1 {
+                    restingSpots = spots
+                }
+            }
+            .background(
+                GeometryReader { geo in
+                    let frame = geo.frame(in: UiState.space)
+                    let center = CGPoint(x: frame.midX, y: frame.midY)
+                    Color.clear
+                        .onAppear { layerCenter = center }
+                        .onChange(of: center) { _, next in
+                            if !dragging && pullY == 0 {
+                                layerCenter = next
+                            }
+                        }
+                }
+            )
+            .onSwipe(to: .bottom, enabled: enabled) { event in
+                handleSwipe(event)
+            }
+            .onChange(of: resetToken) { _, _ in
+                settleTask?.cancel()
+                settleTask = nil
+                dragging = false
+                dragBaseDy = 0
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    pullY = 0
+                    pullScale = 1
+                }
+            }
+            .onDisappear {
+                settleTask?.cancel()
+                settleTask = nil
+                dragging = false
+                dragBaseDy = 0
+                pullY = 0
+                pullScale = 1
+            }
+    }
+}
+
+private struct BarClipShape: Shape {
+    var from: CGRect
+    var fromRadius: CGFloat
+    var toOffsetY: CGFloat = 0
+    var toScale: CGFloat = 1
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let t = max(0, min(1, progress))
+        let targetW = rect.width * toScale
+        let targetH = rect.height * toScale
+        let targetMidX = rect.midX
+        let targetMidY = rect.midY + toOffsetY
+        let width = max(1, from.width + (targetW - from.width) * t)
+        let height = max(1, from.height + (targetH - from.height) * t)
+        let midX = from.midX + (targetMidX - from.midX) * t
+        let midY = from.midY + (targetMidY - from.midY) * t
+        let radius = max(0, min(min(width, height) / 2, fromRadius * (1 - t)))
+        let box = CGRect(x: midX - width / 2, y: midY - height / 2, width: width, height: height)
+        return RoundedRectangle(cornerRadius: radius, style: .circular).path(in: box)
     }
 }
 

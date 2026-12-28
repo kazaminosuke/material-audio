@@ -34,6 +34,7 @@ struct AlbumView: View {
                 kind: "ALBUM",
                 title: model.title.isEmpty ? album.title : model.title,
                 description: model.description.isEmpty ? album.detail : model.description,
+                artists: model.artists,
                 facts: Format.joined(
                     [releaseFact, Format.songCount(songs.count), Format.totalDuration(totalMs)],
                     "  •  "
@@ -85,20 +86,26 @@ private struct AlbumProfileButton: View {
     let albumID: String
     let albumName: String
 
+    @Environment(AppModel.self) private var app
     @Environment(UiState.self) private var ui
     @Environment(\.heroActionsMetrics) private var metrics
 
     var body: some View {
+        let collection = "album:\(albumID)"
+        let hasProfile = app.profiles.hasProfile(collection)
+        let summary = hasProfile ? app.profiles.summary(collection) : ""
+        let label = summary.isEmpty ? tr("Playback Profile") : "\(tr("Playback Profile")) — \(summary)"
         let size: CGFloat = metrics.compactActions ? metrics.actionSize : 48
         TextButton(
-            tr("Playback Profile"),
-            variant: .tonal,
+            label,
+            variant: hasProfile ? .filled : .tonal,
             symbol: "tune",
             iconOnly: true,
             compactSize: size,
             height: size
         ) {
-            ui.dialog = .playbackProfile(id: "album:\(albumID)", name: albumName)
+            ui.dialog = .playbackProfile(id: collection, name: albumName)
         }
+        .help(label)
     }
 }

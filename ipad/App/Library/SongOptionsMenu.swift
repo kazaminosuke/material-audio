@@ -79,11 +79,18 @@ enum SongOptionsMenu {
                 )))
             }
 
-            if !song.artist.isEmpty && !song.artistID.isEmpty {
+            let artists = song.navigableArtists
+            if artists.count > 1 {
                 items.append(.item(MenuItem(
                     text: tr("Go to Artist"),
                     symbol: "person",
-                    action: { ui.goToArtist(of: song) }
+                    submenu: ui.artistMenuEntries(for: artists)
+                )))
+            } else if let artist = artists.first {
+                items.append(.item(MenuItem(
+                    text: tr("Go to Artist"),
+                    symbol: "person",
+                    action: { ui.goToArtist(artist) }
                 )))
             }
 

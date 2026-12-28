@@ -124,11 +124,25 @@ struct LyricsToolsDialog: View {
                     ContentSection(
                         tr("Display"),
                         symbol: "translate",
-                        available: app.lyricsTools.available && app.lyricsTools.hasLyrics
-                            && app.lyricsTools.japanese
+                        available: app.lyricsTools.hasLyrics
                     ) {
+                        ConfigSwitch(
+                            text: tr("Show a translation"),
+                            note: app.lyricsTools.alreadyTranslated
+                                ? tr("These lyrics are in that language already.")
+                                : tr("Translates lyrics online when shown."),
+                            checked: app.lyricsTools.showsTranslation
+                        ) { checked in
+                            app.lyricsTools.showsTranslation = checked
+                        }
+
+                        TranslationLanguageRow(
+                            available: app.lyricsTools.showsTranslation
+                        )
+
                         ConfigSelection(
                             text: tr("Readings"),
+                            available: app.lyricsTools.available && app.lyricsTools.japanese,
                             currentIndex: readingIndex,
                             segments: [
                                 Segment(text: tr("Off")),

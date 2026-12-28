@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
+import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// My Playlists, Pinned Playlists, Local Files, or Smart Playlists: an adaptive
 /// grid of 180-240 px tiles (qml/views/PlaylistsView.qml).
@@ -24,6 +28,21 @@ struct PlaylistsView: View {
     @State private var containerWidth: CGFloat = 800
     @State private var folderPickerPresented = false
     @State private var filePickerPresented = false
+    @State private var m3uImporterPresented = false
+    @State private var exportedM3uURL: URL?
+
+    private static var m3uTypes: [UTType] {
+        var types: [UTType] = [.m3uPlaylist]
+        for ext in ["m3u8", "m3u"] {
+            if let type = UTType(filenameExtension: ext), !types.contains(type) {
+                types.append(type)
+            }
+        }
+        if !types.contains(.plainText) {
+            types.append(.plainText)
+        }
+        return types
+    }
 
     private var margin: CGFloat { Appearance.sizes.pageMargin }
     private var available: CGFloat { max(140, containerWidth - 2 * margin + 20) }
@@ -99,6 +118,20 @@ struct PlaylistsView: View {
                 action: { ui.dialog = .smartPlaylist(id: playlist.id, template: nil) }
             )))
         }
+        if playlist.isLocal || playlist.isSmart {
+            entries.append(.item(MenuItem(
+                text: tr("Export M3U8"),
+                symbol: "file_save",
+                action: {
+                    if let url = app.library.exportM3u8(for: playlist) {
+                        ui.toast(tr("Saved to %1", url.lastPathComponent))
+                        exportedM3uURL = url
+                    } else {
+                        ui.toast(tr("Could not export the playlist."))
+                    }
+                }
+            )))
+        }
         if canDelete(playlist) {
             entries.append(.separator)
             entries.append(.item(MenuItem(
@@ -132,22 +165,34 @@ struct PlaylistsView: View {
                         HStack {
                             StyledText(headingTitle, size: Appearance.fontSize.display, weight: .bold, lines: 1, rounded: true)
                             Spacer()
-                            if local && !app.localFiles.sources.isEmpty {
-                                HStack(spacing: 4) {
-                                    IconButton(
-                                        "refresh",
-                                        label: app.localFiles.scanning ? tr("Looking…") : tr("Look Again")
-                                    ) {
-                                        app.localFiles.rescan()
+                            if !smart && !pinnedOnly {
+                                HStack(spacing: 6) {
+                                    if local && !app.localFiles.sources.isEmpty {
+                                        IconButton(
+                                            "refresh",
+                                            label: app.localFiles.scanning ? tr("Looking…") : tr("Look Again")
+                                        ) {
+                                            app.localFiles.rescan()
+                                        }
+                                        .disabled(app.localFiles.scanning)
                                     }
-                                    .disabled(app.localFiles.scanning)
 
                                     TextButton(
-                                        tr("Add Folder"),
+                                        tr("Import M3U"),
                                         variant: .tonal,
-                                        symbol: "create_new_folder"
+                                        symbol: "upload_file"
                                     ) {
-                                        folderPickerPresented = true
+                                        m3uImporterPresented = true
+                                    }
+
+                                    if local && !app.localFiles.sources.isEmpty {
+                                        TextButton(
+                                            tr("Add Folder"),
+                                            variant: .tonal,
+                                            symbol: "create_new_folder"
+                                        ) {
+                                            folderPickerPresented = true
+                                        }
                                     }
                                 }
                             }
@@ -181,6 +226,7 @@ struct PlaylistsView: View {
                             .padding(.horizontal, -10)
                             .padding(.vertical, -24)
                     }
+                    .padding(.bottom, showsTools ? 16 : 0)
 
                     // Adaptive tile grid
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
@@ -284,6 +330,41 @@ struct PlaylistsView: View {
             filesPresented: $filePickerPresented,
             playlistID: nil
         )
+        .fileImporter(
+            isPresented: $m3uImporterPresented,
+            allowedContentTypes: Self.m3uTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            guard case let .success(urls) = result, let url = urls.first else { return }
+            Task { @MainActor in
+                let outcome = await app.library.importM3uPlaylist(from: url, localOnly: local)
+                if let error = outcome.error {
+                    ui.toast(error)
+                } else if let created = outcome.playlist {
+                    if outcome.unmatchedCount > 0 {
+                        ui.toast(tr("Imported %1 songs into “%2” (%3 unmatched)",
+                                    outcome.importedCount, created.title, outcome.unmatchedCount))
+                    } else {
+                        ui.toast(tr("Imported %1 songs into “%2”", outcome.importedCount, created.title))
+                    }
+                    ui.open(.playlist(created))
+                } else {
+                    ui.toast(tr("Could not import the playlist."))
+                }
+            }
+        }
+        #if canImport(UIKit)
+        .sheet(
+            isPresented: Binding(
+                get: { exportedM3uURL != nil },
+                set: { if !$0 { exportedM3uURL = nil } }
+            )
+        ) {
+            if let url = exportedM3uURL {
+                PlaylistsM3uExportSheet(url: url)
+            }
+        }
+        #endif
         .onAppear {
             if smart {
                 app.smartPlaylists.refresh()
@@ -330,3 +411,15 @@ struct PlaylistsView: View {
         .frame(width: tileSize)
     }
 }
+
+#if canImport(UIKit)
+private struct PlaylistsM3uExportSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+#endif

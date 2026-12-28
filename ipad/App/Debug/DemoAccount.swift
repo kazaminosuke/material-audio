@@ -62,6 +62,10 @@ final class DemoCatalog: CatalogService {
                 Card(kind: .playlist, id: number == 3 ? "demo-empty" : "demo-playlist-\(number)",
                      title: number == 2 ? Self.longTitle : number == 3 ? "空のプレイリスト" : "配信のプレイリスト \(number)", detail: "見本の利用者",
                      artworkURL: number == 3 ? nil : cover(number + 1), owned: number < 4, songCount: number == 3 ? 0 : 24)
+            case .podcast:
+                Card(kind: .podcast, id: "MPSPPLdemo\(number)",
+                     title: "配信のポッドキャスト \(number)", detail: "配信のホスト \(number)",
+                     artworkURL: cover(number + 3))
             }
         }
     }
@@ -112,6 +116,12 @@ final class DemoCatalog: CatalogService {
             page.songCount = page.tracks.count
             page.completePlaylistOrder = true
             return page
+        case let .podcast(id):
+            var page = CollectionPage(title: "配信のポッドキャスト " + id.suffix(1), detail: "見本のポッドキャスト説明",
+                                      artworkURL: cover(3), tracks: songs(1 ... 10))
+            page.albumArtists = "配信のホスト"
+            page.saved = false
+            return page
         case .liked, .saved, .history:
             return CollectionPage(title: "", tracks: songs(1 ... 24))
         }
@@ -133,6 +143,16 @@ final class DemoCatalog: CatalogService {
         case .albums: (cards(.album, 13), nil)
         case .artists: (cards(.artist, 9), nil)
         }
+    }
+
+    func podcasts(continuation: String?) async throws -> PodcastHubPage {
+        try check()
+        return PodcastHubPage(shows: cards(.podcast, 6), episodes: songs(1 ... 6), continuation: nil)
+    }
+
+    func libraryPodcasts(continuation: String?) async throws -> (cards: [Card], continuation: String?) {
+        try check()
+        return (cards(.podcast, 4), nil)
     }
 
     func perform(_ action: CatalogAction) async throws -> String? {

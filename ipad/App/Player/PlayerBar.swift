@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// The floating player bar: transport, and what is playing with its seek line
 /// and compact meter (qml/player/PlayerBar.qml). The PC's buttons for the
@@ -20,6 +23,8 @@ struct PlayerBar: View {
     @State private var scrubPosition: Double? = nil
     @State private var artHovered = false
     @State private var artPressed = false
+    @State private var infoHovered = false
+    @State private var infoPressed = false
     @State private var popScale: CGFloat = 1
     @State private var popTask: Task<Void, Never>?
     @State private var coverFrame: CGRect = .zero
@@ -51,12 +56,21 @@ struct PlayerBar: View {
         Double(max(app.player.durationMs, app.player.current?.durationMs ?? 0))
     }
 
+    private var controlsOnRight: Bool {
+        app.settings.playerBarControlsSide == .right
+    }
+
     private func settle() {
         withAnimation(Motion.animation(Motion.expressiveFastSpatial(0.35), still: still)) { lift = 0 }
     }
 
-    private func openImmersive() {
+    private func openImmersive(tactile: Bool = false) {
         guard app.player.hasSong else { return }
+        #if canImport(UIKit)
+        if tactile {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        #endif
         if let onImmersiveRequested {
             onImmersiveRequested()
         } else {
@@ -66,11 +80,19 @@ struct PlayerBar: View {
 
     var body: some View {
         HStack(spacing: innerGap) {
-            transportSection
-                .padding(.leading, compact ? 8 : 12)
+            if controlsOnRight {
+                nowPlayingSection
+                    .padding(.leading, compact ? 12 : 16)
 
-            nowPlayingSection
-                .padding(.trailing, compact ? 12 : 16)
+                transportSection
+                    .padding(.trailing, compact ? 8 : 12)
+            } else {
+                transportSection
+                    .padding(.leading, compact ? 8 : 12)
+
+                nowPlayingSection
+                    .padding(.trailing, compact ? 12 : 16)
+            }
         }
         .frame(height: barHeight)
         .background(
@@ -196,8 +218,27 @@ struct PlayerBar: View {
         }
     }
 
+    private var coverScale: CGFloat {
+        let interactive = app.player.hasSong
+        if artPressed && interactive {
+            return artHovered ? 1.02 : 0.90
+        }
+        if infoPressed && interactive && !progressExpanded {
+            return 0.95
+        }
+        if artHovered {
+            return 1.12
+        }
+        if infoHovered && interactive && !progressExpanded {
+            return 1.05
+        }
+        return 1.0
+    }
+
     private var cover: some View {
-        ZStack {
+        let artActive = (artHovered || artPressed) && app.player.hasSong
+        let artDown = artPressed && app.player.hasSong
+        return ZStack {
             ArtworkImage(
                 app.player.current?.artworkURL,
                 radius: Appearance.sizes.smallArtworkRadius,
@@ -209,25 +250,38 @@ struct PlayerBar: View {
                 radius: Appearance.sizes.smallArtworkRadius,
                 blur: 7,
                 y: 3,
-                color: Color.black.opacity(artHovered ? 0.22 : 0)
+                color: Color.black.opacity(artActive ? 0.22 : 0)
             )
 
             RoundedRectangle(cornerRadius: Appearance.sizes.smallArtworkRadius, style: .circular)
-                .fill(Color.black.opacity(artHovered && app.player.hasSong ? 0.25 : 0))
+                .fill(Color.black.opacity(artDown ? 0.22 : (artHovered && app.player.hasSong ? 0.25 : 0)))
                 .frame(width: artSize, height: artSize)
                 .overlay {
                     Symbol("open_in_full", size: 16, weight: 600, color: .white)
-                        .opacity(artHovered && app.player.hasSong ? 1 : 0)
+                        .opacity(artActive ? 1 : 0)
+                        .scaleEffect(artDown ? 0.92 : 1.0)
                 }
                 .animation(still.performance ? nil : .easeInOut(duration: 0.16), value: artHovered)
+                .animation(still.performance ? nil : Motion.fast, value: artPressed)
         }
-        .scaleEffect((artHovered ? 1.12 : 1.0) * popScale)
+        .scaleEffect(coverScale * popScale)
         .animation(
             still.performance ? nil : (artHovered ? Motion.outBack(0.22) : .easeOut(duration: 0.34)),
             value: artHovered
         )
+        .animation(
+            still.performance ? nil : Motion.bounce(reduced: still.reduceMotion),
+            value: artPressed
+        )
+        .animation(
+            still.performance ? nil : Motion.bounce(reduced: still.reduceMotion),
+            value: infoPressed
+        )
+        .animation(
+            still.performance ? nil : Motion.fast,
+            value: infoHovered
+        )
         .opacity(externalArtworkFlight ? 0 : 1)
-        .offset(y: -4)
         .contentShape(Rectangle())
     }
 
@@ -235,11 +289,15 @@ struct PlayerBar: View {
         GeometryReader { geo in
             let titleFits = geo.size.width - artSize - 8 >= 48
             let seekLift: CGFloat = progressExpanded ? -5 : 0
+            let infoInteractive = app.player.hasSong && !progressExpanded
+            let infoDown = infoPressed && infoInteractive
+            let infoHover = infoHovered && infoInteractive
 
             ZStack(alignment: .leading) {
-                // Cover artwork
+                // Cover artwork (8pt bottom padding raises the layout frame by 4pt so
+                // hit-testing and coverFrame match the rendered artwork exactly)
                 Button {
-                    TouchTracker.shared.press { openImmersive() }
+                    TouchTracker.shared.press { openImmersive(tactile: true) }
                 } label: {
                     cover
                 }
@@ -257,17 +315,51 @@ struct PlayerBar: View {
                 .onHover { artHovered = $0 }
                 .background(
                     GeometryReader { artGeo in
+                        let resting = artGeo.frame(in: UiState.space).offsetBy(dx: 0, dy: -lift)
                         Color.clear
-                            .onChange(of: artGeo.frame(in: UiState.space), initial: true) { _, rect in
-                                if lift == 0 { coverFrame = rect }
+                            .onChange(of: resting, initial: true) { _, rect in
+                                if !rect.isEmpty { coverFrame = rect }
                             }
                     }
                 )
+                .preference(
+                    key: PlayerCoverKey.self,
+                    value: coverFrame.isEmpty
+                        ? [:]
+                        : [.bar: PlayerCoverSpot(frame: coverFrame, radius: Appearance.sizes.smallArtworkRadius)]
+                )
+                .padding(.bottom, 8)
                 .zIndex(2)
 
-                // Song info + like + more
+                // Song info tap/swipe region (excludes the seek bar below)
                 if titleFits {
-                    HStack(spacing: 4) {
+                    let currentTrack = app.player.hasSong ? app.player.current : nil
+                    let navigableArtists = currentTrack?.navigableArtists ?? []
+                    let canTapArtist = infoInteractive && !navigableArtists.isEmpty
+                    let hasMultipleArtists = navigableArtists.count > 1
+
+                    ZStack(alignment: .leading) {
+                        Button {
+                            TouchTracker.shared.press {
+                                guard !progressExpanded else { return }
+                                openImmersive(tactile: true)
+                            }
+                        } label: {
+                            Color.clear
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainPressStyle(pressed: $infoPressed, menu: {
+                            guard let current = app.player.current else { return [] }
+                            return SongMenus.entries(
+                                for: current,
+                                allowsPlaylistRemoval: false,
+                                queueEntryID: nil,
+                                ui: ui,
+                                app: app
+                            )
+                        }))
+                        .accessibilityLabel(tr("Open Immersive Player"))
+
                         VStack(alignment: .leading, spacing: 1) {
                             // one that is too long goes by rather than end in dots
                             ScrollingText(
@@ -289,57 +381,73 @@ struct PlayerBar: View {
                                         .transition(.opacity)
                                 }
                             }
-                            ScrollingText(
-                                text: app.player.hasSong ? (app.player.current?.artist ?? "") : tr("Choose something to play"),
-                                color: colors.onSurfaceVariant,
-                                size: Appearance.fontSize.smaller,
-                                alignment: .leading,
-                                running: !ui.immersiveOpen
-                            )
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .songSwipe(travel: 120)
+                            .allowsHitTesting(false)
 
-                        if !compact, app.library.signedIn, let current = app.player.current, !current.isLocalFile {
-                            let liked = app.library.isLiked(current)
-                            IconButton(
-                                "thumb_up",
-                                label: liked ? tr("Remove Like") : tr("Like Song"),
-                                size: 28,
-                                iconSize: 17,
-                                alwaysFilled: liked,
-                                color: liked ? colors.primary : colors.onSurfaceVariant
-                            ) {
-                                app.library.toggleLiked(current)
-                            }
-                            .padding(.trailing, -2)
-                        }
-
-                        if app.player.hasSong && !compact, let current = app.player.current {
-                            MenuButton(
-                                "more_horiz",
-                                label: tr("More"),
-                                size: 28,
-                                iconSize: 18,
-                                color: nil
-                            ) {
-                                SongMenus.entries(
-                                    for: current,
-                                    allowsPlaylistRemoval: false,
-                                    queueEntryID: nil,
-                                    ui: ui,
-                                    app: app
+                            if canTapArtist {
+                                ArtistLinkButton(
+                                    track: currentTrack,
+                                    enabled: infoInteractive,
+                                    pressScale: 0.97
+                                ) { hovered, pressed in
+                                    let lit = hovered || pressed
+                                    HStack(spacing: 2) {
+                                        ScrollingText(
+                                            text: currentTrack?.artist ?? "",
+                                            color: lit ? colors.primary : colors.onSurfaceVariant,
+                                            size: Appearance.fontSize.smaller,
+                                            alignment: .leading,
+                                            running: !ui.immersiveOpen,
+                                            shrinkToFit: true
+                                        )
+                                        if hasMultipleArtists {
+                                            Symbol(
+                                                "expand_more",
+                                                size: 13,
+                                                color: lit ? colors.primary : colors.onSurfaceVariant.opacity(0.8)
+                                            )
+                                        }
+                                    }
+                                    .animation(still.performance ? nil : Motion.fast, value: lit)
+                                }
+                            } else {
+                                ScrollingText(
+                                    text: app.player.hasSong ? (app.player.current?.artist ?? "") : tr("Choose something to play"),
+                                    color: colors.onSurfaceVariant,
+                                    size: Appearance.fontSize.smaller,
+                                    alignment: .leading,
+                                    running: !ui.immersiveOpen
                                 )
+                                .allowsHitTesting(false)
                             }
                         }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 4)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .songSwipe(travel: 120)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .circular)
+                            .fill(
+                                infoDown
+                                    ? colors.layer1Active
+                                    : (infoHover ? colors.layer1Hover.opacity(0.6) : Color.clear)
+                            )
+                            .animation(still.performance ? nil : Motion.fast, value: infoDown)
+                            .animation(still.performance ? nil : Motion.fast, value: infoHover)
+                    )
+                    .scaleEffect(infoDown ? 0.97 : 1.0, anchor: .leading)
+                    .animation(
+                        still.performance ? nil : Motion.bounce(reduced: still.reduceMotion),
+                        value: infoDown
+                    )
+                    .onHover { infoHovered = $0 }
                     .blur(radius: progressExpanded ? 20 : 0)
                     .saturation(progressExpanded ? 0.8 : 1.0)
                     .animation(still.performance ? nil : .easeOut(duration: 0.26), value: progressExpanded)
-                    .padding(.leading, artSize + 8)
+                    .padding(.leading, artSize)
                     .padding(.trailing, showsMeter ? 30 + 9 : 0)
-                    .padding(.top, 7)
-                    .padding(.bottom, 20)
+                    .padding(.top, tiny ? 1 : 4)
+                    .padding(.bottom, tiny ? 18 : 20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .clipped()
                 }
@@ -349,6 +457,7 @@ struct PlayerBar: View {
                     CompactMeter(active: app.player.playing && !ui.immersiveOpen)
                         .frame(width: 30, height: 34)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .allowsHitTesting(false)
                 }
 
                 // Floating times above seek bar while hovered / scrubbing

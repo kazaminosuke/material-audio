@@ -22,6 +22,7 @@ struct LyricLineView: View {
     var menuEntries: () -> [MenuEntry]
 
     @State private var hovered = false
+    @State private var pressed = false
     @State private var highlighted = false
     @State private var rippleOffset: CGFloat = 0
     @State private var restWidth: CGFloat = 0
@@ -114,110 +115,130 @@ struct LyricLineView: View {
 
     var body: some View {
         Button { TouchTracker.shared.press(press) } label: { drawnLine }
-            .buttonStyle(PlainPressStyle(menu: menuEntries))
+            .buttonStyle(PlainPressStyle(pressed: $pressed, menu: menuEntries))
             .onHover { hovered = $0 }
             .onDisappear {
+                pressed = false
                 flashTask?.cancel()
                 rippleTask?.cancel()
             }
     }
 
     private var drawnLine: some View {
-        ZStack(alignment: Alignment(horizontal: alignment, vertical: .center)) {
-            GeometryReader { geo in
-                WavyPill(
-                    color: Color.white.opacity(active && synchronized ? 0.07 : 0),
-                    cornerRadius: min(32, geo.size.height / 2)
-                )
-                .frame(
-                    width: line.rest ? min(geo.size.width, restWidth + 2 * inset + 12) : geo.size.width,
-                    height: geo.size.height
-                )
-                .animation(still.performance ? nil : .easeInOut(duration: 0.32), value: active)
-            }
+        let textAnchor: UnitPoint = alignment == .trailing ? .trailing : .leading
+        let leadingInset: CGFloat = line.rest ? inset + 6 : inset
 
-            RoundedRectangle(cornerRadius: 20, style: .circular)
-                .fill(resolvedInk.opacity(highlighted ? 0.13 : (hovered && synchronized ? 0.05 : 0)))
-                .animation(still.performance ? nil : .easeOut(duration: 0.18), value: highlighted)
-                .animation(still.performance ? nil : .easeOut(duration: 0.18), value: hovered)
-
-            VStack(alignment: alignment, spacing: 0) {
-                if line.rest {
-                    LyricRest(fontSize: textSize, color: resolvedInk)
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear
-                                    .onAppear { restWidth = geo.size.width }
-                                    .onChange(of: geo.size.width) { _, width in restWidth = width }
-                            }
-                        )
-                        .padding(.leading, 6)
-                        .opacity(presence)
-                        .animation(fadeAnimation, value: presence)
-                } else {
-                    LyricText(
-                        text: line.text,
-                        fontSize: textSize,
-                        weight: .bold,
-                        alignment: alignment,
-                        color: resolvedInk,
-                        upcomingColor: resolvedInk.opacity(0.44),
-                        timedRow: wordSweepEnabled && line.hasWordTimings ? index : -1,
-                        words: line.words,
-                        ruby: rubyShown,
-                        inViewport: active && (line.hasWordTimings || line.hasBackgroundTimings),
-                        background: false
+        return VStack(alignment: alignment, spacing: 0) {
+            if line.rest {
+                LyricRest(
+                    startMs: line.startMs,
+                    endMs: line.endMs,
+                    active: active,
+                    fontSize: textSize,
+                    color: resolvedInk
+                )
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear
+                                .onAppear { restWidth = geo.size.width }
+                                .onChange(of: geo.size.width) { _, width in restWidth = width }
+                        }
                     )
                     .opacity(presence)
                     .animation(fadeAnimation, value: presence)
-                    .shadow(
-                        color: synchronized && active && !still.performance ? glow : .clear,
-                        radius: 12,
-                        x: 0,
-                        y: 0
+            } else {
+                LyricText(
+                    text: line.text,
+                    fontSize: textSize,
+                    weight: .bold,
+                    alignment: alignment,
+                    color: resolvedInk,
+                    upcomingColor: resolvedInk.opacity(0.44),
+                    timedRow: wordSweepEnabled && line.hasWordTimings ? index : -1,
+                    words: line.words,
+                    ruby: rubyShown,
+                    inViewport: active && (line.hasWordTimings || line.hasBackgroundTimings),
+                    background: false
+                )
+                .opacity(presence)
+                .animation(fadeAnimation, value: presence)
+                .shadow(
+                    color: synchronized && active && !still.performance ? glow : .clear,
+                    radius: 12,
+                    x: 0,
+                    y: 0
+                )
+                .animation(still.performance ? nil : .easeInOut(duration: 0.32), value: active)
+
+                if !line.background.isEmpty {
+                    LyricText(
+                        text: line.background,
+                        fontSize: CGFloat((Double(textSize) * 0.7).rounded()),
+                        weight: .semibold,
+                        alignment: alignment,
+                        color: resolvedInk,
+                        upcomingColor: resolvedInk.opacity(0.44),
+                        timedRow: wordSweepEnabled && line.hasBackgroundTimings ? index : -1,
+                        words: line.backgroundWords,
+                        ruby: [],
+                        inViewport: active && line.hasBackgroundTimings,
+                        background: true
                     )
-                    .animation(still.performance ? nil : .easeInOut(duration: 0.32), value: active)
+                    .opacity(presence * 0.8)
+                    .animation(fadeAnimation, value: presence)
+                    .padding(.top, 3)
+                }
 
-                    if !line.background.isEmpty {
-                        LyricText(
-                            text: line.background,
-                            fontSize: CGFloat((Double(textSize) * 0.7).rounded()),
-                            weight: .semibold,
-                            alignment: alignment,
-                            color: resolvedInk,
-                            upcomingColor: resolvedInk.opacity(0.44),
-                            timedRow: wordSweepEnabled && line.hasBackgroundTimings ? index : -1,
-                            words: line.backgroundWords,
-                            ruby: [],
-                            inViewport: active && line.hasBackgroundTimings,
-                            background: true
-                        )
-                        .opacity(presence * 0.8)
-                        .animation(fadeAnimation, value: presence)
-                        .padding(.top, 3)
-                    }
-
-                    if !romajiShown.isEmpty || !translation.isEmpty {
-                        LyricNotes(
-                            romaji: romajiShown,
-                            translation: translation,
-                            size: CGFloat((Double(textSize) * 0.62).rounded()),
-                            color: resolvedInk,
-                            alignment: alignment
-                        )
-                        .opacity(presence * 0.78)
-                        .animation(fadeAnimation, value: presence)
-                        .padding(.top, 5)
-                    }
+                if !romajiShown.isEmpty || !translation.isEmpty {
+                    LyricNotes(
+                        romaji: romajiShown,
+                        translation: translation,
+                        size: CGFloat((Double(textSize) * 0.62).rounded()),
+                        color: resolvedInk,
+                        alignment: alignment
+                    )
+                    .opacity(presence * 0.78)
+                    .animation(fadeAnimation, value: presence)
+                    .padding(.top, 5)
                 }
             }
-            .padding(.horizontal, inset)
-            .padding(.vertical, verticalPadding)
-            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
         }
-        .scaleEffect(active ? 1 : restingScale, anchor: line.alternate ? .trailing : .leading)
-        .offset(y: rippleOffset)
+        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
+        // Scale inside the horizontal inset so active and inactive text start edges align cleanly.
+        .scaleEffect(active ? 1 : restingScale, anchor: textAnchor)
         .animation(scaleAnimation, value: active)
+        .padding(.leading, leadingInset)
+        .padding(.trailing, inset)
+        .padding(.vertical, verticalPadding)
+        .background {
+            ZStack(alignment: .leading) {
+                GeometryReader { geo in
+                    WavyPill(
+                        color: Color.white.opacity(active && synchronized ? 0.07 : 0),
+                        pressed: active && pressed && synchronized,
+                        hovered: active && hovered && synchronized,
+                        cornerRadius: min(32, geo.size.height / 2)
+                    )
+                    .frame(
+                        width: line.rest ? min(geo.size.width, restWidth + 2 * inset + 12) : geo.size.width,
+                        height: geo.size.height
+                    )
+                    .animation(still.performance ? nil : .easeInOut(duration: 0.32), value: active)
+                }
+
+                RoundedRectangle(cornerRadius: 20, style: .circular)
+                    .fill(resolvedInk.opacity(
+                        (highlighted || (pressed && synchronized)) ? 0.13
+                            : (hovered && synchronized ? 0.05 : 0)
+                    ))
+                    .animation(still.performance ? nil : .easeOut(duration: 0.18), value: highlighted)
+                    .animation(still.performance ? nil : .easeOut(duration: 0.18), value: pressed)
+                    .animation(still.performance ? nil : .easeOut(duration: 0.18), value: hovered)
+            }
+        }
+        .scaleEffect(pressed && synchronized ? 0.985 : 1)
+        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: pressed)
+        .offset(y: rippleOffset)
         .onChange(of: app.lyrics.activeIndex) { oldIndex, newIndex in
             guard synchronized, !still.reduceMotion, !still.performance,
                   oldIndex >= 0, newIndex >= 0, oldIndex != newIndex else { return }

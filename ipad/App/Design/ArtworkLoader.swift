@@ -21,9 +21,12 @@ final class ArtworkLoader {
     private let fallbackCache = NSCache<NSString, UIImage>()
     private var paletteCache: [String: WeightedPalette] = [:]
     private var paletteOrder: [String] = []
+    private var logoMetricsCache: [String: ArtistLogoMetrics] = [:]
+    private var logoMetricsOrder: [String] = []
     private var pendingImages: [String: Task<UIImage?, Never>] = [:]
     private var pendingData: [String: Task<Data?, Never>] = [:]
     private var pendingPalettes: [String: Task<WeightedPalette?, Never>] = [:]
+    private var pendingLogoMetrics: [String: Task<ArtistLogoMetrics?, Never>] = [:]
 
     private static let maxRemoteBytes = 8 * 1024 * 1024
 
@@ -120,6 +123,31 @@ final class ArtworkLoader {
         return Self.colorTuple(from: weighted)
     }
 
+    func logoMetrics(_ url: String) async -> ArtistLogoMetrics? {
+        guard !url.isEmpty else { return nil }
+        if let hit = logoMetricsCache[url] {
+            return hit
+        }
+        if let inflight = pendingLogoMetrics[url] {
+            return await inflight.value
+        }
+        let task = Task<ArtistLogoMetrics?, Never> { [weak self] in
+            guard let self else { return nil }
+            guard let img = await self.image(url, pixels: 256) else { return nil }
+            let analyzed = await Task.detached(priority: .userInitiated) {
+                Self.extractLogoMetrics(from: img)
+            }.value
+            if let analyzed {
+                self.rememberLogoMetrics(analyzed, for: url)
+            }
+            return analyzed
+        }
+        pendingLogoMetrics[url] = task
+        let result = await task.value
+        pendingLogoMetrics.removeValue(forKey: url)
+        return result
+    }
+
     func invalidate(_ url: String) {
         encodedCache.removeObject(forKey: url as NSString)
         if let decodedKeys = decodedKeysByURL.removeValue(forKey: url) {
@@ -129,6 +157,8 @@ final class ArtworkLoader {
         }
         paletteCache.removeValue(forKey: url)
         paletteOrder.removeAll { $0 == url }
+        logoMetricsCache.removeValue(forKey: url)
+        logoMetricsOrder.removeAll { $0 == url }
         if let parsed = URL(string: url) {
             session.configuration.urlCache?.removeCachedResponse(for: URLRequest(url: parsed))
         }
@@ -157,6 +187,17 @@ final class ArtworkLoader {
             }
         }
         paletteCache[url] = palette
+    }
+
+    private func rememberLogoMetrics(_ metrics: ArtistLogoMetrics, for url: String) {
+        if logoMetricsCache[url] == nil {
+            logoMetricsOrder.append(url)
+            if logoMetricsOrder.count > 128, let oldest = logoMetricsOrder.first {
+                logoMetricsOrder.removeFirst()
+                logoMetricsCache.removeValue(forKey: oldest)
+            }
+        }
+        logoMetricsCache[url] = metrics
     }
 
     private static func colorTuple(from weighted: WeightedPalette) -> (primary: Color, secondary: Color, colors: [Color]) {
@@ -225,8 +266,12 @@ final class ArtworkLoader {
     private static func allowsRemote(_ url: URL) -> Bool {
         guard url.scheme == "https", let host = url.host?.lowercased(), url.user == nil,
               (url.port ?? 443) == 443, url.absoluteString.utf8.count <= 4096 else { return false }
-        let suffixes = [".ytimg.com", ".ggpht.com", ".googleusercontent.com", ".scdn.co", ".spotifycdn.com", ".stats.fm"]
-        let exact = ["ytimg.com", "ggpht.com", "googleusercontent.com", "upload.wikimedia.org", "thumb.wikimedia.org"]
+        let suffixes = [".ytimg.com", ".ggpht.com", ".googleusercontent.com", ".scdn.co", ".spotifycdn.com"]
+        let exact = [
+            "ytimg.com", "ggpht.com", "googleusercontent.com",
+            "upload.wikimedia.org", "thumb.wikimedia.org",
+            "r2.theaudiodb.com", "www.theaudiodb.com", "assets.fanart.tv",
+        ]
         return exact.contains(host) || suffixes.contains { host.hasSuffix($0) }
     }
 
@@ -271,6 +316,35 @@ final class ArtworkLoader {
         ctx.interpolationQuality = .medium
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         return ArtworkPalette.extract(rgba: rgba, width: w, height: h)
+    }
+
+    private nonisolated static func extractLogoMetrics(from image: UIImage) -> ArtistLogoMetrics? {
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+        let origAspect = Double(cg.width) / Double(cg.height)
+        let scale = min(1.0, 256.0 / Double(max(cg.width, cg.height)))
+        let w = max(1, Int((Double(cg.width) * scale).rounded()))
+        let h = max(1, Int((Double(cg.height) * scale).rounded()))
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ArtistInfoParser.analyzeLogo(
+            rgba: rgba,
+            width: w,
+            height: h,
+            originalAspect: origAspect,
+            premultiplied: true
+        )
     }
 
     private nonisolated static func renderFallbackCover(key: String, dark: Bool, edge: Int) -> UIImage {

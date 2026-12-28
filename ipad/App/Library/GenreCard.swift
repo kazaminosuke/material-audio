@@ -29,8 +29,16 @@ struct GenreCard: View {
 
     @Environment(\.stillness) private var still
     @State private var hovered = false
+    @State private var pressed = false
+    @State private var pressSeen = false
+    @State private var pressBeganAt: Date?
+    @State private var pressEndedAt: Date?
+    @State private var tapBouncing = false
+    @State private var tapBounceTask: Task<Void, Never>?
     @State private var tiltAcross: Double = 0
     @State private var tiltDown: Double = 0
+
+    private static let tapBounceMs = 150
 
     private static let shapes = [
         "flower", "cookie9", "clover4", "sunny", "puffy", "ghostish", "bun",
@@ -47,17 +55,39 @@ struct GenreCard: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            TouchTracker.shared.press {
+                if !still.performance {
+                    let now = Date()
+                    let seenForTap = pressed || (pressSeen && pressEndedAt.map { now.timeIntervalSince($0) < 0.25 } ?? false)
+                    let heldMs = seenForTap ? max(0, Int((pressBeganAt.map { now.timeIntervalSince($0) } ?? 0) * 1000)) : 0
+                    let remainingMs = max(0, Self.tapBounceMs - heldMs)
+                    if remainingMs >= 16 {
+                        tapBounceTask?.cancel()
+                        tapBouncing = true
+                        tapBounceTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(remainingMs))
+                            if !Task.isCancelled { tapBouncing = false }
+                        }
+                    }
+                }
+                pressSeen = false
+                pressBeganAt = nil
+                pressEndedAt = nil
+                action()
+            }
+        } label: {
             GenreCardBody(
                 name: name,
                 symbol: symbol,
                 shapeName: shapeName,
                 startColor: startColor,
                 endColor: endColor,
-                hovered: hovered
+                hovered: hovered,
+                pressed: pressed || tapBouncing
             )
         }
-        .buttonStyle(GenreCardButtonStyle(hovered: hovered, still: still))
+        .buttonStyle(GenreCardButtonStyle(hovered: hovered, tapBouncing: tapBouncing, pressed: $pressed, still: still))
         .frame(width: width ?? Appearance.sizes.cardSize, height: 112)
         .rotation3DEffect(.degrees(tiltAcross), axis: (x: 0, y: 1, z: 0))
         .rotation3DEffect(.degrees(tiltDown), axis: (x: 1, y: 0, z: 0))
@@ -78,6 +108,27 @@ struct GenreCard: View {
                 tiltDown = 0
             }
         }
+        .onChange(of: pressed) { _, down in
+            if down {
+                pressSeen = true
+                pressBeganAt = Date()
+                pressEndedAt = nil
+                tapBounceTask?.cancel()
+                tapBounceTask = nil
+                tapBouncing = false
+            } else {
+                pressEndedAt = Date()
+            }
+        }
+        .onDisappear {
+            pressed = false
+            pressSeen = false
+            pressBeganAt = nil
+            pressEndedAt = nil
+            tapBouncing = false
+            tapBounceTask?.cancel()
+            tapBounceTask = nil
+        }
         .accessibilityLabel(tr(name))
     }
 }
@@ -89,12 +140,15 @@ private struct GenreCardBody: View {
     let startColor: Color
     let endColor: Color
     let hovered: Bool
+    let pressed: Bool
 
     @Environment(\.stillness) private var still
 
     var body: some View {
+        let engaged = hovered || pressed
+
         GeometryReader { geo in
-            WavyClip(radius: Appearance.sizes.artworkRadius, wavy: hovered) {
+            WavyClip(radius: Appearance.sizes.artworkRadius, wavy: engaged) {
                 ZStack(alignment: .bottomLeading) {
                     LinearGradient(
                         colors: [startColor, endColor],
@@ -106,8 +160,9 @@ private struct GenreCardBody: View {
                         MaterialShape(still.noShapes ? "circle" : shapeName)
                             .fill(Color.white.opacity(0.16))
                             .frame(width: 136, height: 136)
-                            .rotationEffect(.degrees(hovered ? 34 : 8))
-                            .animation(still.performance ? nil : Motion.bounce, value: hovered)
+                            .rotationEffect(.degrees(hovered ? 34 : (pressed ? 24 : 8)))
+                            .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: hovered)
+                            .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: pressed)
 
                         Symbol(
                             symbol,
@@ -144,12 +199,16 @@ private struct GenreCardBody: View {
 
 private struct GenreCardButtonStyle: ButtonStyle {
     let hovered: Bool
+    let tapBouncing: Bool
+    @Binding var pressed: Bool
     let still: Stillness
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : (hovered ? 1.03 : 1))
-            .animation(still.performance ? nil : Motion.bounce, value: configuration.isPressed)
-            .animation(still.performance ? nil : Motion.bounce, value: hovered)
+        let squished = configuration.isPressed || tapBouncing
+        return configuration.label
+            .scaleEffect(squished ? 0.95 : (hovered ? 1.03 : 1))
+            .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: squished)
+            .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: hovered)
+            .onChange(of: configuration.isPressed) { _, down in pressed = down }
     }
 }

@@ -82,6 +82,9 @@ struct PageHost: View {
         case let .playlist(c):
             card = c
             circular = false
+        case let .podcast(c):
+            card = c
+            circular = false
         default:
             card = nil
             circular = false
@@ -192,6 +195,8 @@ struct PageHost: View {
             CollectionGridView(artists: true)
         case .history:
             HistoryView()
+        case .podcasts:
+            PodcastsView()
         case .localFiles:
             LocalFilesView()
         case .localTracks:
@@ -214,6 +219,8 @@ struct PageHost: View {
             ArtistCollectionSongsView(page: .artistSongs(card), artist: card, title: tr("Top Songs"))
         case let .artistVideos(card):
             ArtistCollectionSongsView(page: .artistVideos(card), artist: card, title: tr("Videos"))
+        case let .podcast(card):
+            PodcastView(podcast: card)
         }
     }
 }

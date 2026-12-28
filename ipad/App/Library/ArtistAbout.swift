@@ -9,10 +9,12 @@ import UIKit
 struct ArtistAbout: View {
     let artist: Card
     var margin: CGFloat
+    var hideLogo: Bool
 
-    init(artist: Card, margin: CGFloat = Appearance.sizes.pageMargin) {
+    init(artist: Card, margin: CGFloat = Appearance.sizes.pageMargin, hideLogo: Bool = false) {
         self.artist = artist
         self.margin = margin
+        self.hideLogo = hideLogo
     }
 
     @Environment(AppModel.self) private var app
@@ -73,7 +75,7 @@ struct ArtistAbout: View {
                 }
 
                 if showing {
-                    if let logoURL = info.logoUrl {
+                    if !hideLogo && app.settings.artistLogos, let logoURL = info.logoUrl {
                         ArtistPlate(
                             source: logoURL,
                             credit: info.logoCredit,

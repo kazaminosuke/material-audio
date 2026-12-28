@@ -79,6 +79,8 @@ struct SearchView: View {
                                     (tr("Albums"), .albums),
                                     (tr("Artists"), .artists),
                                     (tr("Playlists"), .playlists),
+                                    (tr("Podcasts"), .podcasts),
+                                    (tr("Episodes"), .episodes),
                                 ]
                                 ForEach(filters, id: \.filter) { item in
                                     let active = search.filter == item.filter
@@ -239,6 +241,12 @@ struct SearchView: View {
     private func emptyContent(innerWidth: CGFloat) -> some View {
         let search = app.search
 
+        TextButton(tr("Recognize Song"), variant: .tonal, symbol: "mic") {
+            ui.dialog = .recognizeSong
+        }
+        .padding(.horizontal, margin)
+        .padding(.bottom, 14)
+
         if !search.recent.isEmpty {
             HStack {
                 TitleText(tr("Recent Searches"), size: Appearance.fontSize.title, lines: 1)
@@ -324,7 +332,15 @@ struct SearchView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             if !search.songs.isEmpty {
-                SectionHeader(tr("Songs"), symbol: "music_note", iconShape: "pill")
+                let showingEpisodes = search.filter == .episodes
+                let episodeContext = showingEpisodes
+                    ? PlayContext(id: "podcast:search", name: tr("Episodes"))
+                    : nil
+                SectionHeader(
+                    showingEpisodes ? tr("Episodes") : tr("Songs"),
+                    symbol: showingEpisodes ? "podcasts" : "music_note",
+                    iconShape: "pill"
+                )
                     .padding(.horizontal, margin)
                 Spacer().frame(height: 10)
 
@@ -333,6 +349,7 @@ struct SearchView: View {
                         index: index,
                         song: song,
                         songs: search.songs,
+                        context: episodeContext,
                         showsNumber: false,
                         fromSearch: true
                     )
@@ -405,6 +422,29 @@ struct SearchView: View {
                 .padding(.horizontal, margin)
                 .padding(.top, (search.songs.isEmpty && search.albums.isEmpty && search.artists.isEmpty) ? 0 : 28)
             }
+
+            if !search.podcasts.isEmpty {
+                VStack(alignment: .leading, spacing: 13) {
+                    SectionHeader(tr("Podcasts"), symbol: "podcasts", iconShape: "bun")
+                    LazyVGrid(columns: cardGridColumns, alignment: .leading, spacing: gridGap) {
+                        ForEach(search.podcasts) { podcast in
+                            MediaCard(
+                                artworkURL: podcast.artworkURL,
+                                placeholderSymbol: "podcasts",
+                                title: podcast.title,
+                                fallbackKey: podcast.id.isEmpty ? podcast.title : podcast.id,
+                                subtitle: podcast.detail,
+                                artworkSize: gridTile,
+                                cardID: podcast.id
+                            ) {
+                                ui.open(.podcast(podcast))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, margin)
+                .padding(.top, (search.songs.isEmpty && search.albums.isEmpty && search.artists.isEmpty && search.playlists.isEmpty) ? 0 : 28)
+            }
         }
         .padding(.top, 18)
     }
@@ -416,20 +456,26 @@ private struct RecentSearchChip: View {
     let onRemove: () -> Void
 
     @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
     @State private var hovered = false
+    @State private var pressed = false
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
-            Button(action: onSelect) {
+            Button {
+                TouchTracker.shared.press(onSelect)
+            } label: {
                 HStack(spacing: 6) {
                     Symbol("history", size: 18, color: colors.onSurfaceVariant)
                     StyledText(text, size: Appearance.fontSize.small, lines: 1)
                         .frame(maxWidth: 260, alignment: .leading)
                 }
                 .padding(.leading, 10)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainPressStyle(pressed: $pressed))
             .focused($focused)
 
             IconButton(
@@ -444,12 +490,21 @@ private struct RecentSearchChip: View {
         .frame(height: 36)
         .background(
             Capsule(style: .circular)
-                .fill(hovered ? colors.surfaceContainerHigh : colors.surfaceContainer)
+                .fill(
+                    pressed ? colors.surfaceContainerHighest
+                        : hovered ? colors.surfaceContainerHigh
+                        : colors.surfaceContainer
+                )
+                .animation(still.performance ? nil : Motion.fast, value: hovered)
+                .animation(still.performance ? nil : Motion.fast, value: pressed)
         )
         .overlay(
             Capsule(style: .circular)
                 .strokeBorder(focused ? colors.secondary : colors.outlineVariant, lineWidth: focused ? 2 : 1)
         )
+        .scaleEffect(pressed ? 0.96 : 1)
+        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: pressed)
         .onHover { hovered = $0 }
+        .onDisappear { pressed = false }
     }
 }

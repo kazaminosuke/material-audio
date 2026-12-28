@@ -35,46 +35,55 @@ extension View {
 /// (qml/motion/PlayerCoverFlight.qml). The owner animates `progress` from 0 at
 /// `from` to 1 at `to`, and hides both covers meanwhile; turned round halfway,
 /// it flies back from where it is.
-struct PlayerCoverFlight: View {
+struct PlayerCoverFlight: View, Animatable {
     @Environment(AppModel.self) private var app
 
     let from: PlayerCoverSpot
     let to: PlayerCoverSpot
-    let progress: CGFloat
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
 
     private func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
 
     var body: some View {
         GeometryReader { geo in
             let origin = geo.frame(in: UiState.space).origin
-            let edge = max(1, between(from.frame.width, to.frame.width))
+            let width = max(1, between(from.frame.width, to.frame.width))
+            let height = max(1, between(from.frame.height, to.frame.height))
+            let edge = max(1, min(width, height))
             let corner = max(0, min(edge / 2, between(from.radius, to.radius)))
-            let x = between(from.frame.minX, to.frame.minX) - origin.x
-            let y = between(from.frame.minY, to.frame.minY) - origin.y
+            let midX = between(from.frame.midX, to.frame.midX) - origin.x
+            let midY = between(from.frame.midY, to.frame.midY) - origin.y
             let small = max(1, min(from.frame.width, to.frame.width))
             let large = max(small, max(from.frame.width, to.frame.width))
             // the two sizes the covers are decoded at already, scaled
             ZStack(alignment: .topLeading) {
-                face(small, edge: edge, corner: corner)
-                face(large, edge: edge, corner: corner)
+                face(small, width: width, height: height)
+                face(large, width: width, height: height)
             }
-            .frame(width: edge, height: edge, alignment: .topLeading)
-            .position(x: x + edge / 2, y: y + edge / 2)
+            .frame(width: width, height: height, alignment: .topLeading)
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .circular))
+            .position(x: midX, y: midY)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func face(_ size: CGFloat, edge: CGFloat, corner: CGFloat) -> some View {
-        let scale: CGFloat = edge / size
+    private func face(_ size: CGFloat, width: CGFloat, height: CGFloat) -> some View {
+        let scaleX: CGFloat = width / size
+        let scaleY: CGFloat = height / size
         return ArtworkImage(
             app.player.current?.artworkURL,
-            radius: corner / scale,
+            radius: 0,
             fallbackKey: app.player.current?.id ?? "",
             fades: false
         )
         .frame(width: size, height: size)
-        .scaleEffect(scale, anchor: .topLeading)
-        .frame(width: edge, height: edge, alignment: .topLeading)
+        .scaleEffect(x: scaleX, y: scaleY, anchor: .topLeading)
+        .frame(width: width, height: height, alignment: .topLeading)
     }
 }

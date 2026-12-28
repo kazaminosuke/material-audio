@@ -61,6 +61,15 @@ struct Sidebar: View {
                 }
             )),
         ]
+        if !playlist.id.isEmpty {
+            entries.append(.item(MenuItem(
+                text: tr("Playback Profile"),
+                symbol: "tune",
+                action: {
+                    ui.dialog = .playbackProfile(id: "playlist:\(playlist.id)", name: playlist.title)
+                }
+            )))
+        }
         if playlistEditable(playlist) {
             entries.append(.separator)
             entries.append(.item(MenuItem(
@@ -89,10 +98,16 @@ struct Sidebar: View {
         return false
     }
 
+    private var podcastsSelected: Bool {
+        if ui.page == .podcasts { return true }
+        if case .podcast = ui.page { return true }
+        return false
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2) {
                     Spacer().frame(height: 8)
 
                     NavigationItem(
@@ -155,6 +170,14 @@ struct Sidebar: View {
                             compact: rail
                         ) { ui.show(.history) }
                     }
+
+                    NavigationItem(
+                        tr("Podcasts"),
+                        symbol: "podcasts",
+                        selected: podcastsSelected,
+                        iconShape: "bun",
+                        compact: rail
+                    ) { ui.show(.podcasts) }
 
                     NavigationItem(
                         tr("Local Files"),

@@ -13,6 +13,7 @@ struct ArtistView: View {
     @Environment(UiState.self) private var ui
     @Environment(\.scheme) private var colors: MaterialScheme
     @Environment(\.stillness) private var still
+    @State private var heroShowsLogo = false
 
     private var page: Page { .artist(artist) }
     private var margin: CGFloat { Appearance.sizes.pageMargin }
@@ -27,6 +28,8 @@ struct ArtistView: View {
         let showAlbums = !releases.isEmpty || !hasVideos || model.hasMoreReleases
         let artistName = model.title.isEmpty ? card.title : model.title
         let context = PlayContext(id: "artist:\(card.id)", name: artistName)
+        let heroLogoURL: URL? = (app.settings.artistInfo && app.settings.artistLogos
+            && app.artistInfo.artistId == card.id) ? app.artistInfo.logoUrl : nil
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -35,6 +38,8 @@ struct ArtistView: View {
                     circular: true,
                     kind: "ARTIST",
                     title: artistName,
+                    logoURL: heroLogoURL,
+                    onLogoDisplayed: { heroShowsLogo = $0 },
                     titleSize: 38
                 ) {
                     HeroButton(
@@ -171,7 +176,7 @@ struct ArtistView: View {
                 }
 
                 // Wikipedia, Wikidata and Commons
-                ArtistAbout(artist: card, margin: margin)
+                ArtistAbout(artist: card, margin: margin, hideLogo: heroShowsLogo)
             }
             .background {
                 GeometryReader { geo in
@@ -186,7 +191,9 @@ struct ArtistView: View {
         }
         .coordinateSpace(name: "artistScroll")
         .task(id: artist.id) {
+            heroShowsLogo = false
             model.load()
+            app.artistInfo.lookUp(artist)
         }
     }
 

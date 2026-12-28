@@ -26,6 +26,17 @@ struct NavigationItem<Trailing: View>: View {
     @Environment(\.stillness) private var still
     @State private var hovered = false
     @State private var pressed = false
+    @State private var pressSeen = false
+    @State private var pressBeganAt: Date?
+    @State private var pressEndedAt: Date?
+    @State private var tapBouncing = false
+    @State private var tapBounceTask: Task<Void, Never>?
+    @State private var selectionWave = false
+    @State private var iconPulse = false
+    @State private var waveTask: Task<Void, Never>?
+    @State private var pulseTask: Task<Void, Never>?
+
+    private static var tapBounceMs: Int { 150 }
 
     init(
         _ text: String,
@@ -63,9 +74,49 @@ struct NavigationItem<Trailing: View>: View {
         fallbackKey.isEmpty ? text : fallbackKey
     }
 
+    private func triggerSelectionMotion() {
+        guard !still.performance && !still.reduceMotion else { return }
+        waveTask?.cancel()
+        pulseTask?.cancel()
+        selectionWave = true
+        iconPulse = true
+        waveTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(380))
+            if !Task.isCancelled { selectionWave = false }
+        }
+        pulseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(320))
+            if !Task.isCancelled { iconPulse = false }
+        }
+    }
+
     var body: some View {
+        let squished = pressed || tapBouncing
+
         HStack(spacing: 0) {
-            Button { TouchTracker.shared.press(action) } label: {
+            Button {
+                TouchTracker.shared.press {
+                    if !still.performance {
+                        let now = Date()
+                        let seenForTap = pressed || (pressSeen && pressEndedAt.map { now.timeIntervalSince($0) < 0.25 } ?? false)
+                        let heldMs = seenForTap ? max(0, Int((pressBeganAt.map { now.timeIntervalSince($0) } ?? 0) * 1000)) : 0
+                        let remainingMs = max(0, Self.tapBounceMs - heldMs)
+                        if remainingMs >= 16 {
+                            tapBounceTask?.cancel()
+                            tapBouncing = true
+                            tapBounceTask = Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(remainingMs))
+                                if !Task.isCancelled { tapBouncing = false }
+                            }
+                        }
+                    }
+                    pressSeen = false
+                    pressBeganAt = nil
+                    pressEndedAt = nil
+                    if selected { triggerSelectionMotion() }
+                    action()
+                }
+            } label: {
                 NavigationItemContent(
                     text: text,
                     symbol: symbol,
@@ -78,7 +129,7 @@ struct NavigationItem<Trailing: View>: View {
                     indent: indent,
                     compact: compact,
                     height: height,
-                    hovered: hovered
+                    hovered: hovered || squished || iconPulse
                 )
             }
             .buttonStyle(PlainPressStyle(pressed: $pressed, menu: menu))
@@ -102,26 +153,31 @@ struct NavigationItem<Trailing: View>: View {
                 // Unselected state layer
                 Capsule(style: .circular)
                     .fill(
-                        !selected && pressed
+                        !selected && squished
                             ? colors.layer1Active
                             : colors.layer1Hover.opacity(!selected && hovered ? 1 : 0)
                     )
                     .animation(still.performance ? nil : Motion.fast, value: hovered)
-                    .animation(still.performance ? nil : Motion.fast, value: pressed)
+                    .animation(still.performance ? nil : Motion.fast, value: squished)
 
-                // Selected pill opening from the middle, going wavy on hover
+                // Selected pill opening from the middle, going wavy on hover or touch
                 GeometryReader { geo in
                     let openness: CGFloat = selected ? 1 : 0
                     let pillWidth = geo.size.width * (0.35 + 0.65 * openness)
-                    WavyClip(radius: height / 2, wavy: selected && hovered, depth: 2, wavelength: 14) {
+                    WavyClip(
+                        radius: height / 2,
+                        wavy: selected && (hovered || squished || selectionWave),
+                        depth: 2,
+                        wavelength: 14
+                    ) {
                         Capsule(style: .circular)
                             .fill(
-                                pressed ? colors.secondaryContainerActive
+                                squished ? colors.secondaryContainerActive
                                     : hovered ? colors.secondaryContainerHover
                                     : colors.secondaryContainer
                             )
                             .animation(still.performance ? nil : Motion.fast, value: hovered)
-                            .animation(still.performance ? nil : Motion.fast, value: pressed)
+                            .animation(still.performance ? nil : Motion.fast, value: squished)
                     }
                     .animation(still.performance ? nil : Motion.elementMove) { view in
                         view.frame(width: pillWidth, height: height)
@@ -138,7 +194,39 @@ struct NavigationItem<Trailing: View>: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: Appearance.rounding.full, style: .circular))
         }
+        .scaleEffect(squished ? 0.975 : 1)
+        .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: squished)
         .onHover { hovered = $0 }
+        .onChange(of: pressed) { _, down in
+            if down {
+                pressSeen = true
+                pressBeganAt = Date()
+                pressEndedAt = nil
+                tapBounceTask?.cancel()
+                tapBounceTask = nil
+                tapBouncing = false
+            } else {
+                pressEndedAt = Date()
+            }
+        }
+        .onChange(of: selected) { _, isSelected in
+            if isSelected { triggerSelectionMotion() }
+        }
+        .onDisappear {
+            pressed = false
+            pressSeen = false
+            pressBeganAt = nil
+            pressEndedAt = nil
+            tapBouncing = false
+            tapBounceTask?.cancel()
+            tapBounceTask = nil
+            selectionWave = false
+            iconPulse = false
+            waveTask?.cancel()
+            waveTask = nil
+            pulseTask?.cancel()
+            pulseTask = nil
+        }
         .help(compact ? text : "")
     }
 }

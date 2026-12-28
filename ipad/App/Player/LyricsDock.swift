@@ -30,6 +30,8 @@ struct LyricsDock: View {
             return app.lyricsTools.progress < 0.15
                 ? tr("Reading the song…")
                 : tr("Timing the lyrics…")
+        case .translating:
+            return tr("Translating…")
         case .none:
             break
         }
@@ -52,17 +54,23 @@ struct LyricsDock: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             // Action buttons at bottom-right when the status bar is closed
-            HStack(spacing: 4) {
+            HStack(spacing: 8) {
                 Spacer(minLength: 0)
 
                 if (toolsShown || app.sound.karaoke) && !open && app.player.hasSong && app.lyrics.has {
+                    let karaokeOn = app.sound.karaoke
                     IconButton(
                         "mic",
-                        label: app.sound.karaoke ? tr("Turn Off Karaoke") : tr("Karaoke"),
-                        variant: .standard,
+                        label: karaokeOn ? tr("Turn Off Karaoke") : tr("Karaoke"),
+                        variant: .tonal,
                         size: 40,
                         iconSize: 21,
-                        toggled: app.sound.karaoke
+                        toggled: karaokeOn,
+                        color: karaokeOn ? .white : Color.white.opacity(0.84),
+                        background: Color.white.opacity(karaokeOn ? 0.22 : 0.10),
+                        border: Color.white.opacity(karaokeOn ? 0.34 : 0.14),
+                        hoverBackground: Color.white.opacity(karaokeOn ? 0.30 : 0.18),
+                        rippleColor: Color.white.opacity(0.26)
                     ) {
                         app.sound.karaoke.toggle()
                     }
@@ -73,9 +81,14 @@ struct LyricsDock: View {
                     IconButton(
                         "lyrics",
                         label: tr("Lyrics Tools"),
-                        variant: .standard,
+                        variant: .tonal,
                         size: 40,
-                        iconSize: 21
+                        iconSize: 21,
+                        color: Color.white.opacity(0.84),
+                        background: Color.white.opacity(0.10),
+                        border: Color.white.opacity(0.14),
+                        hoverBackground: Color.white.opacity(0.18),
+                        rippleColor: Color.white.opacity(0.24)
                     ) {
                         ui.dialog = .lyricsTools
                     }

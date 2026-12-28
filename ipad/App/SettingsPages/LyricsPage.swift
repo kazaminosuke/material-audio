@@ -6,10 +6,12 @@ import SwiftUI
 struct LyricsPage: View {
     @Environment(AppModel.self) private var app
 
+    private enum PlainKind { case vocadb, mytyping, genius, utaten, utanet, jlyric }
+
     private struct ProviderMeta {
         let label: String
         let wordSync: Bool
-        var plain: Bool = false
+        var plain: PlainKind? = nil
     }
 
     private static let providerMeta: [String: ProviderMeta] = [
@@ -23,20 +25,35 @@ struct LyricsPage: View {
         "binilyrics": ProviderMeta(label: "BiniLyrics", wordSync: true),
         "lrcred": ProviderMeta(label: "lrc.red", wordSync: true),
         "betterlyrics": ProviderMeta(label: "BetterLyrics", wordSync: true),
+        "portato": ProviderMeta(label: "Portato", wordSync: true),
         "unison": ProviderMeta(label: "Unison", wordSync: true),
         "youtube_captions": ProviderMeta(label: "YouTube Captions", wordSync: false),
         "followlyrics": ProviderMeta(label: "FollowLyrics", wordSync: false),
         "amll": ProviderMeta(label: "AMLL TTML Database", wordSync: true),
-        "vocadb": ProviderMeta(label: "VocaDB", wordSync: false, plain: true),
+        "vocadb": ProviderMeta(label: "VocaDB", wordSync: false, plain: .vocadb),
+        "mytyping": ProviderMeta(label: "myTyping", wordSync: false, plain: .mytyping),
+        "genius": ProviderMeta(label: "Genius", wordSync: false, plain: .genius),
+        "utaten": ProviderMeta(label: "UtaTen", wordSync: false, plain: .utaten),
+        "utanet": ProviderMeta(label: "Uta-Net", wordSync: false, plain: .utanet),
+        "jlyric": ProviderMeta(label: "J-Lyric", wordSync: false, plain: .jlyric),
     ]
 
     /// A source's row: its place and name, and how finely it times the words.
     static func providerRow(_ id: String, at index: Int) -> (text: String, note: String) {
         let meta = providerMeta[id] ?? ProviderMeta(label: id, wordSync: false)
         let note: String
-        if meta.plain {
+        switch meta.plain {
+        case .vocadb:
             note = tr("Words only: vocal synthesizer songs")
-        } else {
+        case .mytyping:
+            note = tr("Words only: Japanese, Vocaloid & anime songs")
+        case .genius:
+            note = tr("Words only: optional web source (international & Japanese songs)")
+        case .utaten:
+            note = tr("Words only: optional web source (Japanese songs)")
+        case .utanet, .jlyric:
+            note = tr("Words only: optional web source (Japanese catalog)")
+        case nil:
             note = meta.wordSync ? tr("Word & line sync") : tr("Line sync")
         }
         return ("\(index + 1).  \(tr(meta.label))", note)
@@ -105,6 +122,20 @@ struct LyricsPage: View {
                         app.lyricsTools.reading = readings[index]
                     }
                 }
+
+                ConfigSwitch(
+                    text: tr("Show a translation"),
+                    note: tr("Translates lyrics online when shown."),
+                    rowKey: "lyricsTranslationSwitch",
+                    checked: app.lyricsTools.showsTranslation
+                ) { checked in
+                    app.lyricsTools.showsTranslation = checked
+                }
+
+                TranslationLanguageRow(
+                    available: app.lyricsTools.showsTranslation,
+                    rowKey: "lyricsTranslationLanguage"
+                )
 
                 ConfigSlider(
                     text: tr("Timing for every song"),
@@ -255,6 +286,11 @@ struct LyricsPage: View {
                     }
                 )
             }
+
+            NoteText(
+                tr("Optional web sources (Genius, UtaTen, Uta-Net, J-Lyric) are off by default because they depend on external website layouts and fail silently if a site changes."),
+                available: settings.externalLyricsEnabled
+            )
         }
     }
 }

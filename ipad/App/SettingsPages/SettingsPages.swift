@@ -277,6 +277,14 @@ struct SettingsPages: View {
             ),
             SearchEntry(
                 page: "playback", section: tr("Queue"),
+                title: tr("Autoplay mode"),
+                note: PlaybackPage.autoplayModeNote(s.youtubeAutoplayMode),
+                keywords: "\(tr("Related Radio")) \(tr("Library & Picks"))",
+                rowKey: "youtubeAutoplayModeSelection",
+                available: s.youtubeAutoplay
+            ),
+            SearchEntry(
+                page: "playback", section: tr("Queue"),
                 title: tr("Shuffle order"),
                 note: PlaybackPage.shuffleNote(s.shuffleMode),
                 rowKey: "shuffleModeSelection"
@@ -350,6 +358,18 @@ struct SettingsPages: View {
                 title: tr("Readings of Japanese lyrics"),
                 rowKey: "lyricsReading",
                 available: aiAvailable
+            ),
+            SearchEntry(
+                page: "lyrics", section: tr("Display"),
+                title: tr("Show a translation"),
+                note: tr("Translates lyrics online when shown."),
+                rowKey: "lyricsTranslationSwitch"
+            ),
+            SearchEntry(
+                page: "lyrics", section: tr("Display"),
+                title: tr("Translate into"),
+                rowKey: "lyricsTranslationLanguage",
+                available: s.lyricsTranslation
             ),
             SearchEntry(
                 page: "lyrics", section: tr("Display"),
@@ -549,6 +569,13 @@ struct SettingsPages: View {
                 note: tr("Shown in the sound panel."),
                 keywords: tr("beats per minute"),
                 rowKey: "tempoSwitch"
+            ),
+            SearchEntry(
+                page: "player", section: tr("Player Bar"),
+                title: tr("Controls"),
+                note: tr("Which side of the player bar holds the playback buttons."),
+                keywords: "\(tr("Left")) \(tr("Right"))",
+                rowKey: "playerBarControlsSide"
             ),
 
             // Appearance

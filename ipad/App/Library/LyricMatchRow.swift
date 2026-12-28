@@ -16,6 +16,7 @@ struct LyricMatchRow: View {
     @Environment(\.scheme) private var colors: MaterialScheme
     @Environment(\.stillness) private var still
     @State private var hovered = false
+    @State private var pressed = false
 
     var body: some View {
         Button {
@@ -23,7 +24,7 @@ struct LyricMatchRow: View {
         } label: {
             HStack(spacing: 8) {
                 Symbol(
-                    hovered && line.timed ? "play_arrow" : "lyrics",
+                    (hovered || pressed) && line.timed ? "play_arrow" : "lyrics",
                     size: 16,
                     fill: 1,
                     color: colors.primary
@@ -38,8 +39,9 @@ struct LyricMatchRow: View {
             .padding(.trailing, 14)
             .frame(height: 32)
         }
-        .buttonStyle(LyricMatchRowButtonStyle(hovered: hovered, colors: colors, still: still))
+        .buttonStyle(LyricMatchRowButtonStyle(hovered: hovered, pressed: $pressed, colors: colors, still: still))
         .onHover { hovered = $0 }
+        .onDisappear { pressed = false }
         .help(line.timed ? tr("Play from this line") : "")
         .accessibilityLabel(tr("Play from this line"))
     }
@@ -53,6 +55,7 @@ struct LyricMatchRow: View {
 
 private struct LyricMatchRowButtonStyle: ButtonStyle {
     let hovered: Bool
+    @Binding var pressed: Bool
     let colors: MaterialScheme
     let still: Stillness
 
@@ -62,7 +65,10 @@ private struct LyricMatchRowButtonStyle: ButtonStyle {
             : hovered ? colors.surfaceContainerHigh : colors.surfaceContainer
         configuration.label
             .background(Capsule(style: .circular).fill(fill))
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(still.performance ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
             .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
+            .animation(still.performance ? nil : Motion.bounce(reduced: still.reduceMotion), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, down in pressed = down }
     }
 }
