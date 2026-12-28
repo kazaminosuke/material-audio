@@ -406,7 +406,8 @@ struct MainView: View {
             let playerBarHeight: CGFloat = playerBarWidth < 400 ? 56 : 64
             let effectiveTopInset = WindowSafeArea.effectiveTopInset(reportedTopInset: outer.safeAreaInsets.top)
             let unappliedTopInset = WindowSafeArea.unappliedTopInset(in: outer)
-            let shellTopPadding: CGFloat = unappliedTopInset + (effectiveTopInset > 0 ? 12 : 8)
+            // the status bar and no more than a hair below it
+            let shellTopPadding: CGFloat = unappliedTopInset + (effectiveTopInset > 0 ? 3 : 8)
             let resolvedInsets = WindowSafeArea.resolvedInsets(reported: outer.safeAreaInsets)
             let fullHeight = max(1, outer.size.height + outer.safeAreaInsets.top + outer.safeAreaInsets.bottom)
             let shellOpacity: Double = immersiveReveal >= 1 ? 0 : 1

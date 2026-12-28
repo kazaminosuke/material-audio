@@ -189,7 +189,7 @@ struct ImmersivePlayer: View {
 
                 VStack(spacing: 0) {
                     topBar
-                        .padding(.top, 18)
+                        .padding(.top, 6)
                         .frame(height: topBarHeight, alignment: .top)
 
                     ZStack {

@@ -29,17 +29,17 @@ final class ImmersiveLayoutTests: XCTestCase {
     func testAnIPadAirLyingDown() {
         var layout = ImmersiveLayout(windowWidth: 1180, windowHeight: 820)
         XCTAssertEqual(layout.spectrumHeight, 139.4, accuracy: 0.001)
-        XCTAssertEqual(layout.contentHeight, 576.6, accuracy: 0.001)
+        XCTAssertEqual(layout.contentHeight, 588.6, accuracy: 0.001)
         XCTAssertFalse(layout.compactSpacing)
         XCTAssertEqual(layout.scale, 1)
         XCTAssertEqual(layout.titleHeight, 72)
         XCTAssertEqual(layout.titleFontSize, 30)
-        XCTAssertEqual(layout.artworkSize, 308.6, accuracy: 0.001)
+        XCTAssertEqual(layout.artworkSize, 320.6, accuracy: 0.001)
         layout.showsPanel = true
-        XCTAssertEqual(layout.artworkSize, 308.6, accuracy: 0.001)
+        XCTAssertEqual(layout.artworkSize, 311.6, accuracy: 0.001)
         layout.showsSpectrum = false
         layout.circular = true
-        XCTAssertEqual(layout.contentHeight, 732)
+        XCTAssertEqual(layout.contentHeight, 744)
         XCTAssertEqual(layout.artworkSize, 820 * 0.42, accuracy: 0.001)
     }
 

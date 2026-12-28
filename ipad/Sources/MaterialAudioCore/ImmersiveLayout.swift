@@ -5,7 +5,7 @@ import Foundation
 /// The spectrum's room is set aside before the artwork is sized, so a short
 /// window never pushes the bars off the bottom.
 struct ImmersiveLayout: Equatable {
-    static let topBarHeight = 70.0
+    static let topBarHeight = 58.0
     static let bottomPadding = 18.0
 
     var windowWidth = 0.0
