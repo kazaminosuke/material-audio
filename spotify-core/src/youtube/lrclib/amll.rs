@@ -14,7 +14,8 @@ use tokio::time::Instant;
 
 use super::{
     AGENT, Evidence, Found, Provider, Signature, Transport, YoutubeError, artist_matches, fits,
-    normalize, read_bounded, recording_artist_matches, request_lyrics, title_matches_with_variants,
+    matching::title_only_matches, normalize, read_bounded, recording_artist_matches,
+    request_lyrics, search::text_without_times, title_matches_with_variants,
     title_search_variants, ttml,
 };
 
@@ -105,6 +106,33 @@ impl Shelf {
             .collect();
         // they are named for when they were made
         found.sort_by(|a, b| b.file.cmp(&a.file));
+        found.dedup_by(|a, b| a.file == b.file);
+        found
+            .into_iter()
+            .take(2)
+            .map(|work| work.file.clone())
+            .collect()
+    }
+
+    /// Files matching the normalized original title alone (no artist filter),
+    /// preferring entries matching `expected_artist` when provided, then newest first.
+    fn find_by_title(&self, target_title: &str, expected_artist: Option<&str>) -> Vec<String> {
+        let mut found: Vec<&Work> = keys(target_title)
+            .into_iter()
+            .filter_map(|key| self.by_title.get(&key))
+            .flatten()
+            .map(|at| &self.works[*at])
+            .filter(|work| {
+                work.titles.iter().any(|title| {
+                    title_only_matches(target_title, 0, title, &work.artists, None)
+                })
+            })
+            .collect();
+        found.sort_by(|a, b| {
+            let a_match = expected_artist.is_some_and(|artist| artist_matches(artist, &a.artists));
+            let b_match = expected_artist.is_some_and(|artist| artist_matches(artist, &b.artists));
+            b_match.cmp(&a_match).then_with(|| b.file.cmp(&a.file))
+        });
         found.dedup_by(|a, b| a.file == b.file);
         found
             .into_iter()
@@ -218,6 +246,70 @@ pub(super) async fn lookup(
     Ok(Found::default())
 }
 
+pub(super) async fn lookup_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+    duration_ms: u32,
+) -> Result<Found, YoutubeError> {
+    let files = {
+        let mut shelf = transport.lyric_requests.amll.lock().await;
+        if shelf.until.is_none_or(|until| until <= Instant::now()) {
+            match index(transport).await {
+                Ok(text) => {
+                    *shelf = Shelf::read(&text);
+                    shelf.until = Some(Instant::now() + FRESH);
+                }
+                Err(error) => {
+                    shelf.until = Some(Instant::now() + AGAIN);
+                    if shelf.works.is_empty() {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        shelf.find_by_title(target_title, expected_artist)
+    };
+    let playing = u64::from(duration_ms);
+    for file in files {
+        let reply = request_lyrics(
+            transport,
+            Provider::Amll,
+            transport
+                .client
+                .get(format!("{ROOT}raw-lyrics/{file}"))
+                .header(USER_AGENT, AGENT),
+        )
+        .await?;
+        if reply.status().as_u16() != 200 {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(reply.read().await?) else {
+            continue;
+        };
+        let Some(timeline) = ttml::examine(&text, 0) else {
+            continue;
+        };
+        if playing > 0
+            && (timeline.end < playing / 3 || timeline.end > playing.saturating_mul(3) / 2 + 15_000)
+        {
+            continue;
+        }
+        let found = Found {
+            synced: Some(text),
+            ..Found::default()
+        };
+        if let Some(plain) = text_without_times(&found) {
+            return Ok(Found {
+                plain: Some(plain),
+                evidence: Evidence::OriginalWork,
+                ..Found::default()
+            });
+        }
+    }
+    Ok(Found::default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +347,16 @@ mod tests {
             shelf
                 .find(&signature("Lemon (Live at Budokan)", "米津玄師"))
                 .is_empty()
+        );
+        // Title-only cover fallback finds by normalized title without artist filter,
+        // preferring expected artist when specified (else newest file first).
+        assert_eq!(
+            shelf.find_by_title("Lemon", None),
+            ["1800000000000-1-cccc.ttml", "1800000000000-1-bbbb.ttml"]
+        );
+        assert_eq!(
+            shelf.find_by_title("Lemon", Some("米津玄師")),
+            ["1800000000000-1-bbbb.ttml", "1700000000000-1-aaaa.ttml"]
         );
     }
 }

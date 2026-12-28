@@ -3,6 +3,7 @@
 mod catalogue;
 mod lrclib;
 mod resolver;
+mod translate;
 mod transport;
 
 use std::{
@@ -248,6 +249,9 @@ impl YoutubeMusic {
     }
 
     pub(super) async fn catalogue(&self, body: Value) -> Result<Value, YoutubeError> {
+        if body["operation"].as_str() == Some("translate_lyrics") {
+            return translate::translate_lyrics(&self.transport, &body).await;
+        }
         let mut sessions = self.sessions.subscribe();
         let active = sessions.borrow_and_update().clone();
         tokio::select! {

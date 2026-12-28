@@ -6,32 +6,40 @@
 // External lyrics across keyless providers. The search module considers
 // recording confidence, timing granularity and user-configured priority.
 //
-//   - petitlyrics      PetitLyrics (`p1.petitlyrics.com`, `<wsy>` word-synced XML -> TTML)
 //   - lyricsplus       LyricsPlus / KPoe mirrors (word/syllable-synced JSON -> TTML)
-//   - lrclib           LRCLIB (`/api/get`, then `/api/search` with cleaned title variants)
-//   - netease          NetEase Cloud Music (`cloudsearch/pc` + `song/lyric/v1`, YRC word-sync & LRC)
-//   - qqmusic          QQ Music (`smartbox_new.fcg` + `fcg_query_lyric_new.fcg`, LRC)
-//   - kugou            Kugou (`krcs.kugou.com` + `lyrics.kugou.com`, KRC word-sync & LRC)
-//   - paxsenix         PaxSenix Apple Music (iTunes Search + `lyrics.paxsenix.org` TTML)
-//   - binilyrics       BiniLyrics (`lyrics-api.binimum.org` -> Apple Music TTML)
-//   - lrcred           lrc.red (`lrc.red/search.json` -> `/s/{ISRC}.ttml`)
+//   - amll             AMLL TTML Database (CC0 word-synced TTML, found in the index of its repository)
 //   - betterlyrics     BetterLyrics (`lyrics-api.boidu.dev/getLyrics`, cached Apple Music TTML)
+//   - portato          Portato (`lyrics-api.boidu.dev/qq/getLyrics`, cached QQ Music QRC word-sync -> TTML)
+//   - paxsenix         PaxSenix Apple Music (iTunes Search + `lyrics.paxsenix.org` TTML)
+//   - petitlyrics      PetitLyrics (`p1.petitlyrics.com`, `<wsy>` word-synced XML -> TTML)
+//   - qqmusic          QQ Music (`smartbox_new.fcg` + `fcg_query_lyric_new.fcg`, LRC)
+//   - netease          NetEase Cloud Music (`cloudsearch/pc` + `song/lyric/v1`, YRC word-sync & LRC)
+//   - kugou            Kugou (`krcs.kugou.com` + `lyrics.kugou.com`, KRC word-sync & LRC)
+//   - lrclib           LRCLIB (`/api/get`, then `/api/search` with cleaned title variants)
+//   - lrcred           lrc.red (`lrc.red/search.json` -> `/s/{ISRC}.ttml`)
+//   - binilyrics       BiniLyrics (`lyrics-api.binimum.org` -> Apple Music TTML)
 //   - unison           Unison (`unison.boidu.dev/lyrics`, community TTML / Enhanced LRC / LRC / plain)
+//   - vocadb           VocaDB and UtaiteDB (the words of vocal-synthesizer songs and covers, by video id)
+//   - mytyping         myTyping (`typing.twi1.me`, Japanese / Vocaloid / anime plain lyrics)
 //   - youtube_captions YouTube timed captions for the exact playing videoId (`timedtext?fmt=json3`)
 //   - followlyrics     FollowLyrics (`followlyrics.com`, line-synced LRC)
-//   - amll             AMLL TTML Database (CC0 word-synced TTML, found in the index of its repository)
-//   - vocadb           VocaDB and UtaiteDB (the words of vocal-synthesizer songs and covers, by video id)
+//   - genius           Genius (`genius.com`, opt-in plain lyrics, off by default)
+//   - utaten           UtaTen (`utaten.com`, opt-in Japanese plain lyrics, off by default)
+//   - utanet           Uta-Net (`uta-net.com`, opt-in Japanese plain lyrics, off by default)
+//   - jlyric           J-Lyric (`j-lyric.net`, opt-in Japanese plain lyrics, off by default)
 //
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     io::Read,
     ops::Deref,
+    sync::LazyLock,
     time::{Duration, SystemTime},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use flate2::read::ZlibDecoder;
+use regex::Regex;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, COOKIE, LOCATION, REFERER, RETRY_AFTER, USER_AGENT};
 use reqwest::{RequestBuilder, Response, Url};
 use serde::Deserialize;
@@ -45,18 +53,25 @@ use super::{Session, Transport, YoutubeError, is_video_id, transport::read_bound
 
 mod amll;
 mod captions;
+mod genius;
+mod jlyric;
 mod matching;
+mod mytyping;
+mod portato;
 #[cfg(test)]
 mod probe;
 mod reference;
 mod search;
 mod ttml;
+mod utanet;
+mod utaten;
 mod vocadb;
 
 use matching::{
     artist_matches, cover_info, first_artist_name, normalize, plain_work_title,
     recording_artist_matches, same_recording, same_recording_within, synthetic_voice,
-    title_matches_with_variants, title_search_variants, version_mismatch, video_credit,
+    title_matches_with_variants, title_only_matches, title_search_variants, version_mismatch,
+    video_credit,
 };
 
 const LRCLIB_GET: &str = "https://lrclib.net/api/get";
@@ -138,10 +153,16 @@ enum Provider {
     FollowLyrics,
     Amll,
     VocaDb,
+    Portato,
+    MyTyping,
+    Genius,
+    UtaTen,
+    UtaNet,
+    JLyric,
 }
 
 impl Provider {
-    const COUNT: usize = 15;
+    const COUNT: usize = 21;
 
     fn from_id(id: &str) -> Option<Self> {
         match id {
@@ -160,6 +181,12 @@ impl Provider {
             "followlyrics" => Some(Self::FollowLyrics),
             "amll" => Some(Self::Amll),
             "vocadb" => Some(Self::VocaDb),
+            "portato" => Some(Self::Portato),
+            "mytyping" => Some(Self::MyTyping),
+            "genius" => Some(Self::Genius),
+            "utaten" => Some(Self::UtaTen),
+            "utanet" => Some(Self::UtaNet),
+            "jlyric" => Some(Self::JLyric),
             _ => None,
         }
     }
@@ -181,6 +208,12 @@ impl Provider {
             Self::FollowLyrics => "followlyrics",
             Self::Amll => "amll",
             Self::VocaDb => "vocadb",
+            Self::Portato => "portato",
+            Self::MyTyping => "mytyping",
+            Self::Genius => "genius",
+            Self::UtaTen => "utaten",
+            Self::UtaNet => "utanet",
+            Self::JLyric => "jlyric",
         }
     }
 
@@ -201,7 +234,34 @@ impl Provider {
             Self::FollowLyrics => "FollowLyrics",
             Self::Amll => "AMLL TTML Database",
             Self::VocaDb => "VocaDB",
+            Self::Portato => "Portato",
+            Self::MyTyping => "myTyping",
+            Self::Genius => "Genius",
+            Self::UtaTen => "UtaTen",
+            Self::UtaNet => "Uta-Net",
+            Self::JLyric => "J-Lyric",
         }
+    }
+
+    fn supports_title_only(self) -> bool {
+        matches!(
+            self,
+            Self::Amll
+                | Self::PaxSenix
+                | Self::PetitLyrics
+                | Self::QqMusic
+                | Self::NetEase
+                | Self::Kugou
+                | Self::Lrclib
+                | Self::LrcRed
+                | Self::VocaDb
+                | Self::MyTyping
+                | Self::FollowLyrics
+                | Self::Genius
+                | Self::UtaTen
+                | Self::UtaNet
+                | Self::JLyric
+        )
     }
 }
 
@@ -216,7 +276,7 @@ impl Signature<'_> {
             && (self.video_id.is_empty() || is_video_id(self.video_id))
             && (self.duration_ms >= 1000 || (self.duration_ms == 0 && !self.video_id.is_empty()))
             && self.providers.as_ref().is_none_or(|providers| {
-                providers.len() <= 24
+                providers.len() <= 32
                     && providers
                         .iter()
                         .all(|name| Provider::from_id(name).is_some())
@@ -774,6 +834,13 @@ fn unescape_xml(text: &str) -> String {
                 "quot" => Some('"'),
                 "apos" => Some('\''),
                 "nbsp" => Some(' '),
+                "lsquo" => Some('‘'),
+                "rsquo" => Some('’'),
+                "ldquo" => Some('“'),
+                "rdquo" => Some('”'),
+                "ndash" => Some('–'),
+                "mdash" => Some('—'),
+                "hellip" => Some('…'),
                 _ => ent
                     .strip_prefix("#x")
                     .or_else(|| ent.strip_prefix("#X"))
@@ -2762,6 +2829,150 @@ fn strip_html_tags(html: &str) -> String {
     unescape_xml(&out)
 }
 
+/// Walks balanced `<tag ...>...</tag>` nesting starting right after the
+/// opening tag's `>` and returns `(close_start, close_end)`.
+fn find_balanced_close(html: &str, tag: &str, content_start: usize) -> Option<(usize, usize)> {
+    let bytes = html.as_bytes();
+    let tag_bytes = tag.as_bytes();
+    let tag_len = tag_bytes.len();
+    let mut depth = 1usize;
+    let mut i = content_start;
+    while i < bytes.len() {
+        let rel = bytes[i..].iter().position(|&b| b == b'<')?;
+        let lt = i + rel;
+        if lt + 2 + tag_len <= bytes.len()
+            && bytes[lt + 1] == b'/'
+            && bytes[lt + 2..lt + 2 + tag_len].eq_ignore_ascii_case(tag_bytes)
+        {
+            let after = lt + 2 + tag_len;
+            if after < bytes.len() && (bytes[after] == b'>' || bytes[after].is_ascii_whitespace())
+                && let Some(gt_rel) = bytes[after..].iter().position(|&b| b == b'>')
+            {
+                let close_end = after + gt_rel + 1;
+                depth -= 1;
+                if depth == 0 {
+                    return Some((lt, close_end));
+                }
+                i = close_end;
+                continue;
+            }
+        } else if lt + 1 + tag_len <= bytes.len()
+            && bytes[lt + 1..lt + 1 + tag_len].eq_ignore_ascii_case(tag_bytes)
+        {
+            let after = lt + 1 + tag_len;
+            if after < bytes.len()
+                && (bytes[after] == b'>' || bytes[after] == b'/' || bytes[after].is_ascii_whitespace())
+                && let Some(gt_rel) = bytes[after..].iter().position(|&b| b == b'>')
+            {
+                let gt = after + gt_rel;
+                let mut prev = gt;
+                while prev > after && bytes[prev - 1].is_ascii_whitespace() {
+                    prev -= 1;
+                }
+                let self_closing = prev > after && bytes[prev - 1] == b'/';
+                if !self_closing {
+                    depth += 1;
+                }
+                i = gt + 1;
+                continue;
+            }
+        }
+        i = lt + 1;
+    }
+    None
+}
+
+/// Extracts inner HTML for each balanced `<tag>` matching `open_re`.
+fn extract_balanced_elements<'a>(html: &'a str, tag: &str, open_re: &Regex) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(m) = open_re.find(&html[cursor..]) {
+        let content_start = cursor + m.end();
+        if let Some((close_start, close_end)) = find_balanced_close(html, tag, content_start) {
+            out.push(&html[content_start..close_start]);
+            cursor = close_end;
+        } else {
+            cursor = content_start;
+        }
+    }
+    out
+}
+
+/// Removes every full balanced `<tag>...</tag>` subtree matching `open_re`.
+fn strip_balanced_elements(html: &str, tag: &str, open_re: &Regex) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0usize;
+    while let Some(m) = open_re.find(&html[cursor..]) {
+        let start = cursor + m.start();
+        let content_start = cursor + m.end();
+        out.push_str(&html[cursor..start]);
+        if let Some((_, close_end)) = find_balanced_close(html, tag, content_start) {
+            cursor = close_end;
+        } else {
+            cursor = content_start;
+        }
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+
+/// Converts an HTML lyric fragment (`<br>`, `<p>`, inline spans) to clean
+/// newline-separated plain lyrics without injecting spaces inside inline tags.
+fn html_lyrics_to_plain(html: &str) -> String {
+    static SCRIPT_STYLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?is)<(?:script|style)\b[^>]*>.*?</(?:script|style)>"#).unwrap()
+    });
+    static LINE_BREAK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)<br\b[^>]*>|</(?:p|div|li)>"#).unwrap());
+
+    let no_scripts = SCRIPT_STYLE.replace_all(html, "");
+    let normalized = no_scripts.replace("\r\n", "\n").replace('\r', "\n");
+    let with_breaks = LINE_BREAK.replace_all(&normalized, "\n");
+    let mut stripped = String::with_capacity(with_breaks.len());
+    let mut in_tag = false;
+    for ch in with_breaks.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => stripped.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = unescape_xml(&stripped);
+    let mut lines = Vec::new();
+    let mut total_bytes = 0usize;
+    for raw_line in decoded.lines() {
+        let mut cleaned = String::with_capacity(raw_line.len());
+        let mut prev_space = false;
+        for ch in raw_line.chars() {
+            let code = ch as u32;
+            if code <= 0x08 || code == 0x0B || code == 0x0C || (0x0E..=0x1F).contains(&code) || code == 0x7F {
+                continue;
+            }
+            if ch == ' ' || ch == '\t' || ch == '\u{00A0}' {
+                if !prev_space {
+                    cleaned.push(' ');
+                    prev_space = true;
+                }
+            } else {
+                cleaned.push(ch);
+                prev_space = false;
+            }
+        }
+        let line = cleaned.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let added = line.len() + usize::from(!lines.is_empty());
+        if total_bytes + added > MAX_LYRICS {
+            break;
+        }
+        total_bytes += added;
+        lines.push(line.to_owned());
+    }
+    lines.join("\n")
+}
+
 fn extract_followlyrics_lrc(page_html: &str, title: &str, artist: &str) -> Option<String> {
     let text = strip_html_tags(page_html);
     let mut blocks: Vec<(u64, String, String)> = Vec::new();
@@ -2928,6 +3139,740 @@ async fn followlyrics(
 }
 
 // ============================================================================
+// Title-Only Fallback (for covers / voicebank uploads when primary lookup misses)
+// ============================================================================
+
+fn title_only_rank(
+    candidate_title: &str,
+    candidate_artist: &str,
+    candidate_duration_ms: Option<f64>,
+    expected_artist: Option<&str>,
+    requested_duration_ms: u32,
+) -> (bool, bool, u64) {
+    let is_cover = cover_info(candidate_title, candidate_artist).is_some();
+    let artist_miss =
+        !expected_artist.is_some_and(|artist| artist_matches(artist, candidate_artist));
+    let duration_diff = if requested_duration_ms > 0 {
+        candidate_duration_ms
+            .map(|ms| (ms - f64::from(requested_duration_ms)).abs() as u64)
+            .unwrap_or(u64::MAX / 2)
+    } else {
+        0
+    };
+    (is_cover, artist_miss, duration_diff)
+}
+
+fn original_plain_found(found: &Found) -> Option<Found> {
+    search::text_without_times(found).map(|plain| Found {
+        evidence: Evidence::OriginalWork,
+        plain: Some(plain),
+        ..Found::default()
+    })
+}
+
+async fn lrclib_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+    duration_ms: u32,
+) -> Result<Found, YoutubeError> {
+    let response = request_lyrics(
+        transport,
+        Provider::Lrclib,
+        transport
+            .client
+            .get(LRCLIB_SEARCH)
+            .header(USER_AGENT, AGENT)
+            .query(&[("track_name", target_title)]),
+    )
+    .await?;
+    match response.status().as_u16() {
+        200 => {}
+        404 | 429 | 503 => return Ok(Found::default()),
+        code => return Err(YoutubeError::HttpStatus(code)),
+    }
+    let body = response.read().await?;
+    let records: Vec<LrclibRecord> =
+        serde_json::from_slice(&body).map_err(|_| YoutubeError::Response)?;
+    let mut ranked: Vec<_> = records
+        .into_iter()
+        .take(25)
+        .filter(|record| {
+            !record.instrumental
+                && title_only_matches(
+                    target_title,
+                    duration_ms,
+                    &record.track_name,
+                    &record.artist_name,
+                    Some(record.duration * 1000.0),
+                )
+        })
+        .collect();
+    ranked.sort_by_key(|record| {
+        title_only_rank(
+            &record.track_name,
+            &record.artist_name,
+            Some(record.duration * 1000.0),
+            expected_artist,
+            duration_ms,
+        )
+    });
+    for record in ranked {
+        let candidate = Found {
+            synced: record.synced_lyrics.filter(|t| valid_lyrics(t)),
+            plain: record.plain_lyrics.filter(|t| valid_lyrics(t)),
+            ..Found::default()
+        };
+        if let Some(found) = original_plain_found(&candidate) {
+            return Ok(found);
+        }
+    }
+    Ok(Found::default())
+}
+
+async fn petitlyrics_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+    duration_ms: u32,
+) -> Result<Found, YoutubeError> {
+    let body = format!(
+        "clientAppId={PETIT_APP_ID}&key_title={}&lyricsType=3&terminalType=10&maxCount=10",
+        url_encode(target_title)
+    );
+    let Some(xml) = petitlyrics_post(transport, body).await? else {
+        return Ok(Found::default());
+    };
+    let mut matches: Vec<(&str, (bool, bool, u64))> = Vec::new();
+    for song_xml in xml_tags(&xml, "song") {
+        let c_title = unescape_xml(xml_tag(song_xml, "title").unwrap_or_default());
+        let c_artist = unescape_xml(xml_tag(song_xml, "artist").unwrap_or_default());
+        let c_dur_ms = xml_tag(song_xml, "duration")
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|d| *d > 0.0);
+        if !title_only_matches(target_title, duration_ms, &c_title, &c_artist, c_dur_ms) {
+            continue;
+        }
+        matches.push((
+            song_xml,
+            title_only_rank(&c_title, &c_artist, c_dur_ms, expected_artist, duration_ms),
+        ));
+    }
+    matches.sort_by_key(|(_, rank)| *rank);
+    for (song_xml, _) in matches.into_iter().take(3) {
+        if let Some(parsed) = parse_petit_song_payload(song_xml, true, 0)
+            && let Some(found) = original_plain_found(&parsed)
+        {
+            return Ok(found);
+        }
+        let lyrics_id = xml_tag(song_xml, "lyricsId").unwrap_or_default().trim();
+        if !lyrics_id.is_empty() && lyrics_id.bytes().all(|b| b.is_ascii_digit()) {
+            let detail_body = format!(
+                "clientAppId={PETIT_APP_ID}&key_lyricsId={lyrics_id}&lyricsType=3&terminalType=10&maxCount=1"
+            );
+            if let Some(detail_xml) = petitlyrics_post(transport, detail_body).await?
+                && let Some(detail_song) = xml_tags(&detail_xml, "song").into_iter().next()
+                && let Some(parsed) = parse_petit_song_payload(detail_song, true, 0)
+                && let Some(found) = original_plain_found(&parsed)
+            {
+                return Ok(found);
+            }
+        }
+    }
+    Ok(Found::default())
+}
+
+async fn netease_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+    duration_ms: u32,
+) -> Result<Found, YoutubeError> {
+    let body = format!("s={}&type=1&offset=0&limit=10", url_encode(target_title.trim()));
+    let response = request_lyrics(
+        transport,
+        Provider::NetEase,
+        transport
+            .client
+            .post(NETEASE_SEARCH)
+            .header(USER_AGENT, BROWSER_AGENT)
+            .header(REFERER, "https://music.163.com/")
+            .header(COOKIE, "NMTID=; appver=2.7.1.198277; os=pc")
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(body),
+    )
+    .await?;
+    match response.status().as_u16() {
+        200 => {}
+        429 | 503 => return Ok(Found::default()),
+        code => return Err(YoutubeError::HttpStatus(code)),
+    }
+    let bytes = response.read().await?;
+    let payload: Value = serde_json::from_slice(&bytes).map_err(|_| YoutubeError::Response)?;
+    let Some(songs) = payload.pointer("/result/songs").and_then(Value::as_array) else {
+        return Ok(Found::default());
+    };
+    let mut ranked: Vec<(u64, String, (bool, bool, u64))> = Vec::new();
+    for song in songs.iter().take(10) {
+        let Some(id) = song.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(name) = song.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let artist_joined = song
+            .get("ar")
+            .or_else(|| song.get("artists"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| a.get("name").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let dur_ms = song
+            .get("dt")
+            .or_else(|| song.get("duration"))
+            .and_then(Value::as_f64);
+        if !title_only_matches(target_title, duration_ms, name, &artist_joined, dur_ms) {
+            continue;
+        }
+        let rank = title_only_rank(name, &artist_joined, dur_ms, expected_artist, duration_ms);
+        ranked.push((id, artist_joined, rank));
+    }
+    ranked.sort_by_key(|(_, _, rank)| *rank);
+    for (id, artist_joined, _) in ranked.into_iter().take(3) {
+        let lyric_resp = request_lyrics(
+            transport,
+            Provider::NetEase,
+            transport
+                .client
+                .get(NETEASE_LYRIC)
+                .header(USER_AGENT, BROWSER_AGENT)
+                .header(REFERER, "https://music.163.com/")
+                .header(COOKIE, "NMTID=")
+                .query(&[
+                    ("id", id.to_string()),
+                    ("lv", "1".to_owned()),
+                    ("kv", "1".to_owned()),
+                    ("tv", "-1".to_owned()),
+                    ("yv", "1".to_owned()),
+                ]),
+        )
+        .await?;
+        if lyric_resp.status().as_u16() != 200 {
+            continue;
+        }
+        let lbytes = lyric_resp.read().await?;
+        let Ok(ljson) = serde_json::from_slice::<Value>(&lbytes) else {
+            continue;
+        };
+        if let Some(yrc) = ljson.pointer("/yrc/lyric").and_then(Value::as_str)
+            && let Some(ttml_doc) = parse_yrc_to_ttml(yrc, 0)
+            && let Some(found) = original_plain_found(&Found {
+                synced: Some(ttml_doc),
+                ..Found::default()
+            })
+        {
+            return Ok(found);
+        }
+        if let Some(lrc) = ljson.pointer("/lrc/lyric").and_then(Value::as_str) {
+            let cleaned = strip_paired_chinese_translations(&clean_lrc_credits(
+                lrc.trim_start_matches('\u{FEFF}'),
+                Some((target_title, &artist_joined)),
+            ));
+            if valid_lyrics(&cleaned)
+                && inspect_lrc(&cleaned, 0).is_some()
+                && let Some(found) = original_plain_found(&Found {
+                    synced: Some(cleaned),
+                    ..Found::default()
+                })
+            {
+                return Ok(found);
+            }
+        }
+    }
+    Ok(Found::default())
+}
+
+async fn qqmusic_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+) -> Result<Found, YoutubeError> {
+    let response = request_lyrics(
+        transport,
+        Provider::QqMusic,
+        transport
+            .client
+            .get(QQ_SMARTBOX)
+            .header(USER_AGENT, BROWSER_AGENT)
+            .header(REFERER, "https://y.qq.com/")
+            .query(&[
+                ("format", "json"),
+                ("inCharset", "utf-8"),
+                ("outCharset", "utf-8"),
+                ("key", target_title.trim()),
+            ]),
+    )
+    .await?;
+    match response.status().as_u16() {
+        200 => {}
+        429 | 503 => return Ok(Found::default()),
+        code => return Err(YoutubeError::HttpStatus(code)),
+    }
+    let bytes = response.read().await?;
+    let payload: Value = serde_json::from_slice(&bytes).map_err(|_| YoutubeError::Response)?;
+    let Some(items) = payload
+        .pointer("/data/song/itemlist")
+        .and_then(Value::as_array)
+    else {
+        return Ok(Found::default());
+    };
+    let mut ranked: Vec<(&str, &str, (bool, bool, u64))> = Vec::new();
+    for item in items.iter().take(8) {
+        let Some(mid) = item.get("mid").and_then(Value::as_str) else {
+            continue;
+        };
+        if mid.is_empty() || mid.len() > 64 || !mid.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let c_title = item.get("name").and_then(Value::as_str).unwrap_or_default();
+        let c_artist = item
+            .get("singer")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !title_only_matches(target_title, 0, c_title, c_artist, None) {
+            continue;
+        }
+        let rank = title_only_rank(c_title, c_artist, None, expected_artist, 0);
+        ranked.push((mid, c_artist, rank));
+    }
+    ranked.sort_by_key(|(_, _, rank)| *rank);
+    for (mid, c_artist, _) in ranked.into_iter().take(3) {
+        let lyric_resp = request_lyrics(
+            transport,
+            Provider::QqMusic,
+            transport
+                .client
+                .get(QQ_LYRIC)
+                .header(USER_AGENT, BROWSER_AGENT)
+                .header(REFERER, "https://y.qq.com/")
+                .query(&[("songmid", mid), ("format", "json"), ("nobase64", "1")]),
+        )
+        .await?;
+        if lyric_resp.status().as_u16() != 200 {
+            continue;
+        }
+        let lbytes = lyric_resp.read().await?;
+        let Ok(raw_text) = String::from_utf8(lbytes) else {
+            continue;
+        };
+        let trimmed = raw_text.trim();
+        let json_slice = trimmed
+            .strip_prefix("MusicJsonCallback(")
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or(trimmed);
+        let Ok(ljson) = serde_json::from_str::<Value>(json_slice) else {
+            continue;
+        };
+        let Some(raw_lrc) = ljson.get("lyric").and_then(Value::as_str) else {
+            continue;
+        };
+        let decoded = unescape_xml(raw_lrc.trim_start_matches('\u{FEFF}'));
+        let cleaned = clean_lrc_credits(&decoded, Some((target_title, c_artist)));
+        if valid_lyrics(&cleaned)
+            && inspect_lrc(&cleaned, 0).is_some()
+            && let Some(found) = original_plain_found(&Found {
+                synced: Some(cleaned),
+                ..Found::default()
+            })
+        {
+            return Ok(found);
+        }
+    }
+    Ok(Found::default())
+}
+
+async fn kugou_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+    duration_ms: u32,
+) -> Result<Found, YoutubeError> {
+    let duration = duration_ms.to_string();
+    let response = request_lyrics(
+        transport,
+        Provider::Kugou,
+        transport
+            .client
+            .get(KUGOU_SEARCH)
+            .header(USER_AGENT, AGENT)
+            .query(&[
+                ("ver", "1"),
+                ("man", "yes"),
+                ("client", "mobi"),
+                ("keyword", target_title.trim()),
+                ("duration", duration.as_str()),
+                ("hash", ""),
+            ]),
+    )
+    .await?;
+    match response.status().as_u16() {
+        200 => {}
+        429 | 503 => return Ok(Found::default()),
+        code => return Err(YoutubeError::HttpStatus(code)),
+    }
+    let body = response.read().await?;
+    let search: KugouSearch = serde_json::from_slice(&body).map_err(|_| YoutubeError::Response)?;
+    let mut ranked: Vec<_> = search
+        .candidates
+        .into_iter()
+        .take(6)
+        .filter(|candidate| {
+            title_only_matches(
+                target_title,
+                duration_ms,
+                &candidate.song,
+                &candidate.singer,
+                candidate.duration,
+            )
+        })
+        .collect();
+    ranked.sort_by_key(|candidate| {
+        title_only_rank(
+            &candidate.song,
+            &candidate.singer,
+            candidate.duration,
+            expected_artist,
+            duration_ms,
+        )
+    });
+    for candidate in ranked.into_iter().take(2) {
+        let id = match &candidate.id {
+            Value::String(id) => id.clone(),
+            Value::Number(id) => id.to_string(),
+            _ => continue,
+        };
+        if id.is_empty()
+            || id.len() > 32
+            || !id.bytes().all(|ch| ch.is_ascii_digit())
+            || candidate.accesskey.is_empty()
+            || candidate.accesskey.len() > 64
+            || !candidate
+                .accesskey
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        let response = request_lyrics(
+            transport,
+            Provider::Kugou,
+            transport
+                .client
+                .get(KUGOU_DOWNLOAD)
+                .header(USER_AGENT, AGENT)
+                .header(REFERER, "https://www.kugou.com/")
+                .query(&[
+                    ("ver", "1"),
+                    ("client", "pc"),
+                    ("id", id.as_str()),
+                    ("accesskey", candidate.accesskey.as_str()),
+                    ("fmt", "lrc"),
+                    ("charset", "utf8"),
+                ]),
+        )
+        .await?;
+        if response.status().as_u16() != 200 {
+            continue;
+        }
+        let body = response.read().await?;
+        let Ok(download) = serde_json::from_slice::<KugouDownload>(&body) else {
+            continue;
+        };
+        let Some(bytes) = decode_base64(&download.content) else {
+            continue;
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        let text = clean_lrc_credits(text.trim_start_matches('\u{FEFF}'), None);
+        if valid_lyrics(&text)
+            && inspect_lrc(&text, 0).is_some()
+            && let Some(found) = original_plain_found(&Found {
+                synced: Some(text),
+                ..Found::default()
+            })
+        {
+            return Ok(found);
+        }
+    }
+    Ok(Found::default())
+}
+
+async fn paxsenix_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+    duration_ms: u32,
+) -> Result<Found, YoutubeError> {
+    let has_cjk = target_title.chars().any(|ch| is_kana(ch) || is_han(ch));
+    let country = if has_cjk || transport.prefer_japanese() {
+        "jp"
+    } else {
+        "us"
+    };
+    let search_resp = request_lyrics(
+        transport,
+        Provider::PaxSenix,
+        transport
+            .client
+            .get(ITUNES_SEARCH)
+            .header(USER_AGENT, BROWSER_AGENT)
+            .query(&[
+                ("term", target_title.trim()),
+                ("country", country),
+                ("entity", "song"),
+                ("limit", "10"),
+            ]),
+    )
+    .await?;
+    if search_resp.status().as_u16() != 200 {
+        return Ok(Found::default());
+    }
+    let bytes = search_resp.read().await?;
+    let payload: Value = serde_json::from_slice(&bytes).map_err(|_| YoutubeError::Response)?;
+    let Some(results) = payload.get("results").and_then(Value::as_array) else {
+        return Ok(Found::default());
+    };
+    let mut ranked: Vec<(u64, (bool, bool, u64))> = Vec::new();
+    for item in results.iter().take(10) {
+        let Some(track_id) = item.get("trackId").and_then(Value::as_u64) else {
+            continue;
+        };
+        let c_title = item
+            .get("trackName")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let c_artist = item
+            .get("artistName")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let c_dur = item.get("trackTimeMillis").and_then(Value::as_f64);
+        if !title_only_matches(target_title, duration_ms, c_title, c_artist, c_dur) {
+            continue;
+        }
+        ranked.push((
+            track_id,
+            title_only_rank(c_title, c_artist, c_dur, expected_artist, duration_ms),
+        ));
+    }
+    ranked.sort_by_key(|(_, rank)| *rank);
+    for (track_id, _) in ranked.into_iter().take(3) {
+        let resp = request_lyrics(
+            transport,
+            Provider::PaxSenix,
+            transport
+                .client
+                .get(PAXSENIX_APPLE)
+                .header(USER_AGENT, BROWSER_AGENT)
+                .query(&[("id", track_id.to_string()), ("ttml", "true".to_owned())]),
+        )
+        .await?;
+        match resp.status().as_u16() {
+            200 => {
+                let raw = resp.read().await?;
+                let Ok(text) = String::from_utf8(raw) else {
+                    continue;
+                };
+                if let Some(ttml_doc) = extract_ttml_from_json_or_xml(&text)
+                    && ttml::inspect(&ttml_doc, 0).is_some()
+                    && let Some(found) = original_plain_found(&Found {
+                        synced: Some(ttml_doc),
+                        ..Found::default()
+                    })
+                {
+                    return Ok(found);
+                }
+            }
+            429 | 503 => return Ok(Found::default()),
+            _ => {}
+        }
+    }
+    Ok(Found::default())
+}
+
+async fn lrcred_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+    duration_ms: u32,
+) -> Result<Found, YoutubeError> {
+    let resp = request_lyrics(
+        transport,
+        Provider::LrcRed,
+        transport
+            .client
+            .get(LRCRED_SEARCH)
+            .header(USER_AGENT, AGENT)
+            .query(&[("q", target_title.trim())]),
+    )
+    .await?;
+    match resp.status().as_u16() {
+        200 => {}
+        404 | 429 | 503 => return Ok(Found::default()),
+        code => return Err(YoutubeError::HttpStatus(code)),
+    }
+    let body = resp.read().await?;
+    let parsed: LrcRedSearch = serde_json::from_slice(&body).map_err(|_| YoutubeError::Response)?;
+    let mut ranked: Vec<(String, (bool, bool, u64))> = Vec::new();
+    for hit in parsed.hits.into_iter().take(10) {
+        let Some(isrc) = hit.isrc.as_deref().map(str::trim) else {
+            continue;
+        };
+        if !valid_isrc(isrc) {
+            continue;
+        }
+        let c_title = hit.title.as_deref().unwrap_or_default();
+        let c_artist = hit.artist.as_deref().unwrap_or_default();
+        let c_dur_ms = hit.duration.map(|s| s * 1000.0);
+        if !title_only_matches(target_title, duration_ms, c_title, c_artist, c_dur_ms) {
+            continue;
+        }
+        ranked.push((
+            isrc.to_ascii_uppercase(),
+            title_only_rank(c_title, c_artist, c_dur_ms, expected_artist, duration_ms),
+        ));
+    }
+    ranked.sort_by_key(|(_, rank)| *rank);
+    for (isrc, _) in ranked.into_iter().take(3) {
+        let doc_url = format!("{LRCRED_DOC_PREFIX}{isrc}.ttml");
+        let doc_resp = request_lyrics(
+            transport,
+            Provider::LrcRed,
+            transport.client.get(&doc_url).header(USER_AGENT, AGENT),
+        )
+        .await?;
+        if doc_resp.status().as_u16() != 200 {
+            continue;
+        }
+        let doc_bytes = doc_resp.read().await?;
+        let Ok(ttml_doc) = String::from_utf8(doc_bytes) else {
+            continue;
+        };
+        if ttml::inspect(&ttml_doc, 0).is_some()
+            && let Some(found) = original_plain_found(&Found {
+                synced: Some(ttml_doc),
+                ..Found::default()
+            })
+        {
+            return Ok(found);
+        }
+    }
+    Ok(Found::default())
+}
+
+async fn followlyrics_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+) -> Result<Found, YoutubeError> {
+    let search_url = format!("{FOLLOWLYRICS_BASE}/search");
+    let resp = request_lyrics(
+        transport,
+        Provider::FollowLyrics,
+        transport
+            .client
+            .get(&search_url)
+            .header(USER_AGENT, BROWSER_AGENT)
+            .query(&[("name", target_title.trim()), ("type", "song")]),
+    )
+    .await?;
+    if resp.status().as_u16() != 200 {
+        return Ok(Found::default());
+    }
+    let body = resp.read().await?;
+    let Ok(html) = String::from_utf8(body) else {
+        return Ok(Found::default());
+    };
+    let mut ranked: Vec<(String, (bool, bool, u64))> = Vec::new();
+    let mut rest = html.as_str();
+    while let Some(tr_start) = rest.find("<tr") {
+        let after = &rest[tr_start..];
+        let Some(tr_end) = after.find("</tr>") else {
+            break;
+        };
+        let row = &after[..tr_end];
+        rest = &after[tr_end + 5..];
+        let Some(href_pos) = row.find("href=\"/lyrics/") else {
+            continue;
+        };
+        let href_after = &row[href_pos + 6..];
+        let Some(href_end) = href_after.find('"') else {
+            continue;
+        };
+        let href = &href_after[..href_end];
+        if href.len() > 256
+            || !href.starts_with("/lyrics/")
+            || href
+                .bytes()
+                .any(|byte| byte.is_ascii_whitespace() || b"?#\\".contains(&byte))
+        {
+            continue;
+        }
+        let tds = xml_tags(row, "td");
+        if tds.len() < 2 {
+            continue;
+        }
+        let c_title = strip_html_tags(tds[0]);
+        let c_artist = strip_html_tags(tds[1]);
+        if title_only_matches(target_title, 0, &c_title, &c_artist, None)
+            && !ranked.iter().any(|(existing, _)| existing == href)
+        {
+            let rank = title_only_rank(&c_title, &c_artist, None, expected_artist, 0);
+            ranked.push((href.to_owned(), rank));
+        }
+    }
+    ranked.sort_by_key(|(_, rank)| *rank);
+    for (href, _) in ranked.into_iter().take(2) {
+        let page_url = format!("{FOLLOWLYRICS_BASE}{href}");
+        let Ok(page_resp) = request_lyrics(
+            transport,
+            Provider::FollowLyrics,
+            transport
+                .client
+                .get(&page_url)
+                .header(USER_AGENT, BROWSER_AGENT),
+        )
+        .await
+        else {
+            continue;
+        };
+        if page_resp.status().as_u16() != 200 {
+            continue;
+        }
+        let Ok(page_bytes) = page_resp.read().await else {
+            continue;
+        };
+        let Ok(page_html) = String::from_utf8(page_bytes) else {
+            continue;
+        };
+        if let Some(lrc) = extract_followlyrics_lrc(&page_html, target_title, "")
+            && inspect_lrc(&lrc, 0).is_some()
+            && let Some(found) = original_plain_found(&Found {
+                synced: Some(lrc),
+                ..Found::default()
+            })
+        {
+            return Ok(found);
+        }
+    }
+    Ok(Found::default())
+}
+
+// ============================================================================
 // Dispatcher
 // ============================================================================
 
@@ -2956,11 +3901,79 @@ async fn query_provider(
         Provider::FollowLyrics => followlyrics(transport, signature).await,
         Provider::Amll => amll::lookup(transport, signature).await,
         Provider::VocaDb => vocadb::lookup(transport, signature).await,
+        Provider::Portato => portato::lookup(transport, signature).await,
+        Provider::MyTyping => mytyping::lookup(transport, signature).await,
+        Provider::Genius => genius::lookup(transport, signature).await,
+        Provider::UtaTen => utaten::lookup(transport, signature).await,
+        Provider::UtaNet => utanet::lookup(transport, signature).await,
+        Provider::JLyric => jlyric::lookup(transport, signature).await,
     }?;
     if signature.duration_ms == 0 && found.evidence == Evidence::Recording {
         found.evidence = Evidence::QueryOnly;
     }
     Ok(found)
+}
+
+async fn query_provider_title_only(
+    session: &Session,
+    provider: Provider,
+    target_title: &str,
+    expected_artist: Option<&str>,
+    duration_ms: u32,
+) -> Result<Found, YoutubeError> {
+    let transport = session.transport();
+    let _slot = transport.lyric_requests.slots[provider as usize]
+        .lock()
+        .await;
+    match provider {
+        Provider::Amll => {
+            amll::lookup_title_only(transport, target_title, expected_artist, duration_ms).await
+        }
+        Provider::PaxSenix => {
+            paxsenix_title_only(transport, target_title, expected_artist, duration_ms).await
+        }
+        Provider::PetitLyrics => {
+            petitlyrics_title_only(transport, target_title, expected_artist, duration_ms).await
+        }
+        Provider::QqMusic => qqmusic_title_only(transport, target_title, expected_artist).await,
+        Provider::NetEase => {
+            netease_title_only(transport, target_title, expected_artist, duration_ms).await
+        }
+        Provider::Kugou => {
+            kugou_title_only(transport, target_title, expected_artist, duration_ms).await
+        }
+        Provider::Lrclib => {
+            lrclib_title_only(transport, target_title, expected_artist, duration_ms).await
+        }
+        Provider::LrcRed => {
+            lrcred_title_only(transport, target_title, expected_artist, duration_ms).await
+        }
+        Provider::VocaDb => vocadb::lookup_title_only(transport, target_title, expected_artist).await,
+        Provider::MyTyping => {
+            mytyping::lookup_title_only(transport, target_title, expected_artist).await
+        }
+        Provider::FollowLyrics => {
+            followlyrics_title_only(transport, target_title, expected_artist).await
+        }
+        Provider::Genius => {
+            genius::lookup_title_only(transport, target_title, expected_artist).await
+        }
+        Provider::UtaTen => {
+            utaten::lookup_title_only(transport, target_title, expected_artist).await
+        }
+        Provider::UtaNet => {
+            utanet::lookup_title_only(transport, target_title, expected_artist).await
+        }
+        Provider::JLyric => {
+            jlyric::lookup_title_only(transport, target_title, expected_artist).await
+        }
+        Provider::LyricsPlus
+        | Provider::BetterLyrics
+        | Provider::Portato
+        | Provider::BiniLyrics
+        | Provider::Unison
+        | Provider::YoutubeCaptions => Ok(Found::default()),
+    }
 }
 
 pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, YoutubeError> {
@@ -3456,28 +4469,166 @@ mod tests {
             .is_valid()
         );
         let all = vec![
-            "petitlyrics",
             "lyricsplus",
-            "lrclib",
-            "netease",
-            "qqmusic",
-            "kugou",
-            "paxsenix",
-            "binilyrics",
-            "lrcred",
+            "amll",
             "betterlyrics",
+            "portato",
+            "paxsenix",
+            "petitlyrics",
+            "qqmusic",
+            "netease",
+            "kugou",
+            "lrclib",
+            "lrcred",
+            "binilyrics",
             "unison",
+            "vocadb",
+            "mytyping",
             "youtube_captions",
             "followlyrics",
-            "amll",
-            "vocadb",
         ];
         let sig = Signature {
             providers: Some(all),
             ..signature()
         };
         assert!(sig.is_valid());
-        assert_eq!(sig.providers().len(), 15);
+        assert_eq!(sig.providers().len(), 17);
+    }
+
+    #[test]
+    fn normalizes_vocaloid_synthv_and_utattemita_covers_without_mangling_normal_titles() {
+        // Real-world SynthV cover: "ロウワー / 小春六花AI 【cover】" by uzukuma
+        let lower_cover = cover_info("ロウワー / 小春六花AI 【cover】", "uzukuma").unwrap();
+        assert_eq!(lower_cover.title, "ロウワー");
+        assert_eq!(lower_cover.performer.as_deref(), Some("小春六花AI"));
+        assert!(!lower_cover.altered_lyrics);
+
+        let lower_sig = Signature {
+            title: "ロウワー / 小春六花AI 【cover】",
+            artist: "uzukuma",
+            ..signature()
+        };
+        assert_eq!(
+            matching::cover_fallback_title(&lower_sig),
+            Some(("ロウワー".into(), None))
+        );
+        assert_eq!(lower_sig.title_variants().last().unwrap(), "ロウワー");
+
+        // Variants: brackets, hyphens, feat., reversed voicebank order, 歌ってみた
+        assert_eq!(
+            cover_info("【小春六花AI】ロウワー【SynthVカバー】", "uzukuma")
+                .unwrap()
+                .title,
+            "ロウワー"
+        );
+        assert_eq!(
+            cover_info("ロウワー - 小春六花AI cover", "uzukuma")
+                .unwrap()
+                .title,
+            "ロウワー"
+        );
+        assert_eq!(
+            cover_info("ロウワー (小春六花AI cover)", "uzukuma")
+                .unwrap()
+                .title,
+            "ロウワー"
+        );
+        assert_eq!(
+            cover_info("ロウワー feat. 小春六花AI [cover]", "uzukuma")
+                .unwrap()
+                .title,
+            "ロウワー"
+        );
+        assert_eq!(
+            cover_info("小春六花AI / ロウワー 【cover】", "uzukuma")
+                .unwrap()
+                .title,
+            "ロウワー"
+        );
+        assert_eq!(
+            cover_info("ロウワー / 太郎 【cover】", "Random Channel")
+                .unwrap()
+                .title,
+            "ロウワー"
+        );
+        assert_eq!(
+            cover_info("シャルル / 重音テトSV 歌ってみた", "uploader")
+                .unwrap()
+                .title,
+            "シャルル"
+        );
+        assert_eq!(
+            cover_info("フォニイ (covered by 〇〇)", "Channel")
+                .unwrap()
+                .title,
+            "フォニイ"
+        );
+
+        // Voicebank-credited upload even without explicit 【cover】 tag
+        let untagged_synthv = Signature {
+            title: "ロウワー / 小春六花AI",
+            artist: "uzukuma",
+            ..signature()
+        };
+        assert!(cover_info(untagged_synthv.title, untagged_synthv.artist).is_none());
+        assert_eq!(
+            matching::cover_fallback_title(&untagged_synthv),
+            Some(("ロウワー".into(), None))
+        );
+
+        // Normal dual titles and non-covers must NOT be mangled or trigger artist-less fallback
+        for normal_title in ["LOVE / HATE", "AC/DC", "Day / Night", "Cover Me in Sunshine", "千本桜"]
+        {
+            let normal_sig = Signature {
+                title: normal_title,
+                artist: "Artist",
+                ..signature()
+            };
+            assert!(cover_info(normal_title, "Artist").is_none(), "{normal_title}");
+            assert!(
+                matching::cover_fallback_title(&normal_sig).is_none(),
+                "{normal_title}"
+            );
+            assert_eq!(title_search_variants(normal_title), vec![normal_title]);
+        }
+
+        // Altered covers must NOT fall back to original lyrics
+        let english_cover = Signature {
+            title: "ロウワー (English Cover)",
+            artist: "Singer",
+            ..signature()
+        };
+        assert!(matching::cover_fallback_title(&english_cover).is_none());
+
+        // Title-only candidate matcher enforces title & duration sanity while allowing any artist
+        assert!(title_only_matches(
+            "ロウワー",
+            176_000,
+            "ロウワー (feat. flower)",
+            "ぬゆり",
+            Some(176_500.0)
+        ));
+        assert!(!title_only_matches(
+            "ロウワー",
+            176_000,
+            "ロウワー (Instrumental)",
+            "ぬゆり",
+            Some(176_500.0)
+        ));
+        assert!(!title_only_matches(
+            "ロウワー",
+            176_000,
+            "ロウワー",
+            "ぬゆり",
+            Some(40_000.0)
+        ));
+        assert!(!title_only_matches(
+            "ロウワー",
+            176_000,
+            "ロウワー (English Cover)",
+            "Singer",
+            Some(176_000.0)
+        ));
     }
 
     #[test]
@@ -3516,5 +4667,49 @@ mod tests {
         assert!(!stripped.contains("做了一个梦"));
         assert!(valid_isrc("JPC231500511"));
         assert!(!valid_isrc("../etc/passwd"));
+    }
+
+    #[test]
+    fn opt_in_web_providers_register_and_support_cover_fallback() {
+        for (id, label) in [
+            ("genius", "Genius"),
+            ("utaten", "UtaTen"),
+            ("utanet", "Uta-Net"),
+            ("jlyric", "J-Lyric"),
+        ] {
+            let provider = Provider::from_id(id).expect(id);
+            assert_eq!(provider.id(), id);
+            assert_eq!(provider.label(), label);
+            assert!(provider.supports_title_only(), "{id} should support title-only cover fallback");
+        }
+        let all_ids = vec![
+            "lyricsplus",
+            "amll",
+            "betterlyrics",
+            "portato",
+            "paxsenix",
+            "petitlyrics",
+            "qqmusic",
+            "netease",
+            "kugou",
+            "lrclib",
+            "lrcred",
+            "binilyrics",
+            "unison",
+            "vocadb",
+            "mytyping",
+            "youtube_captions",
+            "followlyrics",
+            "genius",
+            "utaten",
+            "utanet",
+            "jlyric",
+        ];
+        let sig = Signature {
+            providers: Some(all_ids),
+            ..signature()
+        };
+        assert!(sig.is_valid());
+        assert_eq!(sig.providers().len(), Provider::COUNT);
     }
 }

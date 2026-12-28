@@ -10,8 +10,10 @@ use tokio::time::{self, Instant};
 use super::{
     Evidence, Found, MAX_TRACK_MS, Provider, Session, Signature, YoutubeError, captions,
     cover_info, is_video_id,
-    matching::{Cover, artist_matches, plain_work_title, requires_verified_timeline},
-    normalize, parse_lrc_tag_ms, query_provider,
+    matching::{
+        Cover, artist_matches, cover_fallback_title, plain_work_title, requires_verified_timeline,
+    },
+    normalize, parse_lrc_tag_ms, query_provider, query_provider_title_only,
     reference::{DIFFERENT, Reference},
     strip_html_tags, strip_inline_lrc_stamps, valid_lyrics, version_mismatch, xml_tags,
 };
@@ -27,6 +29,7 @@ const CAPTIONS_WINDOW: Duration = Duration::from_millis(1600);
 const COVER_LOOKUP_DELAY: Duration = Duration::from_millis(450);
 const COVER_IDENTITY_DEADLINE: Duration = Duration::from_secs(2);
 const COVER_LYRICS_DEADLINE: Duration = Duration::from_secs(4);
+const COVER_TITLE_FALLBACK_DEADLINE: Duration = Duration::from_secs(6);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Quality {
@@ -58,10 +61,15 @@ impl Provider {
     fn best_quality(self) -> Quality {
         match self {
             Provider::YoutubeCaptions => Quality::ManualCaptions,
-            Provider::VocaDb => Quality::Plain,
+            Provider::VocaDb
+            | Provider::MyTyping
+            | Provider::Genius
+            | Provider::UtaTen
+            | Provider::UtaNet
+            | Provider::JLyric => Quality::Plain,
             Provider::Lrclib => Quality::VerifiedLine,
             Provider::QqMusic | Provider::FollowLyrics => Quality::QueryLine,
-            Provider::BetterLyrics | Provider::Unison => Quality::QueryWord,
+            Provider::BetterLyrics | Provider::Portato | Provider::Unison => Quality::QueryWord,
             _ => Quality::VerifiedWord,
         }
     }
@@ -455,6 +463,50 @@ async fn lookup_original_text(
     text_without_times(&candidate.found).map(|plain| original_value(plain, label))
 }
 
+async fn choose_title_only<F, Fut>(
+    providers: &[Provider],
+    query: F,
+) -> Result<Option<Candidate>, YoutubeError>
+where
+    F: Fn(Provider) -> Fut,
+    Fut: Future<Output = Result<Found, YoutubeError>>,
+{
+    let eligible: Vec<Provider> = providers
+        .iter()
+        .copied()
+        .filter(|provider| provider.supports_title_only())
+        .collect();
+    if eligible.is_empty() {
+        return Ok(None);
+    }
+    choose_by(&eligible, |_| Quality::OriginalPlain, query).await
+}
+
+async fn fallback_title_only(
+    session: &Session,
+    signature: &Signature<'_>,
+    target_title: &str,
+    expected_artist: Option<&str>,
+) -> Option<Value> {
+    let providers = signature.providers();
+    let candidate = time::timeout(
+        COVER_TITLE_FALLBACK_DEADLINE,
+        choose_title_only(&providers, |provider| {
+            query_provider_title_only(
+                session,
+                provider,
+                target_title,
+                expected_artist,
+                signature.duration_ms,
+            )
+        }),
+    )
+    .await
+    .ok()?
+    .ok()??;
+    Some(candidate.into_value())
+}
+
 pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, YoutubeError> {
     let signature = Signature::deserialize(request).map_err(|_| YoutubeError::InvalidRequest)?;
     if !signature.is_valid() {
@@ -547,6 +599,23 @@ pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, 
     } else {
         direct.await
     };
+    let direct_has_usable = direct.as_ref().is_ok_and(|result| {
+        result
+            .as_ref()
+            .is_some_and(|hit| hit.quality >= Quality::OriginalPlain)
+    });
+    if !direct_has_usable
+        && let Some((fallback_title, original_artist)) = cover_fallback_title(&signature)
+        && let Some(original) = fallback_title_only(
+            session,
+            &signature,
+            &fallback_title,
+            original_artist.as_deref(),
+        )
+        .await
+    {
+        return Ok(original);
+    }
     Ok(direct?.map_or_else(nothing, Candidate::into_value))
 }
 
@@ -589,6 +658,34 @@ pub(super) async fn candidates(session: &Session, request: &Value) -> Result<Val
                 found.extend(Candidate::new(index, provider, hit).map(|hit| (hit, agreement)));
             }
             _ => unreachable.push(provider.label()),
+        }
+    }
+    if found.is_empty()
+        && let Some((fallback_title, original_artist)) = cover_fallback_title(&signature)
+    {
+        let mut fallback_asked: FuturesUnordered<_> = providers
+            .iter()
+            .enumerate()
+            .filter(|(_, provider)| provider.supports_title_only())
+            .map(|(index, provider)| {
+                let title = fallback_title.as_str();
+                let artist = original_artist.as_deref();
+                let duration_ms = signature.duration_ms;
+                async move {
+                    let hit = time::timeout(
+                        COVER_TITLE_FALLBACK_DEADLINE,
+                        query_provider_title_only(session, *provider, title, artist, duration_ms),
+                    )
+                    .await;
+                    (index, *provider, hit)
+                }
+            })
+            .collect();
+        while let Some((index, provider, result)) = fallback_asked.next().await {
+            if let Ok(Ok(hit)) = result {
+                let agreement = reference.as_ref().and_then(|known| known.agreement(&hit));
+                found.extend(Candidate::new(index, provider, hit).map(|hit| (hit, agreement)));
+            }
         }
     }
     // what is of another song comes last, however well it is timed
@@ -855,5 +952,56 @@ mod tests {
                 .video_id,
             "ze8zMuysnJA"
         );
+    }
+
+    #[tokio::test]
+    async fn title_only_fallback_skips_artist_required_sources_and_emits_original_plain() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let unsupported_called = &AtomicBool::new(false);
+        let selected = choose_title_only(
+            &[
+                Provider::LyricsPlus,
+                Provider::BetterLyrics,
+                Provider::Portato,
+                Provider::Amll,
+                Provider::MyTyping,
+            ],
+            |provider| async move {
+                match provider {
+                    Provider::LyricsPlus | Provider::BetterLyrics | Provider::Portato => {
+                        unsupported_called.store(true, Ordering::Relaxed);
+                        Ok(Found::default())
+                    }
+                    Provider::Amll => Ok(Found::default()),
+                    Provider::MyTyping => Ok(Found {
+                        evidence: Evidence::OriginalWork,
+                        plain: Some("一行目\n二行目\n三行目\n四行目".into()),
+                        ..Found::default()
+                    }),
+                    _ => unreachable!(),
+                }
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(!unsupported_called.load(Ordering::Relaxed));
+        assert_eq!(selected.provider, Provider::MyTyping);
+        assert_eq!(selected.quality, Quality::OriginalPlain);
+        let payload = selected.into_value();
+        assert_eq!(payload["provider"], "myTyping");
+        assert_eq!(payload["originalVersion"], true);
+        assert!(payload["syncedLyrics"].is_null());
+        assert_eq!(payload["plainLyrics"], "一行目\n二行目\n三行目\n四行目");
+    }
+
+    #[test]
+    fn portato_and_mytyping_have_expected_quality_tiers() {
+        assert_eq!(Provider::Portato.best_quality(), Quality::QueryWord);
+        assert_eq!(Provider::MyTyping.best_quality(), Quality::Plain);
+        assert!(!Provider::Portato.verifies_duration());
+        assert!(!Provider::MyTyping.verifies_duration());
+        assert!(!Provider::Portato.supports_title_only());
+        assert!(Provider::MyTyping.supports_title_only());
     }
 }

@@ -168,6 +168,44 @@ pub(super) async fn lookup(
         .map_or_else(Found::default, |words| plain(words, Evidence::OriginalWork)))
 }
 
+/// Fallback title-only lookup on VocaDB: selects the highest-favorited
+/// original song with exact normalized title (preferring `expected_artist`
+/// when provided) even if multiple songs share the title.
+fn best_original(songs: Vec<Song>, title: &str, expected_artist: Option<&str>) -> Option<Song> {
+    let mut named: Vec<Song> = songs
+        .into_iter()
+        .filter(|song| normalize(&song.default_name) == title && song.words().is_some())
+        .collect();
+    if let Some(artist) = expected_artist
+        && let Some(pos) = named
+            .iter()
+            .position(|song| artist_matches(artist, &song.artist_string))
+    {
+        return Some(named.remove(pos));
+    }
+    named.into_iter().next()
+}
+
+pub(super) async fn lookup_title_only(
+    transport: &Transport,
+    target_title: &str,
+    expected_artist: Option<&str>,
+) -> Result<Found, YoutubeError> {
+    let query = [
+        ("query", target_title),
+        ("nameMatchMode", "Exact"),
+        ("songTypes", "Original"),
+        ("fields", "Lyrics"),
+        ("maxResults", "6"),
+        ("sort", "FavoritedTimes"),
+    ];
+    let songs = ask::<Songs>(transport, VOCADB.to_owned(), &query).await?;
+    Ok(songs
+        .and_then(|songs| best_original(songs.items, &normalize(target_title), expected_artist))
+        .and_then(|song| song.words())
+        .map_or_else(Found::default, |words| plain(words, Evidence::OriginalWork)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,5 +232,10 @@ mod tests {
         assert!(original(songs("点.mp4"), &title, None).is_none());
         let found = original(songs("点.mp4"), &title, Some("別の人")).unwrap();
         assert_eq!(found.words().as_deref(), Some("あ\nい\nう\nえ"));
+        // Title-only fallback picks the highest-favorited match when multiple share a title.
+        let fallback = best_original(songs("点.mp4"), &title, None).unwrap();
+        assert_eq!(fallback.words().as_deref(), Some("一\n二\n三\n四"));
+        let hinted = best_original(songs("点.mp4"), &title, Some("別の人")).unwrap();
+        assert_eq!(hinted.words().as_deref(), Some("あ\nい\nう\nえ"));
     }
 }
