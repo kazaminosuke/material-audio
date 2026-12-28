@@ -37,7 +37,6 @@ SettingsPage {
         betterlyrics: { label: "BetterLyrics", wordSync: true },
         portato: { label: "Portato", wordSync: true },
         unison: { label: "Unison", wordSync: true },
-        youtube_captions: { label: "YouTube Captions", wordSync: false },
         followlyrics: { label: "FollowLyrics", wordSync: false },
         amll: { label: "AMLL TTML Database", wordSync: true },
         vocadb: { label: "VocaDB", wordSync: false, plain: "vocadb" },

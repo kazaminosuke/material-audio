@@ -6,9 +6,10 @@ use std::{
 };
 
 use super::{
-    Found, Session, Signature, Transport, Value, inspect_lrc, json, lookup, query_provider,
+    Found, Session, Signature, Transport, Value, inspect_lrc, lookup, query_provider,
     ttml_has_word_times,
 };
+use serde_json::json;
 
 const PROVIDERS: [&str; 6] = [
     "petitlyrics",

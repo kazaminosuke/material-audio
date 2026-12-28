@@ -114,7 +114,7 @@ final class SettingsTests: XCTestCase {
     func testAllLyricsProvidersEnabledByDefaultAndMigratedSafely() throws {
         let optIn = ["genius", "utaten", "utanet", "jlyric"]
         let fresh = Settings(directory: directory)
-        XCTAssertEqual(Settings.usualLyricsProviders.count, 17)
+        XCTAssertEqual(Settings.usualLyricsProviders.count, 16)
         XCTAssertEqual(Settings.lyricsProviders, Settings.usualLyricsProviders + optIn)
         XCTAssertEqual(fresh.activeExternalLyricsProviders, Settings.usualLyricsProviders)
         XCTAssertEqual(fresh.externalLyricsOrder, Settings.lyricsProviders)
@@ -131,17 +131,15 @@ final class SettingsTests: XCTestCase {
         let unisonIdx = try XCTUnwrap(Settings.lyricsProviders.firstIndex(of: "unison"))
         let vocadbIdx = try XCTUnwrap(Settings.lyricsProviders.firstIndex(of: "vocadb"))
         let mytypingIdx = try XCTUnwrap(Settings.lyricsProviders.firstIndex(of: "mytyping"))
-        let captionsIdx = try XCTUnwrap(Settings.lyricsProviders.firstIndex(of: "youtube_captions"))
         let followIdx = try XCTUnwrap(Settings.lyricsProviders.firstIndex(of: "followlyrics"))
         let geniusIdx = try XCTUnwrap(Settings.lyricsProviders.firstIndex(of: "genius"))
         XCTAssertEqual(portatoIdx, betterIdx + 1)
         XCTAssertLessThan(unisonIdx, vocadbIdx)
         XCTAssertEqual(mytypingIdx, vocadbIdx + 1)
-        XCTAssertLessThan(mytypingIdx, captionsIdx)
-        XCTAssertLessThan(captionsIdx, followIdx)
+        XCTAssertLessThan(mytypingIdx, followIdx)
         XCTAssertLessThan(followIdx, geniusIdx)
 
-        // Legacy v2 default config migrates once to the 17 default-ON providers without auto-enabling opt-in sources
+        // Legacy v2 default config migrates once to the 16 default-ON providers without auto-enabling opt-in sources
         try write(#"{"externalLyricsOrder":["lyricsplus","amll","petitlyrics","kugou","netease","lrclib","qqmusic","vocadb","paxsenix","followlyrics"],"#
             + #""externalLyricsEnabledProviders":["lyricsplus","amll","petitlyrics","kugou","netease","lrclib","qqmusic","vocadb"]}"#)
         let migrated = Settings(directory: directory)
@@ -170,6 +168,19 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(fromV3.externalLyricsOrder, Settings.lyricsProviders)
         for id in optIn {
             XCTAssertFalse(fromV3.isExternalLyricsProviderEnabled(id))
+        }
+
+        // YouTube's captions were a source of songs' lyrics: left out as the file is read
+        for version in [0, 3, 4] {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "externalLyricsSources": version,
+                "externalLyricsOrder": ["youtube_captions"] + v3Order,
+                "externalLyricsEnabledProviders": ["lrclib", "youtube_captions"],
+            ] as [String: Any])
+            try data.write(to: directory.appendingPathComponent("settings.json"))
+            let read = Settings(directory: directory)
+            XCTAssertFalse(read.externalLyricsOrder.contains("youtube_captions"))
+            XCTAssertEqual(read.activeExternalLyricsProviders, ["lrclib"])
         }
 
         // Custom user selection and order are preserved while newly added providers stay visible

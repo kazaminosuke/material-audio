@@ -60,12 +60,18 @@ public struct ExternalLyricsQuery: Equatable, Sendable {
 /// and opt-in online lyrics translations.
 public protocol LyricsProviderClient: Sendable {
     func youtubeLyrics(videoID: String) async throws -> String
+    /// The captions of a podcast's episode, in the shape of `youtubeLyrics`.
+    func episodeCaptions(videoID: String) async throws -> String
     func externalLyrics(query: ExternalLyricsQuery) async throws -> String
     func lyricsCandidates(query: ExternalLyricsQuery) async throws -> String
     func translateLyrics(lines: [String], targetLanguage: String, sourceLanguage: String) async throws -> [String]
 }
 
 public extension LyricsProviderClient {
+    func episodeCaptions(videoID: String) async throws -> String {
+        throw URLError(.unsupportedURL)
+    }
+
     func translateLyrics(lines: [String], targetLanguage: String, sourceLanguage: String) async throws -> [String] {
         throw URLError(.unsupportedURL)
     }
@@ -85,6 +91,10 @@ public struct CoreLyricsProviderClient: LyricsProviderClient {
 
     public func youtubeLyrics(videoID: String) async throws -> String {
         try await send(["operation": "lyrics", "id": videoID])
+    }
+
+    public func episodeCaptions(videoID: String) async throws -> String {
+        try await send(["operation": "captions", "id": videoID])
     }
 
     public func externalLyrics(query: ExternalLyricsQuery) async throws -> String {
@@ -563,13 +573,15 @@ public final class SongLyrics {
     }
 
     private func activeProviders(for track: Track) -> [String] {
-        guard settings.externalLyricsEnabled else { return [] }
+        // An episode has its video's captions, and no song's lyrics.
+        guard settings.externalLyricsEnabled, !track.isPodcastEpisode else { return [] }
         if track.isLocalFile && !settings.externalLyricsForFiles { return [] }
         return settings.activeExternalLyricsProviders
     }
 
     private func cacheKey(for track: Track, providers: [String], durationMs: Int) -> String {
-        "\(track.id)|\(providers.joined(separator: ","))|\(settings.wordLyrics ? "w" : "l")|\(durationMs)"
+        if track.isPodcastEpisode { return "\(track.id)|captions" }
+        return "\(track.id)|\(providers.joined(separator: ","))|\(settings.wordLyrics ? "w" : "l")|\(durationMs)"
     }
 
     private struct FetchOutcome {
@@ -683,7 +695,7 @@ public final class SongLyrics {
                     guard let self, !isStale() else { return }
                     shownEarly = true
                     var ready = earlyLyrics
-                    ready.markRests(durationMs: max(0, duration))
+                    if !track.isPodcastEpisode { ready.markRests(durationMs: max(0, duration)) }
                     self.applyLoaded(ready, isLocal: false, failed: false, stillPending: true)
                 })
                 if isStale() { return }
@@ -713,7 +725,10 @@ public final class SongLyrics {
         if !shownEarly || (outcome.fromExternal && !previewing) {
             if var found = outcome.lyrics {
                 if outcome.fromExternal { found.dropCredits(title: track.title, artists: track.artist) }
-                found.markRests(durationMs: max(0, max(duration, outcome.durationMs)))
+                // Silence between two sentences is no interlude.
+                if !track.isPodcastEpisode {
+                    found.markRests(durationMs: max(0, max(duration, outcome.durationMs)))
+                }
                 applyLoaded(found, isLocal: false, failed: false)
             } else {
                 applyLoaded(nil, isLocal: false, failed: !outcome.settled)
@@ -732,7 +747,9 @@ public final class SongLyrics {
 
         if let videoID = track.videoID {
             do {
-                let reply = try await providerClient.youtubeLyrics(videoID: videoID)
+                let reply = track.isPodcastEpisode
+                    ? try await providerClient.episodeCaptions(videoID: videoID)
+                    : try await providerClient.youtubeLyrics(videoID: videoID)
                 if let parsed = Lyrics.fromYoutubeMusic(Data(reply.utf8)) {
                     native = parsed
                     found.reply = reply
@@ -805,7 +822,8 @@ public final class SongLyrics {
             message = ""
         } else {
             shown = nil
-            message = tr("i guess bro")
+            message = currentTrack?.isPodcastEpisode == true
+                ? tr("This episode has no captions.") : tr("i guess bro")
         }
         translations = []
         readings = []
@@ -828,7 +846,7 @@ public final class SongLyrics {
         var seen = Set([currentTrack!.id])
         var window: [Track] = []
         for track in upcomingWindow where window.count < count {
-            guard track.durationMs > 0, seen.insert(track.id).inserted else { continue }
+            guard track.durationMs > 0, !track.isPodcastEpisode, seen.insert(track.id).inserted else { continue }
             window.append(track)
         }
         let keys = window.map { "\($0.id)|\($0.durationMs)" }

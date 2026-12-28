@@ -27,7 +27,6 @@ struct LyricsPage: View {
         "betterlyrics": ProviderMeta(label: "BetterLyrics", wordSync: true),
         "portato": ProviderMeta(label: "Portato", wordSync: true),
         "unison": ProviderMeta(label: "Unison", wordSync: true),
-        "youtube_captions": ProviderMeta(label: "YouTube Captions", wordSync: false),
         "followlyrics": ProviderMeta(label: "FollowLyrics", wordSync: false),
         "amll": ProviderMeta(label: "AMLL TTML Database", wordSync: true),
         "vocadb": ProviderMeta(label: "VocaDB", wordSync: false, plain: .vocadb),

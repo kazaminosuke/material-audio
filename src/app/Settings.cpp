@@ -589,7 +589,6 @@ QStringList Settings::defaultExternalLyricsProviders()
         QStringLiteral("unison"),
         QStringLiteral("vocadb"),
         QStringLiteral("mytyping"),
-        QStringLiteral("youtube_captions"),
         QStringLiteral("followlyrics"),
     };
 }

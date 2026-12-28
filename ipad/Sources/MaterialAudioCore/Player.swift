@@ -1441,7 +1441,7 @@ public final class Player {
         if let collection = playingCollection, collection.hasPrefix("podcast:") {
             return true
         }
-        return track.albumID.hasPrefix("MPSP")
+        return track.isPodcastEpisode
     }
 
     /// Saved resume position (in milliseconds) for a long song or podcast episode,

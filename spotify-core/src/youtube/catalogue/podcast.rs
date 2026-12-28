@@ -320,6 +320,7 @@ fn parse_two_row_episode(card: &Value) -> Option<Song> {
         return None;
     }
     let mut song = Song::new(video_id, title)?;
+    song.is_episode = true;
     let subtitle = card.get("subtitle").map(runs_text).unwrap_or_default();
     song.duration_ms = parse_human_duration_ms(&subtitle);
     let parts = clean_subtitle_parts(&subtitle);
@@ -367,6 +368,7 @@ fn parse_multi_row_episode(
         return None;
     }
     let mut song = Song::new(video_id, title)?;
+    song.is_episode = true;
 
     let subtitle = row
         .get("subtitle")
@@ -481,6 +483,7 @@ fn parse_mrlir_episode(
         return None;
     }
     let mut song = Song::new(video_id, title)?;
+    song.is_episode = true;
 
     let col1 = mrlir
         .pointer("/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text")
@@ -1149,6 +1152,7 @@ mod tests {
         assert_eq!(items[0]["uri"], "youtube:track:NPdgPZ0u3zQ");
         assert_eq!(items[0]["durationMs"], (2 * 3600 + 33 * 60) * 1000);
         assert_eq!(items[0]["albumID"], "MPSPPLshow123");
+        assert_eq!(items[0]["isEpisode"], true);
         assert_eq!(items[1]["durationMs"], (2 * 3600 + 33 * 60) * 1000);
         assert_eq!(items[1]["artworkURL"], "https://lh3.googleusercontent.com/show=w544-h544");
 

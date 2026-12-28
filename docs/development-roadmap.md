@@ -29,7 +29,7 @@
 
 ## 外部歌詞
 
-キーレスで利用可能な **13 ソース**（既定有効 6 種: PetitLyrics / LyricsPlus / LRCLIB / NetEase / QQ Music / Kugou、任意有効 7 種: PaxSenix / BiniLyrics / lrc.red / BetterLyrics / Unison / YouTube Captions / FollowLyrics）へ拡充し、設定画面で個別有効化・優先順位変更・リセットを行えるようにした。ボカロ 13 曲を含む 17 曲の実測では既定 6 ソースで 17/17 の同期歌詞（うち 16/17 単語同期）を正確に取得できた。詳細と対応見送りソースの理由は [統合記録](youtube-music-integration.md) を参照。通常 UI から遅延・手動読込・行編集を整理しつつ、曲別オフセットとローカル歌詞を保っている。翻訳・読みがな・タイミング補正は[歌詞ツール](ai-features.md)に統合した。L02〜L06。
+キーレスで利用可能な **13 ソース**（既定有効 6 種: PetitLyrics / LyricsPlus / LRCLIB / NetEase / QQ Music / Kugou、任意有効 7 種: PaxSenix / BiniLyrics / lrc.red / BetterLyrics / Unison / YouTube Captions / FollowLyrics）へ拡充し（YouTube Captions は 2026-12-29 に曲の歌詞から外し、ポッドキャストの字幕専用にした）、設定画面で個別有効化・優先順位変更・リセットを行えるようにした。ボカロ 13 曲を含む 17 曲の実測では既定 6 ソースで 17/17 の同期歌詞（うち 16/17 単語同期）を正確に取得できた。詳細と対応見送りソースの理由は [統合記録](youtube-music-integration.md) を参照。通常 UI から遅延・手動読込・行編集を整理しつつ、曲別オフセットとローカル歌詞を保っている。翻訳・読みがな・タイミング補正は[歌詞ツール](ai-features.md)に統合した。L02〜L06。
 
 ## 2026-12-02 の改善と検証
 

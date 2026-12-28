@@ -21,7 +21,6 @@
 //   - unison           Unison (`unison.boidu.dev/lyrics`, community TTML / Enhanced LRC / LRC / plain)
 //   - vocadb           VocaDB and UtaiteDB (the words of vocal-synthesizer songs and covers, by video id)
 //   - mytyping         myTyping (`typing.twi1.me`, Japanese / Vocaloid / anime plain lyrics)
-//   - youtube_captions YouTube timed captions for the exact playing videoId (`timedtext?fmt=json3`)
 //   - followlyrics     FollowLyrics (`followlyrics.com`, line-synced LRC)
 //   - genius           Genius (`genius.com`, opt-in plain lyrics, off by default)
 //   - utaten           UtaTen (`utaten.com`, opt-in Japanese plain lyrics, off by default)
@@ -43,7 +42,7 @@ use regex::Regex;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, COOKIE, LOCATION, REFERER, RETRY_AFTER, USER_AGENT};
 use reqwest::{RequestBuilder, Response, Url};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::{
     sync::{Mutex, Semaphore, SemaphorePermit},
     time::Instant,
@@ -52,7 +51,6 @@ use tokio::{
 use super::{Session, Transport, YoutubeError, is_video_id, transport::read_bounded};
 
 mod amll;
-mod captions;
 mod genius;
 mod jlyric;
 mod matching;
@@ -149,7 +147,6 @@ enum Provider {
     LrcRed,
     BetterLyrics,
     Unison,
-    YoutubeCaptions,
     FollowLyrics,
     Amll,
     VocaDb,
@@ -162,7 +159,7 @@ enum Provider {
 }
 
 impl Provider {
-    const COUNT: usize = 21;
+    const COUNT: usize = 20;
 
     fn from_id(id: &str) -> Option<Self> {
         match id {
@@ -177,7 +174,6 @@ impl Provider {
             "lrcred" => Some(Self::LrcRed),
             "betterlyrics" => Some(Self::BetterLyrics),
             "unison" => Some(Self::Unison),
-            "youtube_captions" => Some(Self::YoutubeCaptions),
             "followlyrics" => Some(Self::FollowLyrics),
             "amll" => Some(Self::Amll),
             "vocadb" => Some(Self::VocaDb),
@@ -204,7 +200,6 @@ impl Provider {
             Self::LrcRed => "lrcred",
             Self::BetterLyrics => "betterlyrics",
             Self::Unison => "unison",
-            Self::YoutubeCaptions => "youtube_captions",
             Self::FollowLyrics => "followlyrics",
             Self::Amll => "amll",
             Self::VocaDb => "vocadb",
@@ -230,7 +225,6 @@ impl Provider {
             Self::LrcRed => "lrc.red",
             Self::BetterLyrics => "BetterLyrics",
             Self::Unison => "Unison",
-            Self::YoutubeCaptions => "YouTube Captions",
             Self::FollowLyrics => "FollowLyrics",
             Self::Amll => "AMLL TTML Database",
             Self::VocaDb => "VocaDB",
@@ -522,7 +516,6 @@ enum Evidence {
     Recording,
     QueryOnly,
     OriginalWork,
-    Captions(captions::Kind),
 }
 
 pub(super) struct Requests {
@@ -3897,7 +3890,6 @@ async fn query_provider(
         Provider::LrcRed => lrcred(transport, signature).await,
         Provider::BetterLyrics => betterlyrics(transport, signature).await,
         Provider::Unison => unison(transport, signature).await,
-        Provider::YoutubeCaptions => captions::lookup(session, signature).await,
         Provider::FollowLyrics => followlyrics(transport, signature).await,
         Provider::Amll => amll::lookup(transport, signature).await,
         Provider::VocaDb => vocadb::lookup(transport, signature).await,
@@ -3971,8 +3963,7 @@ async fn query_provider_title_only(
         | Provider::BetterLyrics
         | Provider::Portato
         | Provider::BiniLyrics
-        | Provider::Unison
-        | Provider::YoutubeCaptions => Ok(Found::default()),
+        | Provider::Unison => Ok(Found::default()),
     }
 }
 
@@ -4484,7 +4475,6 @@ mod tests {
             "unison",
             "vocadb",
             "mytyping",
-            "youtube_captions",
             "followlyrics",
         ];
         let sig = Signature {
@@ -4492,7 +4482,9 @@ mod tests {
             ..signature()
         };
         assert!(sig.is_valid());
-        assert_eq!(sig.providers().len(), 17);
+        assert_eq!(sig.providers().len(), 16);
+        // once a source of songs' lyrics, now only of an episode's captions
+        assert!(Provider::from_id("youtube_captions").is_none());
     }
 
     #[test]
@@ -4698,7 +4690,6 @@ mod tests {
             "unison",
             "vocadb",
             "mytyping",
-            "youtube_captions",
             "followlyrics",
             "genius",
             "utaten",

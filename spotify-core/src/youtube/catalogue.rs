@@ -256,6 +256,9 @@ struct Song {
     artist_items: Vec<ArtistLink>,
     is_playable: bool,
     is_explicit: bool,
+    /// of a podcast, whether or not the row says of which
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_episode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     liked: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -283,6 +286,7 @@ impl Song {
             artist_items: Vec::new(),
             is_playable: true,
             is_explicit: false,
+            is_episode: false,
             liked: None,
             disliked: None,
             saved: None,
@@ -871,6 +875,7 @@ fn parse_linked_watch_song(panel: &Value, id: &str) -> Option<Song> {
         .as_deref().map(duration_millis).unwrap_or_default();
     song.artwork_url = artwork(panel);
     song.is_playable = !is_live(panel) && panel.get("unplayableText").is_none();
+    song.is_episode = watch_video_type(panel) == Some("MUSIC_VIDEO_TYPE_PODCAST_EPISODE");
     Some(song)
 }
 
@@ -2065,6 +2070,7 @@ impl Session {
             }
             "artistArtworks" => self.catalogue_artist_artworks(&request).await,
             "fallback_lyrics" => self.fallback_lyrics(&request).await,
+            "captions" => super::captions::lookup(self, &request).await,
             "lyrics_candidates" => super::lrclib::candidates(self, &request).await,
             "track" | "radio" | "lyrics" | "like" | "dislike" | "unlike" | "save" | "unsave" | "recordHistory" => {
                 let id = request_id(&request, "id", "track")?;

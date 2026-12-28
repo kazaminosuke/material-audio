@@ -26,12 +26,11 @@ public enum PlayerBarControlsSide: String, Codable, Sendable, CaseIterable { cas
 @Observable
 public final class Settings {
     /// High-accuracy word/line-synced sources first, plain/auxiliary sources last,
-    /// in the same order the PC asks them. All 17 core alternative providers are enabled
+    /// in the same order the PC asks them. All 16 core alternative providers are enabled
     /// by default; optional web scrapers sit at the tail and remain off by default.
     public static let usualLyricsProviders = [
         "lyricsplus", "amll", "betterlyrics", "portato", "paxsenix", "petitlyrics", "qqmusic", "netease",
-        "kugou", "lrclib", "lrcred", "binilyrics", "unison", "vocadb", "mytyping", "youtube_captions",
-        "followlyrics",
+        "kugou", "lrclib", "lrcred", "binilyrics", "unison", "vocadb", "mytyping", "followlyrics",
     ]
     public static let lyricsProviders = usualLyricsProviders + [
         "genius", "utaten", "utanet", "jlyric",

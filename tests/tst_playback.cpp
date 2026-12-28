@@ -3440,6 +3440,59 @@ private slots:
         core.reset();
     }
 
+    void anEpisodeShowsItsCaptionsAndNoSongsLyrics()
+    {
+        RadioRig rig;
+        rig.settings.setExternalLyricsEnabled(true);
+        rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
+        rig.settings.setLyricsLookahead(2);
+        // one is told by its flag, the other by its show
+        Song first = youtubeSong(81);
+        first.isEpisode = true;
+        first.durationMs = 5'400'000;
+        Song second = youtubeSong(82);
+        second.albumUri = QStringLiteral("youtube:podcast:MPSPPLshow");
+        QVERIFY(Song::fromJson(first.toJson()).isPodcastEpisode() && second.isPodcastEpisode());
+        const Song song = youtubeSong(83);
+        QVERIFY(!Song::fromJson(song.toJson()).isPodcastEpisode());
+
+        const auto operation = [](const std::shared_ptr<PendingCall> &call) {
+            return QJsonDocument::fromJson(call->argument.toUtf8()).object().value(QStringLiteral("operation")).toString();
+        };
+        rig.player.play(first, {first, second});
+        rig.finishTrack();
+        const auto captions = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(captions);
+        QCOMPARE(operation(captions), QStringLiteral("captions"));
+        captions->succeed(QStringLiteral(R"({"timed":true,"source":"YouTube Captions","language":"ja","lines":[
+            {"text":"one","startMs":1000,"endMs":2000},{"text":"two","startMs":60000,"endMs":61000},
+            {"text":"last","startMs":5300000,"endMs":5301000}]})"));
+        Rig::settle();
+        QVERIFY(rig.player.shownLyrics());
+        QCOMPARE(rig.player.shownLyrics()->provider, QStringLiteral("YouTube Captions"));
+        QVERIFY(rig.player.shownLyrics()->synchronized);
+        // a minute without words is no interlude, and nothing else is asked
+        QCOMPARE(rig.player.shownLyrics()->lines.size(), 3);
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+
+        rig.player.play(second, {second});
+        rig.finishTrack();
+        const auto none = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(none);
+        QCOMPARE(operation(none), QStringLiteral("captions"));
+        none->succeed(QStringLiteral(R"({"timed":false,"source":"","lines":[]})"));
+        Rig::settle();
+        QVERIFY(!rig.player.shownLyrics());
+        QCOMPARE(rig.player.lyricsMessage(), QStringLiteral("This episode has no captions."));
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+
+        rig.player.play(song, {song});
+        rig.finishTrack();
+        const auto lyrics = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(lyrics);
+        QCOMPARE(operation(lyrics), QStringLiteral("lyrics"));
+    }
+
     void lyricsLookaheadIsBoundedSerialAndCancellable()
     {
         RadioRig rig;

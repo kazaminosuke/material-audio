@@ -68,6 +68,7 @@ constexpr QLatin1StringView kTemporaryAudioFetch{"temporary audio fetch failure:
 /// the core's word for a stream cut off by a refusal (local_seek in lib.rs)
 const QString kStreamRefused = QStringLiteral("YouTube Music stopped sending this song.");
 const QString kCatchphrase = QStringLiteral("i mean i guess bro");
+const QString kNoCaptions = QStringLiteral("This episode has no captions.");
 const QString kVolumeKey = QStringLiteral("playerVolume");
 const QString kVolumeBeforeMuteKey = QStringLiteral("playerVolumeBeforeMute");
 const QString kLyricsDelayKey = QStringLiteral("lyricsDelayMs");
@@ -391,7 +392,7 @@ void PlaybackController::rememberLongSongPosition(const Song &song, quint32 posi
 {
     const qint64 duration = std::max<qint64>(durationMs, song.durationMs);
     const bool isPodcast = m_playingCollection.startsWith(QLatin1StringView("podcast:"))
-        || song.albumUri.startsWith(QLatin1StringView("youtube:podcast:"));
+        || song.isPodcastEpisode();
     if (!m_settings->resumeLongSongs() || (!isPodcast && duration < kLongSongMs)
         || duration < kLongSongResumeMinMs + kLongSongEndMarginMs
         || song.uri.isEmpty() || song.uri == QLatin1StringView(kLoadingTestUri)) {
@@ -422,7 +423,7 @@ void PlaybackController::rememberLongSongPosition(const Song &song, quint32 posi
 quint32 PlaybackController::longSongResumePosition(const Song &song) const
 {
     const bool isPodcast = m_playingCollection.startsWith(QLatin1StringView("podcast:"))
-        || song.albumUri.startsWith(QLatin1StringView("youtube:podcast:"));
+        || song.isPodcastEpisode();
     if (!m_settings->resumeLongSongs() || (!isPodcast && song.durationMs < kLongSongMs)) {
         return 0;
     }
@@ -2412,7 +2413,8 @@ bool PlaybackController::canRequestLyricsFor(const Song &song) const
 
 QStringList PlaybackController::lyricProvidersFor(const Song &song) const
 {
-    if (!canRequestLyricsFor(song) || !m_settings->externalLyricsEnabled()
+    // an episode has its video's captions, and no song's lyrics
+    if (song.isPodcastEpisode() || !canRequestLyricsFor(song) || !m_settings->externalLyricsEnabled()
         || (song.isLocalFile() && !m_settings->externalLyricsForFiles())) return {};
     return m_settings->activeExternalLyricsProviders();
 }
@@ -2427,7 +2429,8 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
     const QString id = song.isYoutubeMusic() ? song.spotifyId() : QString();
     if (!id.isEmpty()) {
         try {
-            const QJsonObject query{{QStringLiteral("operation"), QStringLiteral("lyrics")},
+            const QJsonObject query{{QStringLiteral("operation"), song.isPodcastEpisode() ? QStringLiteral("captions")
+                                                                                          : QStringLiteral("lyrics")},
                                     {QStringLiteral("id"), id}};
             const QString response = co_await m_core->youtubeRequest(
                 QString::fromUtf8(QJsonDocument(query).toJson(QJsonDocument::Compact)), token);
@@ -2488,6 +2491,7 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
 
 QString PlaybackController::lyricsKey(const Song &song, const QStringList &providers, int durationMs) const
 {
+    if (song.isPodcastEpisode()) return song.uri + QLatin1StringView("|captions");
     return song.uri + QLatin1Char('|')
         + (m_settings->externalLyricsEnabled() ? QLatin1Char('1') : QLatin1Char('0'))
         + (m_settings->wordLyrics() ? QLatin1Char('w') : QLatin1Char('-'))
@@ -2574,7 +2578,7 @@ QList<Song> PlaybackController::lyricsWindow() const
         // Repeated recordings share lyrics but still count as separate plays.
         if (untilSleep == 0) break;
         if (untilSleep > 0) --untilSleep;
-        if (song.durationMs <= 0 || seen.contains(song.uri)
+        if (song.durationMs <= 0 || seen.contains(song.uri) || song.isPodcastEpisode()
             || !((m_youtubeMusic && song.isYoutubeMusic()) || (automatic && song.isLocalFile()))) continue;
         seen.insert(song.uri);
         window.append(song);
@@ -2851,10 +2855,12 @@ void PlaybackController::showLyrics(YoutubeLyrics found, int durationMs)
     if (found.lyrics) {
         m_lyrics = std::move(found.lyrics);
         if (found.fromExternal && m_currentSong) m_lyrics->dropCredits(m_currentSong->name, m_currentSong->artists);
-        m_lyrics->markRests(quint32(std::max({found.durationMs, durationMs, 0})));
+        // silence between two sentences is no interlude
+        if (!m_currentSong || !m_currentSong->isPodcastEpisode())
+            m_lyrics->markRests(quint32(std::max({found.durationMs, durationMs, 0})));
         m_lyricsModel->setLines(m_lyrics->lines);
     } else {
-        m_lyricsMessage = kCatchphrase;
+        m_lyricsMessage = m_currentSong && m_currentSong->isPodcastEpisode() ? kNoCaptions : kCatchphrase;
     }
     updateActiveLyricLine();
     emit lyricsChanged();

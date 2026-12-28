@@ -6,6 +6,7 @@ import XCTest
 private final class StubLyricsProvider: LyricsProviderClient, @unchecked Sendable {
     var youtube: [String: String] = [:]
     var external: [String: String] = [:]
+    var captions: [String: String] = [:]
     var candidates: String = #"{"items":[],"unreachable":[]}"#
     var externalQueries: [ExternalLyricsQuery] = []
     /// thrown one after the other, before anything is answered
@@ -17,6 +18,10 @@ private final class StubLyricsProvider: LyricsProviderClient, @unchecked Sendabl
         if !troubles.isEmpty { throw troubles.removeFirst() }
         guard let reply = youtube[videoID] else { throw URLError(.resourceUnavailable) }
         return reply
+    }
+
+    func episodeCaptions(videoID: String) async throws -> String {
+        captions[videoID] ?? #"{"timed":false,"source":"","lines":[]}"#
     }
 
     func externalLyrics(query: ExternalLyricsQuery) async throws -> String {
@@ -165,6 +170,38 @@ final class LyricsCoreTests: XCTestCase {
         let lyrics = SongLyrics(settings: settings, store: store, providerClient: client)
         lyrics.retryDelay = {}
         return (lyrics, client, store)
+    }
+
+    @MainActor
+    func testAnEpisodeShowsItsCaptionsAndNoSongsLyrics() async {
+        let (lyrics, client, _) = makeLyrics()
+        client.captions["ep1"] = #"{"timed":true,"source":"YouTube Automatic Captions","language":"ja","lines":["#
+            + #"{"text":"はい","startMs":1000,"endMs":2000},{"text":"それで","startMs":90000,"endMs":91000}]}"#
+        for id in ["ep1", "ep2", "song"] {
+            client.youtube[id] = Self.plain
+            client.external[id] = Self.words
+        }
+        // one is told by its flag, the other by its show
+        let first = Track(id: "ep1", title: "#1", artist: "Host", durationMs: 5_400_000, source: .youtube("ep1"), isEpisode: true)
+        let second = Track(id: "ep2", title: "#2", artist: "Host", albumID: "MPSPPLshow", durationMs: 600_000, source: .youtube("ep2"))
+        lyrics.trackChanged(to: first)
+        await lyrics.waitForLoad()
+        XCTAssertEqual(lyrics.provider, "YouTube Automatic Captions")
+        XCTAssertTrue(lyrics.synchronized)
+        // a minute without words is no interlude
+        XCTAssertEqual(lyrics.lines.map(\.text), ["はい", "それで"])
+
+        lyrics.trackChanged(to: second)
+        await lyrics.waitForLoad()
+        XCTAssertFalse(lyrics.has)
+        XCTAssertFalse(lyrics.message.isEmpty)
+        XCTAssertEqual(client.asked, 0)
+        XCTAssertTrue(client.externalQueries.isEmpty)
+
+        lyrics.trackChanged(to: Track(id: "song", title: "Star", artist: "Miku", durationMs: 30_000, source: .youtube("song")))
+        await lyrics.waitForLoad()
+        XCTAssertEqual(lyrics.provider, "AMLL")
+        XCTAssertEqual(client.asked, 1)
     }
 
     /// Lyrics shown while the better source was out of reach are not kept.

@@ -1205,6 +1205,8 @@ public final class LyricsTools {
         }
         if current && lyrics.hasLocal { return Plan(state: "saved") }
         if lyrics.store.hasEditedLyrics(for: track.id) { return Plan(state: "saved") }
+        // What was said in an episode has its times, and is no singing to follow.
+        if track.isPodcastEpisode { return Plan(state: "line") }
         if source.synchronized && scope != .includeLineTiming { return Plan(state: "line") }
         if durationMs <= 0 || durationMs > TimingPolicy.maxDurationMs { return Plan(state: "duration") }
         if source.originalVersion && source.synchronized { return Plan(state: "version") }

@@ -101,6 +101,7 @@ struct Song {
     Q_PROPERTY(bool isLocalFile READ isLocalFile FINAL)
     Q_PROPERTY(QString shareUrl READ shareUrl FINAL)
     Q_PROPERTY(bool youtubeMusic READ isYoutubeMusic FINAL)
+    Q_PROPERTY(bool podcastEpisode READ isPodcastEpisode FINAL)
     Q_PROPERTY(bool playlistOccurrenceKnown READ hasPlaylistOccurrence FINAL)
 
 public:
@@ -121,6 +122,8 @@ public:
     /// false when spotify will not give this account the track. the queue
     /// passes over it
     bool isPlayable = true;
+    /// said of an episode by the service, which does not always name its show
+    bool isEpisode = false;
     // YouTube Music supplies a different identifier for each occurrence in a playlist.
     // This stays with live playlist rows and is omitted from persisted song JSON.
     QString playlistItemId;
@@ -132,6 +135,11 @@ public:
     /// its uri is the file's own url, file:///...
     bool isLocalFile() const { return uri.startsWith(QLatin1StringView("file:")); }
     bool isYoutubeMusic() const { return uri.startsWith(QLatin1StringView("youtube:track:")); }
+    /// an episode of a podcast: it has captions, not lyrics
+    bool isPodcastEpisode() const
+    {
+        return isEpisode || albumUri.startsWith(QLatin1StringView("youtube:podcast:"));
+    }
     bool hasPlaylistOccurrence() const { return !playlistItemId.isEmpty(); }
     QString localPath() const { return isLocalFile() ? QUrl(uri).toLocalFile() : QString(); }
     /// the same occurrence, not merely the same track

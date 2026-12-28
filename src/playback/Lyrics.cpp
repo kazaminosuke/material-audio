@@ -919,8 +919,7 @@ std::optional<Lyrics> Lyrics::fromYoutubeMusic(const QByteArray &json)
 std::optional<Lyrics> Lyrics::fromLrclib(const QByteArray &json, int durationMs)
 {
     const QJsonObject data = QJsonDocument::fromJson(json).object();
-    const QString provider = data.value(QStringLiteral("captionKind")).toString() == QLatin1StringView("automatic")
-        ? QStringLiteral("YouTube Automatic Captions") : data.value(QStringLiteral("provider")).toString();
+    const QString provider = data.value(QStringLiteral("provider")).toString();
     const bool original = data.value(QStringLiteral("originalVersion")).toBool();
     const QString syncedText = data.value(QStringLiteral("syncedLyrics")).toString();
     const bool ttml = syncedText.trimmed().startsWith(QLatin1Char('<'));

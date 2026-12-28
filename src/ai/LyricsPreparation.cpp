@@ -392,6 +392,8 @@ LyricsTools::Plan LyricsTools::plan(const Song &song, const Lyrics &lyrics, bool
         return {u"manual"_s};
     if (current && m_player->hasLocalLyrics()) return {u"saved"_s};
     if (song.isYoutubeMusic() && !m_player->canRequestLyricsFor(song)) return {u"offline"_s};
+    // what was said in an episode has its times, and is no singing to follow
+    if (song.isPodcastEpisode()) return {u"line"_s};
     if (lyrics.synchronized && scope != Settings::IncludeLineTiming) return {u"line"_s};
     if (song.durationMs <= 0 || song.durationMs > 900'000) return {u"duration"_s};
     if (lyrics.originalVersion && lyrics.synchronized) return {u"version"_s};

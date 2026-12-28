@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::{self, Instant};
 
 use super::{
-    Evidence, Found, MAX_TRACK_MS, Provider, Session, Signature, YoutubeError, captions,
+    Evidence, Found, MAX_TRACK_MS, Provider, Session, Signature, YoutubeError,
     cover_info, is_video_id,
     matching::{
         Cover, artist_matches, cover_fallback_title, plain_work_title, requires_verified_timeline,
@@ -25,7 +25,6 @@ const SOURCE_DEADLINE: Duration = Duration::from_secs(4);
 const LOOKUP_DEADLINE: Duration = Duration::from_secs(12);
 const QUALITY_WINDOW: Duration = Duration::from_millis(700);
 const VERIFIED_WINDOW: Duration = Duration::from_millis(450);
-const CAPTIONS_WINDOW: Duration = Duration::from_millis(1600);
 const COVER_LOOKUP_DELAY: Duration = Duration::from_millis(450);
 const COVER_IDENTITY_DEADLINE: Duration = Duration::from_secs(2);
 const COVER_LYRICS_DEADLINE: Duration = Duration::from_secs(4);
@@ -33,10 +32,8 @@ const COVER_TITLE_FALLBACK_DEADLINE: Duration = Duration::from_secs(6);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Quality {
-    AutomaticCaptions,
     OriginalPlain,
     Plain,
-    ManualCaptions,
     QueryLine,
     QueryWord,
     VerifiedLine,
@@ -60,7 +57,6 @@ impl Provider {
 
     fn best_quality(self) -> Quality {
         match self {
-            Provider::YoutubeCaptions => Quality::ManualCaptions,
             Provider::VocaDb
             | Provider::MyTyping
             | Provider::Genius
@@ -89,8 +85,6 @@ impl Candidate {
             found.synced.is_some(),
             found.plain.is_some(),
         ) {
-            (Evidence::Captions(captions::Kind::Automatic), _, true) => Quality::AutomaticCaptions,
-            (Evidence::Captions(captions::Kind::Manual), true, _) => Quality::ManualCaptions,
             (Evidence::OriginalWork, false, true) => Quality::OriginalPlain,
             (_, true, _) => {
                 let verified = found.checked
@@ -129,9 +123,6 @@ impl Candidate {
             "plainLyrics": self.found.plain,
             "provider": self.provider.label(),
         });
-        if let Evidence::Captions(kind) = self.found.evidence {
-            value["captionKind"] = json!(kind.name());
-        }
         if self.found.evidence == Evidence::OriginalWork {
             value["originalVersion"] = json!(true);
         }
@@ -231,7 +222,6 @@ where
                         let grace = match hit.quality {
                             Quality::VerifiedWord | Quality::VerifiedLine => Some(VERIFIED_WINDOW),
                             Quality::QueryWord | Quality::QueryLine => Some(QUALITY_WINDOW),
-                            Quality::ManualCaptions => Some(CAPTIONS_WINDOW),
                             _ => None,
                         };
                         if let Some(window) = grace {
@@ -257,7 +247,7 @@ fn candidate_providers(signature: &Signature<'_>) -> Vec<Provider> {
         .providers()
         .into_iter()
         .filter(|provider| {
-            if matches!(provider, Provider::YoutubeCaptions | Provider::VocaDb) {
+            if *provider == Provider::VocaDb {
                 is_video_id(signature.video_id)
             } else {
                 signature.duration_ms > 0 && (!verified_only || provider.verifies_duration())
@@ -520,7 +510,7 @@ pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, 
         let least = if reference.timed() {
             Quality::QueryWord
         } else {
-            Quality::ManualCaptions
+            Quality::QueryLine
         };
         providers.retain(|provider| provider.best_quality() >= least);
         let signature = &signature;
@@ -634,10 +624,7 @@ pub(super) async fn candidates(session: &Session, request: &Value) -> Result<Val
     let mut asked: FuturesUnordered<_> = providers
         .iter()
         .enumerate()
-        .filter(|(_, provider)| {
-            signature.duration_ms > 0
-                || matches!(provider, Provider::YoutubeCaptions | Provider::VocaDb)
-        })
+        .filter(|(_, provider)| signature.duration_ms > 0 || **provider == Provider::VocaDb)
         .map(|(index, provider)| {
             let signature = &signature;
             async move {
@@ -817,18 +804,18 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_recording_duration_allows_only_exact_video_captions() {
+    fn a_missing_recording_duration_allows_only_a_source_that_knows_the_video() {
         let signature = Signature {
             title: "Example song",
             artist: "Example artist",
             album: "",
             duration_ms: 0,
             video_id: "12345678901",
-            providers: Some(vec!["lrclib", "lyricsplus", "youtube_captions"]),
+            providers: Some(vec!["lrclib", "lyricsplus", "vocadb"]),
         };
         assert_eq!(
             candidate_providers(&signature),
-            vec![Provider::YoutubeCaptions]
+            vec![Provider::VocaDb]
         );
         for title in ["Live Forever", "Luov「ロールプレイングライフ」Music Video"] {
             let normal = Signature {
@@ -843,26 +830,22 @@ mod tests {
                 vec![
                     Provider::Lrclib,
                     Provider::LyricsPlus,
-                    Provider::YoutubeCaptions
+                    Provider::VocaDb
                 ]
             );
         }
     }
 
     #[tokio::test]
-    async fn verified_line_beats_captions_and_equal_quality_respects_order() {
+    async fn verified_line_beats_a_guess_and_equal_quality_respects_order() {
         let selected = choose(
             &[
-                Provider::YoutubeCaptions,
+                Provider::FollowLyrics,
                 Provider::Lrclib,
                 Provider::NetEase,
             ],
             |provider| async move {
                 Ok(match provider {
-                    Provider::YoutubeCaptions => Found {
-                        evidence: Evidence::Captions(captions::Kind::Manual),
-                        ..lyrics(false)
-                    },
                     Provider::Lrclib => {
                         time::sleep(Duration::from_millis(30)).await;
                         lyrics(false)
@@ -930,11 +913,11 @@ mod tests {
             album: "",
             duration_ms: 90_000,
             video_id: "1__lAvsdai8",
-            providers: Some(vec!["lyricsplus", "qqmusic", "lrclib", "youtube_captions"]),
+            providers: Some(vec!["lyricsplus", "qqmusic", "lrclib", "vocadb"]),
         };
         assert_eq!(
             candidate_providers(&signature),
-            vec![Provider::Lrclib, Provider::YoutubeCaptions]
+            vec![Provider::Lrclib, Provider::VocaDb]
         );
         let work = OriginalWork::Video {
             title: plain_work_title(&signature).unwrap(),

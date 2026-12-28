@@ -130,9 +130,9 @@ private slots:
         const QStringList all = Settings::allExternalLyricsProviders();
         const QStringList optIn {QStringLiteral("genius"), QStringLiteral("utaten"),
                                  QStringLiteral("utanet"), QStringLiteral("jlyric")};
-        // All 17 core alternative providers are enabled by default (synced first,
+        // All 16 core alternative providers are enabled by default (synced first,
         // plain/auxiliary at tail), while the 4 optional web scrapers stay OFF by default.
-        QCOMPARE(now.size(), 17);
+        QCOMPARE(now.size(), 16);
         QCOMPARE(all, now + optIn);
         QVERIFY(now.contains(QStringLiteral("portato")));
         QVERIFY(now.contains(QStringLiteral("mytyping")));
@@ -143,8 +143,7 @@ private slots:
         QVERIFY(now.indexOf(QStringLiteral("portato")) == now.indexOf(QStringLiteral("betterlyrics")) + 1);
         QVERIFY(now.indexOf(QStringLiteral("mytyping")) == now.indexOf(QStringLiteral("vocadb")) + 1);
         QVERIFY(now.indexOf(QStringLiteral("unison")) < now.indexOf(QStringLiteral("vocadb")));
-        QVERIFY(now.indexOf(QStringLiteral("mytyping")) < now.indexOf(QStringLiteral("youtube_captions")));
-        QVERIFY(now.indexOf(QStringLiteral("youtube_captions")) < now.indexOf(QStringLiteral("followlyrics")));
+        QVERIFY(now.indexOf(QStringLiteral("mytyping")) < now.indexOf(QStringLiteral("followlyrics")));
 
         const auto save = [&](const QStringList &order_, const QStringList &enabled_, int version = 0) {
             QSettings settings(path, QSettings::IniFormat);
@@ -153,7 +152,7 @@ private slots:
             settings.setValue(order, order_);
             settings.setValue(enabled, enabled_);
         };
-        // v1 default setup migrates to the 17 default-ON providers without auto-enabling opt-in web sources
+        // v1 default setup migrates to the 16 default-ON providers without auto-enabling opt-in web sources
         save(v1 + QStringList(QStringLiteral("unison")), v1 + QStringList(QStringLiteral("unison")));
         {
             Settings settings(path);
@@ -167,7 +166,7 @@ private slots:
         // migration runs once; subsequent opt-out stays off
         QVERIFY(!Settings(path).isExternalLyricsProviderEnabled(now.last()));
 
-        // v2 default setup migrates to the 17 default-ON providers; v3 keeps user opt-outs and appends opt-in sources unchecked
+        // v2 default setup migrates to the 16 default-ON providers; v3 keeps user opt-outs and appends opt-in sources unchecked
         save(v2 + QStringList {QStringLiteral("paxsenix"), QStringLiteral("followlyrics")}, v2, 2);
         {
             Settings settings(path);
@@ -193,6 +192,18 @@ private slots:
             for (const QString &id : optIn) {
                 QVERIFY(!settings.isExternalLyricsProviderEnabled(id));
             }
+        }
+
+        // YouTube's captions were a source of songs' lyrics: left out as the file is read
+        const QString captions = QStringLiteral("youtube_captions");
+        for (int version : {0, 3, 4}) {
+            save(QStringList(captions) + now, {QStringLiteral("lrclib"), captions}, version);
+            Settings settings(path);
+            QVERIFY(!settings.externalLyricsOrder().contains(captions));
+            QVERIFY(!settings.externalLyricsEnabledProviders().contains(captions));
+            QCOMPARE(settings.activeExternalLyricsProviders(), QStringList(QStringLiteral("lrclib")));
+            settings.setExternalLyricsProviderEnabled(captions, true);
+            QVERIFY(!settings.isExternalLyricsProviderEnabled(captions));
         }
 
         // what was arranged or turned off is preserved, while new providers remain visible in order

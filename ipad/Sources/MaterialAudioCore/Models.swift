@@ -42,6 +42,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     public var artists: [Card]
     public var isExplicit: Bool
     public var isPlayable: Bool
+    /// Said of an episode by the service, which does not always name its show.
+    public var isEpisode: Bool
     /// What names this occurrence inside a YouTube Music playlist.
     public var playlistItemID: String?
     /// Feedback token for removing this row from YouTube Music watch history.
@@ -53,7 +55,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
 
     public init(id: String, title: String, artist: String, album: String = "", albumID: String = "",
                 artistID: String = "", durationMs: Int, artworkURL: String? = nil, source: TrackSource,
-                artists: [Card] = [], isExplicit: Bool = false, isPlayable: Bool = true,
+                artists: [Card] = [], isExplicit: Bool = false, isPlayable: Bool = true, isEpisode: Bool = false,
                 playlistItemID: String? = nil, historyToken: String? = nil,
                 liked: Bool? = nil, disliked: Bool? = nil, saved: Bool? = nil) {
         self.id = id
@@ -68,6 +70,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
         self.artists = artists
         self.isExplicit = isExplicit
         self.isPlayable = isPlayable
+        self.isEpisode = isEpisode
         self.playlistItemID = playlistItemID
         self.historyToken = historyToken
         self.liked = liked
@@ -77,7 +80,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, artist, album, albumID, artistID, durationMs, artworkURL, source
-        case artists, isExplicit, isPlayable, playlistItemID, historyToken, liked, disliked, saved
+        case artists, isExplicit, isPlayable, isEpisode, playlistItemID, historyToken, liked, disliked, saved
     }
 
     public init(from decoder: Decoder) throws {
@@ -94,6 +97,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
         artists = try c.decodeIfPresent([Card].self, forKey: .artists) ?? []
         isExplicit = try c.decodeIfPresent(Bool.self, forKey: .isExplicit) ?? false
         isPlayable = try c.decodeIfPresent(Bool.self, forKey: .isPlayable) ?? true
+        isEpisode = try c.decodeIfPresent(Bool.self, forKey: .isEpisode) ?? false
         playlistItemID = try c.decodeIfPresent(String.self, forKey: .playlistItemID)
         historyToken = try c.decodeIfPresent(String.self, forKey: .historyToken)
         liked = try c.decodeIfPresent(Bool.self, forKey: .liked)
@@ -104,6 +108,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     public var isLocalFile: Bool { if case .file = source { return true }; return false }
     public var videoID: String? { if case let .youtube(id) = source { return id }; return nil }
     public var isYouTubeMusic: Bool { videoID != nil }
+    /// An episode of a podcast: it has captions, not lyrics.
+    public var isPodcastEpisode: Bool { isEpisode || albumID.hasPrefix("MPSP") }
     public var uri: String {
         switch source {
         case let .youtube(id): return "youtube:track:" + id

@@ -54,6 +54,7 @@ enum CoreReply {
                      artists: artistList,
                      isExplicit: row["isExplicit"] as? Bool ?? false,
                      isPlayable: row["isPlayable"] as? Bool ?? true,
+                     isEpisode: row["isEpisode"] as? Bool ?? false,
                      playlistItemID: optional(row["playlistItemId"]),
                      historyToken: optional(row["historyToken"]),
                      liked: row["liked"] as? Bool,
@@ -213,8 +214,7 @@ public struct YouTubeCatalog: CatalogService {
     /// The PC's default external sources, best measured first.
     static let lyricsProviders = [
         "lyricsplus", "amll", "betterlyrics", "portato", "paxsenix", "petitlyrics", "qqmusic", "netease",
-        "kugou", "lrclib", "lrcred", "binilyrics", "unison", "vocadb", "mytyping", "youtube_captions",
-        "followlyrics",
+        "kugou", "lrclib", "lrcred", "binilyrics", "unison", "vocadb", "mytyping", "followlyrics",
     ]
     private let bridge: CoreBridge
     public init(bridge: CoreBridge) { self.bridge = bridge }

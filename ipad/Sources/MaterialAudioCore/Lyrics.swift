@@ -429,10 +429,7 @@ public struct Lyrics: Codable, Hashable, Sendable {
 
     public static func fromLrclib(_ data: Data, durationMs: Int = 0) -> Lyrics? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let captionKind = object["captionKind"] as? String ?? ""
-        let rawProvider = captionKind == "automatic"
-            ? "YouTube Automatic Captions"
-            : (object["provider"] as? String ?? "")
+        let rawProvider = object["provider"] as? String ?? ""
         let providerName = rawProvider.isEmpty ? "LRCLIB" : rawProvider
         let original = object["originalVersion"] as? Bool ?? false
         let syncedText = object["syncedLyrics"] as? String ?? ""
