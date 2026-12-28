@@ -33,8 +33,14 @@ struct RippleButton<Label: View>: View {
     @State private var hovered = false
     @State private var pressed = false
     @State private var pressSeen = false
+    @State private var pressBeganAt: Date?
+    @State private var pressEndedAt: Date?
     @State private var unseenTaps = 0
+    @State private var tapBouncing = false
+    @State private var tapBounceTask: Task<Void, Never>?
     @State private var width: CGFloat = 40
+
+    private static var tapBounceMs: Int { 150 }
 
     init(
         radius: CGFloat = Appearance.rounding.small,
@@ -76,14 +82,17 @@ struct RippleButton<Label: View>: View {
         self.label = label
     }
 
+    private var engagedPress: Bool { pressed || tapBouncing }
+
     private var effectiveRadius: CGFloat {
-        pressed ? (pressedRadius ?? radius) : radius
+        engagedPress ? (pressedRadius ?? radius) : radius
     }
 
     private var resolvedBackground: Color {
         let rest = toggled ? (toggledBackground ?? colors.primary) : background
         let hover = toggled ? (toggledHoverBackground ?? colors.primaryHover) : (hoverBackground ?? colors.layer1Hover)
-        return hovered ? Appearance.fadeable(hover, rest) : Appearance.fadeable(rest, hover)
+        let lit = hovered || engagedPress
+        return lit ? Appearance.fadeable(hover, rest) : Appearance.fadeable(rest, hover)
     }
 
     private var resolvedRipple: Color {
@@ -91,23 +100,41 @@ struct RippleButton<Label: View>: View {
     }
 
     private var pressScale: CGFloat {
-        guard bounce && pressed else { return 1 }
+        guard bounce && engagedPress else { return 1 }
         return 1 - min(0.1, 5 / max(width, 1))
     }
 
     var body: some View {
         Button {
             TouchTracker.shared.press {
-                if !pressSeen { unseenTaps += 1 }
+                let now = Date()
+                let seenForTap = pressed || (pressSeen && pressEndedAt.map { now.timeIntervalSince($0) < 0.25 } ?? false)
+                if !seenForTap {
+                    unseenTaps += 1
+                }
+                if bounce && !still.performance {
+                    let heldMs = seenForTap ? max(0, Int((pressBeganAt.map { now.timeIntervalSince($0) } ?? 0) * 1000)) : 0
+                    let remainingMs = max(0, Self.tapBounceMs - heldMs)
+                    if remainingMs >= 16 {
+                        tapBounceTask?.cancel()
+                        tapBouncing = true
+                        tapBounceTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(remainingMs))
+                            if !Task.isCancelled { tapBouncing = false }
+                        }
+                    }
+                }
                 pressSeen = false
+                pressBeganAt = nil
+                pressEndedAt = nil
                 action()
             }
         } label: {
             label()
                 .background(
-                    Group {
-                        if showBackground {
-                            GeometryReader { proxy in
+                    GeometryReader { proxy in
+                        Group {
+                            if showBackground {
                                 let clampedRadius = min(effectiveRadius, min(proxy.size.width, proxy.size.height) / 2)
                                 ZStack {
                                     RoundedRectangle(cornerRadius: clampedRadius, style: .circular)
@@ -116,7 +143,7 @@ struct RippleButton<Label: View>: View {
                                             RoundedRectangle(cornerRadius: clampedRadius, style: .circular)
                                                 .strokeBorder(borderColor, lineWidth: borderWidth)
                                         )
-                                        .animation(Motion.animation(Motion.fast, still: still), value: pressed)
+                                        .animation(Motion.animation(Motion.fast, still: still), value: engagedPress)
                                     if rippleEnabled {
                                         Ripple(
                                             color: resolvedRipple,
@@ -126,10 +153,12 @@ struct RippleButton<Label: View>: View {
                                         )
                                     }
                                 }
-                                .onAppear { width = proxy.size.width }
-                                .onChange(of: proxy.size.width) { _, w in width = w }
+                            } else {
+                                Color.clear
                             }
                         }
+                        .onAppear { width = proxy.size.width }
+                        .onChange(of: proxy.size.width) { _, w in width = w }
                     }
                 )
         }
@@ -141,8 +170,26 @@ struct RippleButton<Label: View>: View {
         .opacity(isEnabled ? 1 : 0.38)
         .onHover { hovered = $0 }
         .onChange(of: pressed) { _, down in
-            if down { pressSeen = true }
+            if down {
+                pressSeen = true
+                pressBeganAt = Date()
+                pressEndedAt = nil
+                tapBounceTask?.cancel()
+                tapBounceTask = nil
+                tapBouncing = false
+            } else {
+                pressEndedAt = Date()
+            }
             onPress?(down)
+        }
+        .onDisappear {
+            pressed = false
+            pressSeen = false
+            pressBeganAt = nil
+            pressEndedAt = nil
+            tapBouncing = false
+            tapBounceTask?.cancel()
+            tapBounceTask = nil
         }
         .animation(Motion.animation(Motion.fast, still: still), value: hovered)
         .animation(Motion.animation(Motion.fast, still: still), value: toggled)

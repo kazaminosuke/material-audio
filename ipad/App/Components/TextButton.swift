@@ -34,7 +34,14 @@ struct TextButton: View {
 
     @State private var hovered = false
     @State private var pressed = false
+    @State private var pressSeen = false
+    @State private var pressBeganAt: Date?
+    @State private var pressEndedAt: Date?
+    @State private var tapBouncing = false
+    @State private var tapBounceTask: Task<Void, Never>?
     @State private var centerInRoot: CGPoint = .zero
+
+    private static let tapBounceMs = 150
 
     init(
         _ text: String,
@@ -114,7 +121,8 @@ struct TextButton: View {
     var body: some View {
         let hasSymbol = !(symbol ?? "").isEmpty
         let showsWavy = wavy && !iconOnly
-        let wavyFill = pressed ? rippleColor : (hovered ? hoverBackground : restBackground)
+        let engagedPress = pressed || tapBouncing
+        let wavyFill = engagedPress ? rippleColor : (hovered ? hoverBackground : restBackground)
 
         RippleButton(
             radius: Appearance.rounding.full,
@@ -127,8 +135,37 @@ struct TextButton: View {
             borderWidth: variant == .outlined ? 1 : 0,
             borderColor: variant == .outlined ? colors.outlineVariant : colors.secondary,
             showBackground: !showsWavy,
-            onPress: { pressed = $0 }
+            onPress: { down in
+                pressed = down
+                if down {
+                    pressSeen = true
+                    pressBeganAt = Date()
+                    pressEndedAt = nil
+                    tapBounceTask?.cancel()
+                    tapBounceTask = nil
+                    tapBouncing = false
+                } else {
+                    pressEndedAt = Date()
+                }
+            }
         ) {
+            if showsWavy && !still.performance {
+                let now = Date()
+                let seenForTap = pressed || (pressSeen && pressEndedAt.map { now.timeIntervalSince($0) < 0.25 } ?? false)
+                let heldMs = seenForTap ? max(0, Int((pressBeganAt.map { now.timeIntervalSince($0) } ?? 0) * 1000)) : 0
+                let remainingMs = max(0, Self.tapBounceMs - heldMs)
+                if remainingMs >= 16 {
+                    tapBounceTask?.cancel()
+                    tapBouncing = true
+                    tapBounceTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(remainingMs))
+                        if !Task.isCancelled { tapBouncing = false }
+                    }
+                }
+            }
+            pressSeen = false
+            pressBeganAt = nil
+            pressEndedAt = nil
             if let burst, !burst.isEmpty {
                 ui.burst(burst, at: centerInRoot)
             }
@@ -136,9 +173,9 @@ struct TextButton: View {
         } label: {
             ZStack {
                 if showsWavy {
-                    WavyPill(color: wavyFill, pressed: pressed, hovered: hovered)
+                    WavyPill(color: wavyFill, pressed: engagedPress, hovered: hovered)
                         .animation(Motion.animation(Motion.fast, still: still), value: hovered)
-                        .animation(Motion.animation(Motion.fast, still: still), value: pressed)
+                        .animation(Motion.animation(Motion.fast, still: still), value: engagedPress)
                 }
 
                 HStack(spacing: 8) {
@@ -172,6 +209,15 @@ struct TextButton: View {
             .frame(width: iconOnly ? compactSize : nil)
         }
         .onHover { hovered = $0 }
+        .onDisappear {
+            pressed = false
+            pressSeen = false
+            pressBeganAt = nil
+            pressEndedAt = nil
+            tapBouncing = false
+            tapBounceTask?.cancel()
+            tapBounceTask = nil
+        }
         .background(
             GeometryReader { proxy in
                 Color.clear

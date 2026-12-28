@@ -57,9 +57,36 @@ struct RankRow: View {
     @Environment(\.scheme) private var colors: MaterialScheme
     @Environment(\.stillness) private var still
     @State private var hovered = false
+    @State private var pressed = false
+    @State private var pressSeen = false
+    @State private var unseenTaps = 0
+    @State private var rowWidth: CGFloat = 500
+    @State private var revealed = false
+    @State private var revealTask: Task<Void, Never>?
 
     private var podium: Bool {
         rankLabel.isEmpty && rank <= 3
+    }
+
+    private var reduced: Bool {
+        still.performance || still.reduceMotion
+    }
+
+    private var targetShare: Double {
+        max(0, min(1, share))
+    }
+
+    private var displayedShare: Double {
+        (revealed || reduced) ? targetShare : 0
+    }
+
+    private var revealDelay: Double {
+        min(0.24, Double(max(0, rank - 1)) * 0.025)
+    }
+
+    private var pressScale: CGFloat {
+        guard pressed && !reduced else { return 1 }
+        return 1 - min(0.02, 8 / max(rowWidth, 1))
     }
 
     private var playsText: String {
@@ -80,30 +107,77 @@ struct RankRow: View {
         firstFigure == timeText ? playsText : timeText
     }
 
+    private func startReveal() {
+        revealTask?.cancel()
+        revealTask = nil
+        if reduced {
+            revealed = true
+            return
+        }
+        revealed = false
+        revealTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            revealed = true
+        }
+    }
+
     var body: some View {
-        Button { TouchTracker.shared.press(action) } label: {
+        Button {
+            TouchTracker.shared.press {
+                if !pressSeen { unseenTaps += 1 }
+                pressSeen = false
+                action()
+            }
+        } label: {
             ZStack(alignment: .leading) {
-                // Background + share wash from the left
+                // Background + share wash from the left + touch ripple
                 RoundedRectangle(cornerRadius: 12, style: .circular)
                     .fill(
-                        current ? colors.primary.opacity(0.08)
+                        pressed ? (current ? colors.primary.opacity(0.14) : colors.onSurface.opacity(0.08))
+                            : current ? colors.primary.opacity(0.08)
                             : hovered ? colors.onSurface.opacity(0.05)
                             : colors.onSurface.opacity(0)
                     )
                     .overlay(alignment: .leading) {
                         GeometryReader { geo in
-                            let clamped = max(0, min(1, share))
                             RoundedRectangle(cornerRadius: 12, style: .circular)
-                                .fill(colors.primary.opacity(podium ? 0.10 : 0.06))
-                                .frame(width: geo.size.width * clamped)
-                                .animation(still.performance ? nil : .easeOut(duration: 0.5), value: clamped)
+                                .fill(
+                                    colors.primary.opacity(
+                                        pressed ? (podium ? 0.14 : 0.10)
+                                            : podium ? 0.10 : 0.06
+                                    )
+                                )
+                                .frame(width: geo.size.width * displayedShare)
+                                .animation(
+                                    reduced ? nil : .easeOut(duration: 0.5).delay(revealDelay),
+                                    value: revealed
+                                )
+                                .animation(
+                                    reduced ? nil : .easeOut(duration: 0.5),
+                                    value: targetShare
+                                )
+                                .animation(
+                                    still.performance ? nil : .easeOut(duration: 0.12),
+                                    value: pressed
+                                )
                         }
+                        .allowsHitTesting(false)
+                    }
+                    .overlay {
+                        Ripple(
+                            color: colors.primary.opacity(0.12),
+                            cornerRadius: 12,
+                            taps: unseenTaps,
+                            pressed: pressed
+                        )
                     }
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .circular)
                             .strokeBorder(colors.secondary.opacity(0), lineWidth: 2)
                     )
                     .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
+                    .animation(still.performance ? nil : .easeOut(duration: 0.12), value: pressed)
 
                 HStack(spacing: 0) {
                     StyledText(
@@ -173,7 +247,28 @@ struct RankRow: View {
             .frame(height: 60)
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .circular))
         }
-        .buttonStyle(PlainPressStyle(menu: menuEntries))
+        .buttonStyle(PlainPressStyle(pressed: $pressed, menu: menuEntries))
+        .scaleEffect(pressScale)
+        .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: pressed)
+        .offeredWidth { rowWidth = $0 }
         .onHover { hovered = $0 }
+        .onChange(of: pressed) { _, down in
+            if down { pressSeen = true }
+        }
+        .onAppear {
+            startReveal()
+        }
+        .onDisappear {
+            revealTask?.cancel()
+            revealTask = nil
+            revealed = false
+        }
+        .onChange(of: reduced) { _, isReduced in
+            if isReduced {
+                revealTask?.cancel()
+                revealTask = nil
+                revealed = true
+            }
+        }
     }
 }

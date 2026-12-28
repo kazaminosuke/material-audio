@@ -5,6 +5,7 @@ import SwiftUI
 /// optional tonal `"See All"` button (`qml/components/SectionHeader.qml`, `contract.md` §6).
 struct SectionHeader: View {
     @Environment(\.scheme) private var colors
+    @Environment(\.stillness) private var still
 
     let title: String
     let symbol: String
@@ -12,6 +13,9 @@ struct SectionHeader: View {
     let seeAll: (() -> Void)?
 
     @State private var hovered = false
+    @State private var iconPressed = false
+    @State private var iconPulsed = false
+    @State private var pulseTask: Task<Void, Never>?
     @State private var availableWidth: CGFloat = 600
 
     init(
@@ -47,13 +51,43 @@ struct SectionHeader: View {
             }
         )
         .onHover { hovered = $0 }
+        .onDisappear {
+            iconPressed = false
+            iconPulsed = false
+            pulseTask?.cancel()
+            pulseTask = nil
+        }
+    }
+
+    private func pulseIcon() {
+        guard !still.performance && !still.reduceMotion else { return }
+        pulseTask?.cancel()
+        iconPulsed = true
+        pulseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(320))
+            if !Task.isCancelled { iconPulsed = false }
+        }
     }
 
     private func row(iconOnly: Bool) -> some View {
         HStack(spacing: 0) {
             if !symbol.isEmpty {
-                ShapeIcon(symbol, shape: iconShape, size: 34, iconSize: 18, hovered: hovered)
-                    .padding(.trailing, 12)
+                Button {
+                    TouchTracker.shared.press(pulseIcon)
+                } label: {
+                    ShapeIcon(
+                        symbol,
+                        shape: iconShape,
+                        size: 34,
+                        iconSize: 18,
+                        hovered: hovered || iconPressed || iconPulsed
+                    )
+                    .scaleEffect(iconPressed ? 0.92 : 1)
+                    .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: iconPressed)
+                }
+                .buttonStyle(PlainPressStyle(pressed: $iconPressed))
+                .accessibilityHidden(true)
+                .padding(.trailing, 12)
             }
 
             TitleText(
@@ -86,9 +120,11 @@ struct SectionHeader: View {
                     variant: .tonal,
                     symbol: "arrow_forward",
                     iconOnly: iconOnly,
-                    compactSize: availableWidth < 280 ? 32 : 40,
-                    action: seeAll
-                )
+                    compactSize: availableWidth < 280 ? 32 : 40
+                ) {
+                    pulseIcon()
+                    seeAll()
+                }
             }
         }
     }

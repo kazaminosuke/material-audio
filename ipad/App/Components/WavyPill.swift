@@ -13,8 +13,14 @@ struct WavyPill: View {
     let cornerRadius: CGFloat?
 
     @State private var drift = DriftClock(speed: 2 * .pi / 1.6, period: 2 * .pi)
+    @State private var trailing = false
+    @State private var coasting = false
+    @State private var trailTask: Task<Void, Never>?
+    @State private var coastTask: Task<Void, Never>?
 
     private static let wavelength: CGFloat = 15
+    private static let trailMs = 280
+    private static let coastMs = 720
 
     init(color: Color? = nil, pressed: Bool = false, hovered: Bool = false, cornerRadius: CGFloat? = nil) {
         self.color = color
@@ -23,17 +29,28 @@ struct WavyPill: View {
         self.cornerRadius = cornerRadius
     }
 
+    private var motionAllowed: Bool {
+        !still.noShapes && !still.reduceMotion && !still.performance
+    }
+
+    private var effectiveTrailing: Bool {
+        trailing && motionAllowed
+    }
+
     private var targetAmplitude: CGFloat {
         if still.noShapes { return 0 }
         if pressed { return 4 }
-        if hovered { return 3.2 }
+        if hovered || effectiveTrailing { return 3.2 }
         return 2.2
     }
 
     var body: some View {
-        let shouldRun = hovered && !still.reduceMotion && !still.noShapes && !still.performance
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldRun && !drift.isMoving)) { timeline in
-            let phase = drift.step(at: timeline.date, active: hovered && !still.noShapes, reduceMotion: still.reduceMotion)
+        let active = (hovered || pressed || effectiveTrailing) && !still.noShapes
+        let shouldRun = active && !still.reduceMotion && !still.performance
+        let paused = still.performance || still.reduceMotion || (!shouldRun && !coasting)
+
+        TimelineView(.animation(paused: paused)) { timeline in
+            let phase = drift.step(at: timeline.date, active: active, reduceMotion: still.reduceMotion)
             WavyPillShape(
                 amplitude: targetAmplitude,
                 wavelength: Self.wavelength,
@@ -44,6 +61,68 @@ struct WavyPill: View {
             .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: targetAmplitude)
         }
         .allowsHitTesting(false)
+        .onChange(of: pressed, initial: true) { wasPressed, isPressed in
+            if isPressed {
+                trailTask?.cancel()
+                trailTask = nil
+                if motionAllowed { trailing = true }
+            } else if wasPressed && motionAllowed {
+                trailTask?.cancel()
+                trailing = true
+                trailTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(Self.trailMs))
+                    guard !Task.isCancelled else { return }
+                    trailing = false
+                }
+            } else {
+                trailTask?.cancel()
+                trailTask = nil
+                trailing = false
+            }
+        }
+        .onChange(of: shouldRun, initial: true) { wasRunning, isRunning in
+            if isRunning {
+                coastTask?.cancel()
+                coastTask = nil
+                coasting = true
+            } else if wasRunning && motionAllowed {
+                coastTask?.cancel()
+                coasting = true
+                coastTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(Self.coastMs))
+                    guard !Task.isCancelled else { return }
+                    coasting = false
+                    drift.resetClock()
+                }
+            } else {
+                coastTask?.cancel()
+                coastTask = nil
+                coasting = false
+                drift.resetClock()
+            }
+        }
+        .onChange(of: motionAllowed) { _, allowed in
+            if !allowed {
+                trailTask?.cancel()
+                trailTask = nil
+                coastTask?.cancel()
+                coastTask = nil
+                trailing = false
+                coasting = false
+                drift.resetClock()
+            } else if pressed {
+                trailing = true
+            }
+        }
+        .onDisappear {
+            trailTask?.cancel()
+            trailTask = nil
+            coastTask?.cancel()
+            coastTask = nil
+            trailing = false
+            coasting = false
+            drift.resetClock()
+        }
     }
 }
 
@@ -55,12 +134,9 @@ struct WavyPillShape: Shape {
     var phase: Double
     var cornerRadius: CGFloat?
 
-    var animatableData: AnimatablePair<CGFloat, Double> {
-        get { AnimatablePair(amplitude, phase) }
-        set {
-            amplitude = newValue.first
-            phase = newValue.second
-        }
+    var animatableData: CGFloat {
+        get { amplitude }
+        set { amplitude = newValue }
     }
 
     func path(in rect: CGRect) -> Path {

@@ -24,6 +24,26 @@ struct StatsView: View {
         [tr("today"), tr("the last 4 weeks"), tr("the last 6 months"), tr("all time")]
     }
 
+    private func lastFmPeriodName(_ period: LastFmPeriod) -> String {
+        switch period {
+        case .week: return tr("7 Days")
+        case .month: return tr("1 Month")
+        case .quarter: return tr("3 Months")
+        case .half: return tr("6 Months")
+        case .year: return tr("1 Year")
+        case .overall: return tr("All Time")
+        }
+    }
+
+    private var lastFmSince: String {
+        guard let since = app.lastFm.stats?.since, since > 0 else { return "" }
+        let formatter = DateFormatter()
+        formatter.locale = Strings.locale
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return " · " + tr("since %1", formatter.string(from: Date(timeIntervalSince1970: since)))
+    }
+
     private var weekdayNames: [String] {
         let formatter = DateFormatter()
         formatter.locale = Strings.locale
@@ -112,11 +132,17 @@ struct StatsView: View {
 
     var body: some View {
         let stats = app.stats
+        let isLastFm = stats.source == .lastFm
         let periodIdx = min(max(stats.period.rawValue, 0), periodNames.count - 1)
         let periodLabel = periodNames[periodIdx]
         let playsCountText = stats.historyCount == 1
             ? tr("%n play", n: stats.historyCount)
             : tr("%n plays", n: stats.historyCount)
+        let localSubtitle = tr("Played in Material Audio") + " · " + playsCountText
+            + (stats.tracking ? "" : " · " + tr("tracking paused"))
+        let lastFmSubtitle = app.lastFm.connected
+            ? app.lastFm.userName + lastFmSince
+            : "Last.fm · " + tr("Not connected")
 
         ScrollView {
             ZStack(alignment: .topLeading) {
@@ -133,16 +159,15 @@ struct StatsView: View {
 
                         HStack(spacing: 10) {
                             ShapeIcon(
-                                "computer",
-                                shape: "clamShell",
+                                isLastFm ? "graphic_eq" : "tablet_mac",
+                                shape: isLastFm ? "burst" : "clamShell",
                                 size: 30,
                                 iconSize: 17,
                                 color: colors.tertiaryContainer,
                                 iconColor: colors.onTertiaryContainer
                             )
                             StyledText(
-                                tr("Played in Material Audio") + " · " + playsCountText
-                                    + (stats.tracking ? "" : " · " + tr("tracking paused")),
+                                isLastFm ? lastFmSubtitle : localSubtitle,
                                 size: Appearance.fontSize.small,
                                 color: colors.onSurfaceVariant,
                                 lines: 1
@@ -155,352 +180,381 @@ struct StatsView: View {
                     FlowLayout(spacing: 12) {
                         SegmentedControl(
                             [
-                                Segment(text: tr("Today")),
-                                Segment(text: tr("4 Weeks")),
-                                Segment(text: tr("6 Months")),
-                                Segment(text: tr("All Time")),
+                                Segment(text: tr("This iPad"), symbol: "tablet_mac"),
+                                Segment(text: "Last.fm", symbol: "graphic_eq"),
                             ],
-                            current: stats.period.rawValue
+                            current: stats.source.rawValue
                         ) { index in
-                            if let next = Stats.Period(rawValue: index) {
-                                stats.period = next
+                            if let next = Stats.Source(rawValue: index) {
+                                stats.source = next
                             }
                         }
 
-                        SegmentedControl(
-                            [
-                                Segment(symbol: "leaderboard", label: tr("Rank by plays")),
-                                Segment(symbol: "schedule", label: tr("Rank by listening time")),
-                            ],
-                            current: stats.rankByTime ? 1 : 0
-                        ) { index in
-                            stats.rankByTime = index == 1
-                        }
+                        if isLastFm {
+                            if app.lastFm.connected {
+                                let lastFmPeriods = LastFmPeriod.allCases
+                                SegmentedControl(
+                                    lastFmPeriods.map { Segment(text: lastFmPeriodName($0)) },
+                                    current: lastFmPeriods.firstIndex(of: app.lastFm.period) ?? 0
+                                ) { index in
+                                    Task { await app.lastFm.choose(lastFmPeriods[index]) }
+                                }
 
-                        IconButton("refresh", label: tr("Refresh")) {
-                            stats.refresh()
-                        }
+                                IconButton("refresh", label: tr("Refresh")) {
+                                    Task { await app.lastFm.loadStats(fresh: true) }
+                                }
+                                .disabled(app.lastFm.statsLoading)
 
-                        if stats.historyCount > 0 {
-                            IconButton("download", label: tr("Export listening history as CSV")) {
-                                if let url = stats.exportHistory() {
-                                    ui.toast(tr("Saved to %1", url.lastPathComponent))
-                                    exportURL = url
-                                } else {
-                                    ui.toast(tr("Could not export the history"))
+                                if app.lastFm.statsLoading {
+                                    LoadingSpinner()
+                                }
+                            }
+                        } else {
+                            SegmentedControl(
+                                [
+                                    Segment(text: tr("Today")),
+                                    Segment(text: tr("4 Weeks")),
+                                    Segment(text: tr("6 Months")),
+                                    Segment(text: tr("All Time")),
+                                ],
+                                current: stats.period.rawValue
+                            ) { index in
+                                if let next = Stats.Period(rawValue: index) {
+                                    stats.period = next
+                                }
+                            }
+
+                            SegmentedControl(
+                                [
+                                    Segment(symbol: "leaderboard", label: tr("Rank by plays")),
+                                    Segment(symbol: "schedule", label: tr("Rank by listening time")),
+                                ],
+                                current: stats.rankByTime ? 1 : 0
+                            ) { index in
+                                stats.rankByTime = index == 1
+                            }
+
+                            IconButton("refresh", label: tr("Refresh")) {
+                                stats.refresh()
+                            }
+
+                            if stats.historyCount > 0 {
+                                IconButton("download", label: tr("Export listening history as CSV")) {
+                                    if let url = stats.exportHistory() {
+                                        ui.toast(tr("Saved to %1", url.lastPathComponent))
+                                        exportURL = url
+                                    } else {
+                                        ui.toast(tr("Could not export the history"))
+                                    }
                                 }
                             }
                         }
                     }
                     .padding(.horizontal, margin)
 
-                    // Empty state
-                    if !stats.hasData {
-                        EmptyState(
-                            symbol: "insights",
-                            title: tr("No plays yet"),
-                            description: stats.tracking
-                                ? (stats.historyCount > 0
-                                    ? tr("Nothing played %1. Try a longer period.", periodLabel)
-                                    : tr("Songs you listen to for 30 seconds or more show up here."))
-                                : tr("Listening tracking is off. Turn it on in Settings to collect stats.")
-                        )
-                        .padding(.horizontal, margin)
-                        .frame(maxWidth: .infinity)
-                    }
+                    if isLastFm {
+                        LastFmSection(width: innerWidth)
+                            .padding(.horizontal, margin)
+                    } else {
+                        // Empty state
+                        if !stats.hasData {
+                            EmptyState(
+                                symbol: "insights",
+                                title: tr("No plays yet"),
+                                description: stats.tracking
+                                    ? (stats.historyCount > 0
+                                        ? tr("Nothing played %1. Try a longer period.", periodLabel)
+                                        : tr("Songs you listen to for 30 seconds or more show up here."))
+                                    : tr("Listening tracking is off. Turn it on in Settings to collect stats.")
+                            )
+                            .padding(.horizontal, margin)
+                            .frame(maxWidth: .infinity)
+                        }
 
-                    // Overview tiles
-                    if stats.hasData {
-                        let cols = innerWidth >= 900 ? 6 : innerWidth >= 560 ? 3 : 2
-                        let gridCols = Array(repeating: GridItem(.flexible(), spacing: 12), count: cols)
-                        LazyVGrid(columns: gridCols, spacing: 12) {
-                            StatTile(
-                                value: listeningTime(stats.listenedMs),
-                                label: tr("Listening time"),
-                                symbol: "headphones",
-                                iconShape: "sunny",
-                                accent: true
-                            )
-                            StatTile(
-                                value: figure(stats.plays),
-                                label: tr("Plays"),
-                                symbol: "play_arrow",
-                                iconShape: "cookie9"
-                            )
-                            StatTile(
-                                value: figure(stats.uniqueTracks),
-                                label: tr("Songs"),
+                        // Overview tiles
+                        if stats.hasData {
+                            let cols = innerWidth >= 900 ? 6 : innerWidth >= 560 ? 3 : 2
+                            let gridCols = Array(repeating: GridItem(.flexible(), spacing: 12), count: cols)
+                            LazyVGrid(columns: gridCols, spacing: 12) {
+                                StatTile(
+                                    value: listeningTime(stats.listenedMs),
+                                    label: tr("Listening time"),
+                                    symbol: "headphones",
+                                    iconShape: "sunny",
+                                    accent: true,
+                                    trigger: stats.period,
+                                    animationIndex: 0
+                                )
+                                StatTile(
+                                    value: figure(stats.plays),
+                                    label: tr("Plays"),
+                                    symbol: "play_arrow",
+                                    iconShape: "cookie9",
+                                    trigger: stats.period,
+                                    animationIndex: 1
+                                )
+                                StatTile(
+                                    value: figure(stats.uniqueTracks),
+                                    label: tr("Songs"),
+                                    symbol: "music_note",
+                                    iconShape: "heart",
+                                    trigger: stats.period,
+                                    animationIndex: 2
+                                )
+                                StatTile(
+                                    value: figure(stats.uniqueArtists),
+                                    label: tr("Artists"),
+                                    symbol: "person",
+                                    iconShape: "cookie12",
+                                    trigger: stats.period,
+                                    animationIndex: 3
+                                )
+                                StatTile(
+                                    value: stats.uniqueAlbums > 0 ? figure(stats.uniqueAlbums) : figure(stats.activeDays),
+                                    label: stats.uniqueAlbums > 0 ? tr("Albums") : tr("Days listened"),
+                                    symbol: stats.uniqueAlbums > 0 ? "album" : "today",
+                                    iconShape: "flower",
+                                    trigger: stats.period,
+                                    animationIndex: 4
+                                )
+                                StatTile(
+                                    value: stats.streakDays == 1
+                                        ? tr("%n day", n: stats.streakDays)
+                                        : tr("%n days", n: stats.streakDays),
+                                    label: tr("Streak"),
+                                    symbol: "local_fire_department",
+                                    iconShape: "burst",
+                                    trigger: stats.period,
+                                    animationIndex: 5
+                                )
+                            }
+                            .padding(.horizontal, margin)
+                        }
+
+                        // Top Songs
+                        if !stats.topTracks.isEmpty {
+                            let shownTracks = allTracks ? stats.topTracks : Array(stats.topTracks.prefix(10))
+                            StatsSectionCard(
+                                title: tr("Top Songs"),
                                 symbol: "music_note",
-                                iconShape: "heart"
-                            )
-                            StatTile(
-                                value: figure(stats.uniqueArtists),
-                                label: tr("Artists"),
+                                iconShape: "heart",
+                                note: tr("Top %1 · %2", min(stats.topTracks.count, 50), periodLabel)
+                            ) {
+                                ForEach(Array(shownTracks.enumerated()), id: \.element.id) { index, entry in
+                                    RankRow(
+                                        rank: index + 1,
+                                        name: entry.name,
+                                        subtitle: entry.subtitle,
+                                        artworkURL: entry.artworkURL,
+                                        plays: entry.plays,
+                                        listenedMs: Double(entry.listenedMs),
+                                        share: entry.share,
+                                        current: app.player.hasSong && entry.track?.id == app.player.current?.id,
+                                        timeFirst: stats.rankByTime,
+                                        menuEntries: entry.track.map { track in
+                                            { SongOptionsMenu.entries(for: track, app: app, ui: ui) }
+                                        }
+                                    ) {
+                                        let playlist = stats.topTrackSongs
+                                        if !playlist.isEmpty {
+                                            app.player.play(playlist, at: min(index, playlist.count - 1))
+                                        } else if let track = entry.track {
+                                            app.player.playSong(track)
+                                        }
+                                    }
+                                }
+
+                                if stats.topTracks.count > 10 {
+                                    TextButton(
+                                        allTracks ? tr("Show fewer") : tr("Show all %1", stats.topTracks.count),
+                                        variant: .text,
+                                        symbol: allTracks ? "expand_less" : "expand_more"
+                                    ) {
+                                        allTracks.toggle()
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, margin)
+                        }
+
+                        // Top Artists shelf
+                        if !stats.topArtists.isEmpty {
+                            Shelf(
+                                tr("Top Artists"),
                                 symbol: "person",
-                                iconShape: "cookie12"
-                            )
-                            StatTile(
-                                value: stats.uniqueAlbums > 0 ? figure(stats.uniqueAlbums) : figure(stats.activeDays),
-                                label: stats.uniqueAlbums > 0 ? tr("Albums") : tr("Days listened"),
-                                symbol: stats.uniqueAlbums > 0 ? "album" : "today",
-                                iconShape: "flower"
-                            )
-                            StatTile(
-                                value: stats.streakDays == 1
-                                    ? tr("%n day", n: stats.streakDays)
-                                    : tr("%n days", n: stats.streakDays),
-                                label: tr("Streak"),
-                                symbol: "local_fire_department",
-                                iconShape: "burst"
-                            )
-                        }
-                        .padding(.horizontal, margin)
-                    }
-
-                    // Top Songs
-                    if !stats.topTracks.isEmpty {
-                        let shownTracks = allTracks ? stats.topTracks : Array(stats.topTracks.prefix(10))
-                        StatsSectionCard(
-                            title: tr("Top Songs"),
-                            symbol: "music_note",
-                            iconShape: "heart",
-                            note: tr("Top %1 · %2", min(stats.topTracks.count, 50), periodLabel)
-                        ) {
-                            ForEach(Array(shownTracks.enumerated()), id: \.element.id) { index, entry in
-                                RankRow(
-                                    rank: index + 1,
-                                    name: entry.name,
-                                    subtitle: entry.subtitle,
+                                iconShape: "cookie12",
+                                items: stats.topArtists
+                            ) { index, entry in
+                                let card = entry.card
+                                let hasCard = !(card?.id ?? "").isEmpty
+                                MediaCard(
                                     artworkURL: entry.artworkURL,
-                                    plays: entry.plays,
-                                    listenedMs: Double(entry.listenedMs),
-                                    share: entry.share,
-                                    current: app.player.hasSong && entry.track?.id == app.player.current?.id,
-                                    timeFirst: stats.rankByTime,
-                                    menuEntries: entry.track.map { track in
-                                        { SongOptionsMenu.entries(for: track, app: app, ui: ui) }
-                                    }
+                                    placeholderSymbol: "person",
+                                    title: "\(index + 1). \(entry.name)",
+                                    subtitle: amount(plays: entry.plays, listenedMs: entry.listenedMs),
+                                    circular: true,
+                                    badgeSymbol: hasCard ? "chevron_right" : "person",
+                                    titleLines: 1,
+                                    cardID: card?.id ?? entry.id,
+                                    launchesHero: hasCard
                                 ) {
-                                    let playlist = stats.topTrackSongs
-                                    if !playlist.isEmpty {
-                                        app.player.play(playlist, at: min(index, playlist.count - 1))
-                                    } else if let track = entry.track {
-                                        app.player.playSong(track)
+                                    if let card, !card.id.isEmpty {
+                                        ui.open(.artist(card))
                                     }
                                 }
                             }
-
-                            if stats.topTracks.count > 10 {
-                                TextButton(
-                                    allTracks ? tr("Show fewer") : tr("Show all %1", stats.topTracks.count),
-                                    variant: .text,
-                                    symbol: allTracks ? "expand_less" : "expand_more"
-                                ) {
-                                    allTracks.toggle()
-                                }
-                            }
-                        }
-                        .padding(.horizontal, margin)
-                    }
-
-                    // Top Artists shelf
-                    if !stats.topArtists.isEmpty {
-                        Shelf(
-                            tr("Top Artists"),
-                            symbol: "person",
-                            iconShape: "cookie12",
-                            items: stats.topArtists
-                        ) { index, entry in
-                            let card = entry.card
-                            let hasCard = !(card?.id ?? "").isEmpty
-                            MediaCard(
-                                artworkURL: entry.artworkURL,
-                                placeholderSymbol: "person",
-                                title: "\(index + 1). \(entry.name)",
-                                subtitle: amount(plays: entry.plays, listenedMs: entry.listenedMs),
-                                circular: true,
-                                badgeSymbol: hasCard ? "chevron_right" : "person",
-                                titleLines: 1,
-                                cardID: card?.id ?? entry.id,
-                                launchesHero: hasCard
-                            ) {
-                                if let card, !card.id.isEmpty {
-                                    ui.open(.artist(card))
-                                }
-                            }
-                        }
-                    }
-
-                    // Top Albums shelf
-                    if !stats.topAlbums.isEmpty {
-                        Shelf(
-                            tr("Top Albums"),
-                            symbol: "album",
-                            iconShape: "sunny",
-                            items: stats.topAlbums
-                        ) { index, entry in
-                            let card = entry.card
-                            let hasCard = !(card?.id ?? "").isEmpty
-                            let sub = Format.joined(
-                                [amount(plays: entry.plays, listenedMs: entry.listenedMs), entry.subtitle],
-                                " · "
-                            )
-                            MediaCard(
-                                artworkURL: entry.artworkURL,
-                                placeholderSymbol: "album",
-                                title: "\(index + 1). \(entry.name)",
-                                subtitle: sub,
-                                badgeSymbol: hasCard ? "chevron_right" : "album",
-                                cardID: card?.id ?? entry.id,
-                                launchesHero: hasCard
-                            ) {
-                                if let card, !card.id.isEmpty {
-                                    ui.open(.album(card))
-                                }
-                            }
-                        }
-                    }
-
-                    // Top Genres
-                    if !stats.topGenres.isEmpty {
-                        StatsSectionCard(
-                            title: tr("Top Genres"),
-                            symbol: "sell",
-                            iconShape: "clover8"
-                        ) {
-                            FlowLayout(spacing: 8) {
-                                ForEach(Array(stats.topGenres.prefix(24).enumerated()), id: \.element.id) { index, genre in
-                                    let playTip = genre.plays > 0
-                                        ? (genre.plays == 1 ? tr("%n play", n: genre.plays) : tr("%n plays", n: genre.plays)) + " · "
-                                        : ""
-                                    let chipHeight = 36 + round(8 * genre.share)
-                                    Button {
-                                        openGenre(genre.name)
-                                    } label: {
-                                        StyledText(
-                                            genre.name,
-                                            size: index < 3 ? Appearance.fontSize.normal : Appearance.fontSize.smallie,
-                                            weight: index < 3 ? .bold : .medium,
-                                            color: colors.onSurface,
-                                            lines: 1
-                                        )
-                                        .padding(.horizontal, 14)
-                                        .frame(height: chipHeight)
-                                        .background(
-                                            Capsule(style: .circular).fill(colors.primary.opacity(0.08 + 0.32 * genre.share))
-                                        )
-                                        .overlay(
-                                            Capsule(style: .circular).strokeBorder(
-                                                colors.primary.opacity(index < 3 ? 0.5 : 0),
-                                                lineWidth: index < 3 ? 1 : 0
-                                            )
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(playTip + tr("search for it"))
-                                    .accessibilityLabel(genre.name)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, margin)
-                    }
-
-                    // By Hour & By Weekday
-                    if stats.hasData {
-                        let hourCard = StatsSectionCard(
-                            title: tr("By Hour"),
-                            symbol: "schedule",
-                            iconShape: "cookie6",
-                            note: stats.peakHour >= 0 ? tr("Most active around %1", hourName(stats.peakHour)) : ""
-                        ) {
-                            BarChart(
-                                values: stats.hourly,
-                                labels: hourNames,
-                                labelEvery: 6,
-                                unit: tr("plays")
-                            )
                         }
 
-                        let weekdayCard = StatsSectionCard(
-                            title: tr("By Weekday"),
-                            symbol: "calendar_month",
-                            iconShape: "pentagon",
-                            note: busiestWeekdayNote
-                        ) {
-                            BarChart(
-                                values: stats.weekdays,
-                                labels: weekdayNames,
-                                unit: tr("plays")
-                            )
-                        }
-
-                        Group {
-                            if wide {
-                                HStack(alignment: .top, spacing: 16) {
-                                    hourCard
-                                    weekdayCard
-                                }
-                            } else {
-                                VStack(spacing: 16) {
-                                    hourCard
-                                    weekdayCard
-                                }
-                            }
-                        }
-                        .padding(.horizontal, margin)
-                    }
-
-                    // Listening Calendar
-                    if stats.calendarTotal > 0 {
-                        StatsSectionCard(
-                            title: tr("Listening Calendar"),
-                            symbol: "calendar_month",
-                            iconShape: "squircle",
-                            note: tr("%n plays in the last year", n: stats.calendarTotal)
-                        ) {
-                            CalendarHeatmap(
-                                weeks: stats.calendarWeeks,
-                                months: stats.calendarMonths,
-                                maximum: stats.calendarMax
-                            )
-                        }
-                        .padding(.horizontal, margin)
-                    }
-
-                    // Recently Played
-                    if !stats.recent.isEmpty {
-                        StatsSectionCard(
-                            title: tr("Recently Played"),
-                            symbol: "history",
-                            iconShape: "clamShell"
-                        ) {
-                            ForEach(Array(stats.recent.enumerated()), id: \.element.id) { index, entry in
-                                RankRow(
-                                    rank: index + 1,
-                                    rankLabel: ago(entry.at),
-                                    detail: Format.playbackTime(entry.listenedMs),
-                                    name: entry.name,
-                                    subtitle: entry.subtitle,
+                        // Top Albums shelf
+                        if !stats.topAlbums.isEmpty {
+                            Shelf(
+                                tr("Top Albums"),
+                                symbol: "album",
+                                iconShape: "sunny",
+                                items: stats.topAlbums
+                            ) { index, entry in
+                                let card = entry.card
+                                let hasCard = !(card?.id ?? "").isEmpty
+                                let sub = Format.joined(
+                                    [amount(plays: entry.plays, listenedMs: entry.listenedMs), entry.subtitle],
+                                    " · "
+                                )
+                                MediaCard(
                                     artworkURL: entry.artworkURL,
-                                    current: app.player.hasSong && entry.track?.id == app.player.current?.id,
-                                    menuEntries: entry.track.map { track in
-                                        { SongOptionsMenu.entries(for: track, app: app, ui: ui) }
-                                    }
+                                    placeholderSymbol: "album",
+                                    title: "\(index + 1). \(entry.name)",
+                                    subtitle: sub,
+                                    badgeSymbol: hasCard ? "chevron_right" : "album",
+                                    cardID: card?.id ?? entry.id,
+                                    launchesHero: hasCard
                                 ) {
-                                    let playlist = stats.recentSongs
-                                    if !playlist.isEmpty {
-                                        app.player.play(playlist, at: min(index, playlist.count - 1))
-                                    } else if let track = entry.track {
-                                        app.player.playSong(track)
+                                    if let card, !card.id.isEmpty {
+                                        ui.open(.album(card))
                                     }
                                 }
                             }
                         }
-                        .padding(.horizontal, margin)
-                    }
 
-                    LastFmSection(width: innerWidth)
-                        .padding(.horizontal, margin)
+                        // Top Genres
+                        if !stats.topGenres.isEmpty {
+                            StatsSectionCard(
+                                title: tr("Top Genres"),
+                                symbol: "sell",
+                                iconShape: "clover8"
+                            ) {
+                                FlowLayout(spacing: 8) {
+                                    ForEach(Array(stats.topGenres.prefix(24).enumerated()), id: \.element.id) { index, genre in
+                                        let playTip = genre.plays > 0
+                                            ? (genre.plays == 1 ? tr("%n play", n: genre.plays) : tr("%n plays", n: genre.plays)) + " · "
+                                            : ""
+                                        StatsGenreChip(
+                                            name: genre.name,
+                                            share: genre.share,
+                                            topThree: index < 3,
+                                            tooltip: playTip + tr("search for it")
+                                        ) {
+                                            openGenre(genre.name)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, margin)
+                        }
+
+                        // By Hour & By Weekday
+                        if stats.hasData {
+                            let hourCard = StatsSectionCard(
+                                title: tr("By Hour"),
+                                symbol: "schedule",
+                                iconShape: "cookie6",
+                                note: stats.peakHour >= 0 ? tr("Most active around %1", hourName(stats.peakHour)) : ""
+                            ) {
+                                BarChart(
+                                    values: stats.hourly,
+                                    labels: hourNames,
+                                    labelEvery: 6,
+                                    unit: tr("plays")
+                                )
+                            }
+
+                            let weekdayCard = StatsSectionCard(
+                                title: tr("By Weekday"),
+                                symbol: "calendar_month",
+                                iconShape: "pentagon",
+                                note: busiestWeekdayNote
+                            ) {
+                                BarChart(
+                                    values: stats.weekdays,
+                                    labels: weekdayNames,
+                                    unit: tr("plays")
+                                )
+                            }
+
+                            Group {
+                                if wide {
+                                    HStack(alignment: .top, spacing: 16) {
+                                        hourCard
+                                        weekdayCard
+                                    }
+                                } else {
+                                    VStack(spacing: 16) {
+                                        hourCard
+                                        weekdayCard
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, margin)
+                        }
+
+                        // Listening Calendar
+                        if stats.calendarTotal > 0 {
+                            StatsSectionCard(
+                                title: tr("Listening Calendar"),
+                                symbol: "calendar_month",
+                                iconShape: "squircle",
+                                note: tr("%n plays in the last year", n: stats.calendarTotal)
+                            ) {
+                                CalendarHeatmap(
+                                    weeks: stats.calendarWeeks,
+                                    months: stats.calendarMonths,
+                                    maximum: stats.calendarMax
+                                )
+                            }
+                            .padding(.horizontal, margin)
+                        }
+
+                        // Recently Played
+                        if !stats.recent.isEmpty {
+                            StatsSectionCard(
+                                title: tr("Recently Played"),
+                                symbol: "history",
+                                iconShape: "clamShell"
+                            ) {
+                                ForEach(Array(stats.recent.enumerated()), id: \.element.id) { index, entry in
+                                    RankRow(
+                                        rank: index + 1,
+                                        rankLabel: ago(entry.at),
+                                        detail: Format.playbackTime(entry.listenedMs),
+                                        name: entry.name,
+                                        subtitle: entry.subtitle,
+                                        artworkURL: entry.artworkURL,
+                                        current: app.player.hasSong && entry.track?.id == app.player.current?.id,
+                                        menuEntries: entry.track.map { track in
+                                            { SongOptionsMenu.entries(for: track, app: app, ui: ui) }
+                                        }
+                                    ) {
+                                        let playlist = stats.recentSongs
+                                        if !playlist.isEmpty {
+                                            app.player.play(playlist, at: min(index, playlist.count - 1))
+                                        } else if let track = entry.track {
+                                            app.player.playSong(track)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, margin)
+                        }
+                    }
                 }
                 .padding(.top, Appearance.sizes.topBarHeight + 24)
                 .padding(.bottom, Appearance.sizes.playerBarClearance)
@@ -521,6 +575,62 @@ struct StatsView: View {
                 ActivityShareSheet(items: [url])
             }
         }
+    }
+}
+
+private struct StatsGenreChip: View {
+    let name: String
+    let share: Double
+    let topThree: Bool
+    let tooltip: String
+    let action: () -> Void
+
+    @Environment(\.scheme) private var colors: MaterialScheme
+    @Environment(\.stillness) private var still
+    @State private var hovered = false
+    @State private var pressed = false
+
+    private var reduced: Bool {
+        still.performance || still.reduceMotion
+    }
+
+    var body: some View {
+        let chipHeight = 36 + round(8 * share)
+        let baseOpacity = 0.08 + 0.32 * share
+        let fillOpacity = min(0.55, baseOpacity + (pressed ? 0.12 : (hovered ? 0.06 : 0)))
+
+        Button {
+            TouchTracker.shared.press(action)
+        } label: {
+            StyledText(
+                name,
+                size: topThree ? Appearance.fontSize.normal : Appearance.fontSize.smallie,
+                weight: topThree ? .bold : .medium,
+                color: colors.onSurface,
+                lines: 1
+            )
+            .padding(.horizontal, 14)
+            .frame(height: chipHeight)
+            .background(
+                Capsule(style: .circular)
+                    .fill(colors.primary.opacity(fillOpacity))
+                    .animation(still.performance ? nil : .easeOut(duration: 0.12), value: pressed)
+                    .animation(still.performance ? nil : .easeOut(duration: 0.12), value: hovered)
+            )
+            .overlay(
+                Capsule(style: .circular).strokeBorder(
+                    colors.primary.opacity(topThree ? 0.5 : 0),
+                    lineWidth: topThree ? 1 : 0
+                )
+            )
+            .contentShape(Capsule(style: .circular))
+        }
+        .buttonStyle(PlainPressStyle(pressed: $pressed))
+        .scaleEffect((pressed && !reduced) ? 0.94 : 1)
+        .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: pressed)
+        .onHover { hovered = $0 }
+        .help(tooltip)
+        .accessibilityLabel(name)
     }
 }
 

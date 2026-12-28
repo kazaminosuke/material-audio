@@ -238,8 +238,9 @@ private struct SegmentTint: View {
         ZStack {
             Capsule(style: .circular)
                 .fill(colors.layer1Hover)
-                .opacity(hovered ? 1 : 0)
+                .opacity((hovered || pressed) ? 1 : 0)
                 .animation(Motion.animation(Motion.fast, still: still), value: hovered)
+                .animation(Motion.animation(Motion.fast, still: still), value: pressed)
             Ripple(
                 color: colors.layer1Active,
                 cornerRadius: radius,

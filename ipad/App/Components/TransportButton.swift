@@ -34,6 +34,9 @@ struct TransportButton: View {
 
     @State private var hovered = false
     @State private var pressed = false
+    @State private var tapShapeShown = false
+    @State private var tapShapeTask: Task<Void, Never>?
+    @State private var effectTask: Task<Void, Never>?
     @State private var shiftX: CGFloat = 0
     @State private var popScale: CGFloat = 1
 
@@ -76,7 +79,8 @@ struct TransportButton: View {
     }
 
     private var showsShape: Bool {
-        (toggled && !(toggledShape ?? "").isEmpty) || (hovered && isEnabled && hasShape)
+        (toggled && !(toggledShape ?? "").isEmpty)
+            || ((hovered || pressed || tapShapeShown) && isEnabled && hasShape)
     }
 
     private var backingShape: String {
@@ -151,32 +155,52 @@ struct TransportButton: View {
         .scaleEffect(popScale)
         .offset(x: shiftX)
         .onHover { hovered = $0 }
+        .onDisappear {
+            pressed = false
+            tapShapeShown = false
+            tapShapeTask?.cancel()
+            tapShapeTask = nil
+            effectTask?.cancel()
+            effectTask = nil
+        }
         .accessibilityLabel(label)
         .help(label)
     }
 
     private func triggerEffect() {
         guard !still.performance else { return }
+        if hasShape && !(toggled && !(toggledShape ?? "").isEmpty) {
+            tapShapeTask?.cancel()
+            tapShapeShown = true
+            tapShapeTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(220))
+                if !Task.isCancelled { tapShapeShown = false }
+            }
+        }
         switch effect {
         case .none:
             break
         case .nudgeLeft, .nudgeRight:
             let delta: CGFloat = effect == .nudgeLeft ? -4 : 4
+            effectTask?.cancel()
             withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.090)) {
                 shiftX = delta
             }
-            Task { @MainActor in
+            effectTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(90))
+                guard !Task.isCancelled else { return }
                 withAnimation(Motion.expressiveFastSpatial(0.350)) {
                     shiftX = 0
                 }
             }
         case .bounce:
+            effectTask?.cancel()
             withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.110)) {
                 popScale = 1.15
             }
-            Task { @MainActor in
+            effectTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(110))
+                guard !Task.isCancelled else { return }
                 withAnimation(Motion.expressiveDefaultSpatial(0.400)) {
                     popScale = 1
                 }

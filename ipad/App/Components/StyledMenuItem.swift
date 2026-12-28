@@ -79,9 +79,12 @@ struct StyledMenuItem: View {
             .contentShape(RoundedRectangle(cornerRadius: Appearance.rounding.small, style: .circular))
         }
         .buttonStyle(MenuItemPressStyle(pressed: $pressed))
+        .scaleEffect(pressed ? 0.98 : 1)
+        .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: pressed)
         .disabled(!item.enabled)
         .opacity(item.enabled ? 1 : 0.38)
         .onHover { hovered = $0 }
+        .onDisappear { pressed = false }
     }
 }
 

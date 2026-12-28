@@ -31,6 +31,9 @@ struct ToolbarButton: View {
 
     @State private var hovered = false
     @State private var pressed = false
+    @State private var tapDrifting = false
+    @State private var tapDriftTask: Task<Void, Never>?
+    @State private var effectTask: Task<Void, Never>?
     @State private var shiftX: CGFloat = 0
     @State private var spinDegrees: Double = 0
     @State private var popScale: CGFloat = 1
@@ -76,7 +79,9 @@ struct ToolbarButton: View {
     }
 
     var body: some View {
-        let drifting = turnsOnHover && hovered && !still.reduceMotion && !still.noShapes && !still.performance
+        let engaged = (hovered || pressed) && isEnabled
+        let driftActive = turnsOnHover && (hovered || pressed || tapDrifting) && isEnabled && !still.noShapes
+        let drifting = driftActive && !still.reduceMotion && !still.performance
         Button {
             TouchTracker.shared.press {
                 triggerEffect()
@@ -85,7 +90,7 @@ struct ToolbarButton: View {
         } label: {
             ZStack {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !drifting && !drift.isMoving)) { timeline in
-                    let delta = drift.step(at: timeline.date, active: turnsOnHover && hovered, reduceMotion: still.reduceMotion)
+                    let delta = drift.step(at: timeline.date, active: driftActive, reduceMotion: still.reduceMotion)
                     let resolvedShape = still.noShapes ? "circle" : shape
                     MaterialShape(resolvedShape, angle: still.noShapes ? 0 : shapeAngle + delta)
                         .fill(backingColor)
@@ -95,7 +100,7 @@ struct ToolbarButton: View {
                             view.opacity(isEnabled ? 1 : 0.38)
                         }
                         .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still)) { view in
-                            view.scaleEffect(hovered && isEnabled ? 1 : 0.9)
+                            view.scaleEffect(engaged ? 1 : 0.9)
                         }
                 }
 
@@ -115,6 +120,14 @@ struct ToolbarButton: View {
         .offset(x: shiftX)
         .opacity(isEnabled ? 1 : 0.38)
         .onHover { hovered = $0 }
+        .onDisappear {
+            pressed = false
+            tapDrifting = false
+            tapDriftTask?.cancel()
+            tapDriftTask = nil
+            effectTask?.cancel()
+            effectTask = nil
+        }
         .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: pressed)
         .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: hovered)
         .accessibilityLabel(label)
@@ -123,14 +136,24 @@ struct ToolbarButton: View {
 
     private func triggerEffect() {
         guard !still.performance else { return }
+        if turnsOnHover && effect != .spin && !still.reduceMotion && !still.noShapes {
+            tapDriftTask?.cancel()
+            tapDrifting = true
+            tapDriftTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(320))
+                if !Task.isCancelled { tapDrifting = false }
+            }
+        }
         switch effect {
         case .nudgeLeft, .nudgeRight:
             let delta: CGFloat = effect == .nudgeLeft ? -6 : 6
+            effectTask?.cancel()
             withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.090)) {
                 shiftX = delta
             }
-            Task { @MainActor in
+            effectTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(90))
+                guard !Task.isCancelled else { return }
                 withAnimation(Motion.outBack(0.420, overshoot: 2.4)) {
                     shiftX = 0
                 }
@@ -140,11 +163,13 @@ struct ToolbarButton: View {
                 spinDegrees += 180
             }
         case .pop:
+            effectTask?.cancel()
             withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.100)) {
                 popScale = 1.22
             }
-            Task { @MainActor in
+            effectTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
                 withAnimation(Motion.outBack(0.420, overshoot: 2.6)) {
                     popScale = 1
                 }

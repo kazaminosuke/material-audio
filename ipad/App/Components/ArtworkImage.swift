@@ -37,9 +37,17 @@ struct ArtworkImage: View {
     @State private var boxSize: CGSize = CGSize(width: 64, height: 64)
     @State private var waveDrift = DriftClock(speed: 2 * .pi / 2.4, period: 2 * .pi)
     @State private var squiggleDrift = DriftClock(speed: 1, period: 2 * .pi)
+    @State private var trailingWaviness: CGFloat = 0
+    @State private var squiggleTrailing = false
+    @State private var coasting = false
+    @State private var waveTrailTask: Task<Void, Never>?
+    @State private var squiggleTrailTask: Task<Void, Never>?
+    @State private var coastTask: Task<Void, Never>?
 
     private static let wavelength: CGFloat = 22
     private static let maximumPixelSize = 2048
+    private static let trailMs = 280
+    private static let coastMs = 720
 
     init(
         _ url: String?,
@@ -85,7 +93,16 @@ struct ArtworkImage: View {
         return min(Self.maximumPixelSize, max(16, raw))
     }
 
+    private var motionAllowed: Bool {
+        !still.noShapes && !still.reduceMotion && !still.performance
+    }
+
     var body: some View {
+        let effectiveWaviness: CGFloat = still.noShapes
+            ? 0
+            : (abs(waviness) > 0.01 ? waviness : (motionAllowed ? trailingWaviness : 0))
+        let squiggleEffectiveActive = squiggleTurning || hovered || (squiggleTrailing && motionAllowed)
+
         GeometryReader { proxy in
             let size = proxy.size
             let minSide = min(size.width, size.height)
@@ -94,13 +111,14 @@ struct ArtworkImage: View {
             let squiggleAmplitude = max(1.4, squiggleThickness * 0.7)
             let squiggleMiddle = minSide / 2 - squiggleAmplitude - squiggleThickness / 2 - 0.75
             let squiggleWaves = max(8.0, (2 * .pi * Double(squiggleMiddle) / Double(8 * squiggleThickness)).rounded())
-            let turning = showsSquiggle && (squiggleFollowsPlayback
+            let turning = showsSquiggle && !still.reduceMotion && !still.performance && (squiggleFollowsPlayback
                 ? SpinClock.shared.moving
-                : (squiggleTurning || hovered) && !still.reduceMotion && !still.performance)
-            let effectiveWaviness: CGFloat = still.noShapes ? 0 : waviness
+                : squiggleEffectiveActive)
             let waving = !showsSquiggle && abs(effectiveWaviness) > 0.01 && !still.reduceMotion && !still.performance
+            let driftActive = (!showsSquiggle && waving) || (showsSquiggle && !squiggleFollowsPlayback && turning)
+            let paused = still.performance || still.reduceMotion || (!turning && !waving && !coasting)
 
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !turning && !waving && !waveDrift.isMoving && !squiggleDrift.isMoving)) { timeline in
+            TimelineView(.animation(paused: paused)) { timeline in
                 let wavePhase = waveDrift.step(at: timeline.date, active: abs(effectiveWaviness) > 0.01 && !still.noShapes, reduceMotion: still.reduceMotion)
                 let squigglePhase: Double = {
                     guard showsSquiggle else { return 0 }
@@ -108,7 +126,7 @@ struct ArtworkImage: View {
                         return (squiggleWaves * 0.1 * AmbientSpin.value(at: timeline.date)).truncatingRemainder(dividingBy: 2 * .pi)
                     }
                     squiggleDrift.speed = squiggleWaves * 0.075
-                    return squiggleDrift.step(at: timeline.date, active: squiggleTurning || hovered, reduceMotion: still.reduceMotion)
+                    return squiggleDrift.step(at: timeline.date, active: squiggleEffectiveActive, reduceMotion: still.reduceMotion)
                 }()
 
                 let effectiveRadius = circular ? minSide / 2 : radius
@@ -134,7 +152,8 @@ struct ArtworkImage: View {
                             phase: squigglePhase
                         )
                         .stroke(squiggleColor ?? colors.primary, style: StrokeStyle(lineWidth: squiggleThickness, lineCap: .round, lineJoin: .round))
-                    } else if abs(effectiveWaviness) > 0.01 {
+                    } else {
+                        let shape = RoundedRectangle(cornerRadius: effectiveRadius, style: .circular)
                         content
                             .clipShape(
                                 WavyPillShape(
@@ -144,12 +163,9 @@ struct ArtworkImage: View {
                                     cornerRadius: effectiveRadius
                                 )
                             )
-                    } else {
-                        let shape = RoundedRectangle(cornerRadius: effectiveRadius, style: .circular)
-                        content
-                            .clipShape(shape)
+                            .animation(Motion.animation(Motion.bounce(reduced: still.reduceMotion), still: still), value: effectiveWaviness)
                             .overlay {
-                                if border {
+                                if border && abs(effectiveWaviness) < 0.01 {
                                     shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
                                 }
                             }
@@ -159,8 +175,101 @@ struct ArtworkImage: View {
             }
             .onAppear { boxSize = size }
             .onChange(of: size) { _, next in boxSize = next }
+            .onChange(of: driftActive, initial: true) { wasActive, isActive in
+                if isActive {
+                    coastTask?.cancel()
+                    coastTask = nil
+                    coasting = true
+                } else if wasActive && motionAllowed {
+                    coastTask?.cancel()
+                    coasting = true
+                    coastTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(Self.coastMs))
+                        guard !Task.isCancelled else { return }
+                        coasting = false
+                        waveDrift.resetClock()
+                        squiggleDrift.resetClock()
+                    }
+                } else {
+                    coastTask?.cancel()
+                    coastTask = nil
+                    coasting = false
+                    waveDrift.resetClock()
+                    squiggleDrift.resetClock()
+                }
+            }
         }
         .onHover { hovered = $0 }
+        .onChange(of: waviness, initial: true) { oldValue, newValue in
+            if abs(newValue) > 0.01 {
+                waveTrailTask?.cancel()
+                waveTrailTask = nil
+                if motionAllowed { trailingWaviness = newValue }
+            } else if abs(oldValue) > 0.01 && motionAllowed {
+                waveTrailTask?.cancel()
+                trailingWaviness = oldValue
+                waveTrailTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(Self.trailMs))
+                    guard !Task.isCancelled else { return }
+                    trailingWaviness = 0
+                }
+            } else {
+                waveTrailTask?.cancel()
+                waveTrailTask = nil
+                trailingWaviness = 0
+            }
+        }
+        .onChange(of: squiggleTurning, initial: true) { wasTurning, isTurning in
+            if isTurning {
+                squiggleTrailTask?.cancel()
+                squiggleTrailTask = nil
+                if motionAllowed { squiggleTrailing = true }
+            } else if wasTurning && motionAllowed {
+                squiggleTrailTask?.cancel()
+                squiggleTrailing = true
+                squiggleTrailTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(Self.trailMs))
+                    guard !Task.isCancelled else { return }
+                    squiggleTrailing = false
+                }
+            } else {
+                squiggleTrailTask?.cancel()
+                squiggleTrailTask = nil
+                squiggleTrailing = false
+            }
+        }
+        .onChange(of: motionAllowed) { _, allowed in
+            if !allowed {
+                waveTrailTask?.cancel()
+                waveTrailTask = nil
+                squiggleTrailTask?.cancel()
+                squiggleTrailTask = nil
+                coastTask?.cancel()
+                coastTask = nil
+                trailingWaviness = 0
+                squiggleTrailing = false
+                coasting = false
+                waveDrift.resetClock()
+                squiggleDrift.resetClock()
+            } else {
+                if abs(waviness) > 0.01 { trailingWaviness = waviness }
+                if squiggleTurning { squiggleTrailing = true }
+            }
+        }
+        .onDisappear {
+            hovered = false
+            waveTrailTask?.cancel()
+            waveTrailTask = nil
+            squiggleTrailTask?.cancel()
+            squiggleTrailTask = nil
+            coastTask?.cancel()
+            coastTask = nil
+            trailingWaviness = 0
+            squiggleTrailing = false
+            coasting = false
+            waveDrift.resetClock()
+            squiggleDrift.resetClock()
+        }
         #if canImport(UIKit)
         .task(id: "\(normalizedURL)|\(decodePixels)") {
             await loadArtwork()
