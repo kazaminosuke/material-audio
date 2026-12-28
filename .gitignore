@@ -30,3 +30,6 @@ target/
 
 # the iPad app's fonts, fetched by ipad/fetch_fonts.py
 ipad/App/Fonts/
+
+# an old worktree and its builds (24 GB), left here by hand
+/dot-ipa-fixes/
