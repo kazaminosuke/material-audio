@@ -364,17 +364,6 @@ struct ImmersivePlayer: View {
                     swapPanel(next, remembers: true)
                 }
             }
-            .overlay(alignment: .top) {
-                if app.lyrics.loading {
-                    LoadingSpinner(
-                        size: 12,
-                        color: .white,
-                        trackColor: Color.white.opacity(0.16)
-                    )
-                    .offset(y: -14)
-                    .allowsHitTesting(false)
-                }
-            }
         }
         .padding(.horizontal, 24)
     }
