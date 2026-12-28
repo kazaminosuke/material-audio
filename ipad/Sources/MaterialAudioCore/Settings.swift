@@ -10,12 +10,14 @@ public enum AudioQuality: String, Codable, Sendable, CaseIterable {
     public var code: UInt32 { switch self { case .auto: 0; case .aac: 1; case .low: 2 } }
 }
 public enum ShuffleMode: String, Codable, Sendable, CaseIterable { case random, favourites, spread }
+public enum AutoplayMode: String, Codable, Sendable, CaseIterable { case radio, library }
 public enum ReplayGainMode: String, Codable, Sendable, CaseIterable { case auto, album, track }
 public enum SleepTimerFade: String, Codable, Sendable, CaseIterable { case none, finalSeconds, entire }
 public enum LyricsReading: String, Codable, Sendable, CaseIterable { case off, furigana, romaji }
 public enum LyricsTimingMode: String, Codable, Sendable, CaseIterable { case off, visible, always }
 public enum LyricsTimingScope: String, Codable, Sendable, CaseIterable { case untimedOnly, includeLineTiming }
 public enum LyricsTimingPlace: String, Codable, Sendable, CaseIterable { case automatic, device, pc }
+public enum PlayerBarControlsSide: String, Codable, Sendable, CaseIterable { case left, right }
 
 /// What the person has chosen, under the names the PC app gives the same
 /// choices (src/app/Settings.h). A change is saved at once; a value that is
@@ -23,12 +25,18 @@ public enum LyricsTimingPlace: String, Codable, Sendable, CaseIterable { case au
 @MainActor
 @Observable
 public final class Settings {
-    /// in the order the PC asks them
-    public static let lyricsProviders = [
-        "lyricsplus", "amll", "petitlyrics", "kugou", "netease", "lrclib", "qqmusic", "vocadb", "paxsenix",
-        "binilyrics", "lrcred", "betterlyrics", "unison", "youtube_captions", "followlyrics",
+    /// High-accuracy word/line-synced sources first, plain/auxiliary sources last,
+    /// in the same order the PC asks them. All 17 core alternative providers are enabled
+    /// by default; optional web scrapers sit at the tail and remain off by default.
+    public static let usualLyricsProviders = [
+        "lyricsplus", "amll", "betterlyrics", "portato", "paxsenix", "petitlyrics", "qqmusic", "netease",
+        "kugou", "lrclib", "lrcred", "binilyrics", "unison", "vocadb", "mytyping", "youtube_captions",
+        "followlyrics",
     ]
-    public static let usualLyricsProviders = Array(lyricsProviders.prefix(8))
+    public static let lyricsProviders = usualLyricsProviders + [
+        "genius", "utaten", "utanet", "jlyric",
+    ]
+    private static let lyricsSourcesVersion = 4
 
 
     // MARK: Appearance
@@ -70,6 +78,7 @@ public final class Settings {
     }
     /// "artwork", "lyrics", "queue", "sleep" or "audio".
     public var immersivePlayerPanel: String = "lyrics" { didSet { keep("immersivePlayerPanel", immersivePlayerPanel) } }
+    public var playerBarControlsSide: PlayerBarControlsSide = .left { didSet { keep("playerBarControlsSide", playerBarControlsSide) } }
 
     // MARK: Playback and sound
     public var volume: Double = 1 {
@@ -78,6 +87,7 @@ public final class Settings {
     public var youtubeAudioQuality: AudioQuality = .auto { didSet { keep("youtubeAudioQuality", youtubeAudioQuality) } }
     /// The PC starts with this off; the iPad app always kept the queue going.
     public var youtubeAutoplay: Bool = true { didSet { keep("youtubeAutoplay", youtubeAutoplay) } }
+    public var youtubeAutoplayMode: AutoplayMode = .radio { didSet { keep("youtubeAutoplayMode", youtubeAutoplayMode) } }
     public var shuffleMode: ShuffleMode = .random { didSet { keep("shuffleMode", shuffleMode) } }
     public var resumeLongSongs: Bool = true { didSet { keep("resumeLongSongs", resumeLongSongs) } }
     public var skipSilence: Bool = false { didSet { keep("skipSilence", skipSilence) } }
@@ -111,6 +121,9 @@ public final class Settings {
         didSet { keep("lyricsGlobalOffsetMs", lyricsGlobalOffsetMs, in: -2000 ... 2000) { lyricsGlobalOffsetMs = $0 } }
     }
     public var lyricsReading: LyricsReading = .off { didSet { keep("lyricsReading", lyricsReading) } }
+    public var lyricsTranslation: Bool = false { didSet { keep("lyricsTranslation", lyricsTranslation) } }
+    /// "" follows the app/iPad language; otherwise one of LyricsTools.languages codes.
+    public var lyricsTranslationLanguage: String = "" { didSet { keep("lyricsTranslationLanguage", lyricsTranslationLanguage) } }
     /// The PC starts with this off; the iPad app always looked further.
     public var externalLyricsEnabled: Bool = true { didSet { keep("externalLyricsEnabled", externalLyricsEnabled) } }
     public var externalLyricsForFiles: Bool = false { didSet { keep("externalLyricsForFiles", externalLyricsForFiles) } }
@@ -139,6 +152,17 @@ public final class Settings {
     public var historyPausedUntil: Double = 0 { didSet { keep("historyPausedUntil", historyPausedUntil) } }
     public var artistInfo: Bool = false { didSet { keep("artistInfo", artistInfo) } }
     public var artistInfoAsked: Bool = false { didSet { keep("artistInfoAsked", artistInfoAsked) } }
+    public var artistLogos: Bool = true { didSet { keep("artistLogos", artistLogos) } }
+    public var fanartTvApiKey: String = "" {
+        didSet {
+            let cleaned = String(fanartTvApiKey.trimmingCharacters(in: .whitespacesAndNewlines).prefix(256))
+            if cleaned != fanartTvApiKey {
+                fanartTvApiKey = cleaned
+                return
+            }
+            keep("fanartTvApiKey", fanartTvApiKey)
+        }
+    }
 
     @ObservationIgnored private var stored: [String: Any]
     @ObservationIgnored private let url: URL
@@ -146,10 +170,14 @@ public final class Settings {
 
     public init(directory: URL) {
         url = directory.appendingPathComponent("settings.json")
+        let existed = FileManager.default.fileExists(atPath: url.path)
         stored = (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
         adoptOldNames()
+        let migratedSources = adoptNewLyricsSources()
         for choice in Self.choices { choice.read(self) }
         externalLyricsOrder = Self.completed(externalLyricsOrder)
+        externalLyricsEnabledProviders = Self.sanitizedProviders(externalLyricsEnabledProviders)
+        if existed && migratedSources { persistStored() }
         loading = false
     }
 
@@ -157,6 +185,12 @@ public final class Settings {
     static func completed(_ order: [String]) -> [String] {
         var seen = Set<String>()
         return (order + lyricsProviders).filter { lyricsProviders.contains($0) && seen.insert($0).inserted }
+    }
+
+    /// Known providers once, preserving order and dropping unknown IDs.
+    static func sanitizedProviders(_ providers: [String]) -> [String] {
+        var seen = Set<String>()
+        return providers.filter { lyricsProviders.contains($0) && seen.insert($0).inserted }
     }
 
     public var anyVisualizerEnabled: Bool {
@@ -236,9 +270,11 @@ public final class Settings {
         choice("backdropBlur", \.backdropBlur),
         choice("backdropReactivity", \.backdropReactivity),
         choice("immersivePlayerPanel", \.immersivePlayerPanel),
+        choice("playerBarControlsSide", \.playerBarControlsSide),
         choice("volume", \.volume),
         choice("youtubeAudioQuality", \.youtubeAudioQuality),
         choice("youtubeAutoplay", \.youtubeAutoplay),
+        choice("youtubeAutoplayMode", \.youtubeAutoplayMode),
         choice("shuffleMode", \.shuffleMode),
         choice("resumeLongSongs", \.resumeLongSongs),
         choice("skipSilence", \.skipSilence),
@@ -258,6 +294,8 @@ public final class Settings {
         choice("lyricsTextScale", \.lyricsTextScale),
         choice("lyricsGlobalOffsetMs", \.lyricsGlobalOffsetMs),
         choice("lyricsReading", \.lyricsReading),
+        choice("lyricsTranslation", \.lyricsTranslation),
+        choice("lyricsTranslationLanguage", \.lyricsTranslationLanguage),
         choice("externalLyricsEnabled", \.externalLyricsEnabled),
         choice("externalLyricsForFiles", \.externalLyricsForFiles),
         choice("externalLyricsOrder", \.externalLyricsOrder),
@@ -274,6 +312,8 @@ public final class Settings {
         choice("historyPausedUntil", \.historyPausedUntil, isState: true),
         choice("artistInfo", \.artistInfo),
         choice("artistInfoAsked", \.artistInfoAsked, isState: true),
+        choice("artistLogos", \.artistLogos),
+        choice("fanartTvApiKey", \.fanartTvApiKey),
     ]
 
     /// Everything as in a new app. What is no choice of its own, such as the
@@ -297,19 +337,58 @@ public final class Settings {
         min(max(value, range.lowerBound), range.upperBound)
     }
 
-    private func keep<Value>(_ name: String, _ value: Value) {
-        guard !loading else { return }
-        stored[name] = (value as? any RawRepresentable<String>)?.rawValue ?? value
+    private func persistStored() {
         guard JSONSerialization.isValidJSONObject(stored),
               let data = try? JSONSerialization.data(withJSONObject: stored, options: [.sortedKeys]) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
     }
 
+    private func keep<Value>(_ name: String, _ value: Value) {
+        guard !loading else { return }
+        stored[name] = (value as? any RawRepresentable<String>)?.rawValue ?? value
+        if name == "externalLyricsOrder" || name == "externalLyricsEnabledProviders" {
+            stored["externalLyricsSources"] = Self.lyricsSourcesVersion
+        }
+        persistStored()
+    }
+
     /// A value out of range is put back into it, which comes here once more.
     private func keep<Value: Comparable>(_ name: String, _ value: Value, in range: ClosedRange<Value>,
                                          correct: (Value) -> Void) {
         if range.contains(value) { keep(name, value) } else { correct(clamped(value, to: range)) }
+    }
+
+    /// Migrates saved default provider lists from earlier releases to the current
+    /// all-enabled priority order once, while preserving custom order and opt-outs.
+    private func adoptNewLyricsSources() -> Bool {
+        let currentVersion = (stored["externalLyricsSources"] as? NSNumber)?.intValue ?? 0
+        guard currentVersion < Self.lyricsSourcesVersion else { return false }
+        let hasOrder = stored["externalLyricsOrder"] is [String]
+        let hasEnabled = stored["externalLyricsEnabledProviders"] is [String]
+        guard hasOrder || hasEnabled else { return false }
+
+        if currentVersion < 3 {
+            let v1 = ["petitlyrics", "lyricsplus", "lrclib", "netease", "qqmusic", "kugou"]
+            let v2 = ["lyricsplus", "amll", "petitlyrics", "kugou", "netease", "lrclib", "qqmusic", "vocadb"]
+            let now = Self.usualLyricsProviders
+
+            if var order = stored["externalLyricsOrder"] as? [String],
+               (order.count >= v1.count && Array(order.prefix(v1.count)) == v1)
+                || (order.count >= v2.count && Array(order.prefix(v2.count)) == v2) {
+                order.removeAll { now.contains($0) }
+                stored["externalLyricsOrder"] = now + order
+            }
+            if var enabled = stored["externalLyricsEnabledProviders"] as? [String],
+               v1.allSatisfy({ enabled.contains($0) }) || v2.allSatisfy({ enabled.contains($0) }) {
+                for id in now where !enabled.contains(id) {
+                    enabled.append(id)
+                }
+                stored["externalLyricsEnabledProviders"] = enabled
+            }
+        }
+        stored["externalLyricsSources"] = Self.lyricsSourcesVersion
+        return true
     }
 
     /// The names of the app before it followed the PC's.

@@ -7,12 +7,13 @@ import Observation
 @Observable
 public final class Library {
     private enum PageKey: Hashable {
-        case likedSongs, savedSongs, history, localTracks, localFiles
+        case likedSongs, savedSongs, history, localTracks, localFiles, podcasts
         case playlist(String)
         case album(String)
         case artist(String)
         case artistSongs(String)
         case artistVideos(String)
+        case podcast(String)
         case other(Page)
 
         init(_ page: Page) {
@@ -22,11 +23,13 @@ public final class Library {
             case .history: self = .history
             case .localTracks: self = .localTracks
             case .localFiles: self = .localFiles
+            case .podcasts: self = .podcasts
             case let .playlist(c): self = .playlist(c.id)
             case let .album(c): self = .album(c.id)
             case let .artist(c): self = .artist(c.id)
             case let .artistSongs(c): self = .artistSongs(c.id)
             case let .artistVideos(c): self = .artistVideos(c.id)
+            case let .podcast(c): self = .podcast(c.id)
             default: self = .other(page)
             }
         }
@@ -57,6 +60,14 @@ public final class Library {
     public private(set) var loadingLibraryAlbums = false
     public private(set) var loadingLibraryArtists = false
 
+    // MARK: Podcasts
+    public private(set) var podcastShows: [Card] = []
+    public private(set) var podcastEpisodes: [Track] = []
+    public private(set) var libraryPodcasts: [Card] = []
+    public private(set) var loadingPodcasts = false
+    public private(set) var loadingMorePodcasts = false
+    public var podcastsHasMore: Bool { podcastsContinuation != nil }
+
     /// Set on successful `save(_ draft:)` so editors/pages can navigate to the created/updated playlist.
     public private(set) var lastSavedPlaylist: Card?
     public private(set) var savedSongTotal = -1
@@ -77,6 +88,8 @@ public final class Library {
 
     private var homeContinuation: String?
     @ObservationIgnored private var homeLoaded = false
+    private var podcastsContinuation: String?
+    @ObservationIgnored private var podcastsLoaded = false
     private var pinnedIDs: [String] = []
     @ObservationIgnored private var collections: [PageKey: CollectionModel] = [:]
     @ObservationIgnored private var knownTracks: [String: Track] = [:]
@@ -91,6 +104,8 @@ public final class Library {
     @ObservationIgnored private var accountGeneration = 0
     @ObservationIgnored private var homeTask: Task<Void, Never>?
     @ObservationIgnored private var collectionsTask: Task<Void, Never>?
+    @ObservationIgnored private var podcastsTask: Task<Void, Never>?
+    @ObservationIgnored private var libraryPodcastsTask: Task<Void, Never>?
     @ObservationIgnored private var actionTasks: [Task<Void, Never>] = []
 
     public init(catalog: any CatalogService, localFiles: LocalFiles, smartPlaylists: SmartPlaylists,
@@ -107,6 +122,8 @@ public final class Library {
     deinit {
         homeTask?.cancel()
         collectionsTask?.cancel()
+        podcastsTask?.cancel()
+        libraryPodcastsTask?.cancel()
         for task in actionTasks { task.cancel() }
     }
 
@@ -120,6 +137,8 @@ public final class Library {
         accountGeneration += 1
         homeTask?.cancel()
         collectionsTask?.cancel()
+        podcastsTask?.cancel()
+        libraryPodcastsTask?.cancel()
         for task in actionTasks { task.cancel() }
         actionTasks.removeAll()
         pendingLiked.removeAll()
@@ -130,6 +149,7 @@ public final class Library {
             accountPlaylists = []
             libraryAlbums = []
             libraryArtists = []
+            libraryPodcasts = []
             likedIDs = []
             dislikedIDs = []
             savedIDs = []
@@ -137,6 +157,10 @@ public final class Library {
             loadingPlaylists = false
             loadingLibraryAlbums = false
             loadingLibraryArtists = false
+            loadingPodcasts = false
+            loadingMorePodcasts = false
+            podcastsContinuation = nil
+            podcastsLoaded = false
             ratingVersion += 1
             applyHomeShelves([], append: false)
             homeLoaded = false
@@ -146,11 +170,12 @@ public final class Library {
         } else {
             refreshHome()
             refreshCollections()
+            if podcastsLoaded { refreshPodcasts() }
             for (key, model) in collections {
                 switch key {
                 case .savedSongs, .likedSongs, .history:
                     model.reload()
-                case .playlist, .album, .artist, .artistSongs, .artistVideos:
+                case .playlist, .album, .artist, .artistSongs, .artistVideos, .podcast:
                     model.reload()
                 default:
                     break
@@ -193,6 +218,44 @@ public final class Library {
         homeTask = Task { [weak self] in
             await self?.fetchHome(continuation: cursor, generation: gen)
         }
+    }
+
+    // MARK: - Podcasts Hub
+
+    public func loadPodcastsIfNeeded() {
+        if !podcastsLoaded && !loadingPodcasts { refreshPodcasts() }
+    }
+
+    public func refreshPodcasts() {
+        podcastsTask?.cancel()
+        libraryPodcastsTask?.cancel()
+        loadingPodcasts = true
+        loadingMorePodcasts = false
+        podcastsContinuation = nil
+        let gen = accountGeneration
+        podcastsTask = Task { [weak self] in
+            await self?.fetchPodcasts(continuation: nil, generation: gen)
+        }
+        if signedIn {
+            libraryPodcastsTask = Task { [weak self] in
+                await self?.fetchLibraryPodcasts(generation: gen)
+            }
+        } else {
+            libraryPodcasts = []
+        }
+    }
+
+    public func loadMorePodcasts() {
+        guard !loadingPodcasts, !loadingMorePodcasts, let cursor = podcastsContinuation else { return }
+        loadingMorePodcasts = true
+        let gen = accountGeneration
+        podcastsTask = Task { [weak self] in
+            await self?.fetchPodcasts(continuation: cursor, generation: gen)
+        }
+    }
+
+    public func isPodcastSaved(_ id: String) -> Bool {
+        libraryPodcasts.contains { $0.id == id }
     }
 
     // MARK: - Library Collections
@@ -516,6 +579,165 @@ public final class Library {
         }
     }
 
+    // MARK: - M3U / M3U8 Import & Export
+
+    /// Imports an `.m3u` / `.m3u8` file into a new playlist, matching local paths
+    /// strictly against already-indexed `LocalFiles` tracks without touching files
+    /// outside configured library roots.
+    public func importM3uPlaylist(from url: URL, localOnly: Bool = false) async -> M3uImportOutcome {
+        let doc = M3uPlaylist.parseFile(at: url)
+        if let error = doc.error {
+            return M3uImportOutcome(error: error)
+        }
+        guard !doc.entries.isEmpty else {
+            return M3uImportOutcome(error: tr("The playlist file is empty."))
+        }
+
+        let baseDir = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        let matched = M3uPlaylist.match(
+            entries: doc.entries,
+            indexedLocalTracks: localFiles.allSongs,
+            localURL: { localFiles.url(of: $0) },
+            baseDirectory: baseDir
+        )
+
+        let playlistName = doc.playlistName.isEmpty ? tr("Imported Playlist") : doc.playlistName
+        let total = doc.entries.count
+
+        // Signed-in YouTube-only playlist import (when not scoped to Local Files).
+        if !localOnly && signedIn && matched.localTracks.isEmpty && !matched.youtubeEntries.isEmpty {
+            let gen = accountGeneration
+            do {
+                let createdOutcome = try await catalog.performAction(
+                    .createYouTubePlaylist(title: playlistName, description: "", visibility: .private)
+                )
+                guard accountGeneration == gen else {
+                    return M3uImportOutcome(playlistName: playlistName, error: tr("Could not import the playlist."))
+                }
+                guard let newID = createdOutcome.playlistID, !newID.isEmpty else {
+                    return M3uImportOutcome(unmatchedCount: total, totalCount: total,
+                                            playlistName: playlistName, error: tr("Could not create the playlist."))
+                }
+                var added = 0
+                var firstArtwork: String?
+                for entry in matched.youtubeEntries {
+                    do {
+                        _ = try await catalog.performAction(.addToPlaylist(id: newID, videoID: entry.target))
+                        guard accountGeneration == gen else {
+                            return M3uImportOutcome(playlistName: playlistName, error: tr("Could not import the playlist."))
+                        }
+                        added += 1
+                        if firstArtwork == nil, let known = track(entry.target) {
+                            firstArtwork = known.artworkURL
+                        }
+                    } catch {
+                        // Counted as unmatched below.
+                    }
+                }
+                let card = Card(
+                    kind: .playlist, id: newID, title: playlistName, detail: "",
+                    artworkURL: firstArtwork, owned: true, description: "",
+                    songCount: added, visibility: .private
+                )
+                accountPlaylists.removeAll { $0.id == newID }
+                accountPlaylists.insert(card, at: 0)
+                lastSavedPlaylist = card
+                rebuildPlaylists()
+                let unmatched = max(0, total - added)
+                return M3uImportOutcome(
+                    playlist: card, importedCount: added, unmatchedCount: unmatched,
+                    totalCount: total, playlistName: card.title
+                )
+            } catch {
+                return M3uImportOutcome(unmatchedCount: total, totalCount: total,
+                                        playlistName: playlistName, error: tr("Could not create the playlist."))
+            }
+        }
+
+        // Local playlist import (local tracks only when `localOnly`, or local + YouTube in order otherwise).
+        var tracksToSave: [Track] = []
+        var seenIDs = Set<String>()
+        var unimportedEntries = matched.unmatchedCount
+        for item in matched.orderedMatches {
+            switch item {
+            case let .local(t):
+                if seenIDs.insert(t.id).inserted {
+                    tracksToSave.append(t)
+                }
+            case let .youtube(entry):
+                if localOnly {
+                    unimportedEntries += 1
+                } else {
+                    let resolved = track(entry.target) ?? Track(
+                        id: entry.target,
+                        title: entry.title.isEmpty ? entry.target : entry.title,
+                        artist: entry.artist,
+                        durationMs: entry.durationMs,
+                        source: .youtube(entry.target)
+                    )
+                    if seenIDs.insert(resolved.id).inserted {
+                        tracksToSave.append(resolved)
+                    }
+                }
+            case .spotify:
+                unimportedEntries += 1
+            }
+        }
+
+        guard let first = tracksToSave.first else {
+            return M3uImportOutcome(
+                unmatchedCount: total, totalCount: total, playlistName: playlistName,
+                error: tr("No matching tracks were found in this playlist.")
+            )
+        }
+
+        guard let created = localFiles.createPlaylist(name: playlistName, description: "", coverJPEG: nil, first: first) else {
+            return M3uImportOutcome(
+                unmatchedCount: total, totalCount: total, playlistName: playlistName,
+                error: tr("Could not create the playlist.")
+            )
+        }
+        if tracksToSave.count > 1 {
+            _ = localFiles.addSongs(Array(tracksToSave.dropFirst()), to: created.id)
+        }
+        let finalCard = localFiles.playlist(created.id) ?? created
+        lastSavedPlaylist = finalCard
+        rebuildPlaylists()
+        collections[.playlist(finalCard.id)]?.syncFromLocalFiles()
+
+        let imported = localFiles.songs(of: finalCard.id).count
+        return M3uImportOutcome(
+            playlist: finalCard, importedCount: imported, unmatchedCount: unimportedEntries,
+            totalCount: total, playlistName: finalCard.title
+        )
+    }
+
+    /// Exports a playlist as UTF-8 `.m3u8` and returns the written file URL, or `nil` on failure.
+    public func exportM3u8(for card: Card, songs providedSongs: [Track]? = nil, directory: URL? = nil) -> URL? {
+        guard card.kind == .playlist, !card.id.isEmpty else { return nil }
+        let resolvedSongs: [Track]
+        if let providedSongs, !providedSongs.isEmpty {
+            resolvedSongs = providedSongs
+        } else if card.isLocal {
+            resolvedSongs = localFiles.songs(of: card.id)
+        } else if card.isSmart {
+            resolvedSongs = smartPlaylists.songs(card.id)
+        } else {
+            resolvedSongs = collections[.playlist(card.id)]?.songs ?? []
+        }
+        guard !resolvedSongs.isEmpty else { return nil }
+
+        let dir = directory ?? FileManager.default.temporaryDirectory
+        let destination = dir.appendingPathComponent(M3uPlaylist.suggestedFilename(for: card.title))
+        let result = M3uPlaylist.writeM3u8(
+            to: destination,
+            playlistName: card.title,
+            tracks: resolvedSongs,
+            localURL: { localFiles.url(of: $0) }
+        )
+        return result.ok ? destination : nil
+    }
+
     // MARK: - Lookup & Share Links
 
     public func track(_ id: String) -> Track? {
@@ -523,6 +745,7 @@ public final class Library {
         if let remembered = knownTracks[id] { return remembered }
         if let rec = recommendedSongs.first(where: { $0.id == id }) { return rec }
         if let recent = recentlyPlayed.first(where: { $0.id == id }) { return recent }
+        if let ep = podcastEpisodes.first(where: { $0.id == id }) { return ep }
         for model in collections.values {
             if let found = model.songs.first(where: { $0.id == id }) { return found }
         }
@@ -565,6 +788,11 @@ public final class Library {
 
     public func waitForCollections() async {
         if let task = collectionsTask { await task.value }
+    }
+
+    public func waitForPodcasts() async {
+        if let task = podcastsTask { await task.value }
+        if let task = libraryPodcastsTask { await task.value }
     }
 
     public func waitForActions() async {
@@ -640,6 +868,16 @@ public final class Library {
         }
     }
 
+    func applyPodcastSaved(_ card: Card, saved: Bool) {
+        if saved {
+            if !libraryPodcasts.contains(where: { $0.id == card.id }) {
+                libraryPodcasts.insert(card, at: 0)
+            }
+        } else {
+            libraryPodcasts.removeAll { $0.id == card.id }
+        }
+    }
+
     func cachedArtistSongsPlaylistID(for artistID: String) -> String? {
         collections[.artist(artistID)]?.cachedSongsPlaylistID
     }
@@ -703,6 +941,8 @@ public final class Library {
                         if seenAlbums.insert(card.id).inserted { newAlbums.append(card) }
                     case .artist:
                         if seenArtists.insert(card.id).inserted { newArtists.append(card) }
+                    case .podcast:
+                        break
                     }
                 }
             }
@@ -735,9 +975,14 @@ public final class Library {
         async let artistsResult: Result<[Card], Error> = {
             do { return .success(try await self.loadAllLibrary(.artists)) } catch { return .failure(error) }
         }()
+        async let podcastsResult: [Card]? = try? await self.loadAllLibraryPodcasts()
 
-        let (pRes, alRes, arRes) = await (playlistsResult, albumsResult, artistsResult)
+        let (pRes, alRes, arRes, podRes) = await (playlistsResult, albumsResult, artistsResult, podcastsResult)
         guard !Task.isCancelled, accountGeneration == generation else { return }
+
+        if let loadedPodcasts = podRes, !loadedPodcasts.isEmpty {
+            libraryPodcasts = loadedPodcasts
+        }
 
         if case let .success(loadedPlaylists) = pRes {
             accountPlaylists = loadedPlaylists
@@ -780,6 +1025,65 @@ public final class Library {
             cursor = next
         }
         return collected
+    }
+
+    private func loadAllLibraryPodcasts() async throws -> [Card] {
+        var collected: [Card] = []
+        var seen = Set<String>()
+        var cursor: String?
+        for _ in 0..<25 {
+            let page = try await catalog.libraryPodcasts(continuation: cursor)
+            for card in page.cards where seen.insert(card.id).inserted {
+                collected.append(card)
+            }
+            guard let next = page.continuation, next != cursor else { break }
+            cursor = next
+        }
+        return collected
+    }
+
+    private func fetchPodcasts(continuation cursor: String?, generation: Int) async {
+        let more = cursor != nil
+        do {
+            let page = try await catalog.podcasts(continuation: cursor)
+            guard !Task.isCancelled, accountGeneration == generation else { return }
+            let next = page.continuation
+            podcastsContinuation = (next != nil && next != cursor) ? next : nil
+            if more {
+                var seenShows = Set(podcastShows.map(\.id))
+                var shows = podcastShows
+                for show in page.shows where seenShows.insert(show.id).inserted {
+                    shows.append(show)
+                }
+                podcastShows = shows
+
+                var seenEps = Set(podcastEpisodes.map(\.id))
+                var eps = podcastEpisodes
+                for ep in page.episodes where seenEps.insert(ep.id).inserted {
+                    eps.append(ep)
+                }
+                podcastEpisodes = eps
+            } else {
+                podcastShows = page.shows
+                podcastEpisodes = page.episodes
+            }
+            rememberTracks(page.episodes)
+            syncRatings(from: page.episodes)
+            loadingPodcasts = false
+            loadingMorePodcasts = false
+            podcastsLoaded = true
+        } catch {
+            guard !Task.isCancelled, accountGeneration == generation else { return }
+            loadingPodcasts = false
+            loadingMorePodcasts = false
+            if !more { errors.show(tr("Could not load podcasts.")) }
+        }
+    }
+
+    private func fetchLibraryPodcasts(generation: Int) async {
+        guard let loaded = try? await loadAllLibraryPodcasts(),
+              !Task.isCancelled, accountGeneration == generation else { return }
+        libraryPodcasts = loaded
     }
 
     private func runRatingToggle(track: Track, videoID: String, kind: RatingChange, target: Bool) {

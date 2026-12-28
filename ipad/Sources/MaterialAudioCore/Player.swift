@@ -82,6 +82,33 @@ public struct Listen: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Sources for `.library` autoplay mode: home picks, liked/saved songs,
+/// play history, and disliked track IDs to exclude.
+public struct AutoplayLibrarySnapshot: Sendable {
+    public var recommendedSongs: [Track]
+    public var likedSongs: [Track]
+    public var savedSongs: [Track]
+    public var recentHistory: [Track]
+    public var dislikedIDs: Set<String>
+    public var historyPaused: Bool
+
+    public init(
+        recommendedSongs: [Track] = [],
+        likedSongs: [Track] = [],
+        savedSongs: [Track] = [],
+        recentHistory: [Track] = [],
+        dislikedIDs: Set<String> = [],
+        historyPaused: Bool = false
+    ) {
+        self.recommendedSongs = recommendedSongs
+        self.likedSongs = likedSongs
+        self.savedSongs = savedSongs
+        self.recentHistory = recentHistory
+        self.dislikedIDs = dislikedIDs
+        self.historyPaused = historyPaused
+    }
+}
+
 /// One audio output.
 @MainActor
 public protocol PlaybackEngine: AnyObject {
@@ -166,11 +193,25 @@ public final class Player {
     public var autoplay = true {
         didSet {
             guard autoplay != oldValue else { return }
-            if !autoplay { queue.discardAutoplay() }
+            if !autoplay {
+                cancelAndResetAutoplay()
+                queue.discardAutoplay()
+            }
+            changed()
+        }
+    }
+    /// How autoplay chooses what plays next: related-track radio or library/picks shuffle.
+    public var autoplayMode: AutoplayMode = .radio {
+        didSet {
+            guard autoplayMode != oldValue else { return }
+            cancelAndResetAutoplay()
+            queue.discardAutoplay()
             changed()
         }
     }
     public let sleepTimer: SleepTimer
+
+    public typealias RadioPageProvider = @Sendable (Track, String?) async throws -> (tracks: [Track], continuation: String?)
 
     /// Seconds waited before each new try at a song the network cut off.
     static let retryDelays = [2, 4, 8, 16]
@@ -184,6 +225,11 @@ public final class Player {
     private static let maxLongSongEntries = 100
     /// kMostSkippedInARow in src/playback/PlaybackController.cpp
     private static let mostSkippedInARow = 20
+    private static let autoplayRadioMaxEmptyPages = 3
+    private static let autoplayLibraryBatchSize = 6
+    private static let autoplayLibraryMaxReplenishPages = 2
+    private static let autoplayLibraryMaxPoolSize = 256
+    private static let autoplayLibraryMaxRecent = 48
 
     private var crossfadeOverride: Int?
     private var metadataVersion = 0
@@ -191,6 +237,7 @@ public final class Player {
 
     @ObservationIgnored private let engine: PlaybackEngine
     @ObservationIgnored private let radioProvider: @Sendable (Track, Set<String>) async throws -> [Track]
+    @ObservationIgnored private let radioPageProvider: RadioPageProvider?
     @ObservationIgnored private let settings: Settings?
     @ObservationIgnored private let longSongsURL: URL?
     @ObservationIgnored private let now: () -> Date
@@ -198,6 +245,9 @@ public final class Player {
     /// Every song the queue may name.
     @ObservationIgnored private var known: [String: Track] = [:]
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var autoplaySession = 0
+    @ObservationIgnored private var radioState = RadioAutoplayState()
+    @ObservationIgnored private var libraryAutoplayState = LibraryAutoplayState()
     @ObservationIgnored private(set) var playSerial = 0
     @ObservationIgnored private var loaded = false
     /// Played to its end while paused: the next one is due.
@@ -235,6 +285,25 @@ public final class Player {
     @ObservationIgnored public var onListen: ((Listen) -> Void)?
     @ObservationIgnored public var playStatsProvider: (() -> [String: TrackPlayStats])?
     @ObservationIgnored public var onLongSongResumed: ((Int) -> Void)?
+    @ObservationIgnored public var autoplayLibrarySnapshot: (@MainActor () -> AutoplayLibrarySnapshot)?
+    @ObservationIgnored public var autoplayLibraryReplenish: (@MainActor (Set<String>) async throws -> (sourceKey: String, tracks: [Track])?)?
+    @ObservationIgnored public var isDisliked: (@MainActor (Track) -> Bool)?
+
+    private struct RadioAutoplayState {
+        var seed: Track?
+        var continuation: String?
+        var usedCursors: Set<String> = []
+        var seenTrackIDs: Set<String> = []
+        var exhausted = false
+        var consecutiveFailures = 0
+    }
+
+    private struct LibraryAutoplayState {
+        var pool: [Track] = []
+        var recentIDs: [String] = []
+        var triedSources: Set<String> = []
+        var consecutiveFailures = 0
+    }
 
     private struct LongSongEntry: Codable {
         var positionMs: Int
@@ -256,6 +325,7 @@ public final class Player {
     public init(
         engine: PlaybackEngine,
         radio: @escaping @Sendable (Track, Set<String>) async throws -> [Track] = { _, _ in [] },
+        radioPage: RadioPageProvider? = nil,
         settings: Settings? = nil,
         directory: URL? = nil,
         queue: PlayQueue = PlayQueue(),
@@ -265,6 +335,7 @@ public final class Player {
     ) {
         self.engine = engine
         self.radioProvider = radio
+        self.radioPageProvider = radioPage
         self.settings = settings
         self.longSongsURL = directory?.appendingPathComponent("long-songs.json")
         self.queue = queue
@@ -277,6 +348,7 @@ public final class Player {
             self.volume = initial
             self.volumeBeforeMute = initial > 0.01 ? initial : 0.75
             self.autoplay = settings.youtubeAutoplay
+            self.autoplayMode = settings.youtubeAutoplayMode
         }
         loadLongSongPositions()
         wireSleepTimer()
@@ -298,6 +370,7 @@ public final class Player {
         self.init(
             engine: engine,
             radio: { track, excluding in try await catalog.radio(after: track, excluding: excluding) },
+            radioPage: { track, continuation in try await catalog.radioPage(after: track, continuation: continuation) },
             settings: settings,
             directory: directory,
             queue: queue,
@@ -467,6 +540,7 @@ public final class Player {
     public func syncSettings() {
         guard let settings else { return }
         if autoplay != settings.youtubeAutoplay { autoplay = settings.youtubeAutoplay }
+        if autoplayMode != settings.youtubeAutoplayMode { autoplayMode = settings.youtubeAutoplayMode }
         engine.qualityChanged(settings.youtubeAudioQuality)
         engine.setVolumeNormalization(settings.normalizeVolume)
         engine.setAutomix(settings.automix)
@@ -479,6 +553,7 @@ public final class Player {
         guard let settings else { return }
         withObservationTracking {
             _ = settings.youtubeAutoplay
+            _ = settings.youtubeAutoplayMode
             _ = settings.youtubeAudioQuality
             _ = settings.normalizeVolume
             _ = settings.automix
@@ -520,6 +595,7 @@ public final class Player {
 
     public func play(_ tracks: [Track], at index: Int = 0, shuffle: Bool? = nil, from context: PlayContext? = nil) {
         guard !tracks.isEmpty else { return }
+        cancelAndResetAutoplay()
         remember(tracks)
         failures = 0
         setPlayingCollection(context)
@@ -563,6 +639,7 @@ public final class Player {
             if !playing { resume() }
             return
         }
+        cancelAndResetAutoplay()
         remember([track])
         failures = 0
         setPlayingCollection(nil)
@@ -586,6 +663,7 @@ public final class Player {
     /// Developer mode helper: enters an indefinite loading state so visualizer
     /// loading animations can be inspected (`AboutPage.qml`).
     public func playLoadingTest() {
+        cancelAndResetAutoplay()
         finishListenStretch()
         abandon(stopEngine: true)
         clearLoop()
@@ -640,6 +718,7 @@ public final class Player {
         crossfadeClearTask = nil
 
         guard let item = queue.current, let track = known[item.trackID] else {
+            cancelAndResetAutoplay()
             current = nil
             positionMs = 0
             durationMs = 0
@@ -1358,9 +1437,24 @@ public final class Player {
         }
     }
 
+    private func isPodcastTrack(_ track: Track) -> Bool {
+        if let collection = playingCollection, collection.hasPrefix("podcast:") {
+            return true
+        }
+        return track.albumID.hasPrefix("MPSP")
+    }
+
+    /// Saved resume position (in milliseconds) for a long song or podcast episode,
+    /// or 0 when playback should start from the beginning.
+    public func resumePositionMs(for track: Track) -> Int {
+        longSongResumePosition(track)
+    }
+
     private func rememberLongSongPosition(_ track: Track, positionMs: Int, durationMs: Int) {
         let total = max(durationMs, track.durationMs)
-        guard settings?.resumeLongSongs ?? true, total >= Self.longSongMs else { return }
+        let isPodcast = isPodcastTrack(track)
+        let minDuration = isPodcast ? (Self.longSongResumeMinMs + Self.longSongEndMarginMs) : Self.longSongMs
+        guard settings?.resumeLongSongs ?? true, total >= minDuration else { return }
         if positionMs < Self.longSongResumeMinMs || positionMs >= total - Self.longSongEndMarginMs {
             forgetLongSongPosition(track)
             return
@@ -1380,10 +1474,14 @@ public final class Player {
     }
 
     private func longSongResumePosition(_ track: Track) -> Int {
-        guard settings?.resumeLongSongs ?? true, track.durationMs >= Self.longSongMs,
+        let isPodcast = isPodcastTrack(track)
+        guard settings?.resumeLongSongs ?? true,
+              isPodcast || track.durationMs >= Self.longSongMs,
               let entry = longSongPositions[track.id] else { return 0 }
-        guard entry.positionMs >= Self.longSongResumeMinMs,
-              entry.positionMs < track.durationMs - Self.longSongEndMarginMs else { return 0 }
+        guard entry.positionMs >= Self.longSongResumeMinMs else { return 0 }
+        if track.durationMs > 0 && entry.positionMs >= track.durationMs - Self.longSongEndMarginMs {
+            return 0
+        }
         return entry.positionMs
     }
 
@@ -1414,24 +1512,317 @@ public final class Player {
 
     // MARK: Autoplay refill
 
+    private func cancelAndResetAutoplay() {
+        autoplaySession += 1
+        fillingTask?.cancel()
+        fillingTask = nil
+        radioState = RadioAutoplayState()
+        libraryAutoplayState = LibraryAutoplayState()
+    }
+
     private func refill() {
         guard autoplay, !sleepTimer.running, fillingTask == nil, queue.repeatMode == .off,
               queue.upcoming.count < 2, let current, current.videoID != nil else { return }
+
+        switch autoplayMode {
+        case .library:
+            refillFromLibrary(current: current)
+        case .radio:
+            if let radioPageProvider {
+                refillFromRadioPages(current: current, provider: radioPageProvider)
+            } else {
+                refillFromLegacyRadio(current: current)
+            }
+        }
+    }
+
+    private func refillFromLegacyRadio(current: Track) {
+        let session = autoplaySession
         let heard = Set((queue.history + queue.upNext).map(\.trackID) + [current.id])
-        fillingTask = Task { [weak self, radioProvider] in
+        let radioProvider = self.radioProvider
+        fillingTask = Task { [weak self] in
             let more = (try? await radioProvider(current, heard)) ?? []
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.autoplaySession == session else { return }
             self.fillingTask = nil
-            // Something else was chosen meanwhile: these would not go with it.
-            guard self.current?.id == current.id else { return self.refill() }
-            guard self.autoplay, !self.sleepTimer.running, self.queue.repeatMode == .off,
-                  self.queue.upcoming.count < 2 else { return }
+            guard self.autoplay, self.autoplayMode == .radio, !self.sleepTimer.running,
+                  self.queue.repeatMode == .off, self.queue.upcoming.count < 2 else { return }
             let queued = Set(self.queue.upNext.map(\.trackID))
-            let fresh = more.filter { !queued.contains($0.id) }
+            let fresh = more.filter {
+                !queued.contains($0.id) && $0.id != self.current?.id && !(self.isDisliked?($0) ?? false)
+            }
             self.remember(fresh)
             self.queue.extend(fresh.map(\.id))
             if self.loaded { self.preloadNext() }
         }
+    }
+
+    private func refillFromRadioPages(current: Track, provider: @escaping RadioPageProvider) {
+        let session = autoplaySession
+        let heard = Set((queue.history + queue.upNext).map(\.trackID) + [current.id])
+
+        // Continue from the saved seed + continuation without drifting the seed.
+        // Re-seed from `current` only when there is no active seed or continuation is exhausted.
+        let initialSeed: Track
+        let initialCursor: String?
+        let initialUsedCursors: Set<String>
+        let initialSeen: Set<String>
+        let initiallyReseeded: Bool
+        if let savedSeed = radioState.seed, !radioState.exhausted,
+           let cursor = radioState.continuation, !cursor.isEmpty,
+           !radioState.usedCursors.contains(cursor) {
+            initialSeed = savedSeed
+            initialCursor = cursor
+            initialUsedCursors = radioState.usedCursors
+            initialSeen = radioState.seenTrackIDs
+            initiallyReseeded = false
+        } else {
+            initialSeed = current
+            initialCursor = nil
+            initialUsedCursors = []
+            initialSeen = []
+            initiallyReseeded = radioState.seed != nil
+        }
+
+        fillingTask = Task { [weak self] in
+            var seed = initialSeed
+            var cursor = initialCursor
+            var used = initialUsedCursors
+            var seen = initialSeen
+            var nextContinuation: String? = nil
+            var exhausted = false
+            var failed = false
+            var accumulated: [Track] = []
+            var didReseed = initiallyReseeded
+
+            @MainActor
+            func runPages() async {
+                var pagesFetched = 0
+                while pagesFetched < Self.autoplayRadioMaxEmptyPages {
+                    if let activeCursor = cursor {
+                        used.insert(activeCursor)
+                    }
+                    pagesFetched += 1
+                    let page: (tracks: [Track], continuation: String?)
+                    do {
+                        page = try await provider(seed, cursor)
+                    } catch {
+                        failed = true
+                        return
+                    }
+                    guard let self, !Task.isCancelled, self.autoplaySession == session else { return }
+
+                    let returnedCursor = page.continuation.flatMap { $0.isEmpty ? nil : $0 }
+                    if let returnedCursor, !used.contains(returnedCursor) {
+                        nextContinuation = returnedCursor
+                        exhausted = false
+                    } else {
+                        nextContinuation = nil
+                        exhausted = true
+                    }
+
+                    var pageSeen = Set<String>()
+                    let filtered = page.tracks.filter { track in
+                        guard track.videoID != nil else { return false }
+                        guard !heard.contains(track.id),
+                              !seen.contains(track.id),
+                              !(self.isDisliked?(track) ?? false),
+                              pageSeen.insert(track.id).inserted else { return false }
+                        return true
+                    }
+                    if !filtered.isEmpty {
+                        accumulated = filtered
+                        return
+                    }
+                    guard let follow = nextContinuation else { return }
+                    cursor = follow
+                }
+            }
+
+            await runPages()
+            guard let self, !Task.isCancelled, self.autoplaySession == session else { return }
+
+            // If the active radio chain exhausted with 0 usable tracks, re-seed once from
+            // the currently playing track when it differs from the exhausted seed.
+            if accumulated.isEmpty && !failed && exhausted && !didReseed && seed.id != current.id {
+                seed = current
+                cursor = nil
+                used = []
+                seen = []
+                nextContinuation = nil
+                exhausted = false
+                didReseed = true
+                await runPages()
+                guard !Task.isCancelled, self.autoplaySession == session else { return }
+            }
+
+            if failed {
+                self.radioState.consecutiveFailures += 1
+            } else {
+                self.radioState.seed = seed
+                self.radioState.continuation = nextContinuation
+                self.radioState.usedCursors = used
+                self.radioState.seenTrackIDs = seen
+                self.radioState.exhausted = exhausted
+                self.radioState.consecutiveFailures = 0
+            }
+
+            guard self.autoplay, self.autoplayMode == .radio, !self.sleepTimer.running,
+                  self.queue.repeatMode == .off, self.queue.upcoming.count < 2 else {
+                self.fillingTask = nil
+                return
+            }
+
+            var fresh: [Track] = []
+            if !accumulated.isEmpty {
+                let liveBlocked = Set(self.queue.upNext.map(\.trackID) + [self.current?.id].compactMap { $0 })
+                fresh = accumulated.filter { !liveBlocked.contains($0.id) && !(self.isDisliked?($0) ?? false) }
+                self.radioState.seenTrackIDs.insert(seed.id)
+                for track in fresh { self.radioState.seenTrackIDs.insert(track.id) }
+            }
+
+            if fresh.isEmpty && (failed || exhausted) {
+                fresh = await self.fetchLibraryAutoplayTracks(session: session)
+                guard !Task.isCancelled, self.autoplaySession == session else { return }
+                guard self.autoplay, self.autoplayMode == .radio, !self.sleepTimer.running,
+                      self.queue.repeatMode == .off, self.queue.upcoming.count < 2 else {
+                    self.fillingTask = nil
+                    return
+                }
+            }
+
+            self.fillingTask = nil
+            if !fresh.isEmpty {
+                self.remember(fresh)
+                self.queue.extend(fresh.map(\.id))
+                if self.loaded { self.preloadNext() }
+            }
+        }
+    }
+
+    private func refillFromLibrary(current _: Track) {
+        let session = autoplaySession
+        fillingTask = Task { [weak self] in
+            guard let self else { return }
+            let fresh = await self.fetchLibraryAutoplayTracks(session: session)
+            guard !Task.isCancelled, self.autoplaySession == session else { return }
+            self.fillingTask = nil
+            guard self.autoplay, self.autoplayMode == .library, !self.sleepTimer.running,
+                  self.queue.repeatMode == .off, self.queue.upcoming.count < 2 else { return }
+            if !fresh.isEmpty {
+                self.remember(fresh)
+                self.queue.extend(fresh.map(\.id))
+                if self.loaded { self.preloadNext() }
+            }
+        }
+    }
+
+    private func fetchLibraryAutoplayTracks(session: Int) async -> [Track] {
+        guard let snapshotProvider = autoplayLibrarySnapshot else { return [] }
+        var chosen = chooseLibraryAutoplayTracks(snapshot: snapshotProvider())
+        if chosen.isEmpty, let replenish = autoplayLibraryReplenish {
+            var pages = 0
+            while chosen.isEmpty && pages < Self.autoplayLibraryMaxReplenishPages
+                    && libraryAutoplayState.consecutiveFailures < 3 {
+                pages += 1
+                let tried = libraryAutoplayState.triedSources
+                do {
+                    guard let fetched = try await replenish(tried) else { break }
+                    guard !Task.isCancelled, autoplaySession == session else { return [] }
+                    libraryAutoplayState.triedSources.insert(fetched.sourceKey)
+                    libraryAutoplayState.pool.append(contentsOf: fetched.tracks.prefix(128))
+                    if libraryAutoplayState.pool.count > Self.autoplayLibraryMaxPoolSize {
+                        libraryAutoplayState.pool.removeFirst(
+                            libraryAutoplayState.pool.count - Self.autoplayLibraryMaxPoolSize
+                        )
+                    }
+                    libraryAutoplayState.consecutiveFailures = 0
+                    chosen = chooseLibraryAutoplayTracks(snapshot: snapshotProvider())
+                } catch {
+                    guard !Task.isCancelled, autoplaySession == session else { return [] }
+                    libraryAutoplayState.consecutiveFailures += 1
+                    break
+                }
+            }
+        }
+        if !chosen.isEmpty {
+            libraryAutoplayState.recentIDs.append(contentsOf: chosen.map(\.id))
+            if libraryAutoplayState.recentIDs.count > Self.autoplayLibraryMaxRecent {
+                libraryAutoplayState.recentIDs.removeFirst(
+                    libraryAutoplayState.recentIDs.count - Self.autoplayLibraryMaxRecent
+                )
+            }
+        }
+        return chosen
+    }
+
+    private func chooseLibraryAutoplayTracks(snapshot: AutoplayLibrarySnapshot) -> [Track] {
+        var blocked = Set(libraryAutoplayState.recentIDs)
+        if let current { blocked.insert(current.id) }
+        for item in queue.upNext { blocked.insert(item.trackID) }
+        for item in queue.history.suffix(12) { blocked.insert(item.trackID) }
+        if !snapshot.historyPaused {
+            for track in snapshot.recentHistory.prefix(12) { blocked.insert(track.id) }
+        }
+        blocked.formUnion(snapshot.dislikedIDs)
+
+        var pool: [Track] = []
+        func add(_ songs: [Track]) {
+            guard !songs.isEmpty else { return }
+            let limit = min(128, songs.count)
+            let start = songs.count > 128 ? Int.random(in: 0 ..< songs.count) : 0
+            for offset in 0 ..< limit {
+                let song = songs[(start + offset) % songs.count]
+                guard song.videoID != nil,
+                      !blocked.contains(song.id),
+                      !(isDisliked?(song) ?? false) else { continue }
+                blocked.insert(song.id)
+                pool.append(song)
+            }
+        }
+
+        add(snapshot.recommendedSongs)
+        add(libraryAutoplayState.pool)
+        add(snapshot.likedSongs)
+        add(snapshot.savedSongs)
+        if !snapshot.historyPaused {
+            add(snapshot.recentHistory)
+        }
+        guard !pool.isEmpty else { return [] }
+        pool.shuffle()
+
+        let tailTrack = queue.upNext.last.flatMap { known[$0.trackID] } ?? current
+        var lastArtist = tailTrack.map { PlayQueue.spreadKey(artist: $0.artist, album: $0.album) } ?? ""
+        var artistCounts: [String: Int] = [:]
+        var chosen: [Track] = []
+        chosen.reserveCapacity(Self.autoplayLibraryBatchSize)
+
+        while !pool.isEmpty && chosen.count < Self.autoplayLibraryBatchSize {
+            var bestIndex: Int?
+            var bestScore = Int.max
+            for idx in pool.indices {
+                let key = PlayQueue.spreadKey(artist: pool[idx].artist, album: pool[idx].album)
+                let count = artistCounts[key, default: 0]
+                if count >= 2 { continue }
+                let score = count + (!key.isEmpty && key == lastArtist ? 2 : 0)
+                if score < bestScore {
+                    bestScore = score
+                    bestIndex = idx
+                    if score == 0 { break }
+                }
+            }
+            guard let pick = bestIndex else {
+                if chosen.isEmpty, !pool.isEmpty {
+                    chosen.append(pool.removeFirst())
+                }
+                break
+            }
+            let song = pool.remove(at: pick)
+            let key = PlayQueue.spreadKey(artist: song.artist, album: song.album)
+            lastArtist = key
+            artistCounts[key, default: 0] += 1
+            chosen.append(song)
+        }
+        return chosen
     }
 
     public func waitForRefill() async { await fillingTask?.value }

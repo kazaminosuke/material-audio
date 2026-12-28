@@ -237,4 +237,142 @@ final class ModelsAndQueryTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
         XCTAssertNotNil(covers.url(for: second))
     }
+
+    func testTrackNavigableArtistsDeduplicatesAndFallsBack() {
+        let multi = Track(
+            id: "v1",
+            title: "Collab",
+            artist: "Alpha, Beta",
+            artistID: "UCalpha00000000000000001",
+            durationMs: 200_000,
+            source: .youtube("v1"),
+            artists: [
+                Card(kind: .artist, id: "UCalpha00000000000000001", title: "Alpha"),
+                Card(kind: .artist, id: "", title: "Unlinked"),
+                Card(kind: .artist, id: "UCbeta000000000000000002", title: "Beta"),
+                Card(kind: .artist, id: "UCalpha00000000000000001", title: "Alpha"),
+            ]
+        )
+        XCTAssertEqual(multi.navigableArtists.map(\.id), ["UCalpha00000000000000001", "UCbeta000000000000000002"])
+        XCTAssertEqual(multi.navigableArtists.map(\.title), ["Alpha", "Beta"])
+
+        let legacy = Track(
+            id: "v2",
+            title: "Solo",
+            artist: "Solo Artist",
+            artistID: "UCsolo000000000000000003",
+            durationMs: 180_000,
+            source: .youtube("v2")
+        )
+        XCTAssertEqual(legacy.navigableArtists.map(\.id), ["UCsolo000000000000000003"])
+        XCTAssertEqual(legacy.navigableArtists.map(\.title), ["Solo Artist"])
+
+        let local = Track(
+            id: "file:1",
+            title: "Local",
+            artist: "Local Artist",
+            artistID: "UCsolo000000000000000003",
+            durationMs: 180_000,
+            source: .file(name: "song.m4a")
+        )
+        XCTAssertTrue(local.navigableArtists.isEmpty)
+    }
+
+    func testCoreReplyAlbumAndTrackParseMultiArtistLinks() throws {
+        let albumReply = try CoreReply.object("""
+        {
+            "id": "MPREb_multi",
+            "title": "Split EP",
+            "year": "2026",
+            "category": "ep",
+            "artists": [
+                {"id": "UCartist0000000000000001", "name": "First Artist"},
+                {"id": "UCartist0000000000000002", "name": "Second Artist"},
+                {"id": "UCartist0000000000000001", "name": "First Artist"}
+            ],
+            "items": [
+                {
+                    "id": "track123456",
+                    "name": "Track One",
+                    "artists": "First Artist, Second Artist",
+                    "artistItems": [
+                        {"id": "", "name": "Unlinked"},
+                        {"id": "UCartist0000000000000001", "name": "First Artist"},
+                        {"id": "UCartist0000000000000002", "name": "Second Artist"}
+                    ],
+                    "durationMs": 210000,
+                    "isPlayable": true
+                }
+            ]
+        }
+        """)
+
+        let page = CoreReply.page(albumReply, route: .album("MPREb_multi"))
+        XCTAssertEqual(page.albumArtistItems.map(\.id), ["UCartist0000000000000001", "UCartist0000000000000002"])
+        XCTAssertEqual(page.albumArtistItems.map(\.title), ["First Artist", "Second Artist"])
+        XCTAssertEqual(page.albumArtists, "First Artist, Second Artist")
+
+        let track = try XCTUnwrap(page.tracks.first)
+        XCTAssertEqual(track.artistID, "UCartist0000000000000001")
+        XCTAssertEqual(track.navigableArtists.map(\.id), ["UCartist0000000000000001", "UCartist0000000000000002"])
+
+        let explicitReply = try CoreReply.object("""
+        {
+            "id": "MPREb_explicit",
+            "title": "Duet",
+            "artists": "A, B",
+            "artistItems": [
+                {"id": "UCa000000000000000000001", "name": "A"},
+                {"id": "UCb000000000000000000002", "name": "B"}
+            ],
+            "items": []
+        }
+        """)
+        let explicitPage = CoreReply.page(explicitReply, route: .album("MPREb_explicit"))
+        XCTAssertEqual(explicitPage.albumArtists, "A, B")
+        XCTAssertEqual(explicitPage.albumArtistItems.map(\.id), ["UCa000000000000000000001", "UCb000000000000000000002"])
+    }
+
+    @MainActor
+    func testCollectionModelLoadsAlbumArtistLinks() async {
+        let dir = libraryTempDirectory()
+        let catalog = FakeCatalog()
+        let errors = Errors()
+        let localFiles = LocalFiles(directory: dir, errors: errors)
+        let history = PlayHistory(fileURL: nil)
+        let smart = SmartPlaylists(history: history, localFiles: localFiles, directory: dir)
+        let library = Library(catalog: catalog, localFiles: localFiles, smartPlaylists: smart,
+                              errors: errors, directory: dir)
+
+        let artistA = Card(kind: .artist, id: "UCa000000000000000000001", title: "Artist A")
+        let artistB = Card(kind: .artist, id: "UCb000000000000000000002", title: "Artist B")
+        var page = CollectionPage(title: "Dual LP", tracks: [])
+        page.albumArtists = "Artist A, Artist B"
+        page.albumArtistItems = [artistA, Card(kind: .artist, id: "", title: "NoID"), artistB]
+        catalog.setPage(page, for: .album("MPREb_dual"))
+
+        let model = library.collection(.album(Card(kind: .album, id: "MPREb_dual", title: "Dual LP")))
+        model.load()
+        await model.waitForLoad()
+        XCTAssertEqual(model.artists.map(\.id), [artistA.id, artistB.id])
+        XCTAssertEqual(model.artists.map(\.title), ["Artist A", "Artist B"])
+
+        // Compilation with "Various Artists" does not falsely bind to a single track's artist.
+        let guestTrack = Track(
+            id: "vcomp1",
+            title: "Guest Track",
+            artist: "Artist A",
+            artistID: artistA.id,
+            durationMs: 180_000,
+            source: .youtube("vcomp1"),
+            artists: [artistA]
+        )
+        var compilation = CollectionPage(title: "Comp", tracks: [guestTrack])
+        compilation.albumArtists = "Various Artists"
+        catalog.setPage(compilation, for: .album("MPREb_comp"))
+        let compModel = library.collection(.album(Card(kind: .album, id: "MPREb_comp", title: "Comp")))
+        compModel.load()
+        await compModel.waitForLoad()
+        XCTAssertTrue(compModel.artists.isEmpty)
+    }
 }

@@ -56,11 +56,19 @@ public struct ExternalLyricsQuery: Equatable, Sendable {
     }
 }
 
-/// Fetches native YouTube Music lyrics, external fallback lyrics, and candidate lists.
+/// Fetches native YouTube Music lyrics, external fallback lyrics, candidate lists,
+/// and opt-in online lyrics translations.
 public protocol LyricsProviderClient: Sendable {
     func youtubeLyrics(videoID: String) async throws -> String
     func externalLyrics(query: ExternalLyricsQuery) async throws -> String
     func lyricsCandidates(query: ExternalLyricsQuery) async throws -> String
+    func translateLyrics(lines: [String], targetLanguage: String, sourceLanguage: String) async throws -> [String]
+}
+
+public extension LyricsProviderClient {
+    func translateLyrics(lines: [String], targetLanguage: String, sourceLanguage: String) async throws -> [String] {
+        throw URLError(.unsupportedURL)
+    }
 }
 
 /// Bridges `LyricsProviderClient` to `CoreBridge.request(_:)` (or any closure).
@@ -85,6 +93,22 @@ public struct CoreLyricsProviderClient: LyricsProviderClient {
 
     public func lyricsCandidates(query: ExternalLyricsQuery) async throws -> String {
         try await send(query.jsonObject(operation: "lyrics_candidates"))
+    }
+
+    public func translateLyrics(lines: [String], targetLanguage: String, sourceLanguage: String) async throws -> [String] {
+        var body: [String: Any] = [
+            "operation": "translate_lyrics",
+            "lines": lines,
+            "to": targetLanguage,
+        ]
+        if !sourceLanguage.isEmpty { body["from"] = sourceLanguage }
+        let reply = try await send(body)
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any],
+              let items = obj["translations"] as? [String],
+              items.count == lines.count else {
+            throw CoreError("invalid translation reply")
+        }
+        return items
     }
 }
 
@@ -377,6 +401,16 @@ public final class SongLyrics {
 
     public func setTranslations(_ next: [String]) {
         if translations != next { translations = next }
+    }
+
+    public func setTranslation(at index: Int, _ text: String) {
+        guard lines.indices.contains(index) else { return }
+        if translations.count != lines.count {
+            translations = Array(repeating: "", count: lines.count)
+        }
+        if translations[index] != text {
+            translations[index] = text
+        }
     }
 
     // MARK: Attach / Detach / Use / Preview / Keep

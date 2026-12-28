@@ -18,7 +18,9 @@ enum CoreReply {
         if let text = value as? String { return text }
         if let number = value as? NSNumber { return number.stringValue }
         // the service's lists of artist names
-        if let names = value as? [Object] { return names.map { text($0["name"]) }.joined(separator: ", ") }
+        if let names = value as? [Object] {
+            return names.map { text($0["name"]) }.filter { !$0.isEmpty }.joined(separator: ", ")
+        }
         return ""
     }
 
@@ -27,22 +29,29 @@ enum CoreReply {
         return found.isEmpty ? nil : found
     }
 
+    static func artistCards(_ value: Any?) -> [Card] {
+        var seen = Set<String>()
+        return rows(value).compactMap { item -> Card? in
+            let artistID = text(item["id"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let artistName = text(item["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !artistID.isEmpty || !artistName.isEmpty else { return nil }
+            let key = artistID.isEmpty ? "name:" + artistName.lowercased() : "id:" + artistID
+            guard seen.insert(key).inserted else { return nil }
+            return Card(kind: .artist, id: artistID, title: artistName)
+        }
+    }
+
     static func track(_ row: Object) -> Track? {
         let id = text(row["id"])
         guard !id.isEmpty, row["isPlayable"] as? Bool != false else { return nil }
-        let artistObjects = rows(row["artistItems"])
-        let artistCards = artistObjects.compactMap { item -> Card? in
-            let artistID = text(item["id"])
-            let artistName = text(item["name"])
-            guard !artistID.isEmpty || !artistName.isEmpty else { return nil }
-            return Card(kind: .artist, id: artistID, title: artistName)
-        }
+        let artistList = artistCards(row["artistItems"])
+        let primaryArtistID = artistList.first(where: { !$0.id.isEmpty })?.id ?? ""
         return Track(id: id, title: text(row["name"]), artist: text(row["artists"]),
                      album: text(row["albumName"]), albumID: text(row["albumID"]),
-                     artistID: text(artistObjects.first?["id"]),
+                     artistID: primaryArtistID,
                      durationMs: (row["durationMs"] as? NSNumber)?.intValue ?? 0,
                      artworkURL: optional(row["artworkURL"]), source: .youtube(id),
-                     artists: artistCards,
+                     artists: artistList,
                      isExplicit: row["isExplicit"] as? Bool ?? false,
                      isPlayable: row["isPlayable"] as? Bool ?? true,
                      playlistItemID: optional(row["playlistItemId"]),
@@ -99,6 +108,14 @@ enum CoreReply {
         return HomePage(shelves: shelves, continuation: optional(reply["continuation"]))
     }
 
+    static func podcasts(_ reply: Object) -> PodcastHubPage {
+        PodcastHubPage(
+            shows: cards(reply["shows"], kind: .podcast),
+            episodes: tracks(reply["episodes"]),
+            continuation: optional(reply["continuation"])
+        )
+    }
+
     static func page(_ reply: Object, route: CatalogRoute) -> CollectionPage {
         let primaryTracks = tracks(reply["items"])
         var page = CollectionPage(title: text(reply["title"]), artworkURL: optional(reply["artworkURL"]),
@@ -114,9 +131,18 @@ enum CoreReply {
         }
         switch route {
         case .album:
-            let artists = text(reply["artists"])
+            let explicitLinks = artistCards(reply["artistItems"])
+            let artistLinks = explicitLinks.isEmpty ? artistCards(reply["artists"]) : explicitLinks
+            let rawArtists = text(reply["artists"])
+            let artists: String
+            if !artistLinks.isEmpty && (reply["artists"] is [Object] || rawArtists.isEmpty) {
+                artists = artistLinks.map(\.title).filter { !$0.isEmpty }.joined(separator: ", ")
+            } else {
+                artists = rawArtists
+            }
             let year = text(reply["year"])
             page.albumArtists = artists
+            page.albumArtistItems = artistLinks
             page.albumYear = year
             page.albumCategory = text(reply["category"])
             page.detail = [artists, year].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -133,6 +159,9 @@ enum CoreReply {
             page.videosPlaylistID = optional(reply["videosPlaylistID"])
             page.albumsParams = optional(reply["albumsParams"])
             page.singlesParams = optional(reply["singlesParams"])
+        case .podcast:
+            page.albumArtists = text(reply["ownerName"])
+            page.detail = text(reply["description"])
         case .playlist, .liked, .saved, .history:
             page.detail = text(reply["description"])
         }
@@ -182,8 +211,11 @@ enum CoreReply {
 /// YouTube Music through the Rust core: the same requests the PC app makes.
 public struct YouTubeCatalog: CatalogService {
     /// The PC's default external sources, best measured first.
-    static let lyricsProviders = ["lyricsplus", "amll", "petitlyrics", "kugou", "netease", "lrclib", "qqmusic",
-                                  "vocadb"]
+    static let lyricsProviders = [
+        "lyricsplus", "amll", "betterlyrics", "portato", "paxsenix", "petitlyrics", "qqmusic", "netease",
+        "kugou", "lrclib", "lrcred", "binilyrics", "unison", "vocadb", "mytyping", "youtube_captions",
+        "followlyrics",
+    ]
     private let bridge: CoreBridge
     public init(bridge: CoreBridge) { self.bridge = bridge }
 
@@ -223,8 +255,9 @@ public struct YouTubeCatalog: CatalogService {
                                  albums: CoreReply.cards(reply["albums"], kind: .album),
                                  artists: CoreReply.cards(reply["artists"], kind: .artist),
                                  playlists: CoreReply.cards(reply["playlists"], kind: .playlist),
+                                 podcasts: CoreReply.cards(reply["podcasts"], kind: .podcast),
                                  continuation: next)
-        case .songs:
+        case .songs, .episodes:
             return SearchResults(tracks: CoreReply.tracks(reply["items"]), continuation: next)
         case .albums:
             return SearchResults(albums: CoreReply.cards(reply["items"], kind: .album), continuation: next)
@@ -232,6 +265,8 @@ public struct YouTubeCatalog: CatalogService {
             return SearchResults(artists: CoreReply.cards(reply["items"], kind: .artist), continuation: next)
         case .playlists:
             return SearchResults(playlists: CoreReply.cards(reply["items"], kind: .playlist), continuation: next)
+        case .podcasts:
+            return SearchResults(podcasts: CoreReply.cards(reply["items"], kind: .podcast), continuation: next)
         }
     }
 
@@ -257,6 +292,7 @@ public struct YouTubeCatalog: CatalogService {
         case let .album(id): request = body("album", ["id": id])
         case let .artist(id): request = body("artist", ["id": id])
         case let .playlist(id): request = body("playlist", ["id": id], continuation: continuation)
+        case let .podcast(id): request = body("podcast", ["id": id], continuation: continuation)
         case .liked: request = body("liked", continuation: continuation)
         case .saved: request = body("library", continuation: continuation)
         case .history: request = body("history")
@@ -345,6 +381,17 @@ public struct YouTubeCatalog: CatalogService {
         return (CoreReply.cards(reply["items"], kind: cardKind), CoreReply.optional(reply["continuation"]))
     }
 
+    public func podcasts(continuation: String?) async throws -> PodcastHubPage {
+        let reply = try await send(body("podcasts", continuation: continuation))
+        return CoreReply.podcasts(reply)
+    }
+
+    public func libraryPodcasts(continuation: String?) async throws
+        -> (cards: [Card], continuation: String?) {
+        let reply = try await send(body("libraryPodcasts", continuation: continuation))
+        return (CoreReply.cards(reply["items"], kind: .podcast), CoreReply.optional(reply["continuation"]))
+    }
+
     static func request(for action: CatalogAction) -> [String: Any] {
         switch action {
         case let .like(id, on): return ["operation": on ? "like" : "unlike", "id": id]
@@ -353,6 +400,7 @@ public struct YouTubeCatalog: CatalogService {
             return ["operation": on ? "save" : "unsave", "id": videoID, "albumID": albumID]
         case let .saveAlbum(id, on): return ["operation": on ? "albumSave" : "albumUnsave", "id": id]
         case let .savePlaylist(id, on): return ["operation": on ? "playlistSave" : "playlistUnsave", "id": id]
+        case let .savePodcast(id, on): return ["operation": on ? "podcastSave" : "podcastUnsave", "id": id]
         case let .subscribe(id, on): return ["operation": on ? "artistSubscribe" : "artistUnsubscribe", "id": id]
         case let .createPlaylist(title):
             return ["operation": "playlistCreate", "title": title, "description": ""]

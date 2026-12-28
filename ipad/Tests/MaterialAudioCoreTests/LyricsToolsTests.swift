@@ -9,13 +9,31 @@ import Crypto
 @testable import MaterialAudioCore
 
 private final class ToolsStubProvider: LyricsProviderClient, @unchecked Sendable {
+    private let lock = NSLock()
     var youtube: [String: String] = [:]
+    var translationCalls: [([String], String, String)] = []
+    var translateHandler: (@Sendable ([String], String, String) async throws -> [String])?
+
     func youtubeLyrics(videoID: String) async throws -> String {
         guard let text = youtube[videoID] else { throw URLError(.resourceUnavailable) }
         return text
     }
     func externalLyrics(query: ExternalLyricsQuery) async throws -> String { throw URLError(.resourceUnavailable) }
     func lyricsCandidates(query: ExternalLyricsQuery) async throws -> String { #"{"items":[],"unreachable":[]}"# }
+    func translateLyrics(lines: [String], targetLanguage: String, sourceLanguage: String) async throws -> [String] {
+        let handler = lock.withLock { () -> (@Sendable ([String], String, String) async throws -> [String])? in
+            translationCalls.append((lines, targetLanguage, sourceLanguage))
+            return translateHandler
+        }
+        if let handler {
+            return try await handler(lines, targetLanguage, sourceLanguage)
+        }
+        return lines.map { "\(targetLanguage):\($0)" }
+    }
+
+    var recordedTranslationCalls: [([String], String, String)] {
+        lock.withLock { translationCalls }
+    }
 }
 
 private final class MockDeviceEngine: DeviceTimingEngine, @unchecked Sendable {
@@ -557,5 +575,85 @@ final class LyricsToolsTests: XCTestCase {
         await tools.waitForWork()
         XCTAssertTrue(tools.error.contains("31001/tcp"), tools.error)
         XCTAssertFalse(tools.awaitingApproval)
+    }
+
+    func testOnlineTranslationCachesSkipsSameLanguageAndHandlesErrors() async {
+        let dir = makeToolsTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = Settings(directory: dir)
+        settings.externalLyricsEnabled = false
+        let store = LyricsStore(directory: dir.appendingPathComponent("Lyrics", isDirectory: true))
+        let cacheDir = dir.appendingPathComponent("Translations", isDirectory: true)
+        let provider = ToolsStubProvider()
+        provider.youtube["en"] = #"{"source":"YTM","timed":true,"lines":[{"startMs":1000,"endMs":3000,"text":"You and I"},{"startMs":4000,"endMs":6000,"text":"the night is young"}]}"#
+
+        let songLyrics = SongLyrics(settings: settings, store: store, providerClient: provider)
+        let tools = LyricsTools(
+            lyrics: songLyrics,
+            settings: settings,
+            timingModel: TimingModel(directory: dir.appendingPathComponent("Models", isDirectory: true)),
+            deviceTiming: MockDeviceEngine(),
+            pcAligner: MockRemoteAligner(),
+            audioSource: ClosureTimingAudioSource { _, _ in Data(count: 64_000) },
+            isPCPaired: { false },
+            pcEndpoint: { nil },
+            providerClient: provider,
+            translationCacheDirectory: cacheDir,
+            prepareDebounceMs: 0
+        )
+        tools.setAppLanguage("en-US")
+        XCTAssertEqual(tools.translationLanguage, "en")
+        XCTAssertEqual(LyricsTools.languages.count, 11)
+
+        let track = Track(id: "en", title: "EN", artist: "Artist", durationMs: 20_000, source: .youtube("en"))
+        songLyrics.trackChanged(to: track, durationMs: 20_000)
+        await songLyrics.waitForLoad()
+
+        // Unseen lyrics do not trigger network translation.
+        tools.translationLanguage = "ja"
+        tools.showsTranslation = true
+        await tools.waitForWork()
+        XCTAssertTrue(provider.recordedTranslationCalls.isEmpty)
+        XCTAssertTrue(songLyrics.translations.isEmpty)
+
+        // Marking viewed triggers translation and populates SongLyrics.translations.
+        tools.setViewed("panel", true)
+        await tools.waitForWork()
+        XCTAssertEqual(provider.recordedTranslationCalls.count, 1)
+        XCTAssertEqual(provider.recordedTranslationCalls[0].0, ["You and I", "the night is young"])
+        XCTAssertEqual(provider.recordedTranslationCalls[0].1, "ja")
+        XCTAssertEqual(provider.recordedTranslationCalls[0].2, "en")
+        // Lyrics.markRests() adds a trailing rest cue for the 20 s track; it stays untranslated ("")
+        XCTAssertEqual(songLyrics.translations, ["ja:You and I", "ja:the night is young", ""])
+        XCTAssertEqual(tools.job, .none)
+        XCTAssertTrue(tools.error.isEmpty)
+
+        // Turning off clears translations; turning back on while unseen reads from SHA-256 disk cache.
+        tools.showsTranslation = false
+        XCTAssertTrue(songLyrics.translations.isEmpty)
+        tools.setViewed("panel", false)
+        tools.showsTranslation = true
+        XCTAssertEqual(songLyrics.translations, ["ja:You and I", "ja:the night is young", ""])
+        XCTAssertEqual(provider.recordedTranslationCalls.count, 1)
+
+        // Switching target to the lyrics' own language skips translation cleanly.
+        tools.translationLanguage = "en"
+        XCTAssertTrue(tools.alreadyTranslated)
+        XCTAssertTrue(songLyrics.translations.isEmpty)
+        XCTAssertEqual(provider.recordedTranslationCalls.count, 1)
+
+        // Failure is reported once without retry loops when re-viewing.
+        provider.translateHandler = { _, _, _ in throw URLError(.notConnectedToInternet) }
+        tools.setViewed("panel", true)
+        tools.translationLanguage = "de"
+        await tools.waitForWork()
+        XCTAssertEqual(provider.recordedTranslationCalls.count, 2)
+        XCTAssertFalse(tools.error.isEmpty)
+        tools.dismiss()
+        tools.setViewed("panel", false)
+        tools.setViewed("panel", true)
+        await tools.waitForWork()
+        XCTAssertEqual(provider.recordedTranslationCalls.count, 2)
+        XCTAssertTrue(tools.error.isEmpty)
     }
 }

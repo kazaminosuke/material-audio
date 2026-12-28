@@ -36,6 +36,7 @@ public final class Search {
     public private(set) var albums: [Card] = []
     public private(set) var artists: [Card] = []
     public private(set) var playlists: [Card] = []
+    public private(set) var podcasts: [Card] = []
     public private(set) var searching = false
     public private(set) var failed = false
     public private(set) var loadingMore = false
@@ -44,7 +45,7 @@ public final class Search {
     public private(set) var history: [Track] = []
 
     public var hasResults: Bool {
-        !songs.isEmpty || !albums.isEmpty || !artists.isEmpty || !playlists.isEmpty
+        !songs.isEmpty || !albums.isEmpty || !artists.isEmpty || !playlists.isEmpty || !podcasts.isEmpty
     }
 
     public var canLoadMore: Bool {
@@ -74,6 +75,7 @@ public final class Search {
         case .album: return .album(Card(kind: .album, id: parsed.id, title: ""))
         case .artist: return .artist(Card(kind: .artist, id: parsed.id, title: ""))
         case .playlist: return .playlist(Card(kind: .playlist, id: parsed.id, title: ""))
+        case .podcast: return .podcast(Card(kind: .podcast, id: parsed.id, title: ""))
         case .track: return nil
         }
     }
@@ -301,6 +303,7 @@ public final class Search {
         albums = []
         artists = []
         playlists = []
+        podcasts = []
         searching = false
     }
 
@@ -334,11 +337,13 @@ public final class Search {
                 albums = Self.appendUnique(albums, results.albums)
                 artists = Self.appendUnique(artists, results.artists)
                 playlists = Self.appendUnique(playlists, results.playlists)
+                podcasts = Self.appendUnique(podcasts, results.podcasts)
             } else {
                 songs = results.tracks
                 albums = results.albums
                 artists = results.artists
                 playlists = results.playlists
+                podcasts = results.podcasts
             }
             searching = false
             loadingMore = false

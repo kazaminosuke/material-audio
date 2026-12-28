@@ -106,6 +106,47 @@ public final class Profiles {
         entries[id] != nil
     }
 
+    /// Name of a built-in or saved equalizer preset matching `gains`, else empty.
+    public func matchedPresetName(for gains: [Double]) -> String {
+        guard !gains.isEmpty else { return "" }
+        for presetName in sound.presetNames {
+            let preset = sound.presetGains(presetName)
+            guard preset.count == gains.count else { continue }
+            if zip(preset, gains).allSatisfy({ abs($0 - $1) < 0.25 }) {
+                return presetName
+            }
+        }
+        return ""
+    }
+
+    /// Concise summary of a collection's overrides for tooltips, empty when none.
+    public func summary(_ id: String) -> String {
+        guard let entry = entries[id]?.profile else { return "" }
+        var parts: [String] = []
+        if let tempo = entry.tempo {
+            parts.append(String(format: "%.2f×", tempo))
+        }
+        if let gains = entry.gains {
+            let preset = entry.curveName.isEmpty ? matchedPresetName(for: gains) : entry.curveName
+            if !preset.isEmpty {
+                parts.append(sound.isSavedPreset(preset) ? preset : tr(preset))
+            } else {
+                parts.append(tr("Equalizer"))
+            }
+        }
+        if let crossfade = entry.crossfade {
+            if crossfade == 0 {
+                parts.append("\(tr("Crossfade")): \(tr("Off"))")
+            } else {
+                parts.append("\(tr("Crossfade")) \(crossfade)\(tr(" s"))")
+            }
+        }
+        if let skipSilence = entry.skipSilence {
+            parts.append("\(tr("Skip silence")): \(skipSilence ? tr("On") : tr("Off"))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     /// Saves a collection's profile; one with no overrides clears it.
     public func setProfile(_ id: String, name: String, _ profile: Profile) {
         guard !id.isEmpty else { return }
@@ -182,8 +223,8 @@ public final class Profiles {
             clean.gains = gains.map { value in
                 value.isFinite ? min(max(value, -Sound.maximumGain), Sound.maximumGain) : 0.0
             }
+            clean.curveName = String(raw.curveName.prefix(maximumNameLength))
         }
-        clean.curveName = String(raw.curveName.prefix(maximumNameLength))
         if let crossfade = raw.crossfade, crossfade >= 0 {
             clean.crossfade = min(crossfade, 12)
         }

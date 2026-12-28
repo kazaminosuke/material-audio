@@ -13,11 +13,20 @@ struct ImmersiveLayout: Equatable {
     var showsSpectrum = true
     var showsPanel = false
     var circular = false
+    /// When true, the spectrum renders in a bottom background/overlay layer
+    /// behind the main content and does not consume vertical layout budget.
+    var spectrumOverlaid = false
 
-    var spectrumHeight: Double { showsSpectrum ? min(150, max(72, windowHeight * 0.17)) : 0 }
-    var spectrumSpacing: Double { showsSpectrum ? 16 : 0 }
+    var spectrumHeight: Double {
+        guard showsSpectrum else { return 0 }
+        return spectrumOverlaid
+            ? min(180, max(96, windowHeight * 0.22))
+            : min(150, max(72, windowHeight * 0.17))
+    }
+    var spectrumSpacing: Double { (showsSpectrum && !spectrumOverlaid) ? 16 : 0 }
     var contentHeight: Double {
-        max(0, windowHeight - Self.topBarHeight - Self.bottomPadding - spectrumHeight - spectrumSpacing)
+        let reservedSpectrum = spectrumOverlaid ? 0 : (spectrumHeight + spectrumSpacing)
+        return max(0, windowHeight - Self.topBarHeight - Self.bottomPadding - reservedSpectrum)
     }
     var compactSpacing: Bool { contentHeight < 460 }
     var contentSpacing: Double { compactSpacing ? 12 : 20 }

@@ -57,6 +57,61 @@ public struct ColorValue: Hashable, Sendable {
         0.2126 * Self.unit(red) + 0.7152 * Self.unit(green) + 0.0722 * Self.unit(blue)
     }
 
+    /// Alpha in 0...1.
+    public var alphaUnit: Double { Self.unit(alpha) }
+
+    /// Converts sRGB to HSL (`hue` in 0..<360, `saturation` and `lightness` in 0...1).
+    public var hsl: (hue: Double, saturation: Double, lightness: Double) {
+        let r = Self.unit(red)
+        let g = Self.unit(green)
+        let b = Self.unit(blue)
+        let maxC = max(r, g, b)
+        let minC = min(r, g, b)
+        let delta = maxC - minC
+        let l = (maxC + minC) * 0.5
+        guard delta > 1e-6 else {
+            return (0, 0, l)
+        }
+        let denom = 1.0 - abs(2.0 * l - 1.0)
+        let s = denom > 1e-6 ? min(1.0, max(0.0, delta / denom)) : 0.0
+        var h: Double
+        if maxC == r {
+            h = ((g - b) / delta).truncatingRemainder(dividingBy: 6.0)
+        } else if maxC == g {
+            h = (b - r) / delta + 2.0
+        } else {
+            h = (r - g) / delta + 4.0
+        }
+        h *= 60.0
+        if h < 0 { h += 360.0 }
+        return (h, s, l)
+    }
+
+    /// Creates an sRGB colour from HSL (`hue` in degrees, `saturation` and `lightness` in 0...1).
+    public init(hue: Double, saturation: Double, lightness: Double, alpha: Double = 1.0) {
+        let h = ((hue.truncatingRemainder(dividingBy: 360.0)) + 360.0).truncatingRemainder(dividingBy: 360.0)
+        let s = min(max(saturation, 0.0), 1.0)
+        let l = min(max(lightness, 0.0), 1.0)
+        let c = (1.0 - abs(2.0 * l - 1.0)) * s
+        let x = c * (1.0 - abs((h / 60.0).truncatingRemainder(dividingBy: 2.0) - 1.0))
+        let m = l - c * 0.5
+        let (r1, g1, b1): (Double, Double, Double)
+        switch h {
+        case 0 ..< 60: (r1, g1, b1) = (c, x, 0)
+        case 60 ..< 120: (r1, g1, b1) = (x, c, 0)
+        case 120 ..< 180: (r1, g1, b1) = (0, c, x)
+        case 180 ..< 240: (r1, g1, b1) = (0, x, c)
+        case 240 ..< 300: (r1, g1, b1) = (x, 0, c)
+        default: (r1, g1, b1) = (c, 0, x)
+        }
+        self.init(
+            red: Float(r1 + m),
+            green: Float(g1 + m),
+            blue: Float(b1 + m),
+            alpha: Float(min(max(alpha, 0.0), 1.0))
+        )
+    }
+
     /// WCAG's contrast ratio between two colours.
     public static func contrast(_ a: ColorValue, _ b: ColorValue) -> Double {
         let one = a.relativeLuminance, two = b.relativeLuminance

@@ -115,11 +115,24 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     }
     /// What the artwork is drawn from when there is no picture.
     public var artworkSeed: UInt64 { stableHash(albumID.isEmpty ? id : albumID) }
+    /// Individual artists on this track with navigable artist IDs, deduplicated in order.
+    public var navigableArtists: [Card] {
+        guard !isLocalFile else { return [] }
+        let linked = Card.navigableArtists(from: artists).map { entry in
+            entry.title.isEmpty
+                ? Card(kind: .artist, id: entry.id, title: artist, detail: entry.detail, artworkURL: entry.artworkURL)
+                : entry
+        }
+        if !linked.isEmpty { return linked }
+        let fallbackID = artistID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fallbackID.isEmpty else { return [] }
+        return [Card(kind: .artist, id: fallbackID, title: artist)]
+    }
 }
 
-/// An album, artist or playlist shown as a tile or a row.
+/// An album, artist, playlist or podcast shown as a tile or a row.
 public struct Card: Identifiable, Codable, Hashable, Sendable {
-    public enum Kind: String, Codable, Sendable { case album, artist, playlist }
+    public enum Kind: String, Codable, Sendable { case album, artist, playlist, podcast }
     public var kind: Kind
     public var id: String
     public var title: String
@@ -170,6 +183,7 @@ public struct Card: Identifiable, Codable, Hashable, Sendable {
 
     public var isLocal: Bool { kind == .playlist && id.hasPrefix("local:") }
     public var isSmart: Bool { kind == .playlist && id.hasPrefix("smart:") }
+    public var isPodcast: Bool { kind == .podcast }
     public var isYouTube: Bool { !isLocal && !isSmart }
     public var isPublic: Bool { visibility == .public }
     public var ownerDisplayName: String {
@@ -178,6 +192,19 @@ public struct Card: Identifiable, Codable, Hashable, Sendable {
         return detail.isEmpty ? "YouTube Music" : detail
     }
     public var shareURL: URL? { YouTubeMusicLink.shareURL(for: self) }
+
+    /// Deduplicates artist cards down to entries with a non-empty navigable ID, preserving order.
+    public static func navigableArtists(from cards: [Card]) -> [Card] {
+        var seen = Set<String>()
+        var out: [Card] = []
+        for entry in cards {
+            let cleanID = entry.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanID.isEmpty, seen.insert(cleanID).inserted else { continue }
+            let cleanTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            out.append(Card(kind: .artist, id: cleanID, title: cleanTitle, detail: entry.detail, artworkURL: entry.artworkURL))
+        }
+        return out
+    }
 }
 
 /// A playlist kept on this iPad (legacy store format).
@@ -255,7 +282,7 @@ public struct TrackTags: Codable, Hashable, Sendable {
 
 /// Parsing and formatting of YouTube Music share URLs and typed URIs (src/youtube/YouTubeMusicLink.cpp).
 public struct YouTubeMusicLink: Hashable, Sendable {
-    public enum Kind: String, Hashable, Sendable { case track, album, artist, playlist }
+    public enum Kind: String, Hashable, Sendable { case track, album, artist, playlist, podcast }
 
     public var kind: Kind
     public var id: String
@@ -280,6 +307,7 @@ public struct YouTubeMusicLink: Hashable, Sendable {
         case .album: return id.hasPrefix("MPRE") && (6...192).contains(bytes.count)
         case .artist: return id.hasPrefix("UC") && bytes.count == 24
         case .playlist: return (2...192).contains(bytes.count)
+        case .podcast: return id.hasPrefix("MPSP") && (6...192).contains(bytes.count)
         }
     }
 
@@ -300,6 +328,7 @@ public struct YouTubeMusicLink: Hashable, Sendable {
             case "playlist": return checked(.playlist, id)
             case "album": return checked(.album, id)
             case "artist": return checked(.artist, id)
+            case "podcast": return checked(.podcast, id)
             default: return nil
             }
         }
@@ -325,6 +354,7 @@ public struct YouTubeMusicLink: Hashable, Sendable {
             let id = String(path.dropFirst(8))
             if id.hasPrefix("UC") { return checked(.artist, id) }
             if id.hasPrefix("MPRE") { return checked(.album, id) }
+            if id.hasPrefix("MPSP") { return checked(.podcast, id) }
             if id.hasPrefix("VL") { return checked(.playlist, id) }
         }
         return nil
@@ -341,6 +371,8 @@ public struct YouTubeMusicLink: Hashable, Sendable {
             let listID = id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
             guard !listID.isEmpty else { return nil }
             return URL(string: origin + "/playlist?list=" + listID)
+        case .podcast:
+            return URL(string: origin + "/browse/" + id)
         }
     }
 
@@ -350,6 +382,7 @@ public struct YouTubeMusicLink: Hashable, Sendable {
         case .album: return shareURL(kind: .album, id: card.id)
         case .artist: return shareURL(kind: .artist, id: card.id)
         case .playlist: return shareURL(kind: .playlist, id: card.id)
+        case .podcast: return shareURL(kind: .podcast, id: card.id)
         }
     }
 

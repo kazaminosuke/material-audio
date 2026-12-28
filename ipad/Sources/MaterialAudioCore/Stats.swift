@@ -3,12 +3,18 @@
 import Foundation
 import Observation
 
-/// Local listening statistics for the Stats page (mirrors `src/stats/StatsStore.h`
-/// excluding stats.fm).
+/// Listening statistics for the Stats page (mirrors `src/stats/StatsStore.h`).
 @MainActor
 @Observable
 public final class Stats {
     public typealias Period = StatsPeriod
+
+    public enum Source: Int, CaseIterable, Sendable {
+        case local = 0
+        case lastFm = 1
+    }
+
+    public var source: Source = .local
 
     public var period: Period = .weeks4 {
         didSet { if period != oldValue { refresh() } }

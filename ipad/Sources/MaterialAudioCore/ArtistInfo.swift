@@ -79,7 +79,7 @@ public struct ArtistFacts: Codable, Hashable, Sendable {
         if let site = website, site.scheme == "https" || site.scheme == "http" { out.website = site }
         if ArtistInfoParser.isMusicBrainzID(musicBrainzId) { out.musicBrainzId = musicBrainzId }
         out.signature = sanitizeFile(signature)
-        out.logo = sanitizeFile(logo)
+        out.logo = sanitizeLogoFile(logo)
         out.image = sanitizeFile(image)
         return out
     }
@@ -91,6 +91,37 @@ public struct ArtistFacts: Codable, Hashable, Sendable {
             page: file.page.flatMap { ArtistInfoParser.pageURL($0.absoluteString, host: "wikimedia.org") },
             credit: String(file.credit.prefix(ArtistInfoParser.creditLimit))
         )
+    }
+
+    private func sanitizeLogoFile(_ file: CommonsFile) -> CommonsFile {
+        CommonsFile(
+            name: file.name,
+            url: file.url.flatMap { ArtistInfoParser.logoURL($0.absoluteString) },
+            page: file.page.flatMap { ArtistInfoParser.logoPageURL($0.absoluteString) },
+            credit: String(file.credit.prefix(ArtistInfoParser.creditLimit))
+        )
+    }
+}
+
+/// How a hero artist wordmark should be rendered against the current surface color.
+public enum ArtistLogoPresentation: Int, Equatable, Hashable, Sendable {
+    case fallback = 0
+    case native = 1
+    case monochromeTint = 2
+}
+
+/// Cached pixel metrics computed from a decoded artist logo (<= 256px, alpha >= 0.25).
+public struct ArtistLogoMetrics: Equatable, Hashable, Sendable {
+    public var aspect: Double
+    public var luminance: Double
+    public var meanSaturation: Double
+    public var valid: Bool
+
+    public init(aspect: Double = 0, luminance: Double = 0, meanSaturation: Double = 0, valid: Bool = false) {
+        self.aspect = aspect
+        self.luminance = luminance
+        self.meanSaturation = meanSaturation
+        self.valid = valid
     }
 }
 
@@ -134,13 +165,50 @@ public enum ArtistInfoParser {
         return lower == "wikimedia.org" || lower.hasSuffix(".wikimedia.org")
     }
 
+    public static func isArtistLogoHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        return isWikimediaHost(lower)
+            || lower == "r2.theaudiodb.com"
+            || lower == "www.theaudiodb.com"
+            || lower == "assets.fanart.tv"
+    }
+
     public static func commonsURL(_ text: String) -> URL? {
         guard var components = URLComponents(string: text),
-              components.scheme == "https",
-              let host = components.host, isWikimediaHost(host) else { return nil }
+              components.scheme?.lowercased() == "https",
+              let host = components.host else { return nil }
+        let lowerHost = host.lowercased()
+        guard isWikimediaHost(lowerHost) else { return nil }
+        components.scheme = "https"
+        components.host = lowerHost
         components.query = nil
         components.fragment = nil
         return components.url
+    }
+
+    /// Validates and normalizes an artist logo URL from Wikimedia Commons, TheAudioDB, or Fanart.tv.
+    public static func logoURL(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: trimmed),
+              components.scheme?.lowercased() == "https",
+              components.user == nil, components.password == nil,
+              (components.port ?? 443) == 443,
+              let host = components.host else { return nil }
+        let lowerHost = host.lowercased()
+        guard isArtistLogoHost(lowerHost) else { return nil }
+        components.scheme = "https"
+        components.host = lowerHost
+        components.query = nil
+        components.fragment = nil
+        guard let url = components.url, url.absoluteString.utf8.count <= 4096 else { return nil }
+        return url
+    }
+
+    public static func logoPageURL(_ text: String) -> URL? {
+        for host in ["wikimedia.org", "theaudiodb.com", "fanart.tv"] {
+            if let url = pageURL(text, host: host) { return url }
+        }
+        return nil
     }
 
     public static func pageURL(_ text: String, host expectedHost: String) -> URL? {
@@ -299,6 +367,196 @@ public enum ArtistInfoParser {
         if facts.image.url == nil { facts.image = CommonsFile() }
     }
 
+    /// Parses a TheAudioDB artist-mb.php or search.php response. When `requireStrictName`
+    /// is non-empty, requires a folded exact match on `strArtist` or `strArtistAlternate`.
+    public static func readAudioDB(
+        _ reply: [String: Any],
+        requireStrictName: String? = nil
+    ) -> (logo: CommonsFile, musicBrainzId: String) {
+        guard let artists = reply["artists"] as? [[String: Any]] else {
+            return (CommonsFile(), "")
+        }
+        let strictWanted: String?
+        if let raw = requireStrictName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let folded = foldName(raw)
+            guard !folded.isEmpty else { return (CommonsFile(), "") }
+            strictWanted = folded
+        } else {
+            strictWanted = nil
+        }
+
+        var harvestedMbid = ""
+        for entry in artists {
+            if let wanted = strictWanted {
+                let name = entry["strArtist"] as? String ?? ""
+                var matched = foldName(name) == wanted
+                if !matched, let alt = entry["strArtistAlternate"] as? String, !alt.isEmpty {
+                    if foldName(alt) == wanted {
+                        matched = true
+                    } else {
+                        let separators = CharacterSet(charactersIn: ",;/|")
+                        for part in alt.components(separatedBy: separators) where foldName(part) == wanted {
+                            matched = true
+                            break
+                        }
+                    }
+                }
+                if !matched { continue }
+            }
+
+            if harvestedMbid.isEmpty,
+               let rawMbid = entry["strMusicBrainzID"] as? String {
+                let candidate = rawMbid.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if isMusicBrainzID(candidate) {
+                    harvestedMbid = candidate
+                }
+            }
+
+            if let rawLogo = entry["strArtistLogo"] as? String,
+               let url = logoURL(rawLogo),
+               let host = url.host?.lowercased(),
+               host == "r2.theaudiodb.com" || host == "www.theaudiodb.com" {
+                var page: URL?
+                if let rawID = entry["idArtist"] as? String {
+                    let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !id.isEmpty && id.count <= 12 && id.utf8.allSatisfy({ $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }) {
+                        page = URL(string: "https://www.theaudiodb.com/artist/\(id)")
+                    }
+                }
+                return (CommonsFile(url: url, page: page, credit: "TheAudioDB"), harvestedMbid)
+            }
+        }
+        return (CommonsFile(), harvestedMbid)
+    }
+
+    /// Parses a Fanart.tv v3/music/{mbid} response, picking highest-likes `hdmusiclogo`
+    /// (falling back to `musiclogo`) on `assets.fanart.tv`.
+    public static func readFanartTV(_ reply: [String: Any], musicBrainzId: String) -> CommonsFile {
+        for field in ["hdmusiclogo", "musiclogo"] {
+            guard let list = reply[field] as? [[String: Any]] else { continue }
+            var bestURL: URL?
+            var bestLikes = -1
+            for entry in list {
+                guard let raw = entry["url"] as? String,
+                      let url = logoURL(raw),
+                      url.host?.lowercased() == "assets.fanart.tv" else { continue }
+                let likes: Int
+                if let str = entry["likes"] as? String {
+                    likes = Int(str) ?? 0
+                } else if let num = entry["likes"] as? NSNumber {
+                    likes = num.intValue
+                } else {
+                    likes = 0
+                }
+                if bestURL == nil || likes > bestLikes {
+                    bestURL = url
+                    bestLikes = likes
+                }
+            }
+            if let bestURL {
+                let page = isMusicBrainzID(musicBrainzId)
+                    ? URL(string: "https://fanart.tv/artist/\(musicBrainzId)")
+                    : nil
+                return CommonsFile(url: bestURL, page: page, credit: "Fanart.tv")
+            }
+        }
+        return CommonsFile()
+    }
+
+    /// Analyzes decoded RGBA8888 logo pixels (downscaled <= 256px) over alpha >= 0.25.
+    public static func analyzeLogo(
+        rgba: [UInt8],
+        width: Int,
+        height: Int,
+        originalAspect: Double? = nil,
+        premultiplied: Bool = false
+    ) -> ArtistLogoMetrics {
+        guard width > 0, height > 0, rgba.count >= width * height * 4 else {
+            return ArtistLogoMetrics()
+        }
+        let aspect = originalAspect ?? (Double(width) / Double(height))
+        guard aspect.isFinite, aspect >= 0.8, aspect <= 12.0 else {
+            return ArtistLogoMetrics(aspect: aspect, valid: false)
+        }
+
+        var alphaWeight = 0.0
+        var lumSum = 0.0
+        var satSum = 0.0
+        let count = width * height
+        for p in 0 ..< count {
+            let i = p * 4
+            let a = Double(rgba[i + 3]) / 255.0
+            if a < 0.25 { continue }
+            var r = Double(rgba[i]) / 255.0
+            var g = Double(rgba[i + 1]) / 255.0
+            var b = Double(rgba[i + 2]) / 255.0
+            if premultiplied {
+                r = min(1.0, r / a)
+                g = min(1.0, g / a)
+                b = min(1.0, b / a)
+            }
+            let lum = relativeLuminance(r: r, g: g, b: b)
+            let cmax = max(r, max(g, b))
+            let cmin = min(r, min(g, b))
+            alphaWeight += a
+            lumSum += a * lum
+            satSum += a * (cmax - cmin)
+        }
+        guard alphaWeight > 0 else {
+            return ArtistLogoMetrics(aspect: aspect, valid: false)
+        }
+        return ArtistLogoMetrics(
+            aspect: aspect,
+            luminance: lumSum / alphaWeight,
+            meanSaturation: satSum / alphaWeight,
+            valid: true
+        )
+    }
+
+    /// Classifies how an analyzed logo should render against the hero surface color.
+    public static func classifyLogo(
+        _ metrics: ArtistLogoMetrics,
+        against surface: ColorValue
+    ) -> ArtistLogoPresentation {
+        guard metrics.valid, metrics.aspect >= 0.8, metrics.aspect <= 12.0 else {
+            return .fallback
+        }
+        let surfLum = relativeLuminance(
+            r: Double(surface.red) / 65535.0,
+            g: Double(surface.green) / 65535.0,
+            b: Double(surface.blue) / 65535.0
+        )
+        let lighter = max(metrics.luminance, surfLum)
+        let darker = min(metrics.luminance, surfLum)
+        let contrast = (lighter + 0.05) / (darker + 0.05)
+        if contrast >= 3.0 { return .native }
+        if metrics.meanSaturation < 0.15 { return .monochromeTint }
+        return .fallback
+    }
+
+    public static func classifyLogo(
+        rgba: [UInt8],
+        width: Int,
+        height: Int,
+        originalAspect: Double? = nil,
+        premultiplied: Bool = false,
+        against surface: ColorValue
+    ) -> ArtistLogoPresentation {
+        classifyLogo(
+            analyzeLogo(rgba: rgba, width: width, height: height, originalAspect: originalAspect, premultiplied: premultiplied),
+            against: surface
+        )
+    }
+
+    private static func linearizeSRGB(_ channel: Double) -> Double {
+        let c = min(max(channel, 0.0), 1.0)
+        return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+
+    private static func relativeLuminance(r: Double, g: Double, b: Double) -> Double {
+        0.2126 * linearizeSRGB(r) + 0.7152 * linearizeSRGB(g) + 0.0722 * linearizeSRGB(b)
+    }
+
     /// Strips HTML tags and common entities safely without platform-specific attributed strings.
     public static func stripHTML(_ html: String, limit: Int) -> String {
         var out = ""
@@ -406,6 +664,7 @@ public final class ArtistInfo {
 
     public private(set) var loading = false
     public var found: Bool { !storedFacts.item.isEmpty }
+    public var hasLogo: Bool { artistLogosEnabled && storedFacts.logo.url != nil }
     public private(set) var artistId = ""
     public var description: String { storedFacts.description }
     public var summary: String { storedFacts.summary }
@@ -428,9 +687,9 @@ public final class ArtistInfo {
     public var signatureUrl: URL? { storedFacts.signature.url }
     public var signatureCredit: String { storedFacts.signature.credit }
     public var signaturePage: URL? { storedFacts.signature.page }
-    public var logoUrl: URL? { storedFacts.logo.url }
-    public var logoCredit: String { storedFacts.logo.credit }
-    public var logoPage: URL? { storedFacts.logo.page }
+    public var logoUrl: URL? { artistLogosEnabled ? storedFacts.logo.url : nil }
+    public var logoCredit: String { artistLogosEnabled ? storedFacts.logo.credit : "" }
+    public var logoPage: URL? { artistLogosEnabled ? storedFacts.logo.page : nil }
     public var imageUrl: URL? { storedFacts.image.url }
     public var imageCredit: String { storedFacts.image.credit }
     public var imagePage: URL? { storedFacts.image.page }
@@ -440,6 +699,16 @@ public final class ArtistInfo {
     }
     public var wikidataUrl: URL? {
         storedFacts.item.isEmpty ? nil : URL(string: "https://www.wikidata.org/wiki/" + storedFacts.item)
+    }
+
+    public var artistLogosEnabled: Bool {
+        get { settings.artistLogos }
+        set { settings.artistLogos = newValue }
+    }
+
+    public var fanartTvApiKey: String {
+        get { settings.fanartTvApiKey }
+        set { settings.fanartTvApiKey = newValue }
     }
 
     private var storedFacts = ArtistFacts()
@@ -452,6 +721,8 @@ public final class ArtistInfo {
     @ObservationIgnored private var currentCard: Card?
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var observedArtistLogos: Bool
+    @ObservationIgnored private var observedFanartKey: String
 
     private struct CacheRecord: Codable {
         var fetched: Int64
@@ -468,6 +739,33 @@ public final class ArtistInfo {
         self.cacheDirectory = cacheDirectory
         self.fetch = fetch ?? { try await Self.defaultFetch($0) }
         self.now = now
+        self.observedArtistLogos = settings.artistLogos
+        self.observedFanartKey = settings.fanartTvApiKey
+        observeLogoSettings()
+    }
+
+    private func observeLogoSettings() {
+        withObservationTracking {
+            _ = settings.artistLogos
+            _ = settings.fanartTvApiKey
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let logosTurnedOn = self.settings.artistLogos && !self.observedArtistLogos
+                let fanartKeyAdded = !self.settings.fanartTvApiKey.isEmpty
+                    && self.settings.fanartTvApiKey != self.observedFanartKey
+                self.observedArtistLogos = self.settings.artistLogos
+                self.observedFanartKey = self.settings.fanartTvApiKey
+                if (logosTurnedOn || fanartKeyAdded) && !self.loading && self.settings.artistInfo
+                    && self.settings.artistLogos && !self.artistId.isEmpty && self.storedFacts.logo.url == nil {
+                    try? FileManager.default.removeItem(
+                        at: self.cachePath(artistID: self.artistId, language: self.effectiveLanguage)
+                    )
+                    self.refresh()
+                }
+                self.observeLogoSettings()
+            }
+        }
     }
 
     deinit {
@@ -493,7 +791,7 @@ public final class ArtistInfo {
     }
 
     public func lookUp(_ card: Card) {
-        if card.id == artistId && (loading || found) { return }
+        if card.id == artistId && (loading || found || hasLogo) { return }
         lookupTask?.cancel()
         lookupTask = nil
         generation += 1
@@ -544,7 +842,11 @@ public final class ArtistInfo {
     }
 
     public func waitForLookup() async {
-        await lookupTask?.value
+        while let task = lookupTask {
+            let ticket = generation
+            await task.value
+            if generation == ticket { break }
+        }
     }
 
     public func cached(artistID: String, language: String) -> ArtistFacts? {
@@ -554,7 +856,8 @@ public final class ArtistInfo {
               let record = load(CacheRecord.self, from: url) else { return nil }
         let validated = record.facts.validated()
         let age = now().timeIntervalSince1970 - Double(record.fetched)
-        let lifetime = validated.item.isEmpty ? Self.missedLifetimeSeconds : Self.foundLifetimeSeconds
+        let anyFound = !validated.item.isEmpty || validated.logo.url != nil
+        let lifetime = anyFound ? Self.foundLifetimeSeconds : Self.missedLifetimeSeconds
         guard age >= 0 && age <= lifetime else { return nil }
         return validated
     }
@@ -660,6 +963,12 @@ public final class ArtistInfo {
                 }
             }
 
+            if artistLogosEnabled {
+                try await resolveLogoSources(card: card, facts: &facts)
+                try Task.checkCancellation()
+                guard generation == ticket else { return }
+            }
+
             facts = facts.validated()
             keep(artistID: card.id, language: language, facts: facts)
             guard generation == ticket else { return }
@@ -672,6 +981,73 @@ public final class ArtistInfo {
             storedFacts = ArtistFacts()
             loading = false
         }
+    }
+
+    private func resolveLogoSources(card: Card, facts: inout ArtistFacts) async throws {
+        let commonsLogo = facts.logo
+
+        // 1. TheAudioDB (public keyless key 123): MBID first, fallback strict name match
+        if !facts.musicBrainzId.isEmpty {
+            do {
+                let url = Self.apiURL("https://www.theaudiodb.com/api/v1/json/123/artist-mb.php", query: [
+                    ("i", facts.musicBrainzId),
+                ])
+                let reply = try await fetchJSON(url)
+                try Task.checkCancellation()
+                let adb = ArtistInfoParser.readAudioDB(reply)
+                if adb.logo.url != nil {
+                    facts.logo = adb.logo
+                    return
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+            }
+        }
+
+        let trimmedName = String(card.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        if !trimmedName.isEmpty {
+            do {
+                let url = Self.apiURL("https://www.theaudiodb.com/api/v1/json/123/search.php", query: [
+                    ("s", trimmedName),
+                ])
+                let reply = try await fetchJSON(url)
+                try Task.checkCancellation()
+                let adb = ArtistInfoParser.readAudioDB(reply, requireStrictName: trimmedName)
+                if facts.musicBrainzId.isEmpty && !adb.musicBrainzId.isEmpty {
+                    facts.musicBrainzId = adb.musicBrainzId
+                }
+                if adb.logo.url != nil {
+                    facts.logo = adb.logo
+                    return
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+            }
+        }
+
+        // 2. Fanart.tv (only when optional API key + MBID are present; never log the key)
+        if !fanartTvApiKey.isEmpty && ArtistInfoParser.isMusicBrainzID(facts.musicBrainzId) {
+            do {
+                let url = Self.apiURL("https://webservice.fanart.tv/v3/music/\(facts.musicBrainzId)", query: [
+                    ("api_key", fanartTvApiKey),
+                ])
+                let reply = try await fetchJSON(url)
+                try Task.checkCancellation()
+                let fanart = ArtistInfoParser.readFanartTV(reply, musicBrainzId: facts.musicBrainzId)
+                if fanart.url != nil {
+                    facts.logo = fanart
+                    return
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+            }
+        }
+
+        // 3. Fallback to Wikidata P154 / Wikimedia Commons logo
+        facts.logo = commonsLogo
     }
 
     private func resolve(card: Card) async throws -> String? {

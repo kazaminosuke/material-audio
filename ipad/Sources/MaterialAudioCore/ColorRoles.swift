@@ -46,7 +46,76 @@ public struct ColorRoles: Hashable, Sendable {
         material_scheme_roles(seed.argb, dark ? 1 : 0, fidelity ? 1 : 0, &colors)
         var roles = ColorRoles()
         roles.values = colors.map(ColorValue.init)
+        roles.sanitize(dark: dark)
         return roles
+    }
+
+    /// Tames extreme surface tinting and neon accent chroma on seeded schemes
+    /// while preserving WCAG legibility across immersive dialogs and controls.
+    private mutating func sanitize(dark: Bool) {
+        func capSaturation(_ role: ColorRole, limit: Double, yellowGreenLimit: Double? = nil,
+                           lightnessRange: ClosedRange<Double>? = nil) {
+            let value = self[role]
+            let (h, s, l) = value.hsl
+            let isYellowGreen = h >= 45 && h <= 115
+            let maxS = isYellowGreen ? (yellowGreenLimit ?? limit) : limit
+            let nextS = min(s, maxS)
+            let nextL = lightnessRange.map { min(max(l, $0.lowerBound), $0.upperBound) } ?? l
+            if abs(nextS - s) > 1e-4 || abs(nextL - l) > 1e-4 {
+                self[role] = ColorValue(hue: h, saturation: nextS, lightness: nextL, alpha: value.alphaUnit)
+            }
+        }
+
+        func ensureContrast(_ foreground: ColorRole, on background: ColorRole, minimum: Double) {
+            let bg = self[background]
+            let fg = self[foreground]
+            guard ColorValue.contrast(fg, bg) < minimum else { return }
+            let target: ColorValue = ColorValue.contrast(.white, bg) >= ColorValue.contrast(.black, bg) ? .white : .black
+            var t = 0.1
+            while t <= 1.0001 {
+                let candidate = ColorValue.mix(target, fg, min(t, 1.0))
+                if ColorValue.contrast(candidate, bg) >= minimum {
+                    self[foreground] = candidate
+                    return
+                }
+                t += 0.1
+            }
+            self[foreground] = target
+        }
+
+        if dark {
+            let darkSurfaces: [ColorRole] = [
+                .background, .surface, .surfaceDim, .surfaceBright,
+                .surfaceContainerLowest, .surfaceContainerLow, .surfaceContainer,
+                .surfaceContainerHigh, .surfaceContainerHighest, .surfaceVariant
+            ]
+            for role in darkSurfaces {
+                capSaturation(role, limit: 0.16, yellowGreenLimit: 0.12)
+            }
+            for role in [ColorRole.primary, .secondary, .tertiary] {
+                capSaturation(role, limit: 0.68, yellowGreenLimit: 0.58, lightnessRange: 0.64 ... 0.86)
+            }
+            for role in [ColorRole.primaryContainer, .secondaryContainer, .tertiaryContainer] {
+                capSaturation(role, limit: 0.48, yellowGreenLimit: 0.38)
+            }
+        } else {
+            for role in [ColorRole.primary, .secondary, .tertiary] {
+                capSaturation(role, limit: 0.72, yellowGreenLimit: 0.62)
+            }
+        }
+
+        ensureContrast(.onBackground, on: .background, minimum: 7.0)
+        ensureContrast(.onSurface, on: .surface, minimum: 7.0)
+        ensureContrast(.onSurface, on: .surfaceContainerLow, minimum: 7.0)
+        ensureContrast(.onSurface, on: .surfaceContainerHigh, minimum: 7.0)
+        ensureContrast(.onSurfaceVariant, on: .surfaceContainerLow, minimum: 4.5)
+        ensureContrast(.onSurfaceVariant, on: .surfaceContainerHigh, minimum: 4.5)
+        ensureContrast(.onPrimary, on: .primary, minimum: 4.5)
+        ensureContrast(.onPrimaryContainer, on: .primaryContainer, minimum: 4.5)
+        ensureContrast(.onSecondary, on: .secondary, minimum: 4.5)
+        ensureContrast(.onSecondaryContainer, on: .secondaryContainer, minimum: 4.5)
+        ensureContrast(.onTertiary, on: .tertiary, minimum: 4.5)
+        ensureContrast(.onTertiaryContainer, on: .tertiaryContainer, minimum: 4.5)
     }
 
     /// From one scheme to another, `progress` from 0 to 1.

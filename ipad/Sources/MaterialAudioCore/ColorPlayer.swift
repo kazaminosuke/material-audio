@@ -17,11 +17,46 @@ public struct PlayerColors: Hashable, Sendable {
     }
 
     private init(palette: [ColorValue], weights: [Double], dark: Bool) {
-        let seed = palette.first ?? ColorTheme.accent
+        let seed = Self.schemeSeed(from: palette, weights: weights)
         self.palette = palette
         self.weights = weights
         darkRoles = .seeded(seed, dark: true, fidelity: true)
         roles = dark ? darkRoles : .seeded(seed, dark: false, fidelity: true)
+    }
+
+    /// Selects and conditions the cover seed colour so Material 3 `SchemeContent`
+    /// produces refined surfaces and accents for immersive dialogs and controls
+    /// without oversaturating into neon or collapsing into murky tones.
+    private static func schemeSeed(from palette: [ColorValue], weights: [Double]) -> ColorValue {
+        guard let first = palette.first else { return ColorTheme.accent }
+        var chosen = first
+        if first.hsl.saturation < 0.08 {
+            for index in palette.indices.dropFirst() {
+                let weight = weights.indices.contains(index) ? weights[index] : 0
+                if weight >= 0.22, palette[index].hsl.saturation >= 0.18 {
+                    chosen = palette[index]
+                    break
+                }
+            }
+        }
+        return clampSeed(chosen)
+    }
+
+    private static func clampSeed(_ color: ColorValue) -> ColorValue {
+        let (h, s, l) = color.hsl
+        if s < 0.06 {
+            return ColorValue(hue: h, saturation: min(s, 0.04), lightness: 0.50, alpha: color.alphaUnit)
+        }
+        let isYellowGreen = h >= 45 && h <= 115
+        let maxS = isYellowGreen ? 0.46 : 0.56
+        let clampedS: Double
+        if s <= 0.34 {
+            clampedS = s
+        } else {
+            clampedS = min(maxS, 0.34 + (s - 0.34) * ((maxS - 0.34) / 0.66))
+        }
+        let clampedL = min(max(l, 0.44), 0.56)
+        return ColorValue(hue: h, saturation: clampedS, lightness: clampedL, alpha: color.alphaUnit)
     }
 
     /// The selected theme's colours, for a song with no cover, one that will

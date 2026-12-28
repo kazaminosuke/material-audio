@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Lyrics AI tools: on-device HuBERT v4 + PC SA01 timing routing, background
-// preparation queue, preview/keep/discard/undo, furigana/romaji readings, and
-// Japanese kanji spelling check. Matches PC `src/ai/LyricsTools.h` (excluding
-// translation) and `contract.md` §4.
+// preparation queue, preview/keep/discard/undo, furigana/romaji readings,
+// Japanese kanji spelling check, and opt-in online lyrics translation.
+// Matches PC `src/ai/LyricsTools.h` and `contract.md` §4.
 import Foundation
 import Observation
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 
 /// Extracts 16 kHz mono s16le PCM audio for lyric timing.
 public protocol TimingAudioSource: Sendable {
@@ -28,6 +33,39 @@ public final class LyricsTools {
     public enum Job: Equatable, Sendable {
         case none
         case timing
+        case translating
+    }
+
+    public struct TranslationLanguage: Identifiable, Equatable, Hashable, Sendable {
+        public var id: String { code }
+        public let code: String
+        public let name: String
+
+        public init(code: String, name: String) {
+            self.code = code
+            self.name = name
+        }
+    }
+
+    public static let languages: [TranslationLanguage] = [
+        TranslationLanguage(code: "ja", name: "日本語"),
+        TranslationLanguage(code: "en", name: "English"),
+        TranslationLanguage(code: "de", name: "Deutsch"),
+        TranslationLanguage(code: "ru", name: "Русский"),
+        TranslationLanguage(code: "ko", name: "한국어"),
+        TranslationLanguage(code: "zh", name: "中文"),
+        TranslationLanguage(code: "es", name: "Español"),
+        TranslationLanguage(code: "fr", name: "Français"),
+        TranslationLanguage(code: "it", name: "Italiano"),
+        TranslationLanguage(code: "pt", name: "Português"),
+        TranslationLanguage(code: "id", name: "Bahasa Indonesia"),
+    ]
+
+    private static let maxCachedTranslations = 1000
+    private static let maxTranslationCacheBytes = 512 * 1024
+
+    public static func isSupportedLanguage(_ code: String) -> Bool {
+        languages.contains(where: { $0.code == code })
     }
 
     public struct Correction: Identifiable, Equatable, Hashable, Sendable {
@@ -77,6 +115,7 @@ public final class LyricsTools {
     public var hasLyrics: Bool { lyrics.has }
     public private(set) var language = ""
     public var japanese: Bool { language == "ja" }
+    public var alreadyTranslated: Bool { !language.isEmpty && language == translationLanguage }
 
     public private(set) var job: Job = .none
     public private(set) var progress: Double = 0
@@ -130,6 +169,41 @@ public final class LyricsTools {
         }
     }
 
+    public var showsTranslation: Bool {
+        get { settings.lyricsTranslation }
+        set {
+            guard settings.lyricsTranslation != newValue else { return }
+            settings.lyricsTranslation = newValue
+            translationRefused = ""
+            showTranslations()
+        }
+    }
+
+    public var translationLanguage: String {
+        get {
+            let chosen = settings.lyricsTranslationLanguage
+            if Self.isSupportedLanguage(chosen) { return chosen }
+            if Self.isSupportedLanguage(appLanguage) { return appLanguage }
+            if Self.isSupportedLanguage(settings.language) { return settings.language }
+            return Self.isSupportedLanguage(Strings.language) ? Strings.language : "en"
+        }
+        set {
+            guard Self.isSupportedLanguage(newValue), newValue != translationLanguage else { return }
+            settings.lyricsTranslationLanguage = newValue
+            translationRefused = ""
+            showTranslations()
+        }
+    }
+
+    public func setAppLanguage(_ language: String) {
+        let trimmed = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let base = String(trimmed.prefix(while: { $0 != "-" && $0 != "_" }))
+        let code = String(base.prefix(2))
+        guard appLanguage != code else { return }
+        appLanguage = code
+        showTranslations()
+    }
+
     // MARK: Private state
 
     private struct UndoSnapshot {
@@ -170,9 +244,12 @@ public final class LyricsTools {
     @ObservationIgnored private let pcPairedProvider: @MainActor () -> Bool
     @ObservationIgnored private let pcEndpointProvider: @MainActor () async -> AlignEndpoint?
     @ObservationIgnored private let fileURLProvider: @MainActor (Track) -> URL?
+    @ObservationIgnored private let providerClient: LyricsProviderClient?
+    @ObservationIgnored private let translationCacheDirectory: URL?
     @ObservationIgnored private let prepareDebounceMs: Int
 
     @ObservationIgnored private var viewedIDs: Set<AnyHashable> = []
+    private var appLanguage = ""
     private var observedLines: [String] = []
     @ObservationIgnored private var observedTrackID: String?
     private var undoState: UndoSnapshot?
@@ -191,6 +268,10 @@ public final class LyricsTools {
     @ObservationIgnored private var readingsForKey = ""
     @ObservationIgnored private var readingsCache: [String: [SongLyrics.Reading]] = [:]
     @ObservationIgnored private var readingsCacheOrder: [String] = []
+    @ObservationIgnored private var translationTask: Task<Void, Never>?
+    @ObservationIgnored private var translationGeneration: UInt64 = 0
+    @ObservationIgnored private var translationForKey = ""
+    @ObservationIgnored private var translationRefused = ""
     @ObservationIgnored private var spellingTask: Task<Void, Never>?
 
     @ObservationIgnored private var prepareDebounceTask: Task<Void, Never>?
@@ -216,6 +297,8 @@ public final class LyricsTools {
                 isPCPaired: @escaping @MainActor () -> Bool,
                 pcEndpoint: @escaping @MainActor () async -> AlignEndpoint?,
                 fileURL: @escaping @MainActor (Track) -> URL? = { _ in nil },
+                providerClient: LyricsProviderClient? = nil,
+                translationCacheDirectory: URL? = nil,
                 available: Bool = true,
                 prepareDebounceMs: Int = 400) {
         self.lyrics = lyrics
@@ -228,6 +311,8 @@ public final class LyricsTools {
         self.pcPairedProvider = isPCPaired
         self.pcEndpointProvider = pcEndpoint
         self.fileURLProvider = fileURL
+        self.providerClient = providerClient
+        self.translationCacheDirectory = translationCacheDirectory
         self.available = available
         self.prepareDebounceMs = prepareDebounceMs
 
@@ -281,7 +366,10 @@ public final class LyricsTools {
             if !viewedIDs.isEmpty { return }
         }
         lyrics.setViewed(!viewedIDs.isEmpty)
-        if !viewedIDs.isEmpty { showReadings() }
+        if !viewedIDs.isEmpty {
+            showReadings()
+            showTranslations()
+        }
         if settings.lyricsTimingMode == .visible { schedulePreparation() }
     }
 
@@ -301,6 +389,7 @@ public final class LyricsTools {
             skipCurrent = false
         }
         showReadings()
+        showTranslations()
         schedulePreparation()
     }
 
@@ -439,6 +528,7 @@ public final class LyricsTools {
         }
         if job == .timing && !previewing { cancel() }
         showReadings()
+        showTranslations()
         schedulePreparation()
     }
 
@@ -493,6 +583,178 @@ public final class LyricsTools {
             }
         }
         readingsCache[key] = value
+    }
+
+    // MARK: Translations (opt-in online translator + SHA-256 disk cache)
+
+    private func translationKey(for lines: [String], targetLanguage: String) -> String {
+        let payload = "online\n\(targetLanguage)\n" + lines.joined(separator: "\n")
+        return SHA256.hash(data: Data(payload.utf8))
+            .map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }
+            .joined()
+    }
+
+    private func translationCacheURL(for key: String) -> URL? {
+        translationCacheDirectory?.appendingPathComponent("\(key).json")
+    }
+
+    private func cachedTranslations(for key: String, expectedCount: Int) -> [String]? {
+        guard let url = translationCacheURL(for: key),
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size > 0, size <= Self.maxTranslationCacheBytes,
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String].self, from: data),
+              decoded.count == expectedCount else {
+            return nil
+        }
+        return decoded
+    }
+
+    private func storeCachedTranslations(_ translations: [String], for key: String) {
+        guard let dir = translationCacheDirectory,
+              let url = translationCacheURL(for: key),
+              let data = try? JSONEncoder().encode(translations) else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let jsonFiles = files.filter { $0.pathExtension == "json" }
+        guard jsonFiles.count > Self.maxCachedTranslations else { return }
+        let sorted = jsonFiles.sorted { lhs, rhs in
+            let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return lDate > rDate
+        }
+        for stale in sorted.dropFirst(Self.maxCachedTranslations) {
+            try? FileManager.default.removeItem(at: stale)
+        }
+    }
+
+    private func cancelTranslationTask() {
+        translationGeneration &+= 1
+        translationTask?.cancel()
+        translationTask = nil
+        translationForKey = ""
+    }
+
+    private func showTranslations() {
+        guard showsTranslation, !alreadyTranslated, !observedLines.isEmpty else {
+            cancelTranslationTask()
+            lyrics.setTranslations([])
+            if job == .translating { end() }
+            return
+        }
+        let target = translationLanguage
+        let key = translationKey(for: observedLines, targetLanguage: target)
+        if translationTask != nil && translationForKey == key { return }
+        if let cached = cachedTranslations(for: key, expectedCount: observedLines.count) {
+            cancelTranslationTask()
+            lyrics.setTranslations(cached)
+            if job == .translating { end() }
+            return
+        }
+        guard !viewedIDs.isEmpty, translationRefused != key, let client = providerClient else { return }
+        cancelTranslationTask()
+        translationForKey = key
+        let ticket = translationGeneration
+        let snapshot = observedLines
+        let source = language
+        translationTask = Task { [weak self] in
+            await self?.runTranslate(
+                key: key,
+                lines: snapshot,
+                targetLanguage: target,
+                sourceLanguage: source,
+                client: client,
+                ticket: ticket
+            )
+        }
+    }
+
+    private func runTranslate(
+        key: String,
+        lines: [String],
+        targetLanguage: String,
+        sourceLanguage: String,
+        client: LyricsProviderClient,
+        ticket: UInt64
+    ) async {
+        if job == .none { begin(.translating) }
+        var translations = Array(repeating: "", count: lines.count)
+        let sungRows = lines.indices.filter { row in
+            lines[row].utf16.contains { Letters.isLetterOrNumber($0) }
+        }
+        let maxBatchLines = 24
+        let maxBatchBytes = 8_000
+        var failed = false
+
+        do {
+            var pos = 0
+            var done = 0
+            let total = sungRows.count
+            while pos < total {
+                try Task.checkCancellation()
+                var batchRows: [Int] = []
+                var batchTexts: [String] = []
+                var bytes = 0
+                while pos < total && batchRows.count < maxBatchLines {
+                    let row = sungRows[pos]
+                    let text = lines[row]
+                    let size = text.utf8.count
+                    if !batchRows.isEmpty && bytes + size > maxBatchBytes { break }
+                    batchRows.append(row)
+                    batchTexts.append(text)
+                    bytes += size
+                    pos += 1
+                }
+                let translated = try await client.translateLyrics(
+                    lines: batchTexts,
+                    targetLanguage: targetLanguage,
+                    sourceLanguage: sourceLanguage
+                )
+                try Task.checkCancellation()
+                guard translationGeneration == ticket else { return }
+                guard translated.count == batchRows.count else {
+                    failed = true
+                    break
+                }
+                for (offset, row) in batchRows.enumerated() {
+                    translations[row] = translated[offset]
+                    if observedLines == lines && showsTranslation && !alreadyTranslated {
+                        lyrics.setTranslation(at: row, translated[offset])
+                    }
+                }
+                done += batchRows.count
+                if job == .translating && total > 0 {
+                    advance(Double(done) / Double(total))
+                }
+            }
+            if !failed {
+                storeCachedTranslations(translations, for: key)
+                if observedLines == lines && showsTranslation && !alreadyTranslated {
+                    lyrics.setTranslations(translations)
+                }
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            failed = true
+        }
+
+        guard translationGeneration == ticket else { return }
+        translationTask = nil
+        if failed {
+            translationRefused = key
+        }
+        if job == .translating {
+            endWithMessage(
+                errorMessage: failed ? tr("Lyrics could not be translated right now.") : "",
+                outcomeMessage: ""
+            )
+        }
     }
 
     // MARK: Manual timing (timeLyrics / timeAnew / cancel / keep / discard / undo / dismiss)
@@ -712,6 +974,12 @@ public final class LyricsTools {
     }
 
     public func cancel() {
+        if job == .translating {
+            translationRefused = translationForKey
+            cancelTranslationTask()
+            end()
+            return
+        }
         hearingGeneration &+= 1
         hearingTask?.cancel()
         hearingTask = nil
@@ -1310,6 +1578,7 @@ public final class LyricsTools {
     public func waitForWork() async {
         await hearingTask?.value
         await readingTask?.value
+        await translationTask?.value
         await spellingTask?.value
         await prepareDebounceTask?.value
         await prepareTask?.value

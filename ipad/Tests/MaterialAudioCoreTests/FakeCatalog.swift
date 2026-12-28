@@ -27,6 +27,8 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     private var _better: [String: String] = [:]
     private var _betterAsked: [String] = []
     private var _radioDelayMs = 0
+    private var _radioPages: [String: [String: (tracks: [Track], continuation: String?)]] = [:]
+    private var _radioPageRequests: [(trackID: String, continuation: String?)] = []
     private var _homeAsked = 0
     private var _searchAsked: [(query: String, filter: CatalogSearchFilter, continuation: String?)] = []
     private var _homePages: [String: HomePage] = [:]
@@ -36,11 +38,15 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     private var _libraryPlaylists: [Card]?
     private var _libraryAlbums: [Card]?
     private var _libraryArtists: [Card]?
+    private var _libraryPodcasts: [Card]?
+    private var _podcastsHubPages: [String: PodcastHubPage] = [:]
     private var _playlistCounts: [String: Int] = [:]
     private var _artistReleases: [String: [Card]] = [:]
     private var _artistArtworks: [ResolvedArtistArtwork] = []
     private var _searchArtists: [Card] = []
     private var _searchPlaylists: [Card] = []
+    private var _searchPodcasts: [Card] = []
+    private var _searchEpisodes: [Track] = []
     private var _actionConfirmed: Bool?
     private var _nextPlaylistID = "PLnew"
     private var _delayMs = 0
@@ -55,6 +61,18 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
     var radioDelayMs: Int {
         get { lock.withLock { _radioDelayMs } }
         set { lock.withLock { _radioDelayMs = newValue } }
+    }
+    var radioPageRequests: [(trackID: String, continuation: String?)] {
+        lock.withLock { _radioPageRequests }
+    }
+
+    func setRadioPage(_ tracks: [Track], continuation next: String? = nil,
+                      for trackID: String, cursor: String? = nil) {
+        lock.withLock {
+            var pages = _radioPages[trackID] ?? [:]
+            pages[cursor ?? ""] = (tracks, next)
+            _radioPages[trackID] = pages
+        }
     }
     /// Playlists take no songs.
     var refusesSongs: Bool {
@@ -97,6 +115,10 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         get { lock.withLock { _libraryArtists } }
         set { lock.withLock { _libraryArtists = newValue } }
     }
+    var libraryPodcasts: [Card]? {
+        get { lock.withLock { _libraryPodcasts } }
+        set { lock.withLock { _libraryPodcasts = newValue } }
+    }
     var playlistCountsByID: [String: Int] {
         get { lock.withLock { _playlistCounts } }
         set { lock.withLock { _playlistCounts = newValue } }
@@ -117,6 +139,14 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         get { lock.withLock { _searchPlaylists } }
         set { lock.withLock { _searchPlaylists = newValue } }
     }
+    var searchPodcasts: [Card] {
+        get { lock.withLock { _searchPodcasts } }
+        set { lock.withLock { _searchPodcasts = newValue } }
+    }
+    var searchEpisodes: [Track] {
+        get { lock.withLock { _searchEpisodes } }
+        set { lock.withLock { _searchEpisodes = newValue } }
+    }
     var actionConfirmed: Bool? {
         get { lock.withLock { _actionConfirmed } }
         set { lock.withLock { _actionConfirmed = newValue } }
@@ -128,6 +158,10 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
 
     func setHomePage(_ page: HomePage, forContinuation continuation: String? = nil) {
         lock.withLock { _homePages[continuation ?? ""] = page }
+    }
+
+    func setPodcastsHubPage(_ page: PodcastHubPage, forContinuation continuation: String? = nil) {
+        lock.withLock { _podcastsHubPages[continuation ?? ""] = page }
     }
 
     func setPage(_ page: CollectionPage, for route: CatalogRoute, continuation: String? = nil) {
@@ -191,6 +225,8 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         let matchedAlbums = albums.filter { matches(query, [$0.title, $0.artist]) }.map(card)
         let extraArtists = lock.withLock { _searchArtists }.filter { matches(query, [$0.title, $0.detail]) }
         let extraPlaylists = lock.withLock { _searchPlaylists }.filter { matches(query, [$0.title, $0.detail]) }
+        let extraPodcasts = lock.withLock { _searchPodcasts }.filter { matches(query, [$0.title, $0.detail]) }
+        let extraEpisodes = lock.withLock { _searchEpisodes }.filter { matches(query, [$0.title, $0.artist, $0.album]) }
 
         if let continuation {
             switch filter {
@@ -203,6 +239,10 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
                 return SearchResults(artists: extraArtists, continuation: nil)
             case .playlists:
                 return SearchResults(playlists: extraPlaylists, continuation: nil)
+            case .podcasts:
+                return SearchResults(podcasts: extraPodcasts, continuation: nil)
+            case .episodes:
+                return SearchResults(tracks: extraEpisodes, continuation: nil)
             case .all:
                 return SearchResults()
             }
@@ -212,7 +252,7 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         case .all:
             return SearchResults(tracks: matchedTracks, albums: matchedAlbums,
                                  artists: extraArtists, playlists: extraPlaylists,
-                                 continuation: "songs")
+                                 podcasts: extraPodcasts, continuation: "songs")
         case .songs:
             return SearchResults(tracks: matchedTracks, continuation: "songs-p2")
         case .albums:
@@ -221,6 +261,10 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
             return SearchResults(artists: extraArtists, continuation: nil)
         case .playlists:
             return SearchResults(playlists: extraPlaylists, continuation: nil)
+        case .podcasts:
+            return SearchResults(podcasts: extraPodcasts, continuation: nil)
+        case .episodes:
+            return SearchResults(tracks: extraEpisodes, continuation: nil)
         }
     }
 
@@ -288,6 +332,18 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         return Array(pool.sorted { stableHash(track.id + $0.id) < stableHash(track.id + $1.id) }.prefix(5))
     }
 
+    func radioPage(after track: Track, continuation: String?) async throws
+        -> (tracks: [Track], continuation: String?) {
+        if let custom = lock.withLock({ _radioPages[track.id]?[continuation ?? ""] }) {
+            if radioDelayMs > 0 { try await Task.sleep(for: .milliseconds(radioDelayMs)) }
+            lock.withLock { _radioPageRequests.append((track.id, continuation)) }
+            try check()
+            return custom
+        }
+        lock.withLock { _radioPageRequests.append((track.id, continuation)) }
+        return (try await radio(after: track, excluding: []), nil)
+    }
+
     func lyrics(for track: Track) async -> CatalogLyrics? {
         lyricsByID[track.id].map { CatalogLyrics(text: $0, source: "service") }
     }
@@ -313,6 +369,16 @@ final class FakeCatalog: CatalogService, @unchecked Sendable {
         case .artists:
             return (lock.withLock { _libraryArtists } ?? [], nil)
         }
+    }
+
+    func podcasts(continuation: String?) async throws -> PodcastHubPage {
+        try check()
+        return lock.withLock { _podcastsHubPages[continuation ?? ""] } ?? PodcastHubPage()
+    }
+
+    func libraryPodcasts(continuation: String?) async throws -> (cards: [Card], continuation: String?) {
+        try check()
+        return (lock.withLock { _libraryPodcasts } ?? [], nil)
     }
 
     @discardableResult

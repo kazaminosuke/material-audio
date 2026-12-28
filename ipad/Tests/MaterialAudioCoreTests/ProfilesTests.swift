@@ -140,4 +140,40 @@ final class ProfilesTests: XCTestCase {
         XCTAssertTrue(profiles.skipsSilence)
         XCTAssertTrue(engine.skipSilence)
     }
+
+    func testCurveNameSanitizationPresetMatchingAndSummary() async {
+        let settings = Settings(directory: directory)
+        let sound = Sound(directory: directory)
+        let engine = ProfilesTestEngine()
+        let player = Player(engine: engine, settings: settings, directory: directory, autoTickSleepTimer: false)
+        let profiles = Profiles(settings: settings, sound: sound, player: player, directory: directory)
+
+        let rockGains = sound.presetGains("Rock")
+        XCTAssertFalse(rockGains.isEmpty)
+        XCTAssertEqual(profiles.matchedPresetName(for: rockGains), "Rock")
+        XCTAssertEqual(profiles.matchedPresetName(for: [1.0, -1.0, 2.0, -2.0, 3.0, -3.0]), "")
+
+        // curveName is stripped when gains are not set
+        profiles.setProfile("playlist:tempo", name: "Tempo", Profile(tempo: 1.2, curveName: "Rock"))
+        XCTAssertEqual(profiles.profile("playlist:tempo")?.curveName, "")
+
+        // curveName persists with gains and summary reflects overrides
+        profiles.setProfile(
+            "playlist:rock",
+            name: "Rock List",
+            Profile(tempo: 1.25, gains: rockGains, curveName: "Rock", crossfade: 4, skipSilence: true)
+        )
+        XCTAssertEqual(profiles.profile("playlist:rock")?.curveName, "Rock")
+        let summary = profiles.summary("playlist:rock")
+        XCTAssertTrue(summary.contains("1.25×"))
+        XCTAssertTrue(summary.contains("4"))
+
+        // live preset change updates curveName; custom band edit clears it
+        player.play([makeTrack("r")], from: PlayContext(id: "playlist:rock", name: "Rock List"))
+        await player.waitForLoad()
+        sound.applyPreset("Jazz")
+        XCTAssertEqual(profiles.profile("playlist:rock")?.curveName, "Jazz")
+        sound.setGain(0, -11.5)
+        XCTAssertEqual(profiles.profile("playlist:rock")?.curveName, "")
+    }
 }

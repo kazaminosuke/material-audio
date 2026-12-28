@@ -46,16 +46,43 @@ public enum ArtworkPalette {
         }
 
         var adjustedForDisplay: Pixel {
-            let average = (red + green + blue) / 3
-            var adjusted = Pixel(red: average + (red - average) * 1.25, green: average + (green - average) * 1.25,
-                                 blue: average + (blue - average) * 1.25).clamped
-            let brightness = max(adjusted.red, adjusted.green, adjusted.blue)
-            if brightness < 0.48 {
-                adjusted = adjusted.mixed(with: Pixel(red: 1, green: 1, blue: 1), (0.48 - brightness) * 0.8)
-            } else if brightness > 0.94 {
-                adjusted = adjusted.mixed(with: Pixel(red: 0.72, green: 0.72, blue: 0.72), 0.2)
+            let base = clamped.color
+            let (h, rawS, rawL) = base.hsl
+            let isYellowGreen = h >= 45 && h <= 115
+
+            var s = rawS
+            var l = rawL
+            if rawS < 0.06 {
+                // Keep monochrome/neutral covers genuinely neutral without injecting false tint.
+                l = min(max(rawL, 0.32), 0.78)
+            } else {
+                // Soft-compress vivid/neon saturation while gently preserving muted artwork hues.
+                let maxS = isYellowGreen ? 0.68 : 0.78
+                if rawS <= 0.58 {
+                    s = min(0.58, rawS * 1.06)
+                } else {
+                    s = min(maxS, 0.58 + (rawS - 0.58) * ((maxS - 0.58) / 0.42))
+                }
+                let minL = isYellowGreen ? 0.40 : 0.34
+                l = min(max(rawL, minL), 0.74)
             }
-            return adjusted.clamped
+
+            // Guard Rec. 709 luminance so deep blues don't turn black-muddy and bright yellows don't wash out.
+            var candidate = ColorValue(hue: h, saturation: s, lightness: l)
+            let luma = candidate.luminance709
+            if luma < 0.20 {
+                l = min(0.56, l + (0.20 - luma) * 0.9)
+                candidate = ColorValue(hue: h, saturation: s, lightness: l)
+            } else if luma > 0.78 {
+                l = max(0.42, l - (luma - 0.78) * 0.85)
+                candidate = ColorValue(hue: h, saturation: s, lightness: l)
+            }
+
+            return Pixel(
+                red: Double(candidate.red) / 65535.0,
+                green: Double(candidate.green) / 65535.0,
+                blue: Double(candidate.blue) / 65535.0
+            ).clamped
         }
 
         func distance(to other: Pixel) -> Double {

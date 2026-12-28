@@ -156,6 +156,53 @@ public final class CoreBridge: @unchecked Sendable {
         return data
     }
 
+    /// Result returned by `recognizeAudio(samples:sampleRate:locale:)`.
+    public struct RecognitionResult: Codable, Equatable, Sendable {
+        public var matched: Bool
+        public var title: String
+        public var artist: String
+        public var coverUrl: String
+        public var shareUrl: String
+        public var query: String
+        public var retryMs: Int?
+
+        public init(
+            matched: Bool = false,
+            title: String = "",
+            artist: String = "",
+            coverUrl: String = "",
+            shareUrl: String = "",
+            query: String = "",
+            retryMs: Int? = nil
+        ) {
+            self.matched = matched
+            self.title = title
+            self.artist = artist
+            self.coverUrl = coverUrl
+            self.shareUrl = shareUrl
+            self.query = query
+            self.retryMs = retryMs
+        }
+    }
+
+    /// Identifies a song from transient mono `Float` microphone PCM using a
+    /// Shazam-compatible fingerprint. Task cancellation cancels the core request.
+    public func recognizeAudio(
+        samples: [Float],
+        sampleRate: UInt32,
+        locale: String
+    ) async throws -> RecognitionResult {
+        let json = try await call { core, id in
+            samples.withUnsafeBufferPointer { ptr in
+                swiftify_core_recognize_audio(core, id, ptr.baseAddress, ptr.count, sampleRate, locale)
+            }
+        }
+        guard let data = json.data(using: .utf8) else {
+            throw CoreError("unreadable recognition response")
+        }
+        return try JSONDecoder().decode(RecognitionResult.self, from: data)
+    }
+
     // MARK: DSP, Analysis & Spectrum
 
     public static func equalizerFrequencies() -> [Double] {

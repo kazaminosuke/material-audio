@@ -200,7 +200,9 @@ public final class AppModel {
             audioSource: audioSource,
             isPCPaired: { [weak pc] in pc?.paired ?? false },
             pcEndpoint: { [weak pc] in await pc?.endpoint() },
-            fileURL: { [weak localFiles] track in localFiles?.url(of: track) }
+            fileURL: { [weak localFiles] track in localFiles?.url(of: track) },
+            providerClient: lyricsProvider,
+            translationCacheDirectory: caches.appendingPathComponent("translations", isDirectory: true)
         )
         let lyricsFinder = LyricsFinder(
             lyrics: lyrics,
@@ -279,6 +281,51 @@ public final class AppModel {
                 out[id] = TrackPlayStats(count: info.count, lastPlayedAt: info.lastPlayed)
             }
             return out
+        }
+        player.isDisliked = { [weak library] track in
+            library?.isDisliked(track) ?? false
+        }
+        player.autoplayLibrarySnapshot = { [weak library, weak playHistory, weak historyPause] in
+            guard let library else { return AutoplayLibrarySnapshot() }
+            let history = (playHistory?.recentTracks ?? []) + library.recentlyPlayed
+            return AutoplayLibrarySnapshot(
+                recommendedSongs: library.recommendedSongs,
+                likedSongs: library.collection(.likedSongs).songs,
+                savedSongs: library.collection(.savedSongs).songs,
+                recentHistory: history,
+                historyPaused: historyPause?.paused ?? false
+            )
+        }
+        player.autoplayLibraryReplenish = { [weak library, catalog] tried in
+            guard let library, tried.count < 32 else { return nil }
+            for playlist in library.recommendedPlaylists {
+                guard !playlist.id.isEmpty, !playlist.id.hasPrefix("RD") else { continue }
+                let key = "playlist:\(playlist.id)"
+                if tried.contains(key) { continue }
+                let page = try await catalog.page(.playlist(playlist.id), continuation: nil)
+                return (key, page.tracks)
+            }
+            if library.signedIn, !tried.contains("liked"), library.collection(.likedSongs).songs.isEmpty {
+                let page = try await catalog.page(.liked, continuation: nil)
+                return ("liked", page.tracks)
+            }
+            if library.signedIn, !tried.contains("saved"), library.collection(.savedSongs).songs.isEmpty {
+                let page = try await catalog.page(.saved, continuation: nil)
+                return ("saved", page.tracks)
+            }
+            for album in library.recommendedAlbums {
+                guard !album.id.isEmpty else { continue }
+                let key = "album:\(album.id)"
+                if tried.contains(key) { continue }
+                let page = try await catalog.page(.album(album.id), continuation: nil)
+                return (key, page.tracks)
+            }
+            if library.recommendedSongs.isEmpty, !tried.contains("home") {
+                let page = try await catalog.home(continuation: nil)
+                let tracks = page.shelves.flatMap(\.tracks)
+                return ("home", tracks)
+            }
+            return nil
         }
         player.onTrackChange { [weak self] in
             self?.handleTrackChanged()
@@ -419,6 +466,8 @@ public final class AppModel {
         withObservationTracking {
             _ = settings.smoothLyrics
             _ = settings.lyricsReading
+            _ = settings.lyricsTranslation
+            _ = settings.lyricsTranslationLanguage
             _ = settings.lyricsLookahead
             _ = settings.lyricsTimingMode
             _ = settings.lyricsTimingScope

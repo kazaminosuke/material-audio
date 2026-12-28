@@ -829,4 +829,235 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(player.streamFormat, "Opus · 135 kbps · 48 kHz · itag 251")
         XCTAssertEqual(player.current?.artworkURL, "https://lh3.googleusercontent.com/hires=w1200-h1200")
     }
+
+    // MARK: Autoplay radio paging & library shuffle mode
+
+    private func makeCatalogPlayer(
+        catalog: FakeCatalog,
+        settings: Settings? = nil
+    ) -> (Player, MockPlaybackEngine) {
+        let engine = MockPlaybackEngine()
+        let player = Player(
+            engine: engine,
+            catalog: catalog,
+            settings: settings,
+            directory: directory,
+            queue: PlayQueue(randomSeed: 7),
+            autoTickSleepTimer: false,
+            sleep: { _ in await Task.yield() }
+        )
+        return (player, engine)
+    }
+
+    func testRadioAutoplayPreservesSeedAndContinuationAcrossRefills() async {
+        let catalog = FakeCatalog()
+        catalog.setRadioPage([tracks[1], tracks[2]], continuation: "c1", for: tracks[0].id, cursor: nil)
+        catalog.setRadioPage([tracks[3], tracks[4]], continuation: "c2", for: tracks[0].id, cursor: "c1")
+        catalog.setRadioPage([tracks[5]], continuation: nil, for: tracks[0].id, cursor: "c2")
+
+        let settings = Settings(directory: directory)
+        let (player, engine) = makeCatalogPlayer(catalog: catalog, settings: settings)
+        XCTAssertEqual(player.autoplayMode, .radio)
+
+        player.play([tracks[0]])
+        await settle(player)
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[1].id, tracks[2].id])
+        XCTAssertEqual(catalog.radioPageRequests.count, 1)
+        XCTAssertEqual(catalog.radioPageRequests[0].trackID, tracks[0].id)
+        XCTAssertNil(catalog.radioPageRequests[0].continuation)
+
+        // Advancing to track-1 drops upcoming to 1 (< 2) -> continues from track-0 + "c1" without seed drift.
+        await finish(player, engine)
+        await player.waitForRefill()
+        XCTAssertEqual(player.current?.id, tracks[1].id)
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[2].id, tracks[3].id, tracks[4].id])
+        XCTAssertEqual(catalog.radioPageRequests.count, 2)
+        XCTAssertEqual(catalog.radioPageRequests[1].trackID, tracks[0].id)
+        XCTAssertEqual(catalog.radioPageRequests[1].continuation, "c1")
+
+        // Advance through track-2 to track-3 -> upcoming drops to [track-4] -> continues from track-0 + "c2".
+        await finish(player, engine)
+        await finish(player, engine)
+        await player.waitForRefill()
+        XCTAssertEqual(player.current?.id, tracks[3].id)
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[4].id, tracks[5].id])
+        XCTAssertEqual(catalog.radioPageRequests.count, 3)
+        XCTAssertEqual(catalog.radioPageRequests[2].trackID, tracks[0].id)
+        XCTAssertEqual(catalog.radioPageRequests[2].continuation, "c2")
+    }
+
+    func testRadioAutoplayResetsOnManualPlayModeSwitchAndAutoplayOff() async {
+        let catalog = FakeCatalog()
+        catalog.setRadioPage([tracks[1], tracks[2]], continuation: "c1", for: tracks[0].id, cursor: nil)
+        catalog.setRadioPage([tracks[7], tracks[8]], continuation: "s1", for: tracks[6].id, cursor: nil)
+
+        let settings = Settings(directory: directory)
+        let (player, _) = makeCatalogPlayer(catalog: catalog, settings: settings)
+        player.autoplayLibrarySnapshot = {
+            AutoplayLibrarySnapshot(recommendedSongs: [self.tracks[10], self.tracks[11]])
+        }
+
+        player.play([tracks[0]])
+        await settle(player)
+        XCTAssertEqual(catalog.radioPageRequests.last?.trackID, tracks[0].id)
+        XCTAssertNil(catalog.radioPageRequests.last?.continuation)
+
+        // Manual play replacement resets seed & continuation cleanly.
+        player.play([tracks[6]])
+        await settle(player)
+        XCTAssertEqual(catalog.radioPageRequests.last?.trackID, tracks[6].id)
+        XCTAssertNil(catalog.radioPageRequests.last?.continuation)
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[7].id, tracks[8].id])
+
+        // Turning autoplay off discards autoplay suggestions and resets radio continuation.
+        player.autoplay = false
+        XCTAssertTrue(player.upNext.isEmpty)
+        player.autoplay = true
+        await player.waitForRefill()
+        XCTAssertEqual(catalog.radioPageRequests.last?.trackID, tracks[6].id)
+        XCTAssertNil(catalog.radioPageRequests.last?.continuation)
+
+        // Switching mode via Settings discards radio suggestions and refills from library.
+        settings.youtubeAutoplayMode = .library
+        player.syncSettings()
+        await player.waitForRefill()
+        XCTAssertEqual(player.autoplayMode, .library)
+        XCTAssertEqual(Set(player.upNext.map(\.track.id)), Set([tracks[10].id, tracks[11].id]))
+
+        // Switching back to radio discards library suggestions and starts a fresh radio chain.
+        let beforeSwitch = catalog.radioPageRequests.count
+        settings.youtubeAutoplayMode = .radio
+        player.syncSettings()
+        await player.waitForRefill()
+        XCTAssertEqual(catalog.radioPageRequests.count, beforeSwitch + 1)
+        XCTAssertEqual(catalog.radioPageRequests.last?.trackID, tracks[6].id)
+        XCTAssertNil(catalog.radioPageRequests.last?.continuation)
+    }
+
+    func testRadioAutoplayFiltersDuplicatesDislikedAndFollowsUpToThreeEmptyPages() async {
+        let catalog = FakeCatalog()
+        // Page 1 returns tracks[1], tracks[2] + cursor "c1".
+        catalog.setRadioPage([tracks[1], tracks[2]], continuation: "c1", for: tracks[0].id, cursor: nil)
+        // Refill 2: "c1" and "c2" yield only already-heard duplicates, "c3" yields a dup + disliked + fresh track-3.
+        catalog.setRadioPage([tracks[0], tracks[1], tracks[2]], continuation: "c2", for: tracks[0].id, cursor: "c1")
+        catalog.setRadioPage([tracks[1], tracks[2]], continuation: "c3", for: tracks[0].id, cursor: "c2")
+        catalog.setRadioPage([tracks[3], tracks[3], tracks[4]], continuation: "c4", for: tracks[0].id, cursor: "c3")
+        // Refill 3: 4 empty pages in a row — must stop after 3 pages ("c4", "c5", "c6") and never fetch "c7".
+        catalog.setRadioPage([tracks[1]], continuation: "c5", for: tracks[0].id, cursor: "c4")
+        catalog.setRadioPage([tracks[2]], continuation: "c6", for: tracks[0].id, cursor: "c5")
+        catalog.setRadioPage([tracks[3]], continuation: "c7", for: tracks[0].id, cursor: "c6")
+        catalog.setRadioPage([tracks[9]], continuation: nil, for: tracks[0].id, cursor: "c7")
+
+        let (player, engine) = makeCatalogPlayer(catalog: catalog)
+        player.isDisliked = { $0.id == self.tracks[4].id }
+
+        player.play([tracks[0]])
+        await settle(player)
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[1].id, tracks[2].id])
+
+        // Advance to tracks[1] -> upcoming has [tracks[2]] -> follows c1 -> c2 -> c3 and lands tracks[3] only.
+        await finish(player, engine)
+        await player.waitForRefill()
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[2].id, tracks[3].id])
+        XCTAssertEqual(
+            catalog.radioPageRequests.map(\.continuation),
+            [nil, "c1", "c2", "c3"]
+        )
+
+        // Advance to tracks[2] -> upcoming has [tracks[3]] -> follows at most 3 empty pages (c4, c5, c6).
+        await finish(player, engine)
+        await player.waitForRefill()
+        XCTAssertEqual(
+            catalog.radioPageRequests.map(\.continuation),
+            [nil, "c1", "c2", "c3", "c4", "c5", "c6"]
+        )
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[3].id])
+    }
+
+    func testRadioAutoplayReseedsWhenContinuationExhaustsAndFallsBackOnFailure() async {
+        let catalog = FakeCatalog()
+        // tracks[0] exhausts after a single track with continuation == nil.
+        catalog.setRadioPage([tracks[1]], continuation: nil, for: tracks[0].id, cursor: nil)
+        // Re-seeding from tracks[1] yields fresh tracks.
+        catalog.setRadioPage([tracks[2], tracks[3]], continuation: "r1", for: tracks[1].id, cursor: nil)
+
+        let (player, engine) = makeCatalogPlayer(catalog: catalog)
+        player.play([tracks[0]])
+        await settle(player)
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[1].id])
+
+        await finish(player, engine)
+        await player.waitForRefill()
+        XCTAssertEqual(player.current?.id, tracks[1].id)
+        XCTAssertEqual(player.upNext.map(\.track.id), [tracks[2].id, tracks[3].id])
+        XCTAssertEqual(catalog.radioPageRequests.count, 2)
+        XCTAssertEqual(catalog.radioPageRequests[0].trackID, tracks[0].id)
+        XCTAssertEqual(catalog.radioPageRequests[1].trackID, tracks[1].id)
+        XCTAssertNil(catalog.radioPageRequests[1].continuation)
+
+        // When radio fails, fall back cleanly to the library snapshot pool.
+        catalog.failure = .unreachable
+        player.autoplayLibrarySnapshot = {
+            AutoplayLibrarySnapshot(recommendedSongs: [self.tracks[12], self.tracks[13]])
+        }
+        player.play([tracks[9]])
+        await settle(player)
+        XCTAssertEqual(Set(player.upNext.map(\.track.id)), Set([tracks[12].id, tracks[13].id]))
+    }
+
+    func testLibraryAutoplayModeExcludesDuplicatesSpreadsArtistsAndReplenishes() async {
+        let settings = Settings(directory: directory)
+        settings.youtubeAutoplayMode = .library
+        let catalog = FakeCatalog()
+        let (player, _) = makeCatalogPlayer(catalog: catalog, settings: settings)
+        XCTAssertEqual(player.autoplayMode, .library)
+
+        // Build tracks across 3 distinct artists (4 per artist) plus duplicates/disliked/recent.
+        func makeTrack(_ id: String, artist: String) -> Track {
+            Track(id: id, title: id, artist: artist, durationMs: 180_000, source: .youtube(id))
+        }
+        let seed = makeTrack("seed-a", artist: "Alpha")
+        let poolA = (1 ... 4).map { makeTrack("a-\($0)", artist: "Alpha") }
+        let poolB = (1 ... 4).map { makeTrack("b-\($0)", artist: "Beta") }
+        let poolC = (1 ... 4).map { makeTrack("c-\($0)", artist: "Gamma") }
+        let disliked = makeTrack("bad-1", artist: "Delta")
+        let recent = makeTrack("recent-1", artist: "Epsilon")
+
+        player.isDisliked = { $0.id == disliked.id }
+        player.autoplayLibrarySnapshot = {
+            AutoplayLibrarySnapshot(
+                recommendedSongs: poolA + poolB + [seed, disliked],
+                likedSongs: poolC + [poolB[0]],
+                savedSongs: [],
+                recentHistory: [recent],
+                historyPaused: false
+            )
+        }
+
+        player.play([seed])
+        await settle(player)
+        let queued = player.upNext.map(\.track)
+        XCTAssertEqual(queued.count, 6)
+        XCTAssertEqual(Set(queued.map(\.id)).count, 6, "no duplicates in batch")
+        XCTAssertFalse(queued.contains { $0.id == seed.id })
+        XCTAssertFalse(queued.contains { $0.id == disliked.id })
+        XCTAssertFalse(queued.contains { $0.id == recent.id })
+        XCTAssertNotEqual(queued.first?.artist, seed.artist, "avoids repeating current artist immediately")
+        for i in 1 ..< queued.count {
+            XCTAssertNotEqual(queued[i].artist, queued[i - 1].artist, "avoids consecutive same-artist tracks")
+        }
+
+        // Empty in-memory snapshot triggers catalog replenishment.
+        var replenishCalls = 0
+        player.autoplayLibrarySnapshot = { AutoplayLibrarySnapshot() }
+        player.autoplayLibraryReplenish = { tried in
+            replenishCalls += 1
+            guard !tried.contains("playlist:p1") else { return nil }
+            return ("playlist:p1", [makeTrack("rep-1", artist: "Zeta"), makeTrack("rep-2", artist: "Eta")])
+        }
+        player.play([makeTrack("seed-z", artist: "Theta")])
+        await settle(player)
+        XCTAssertEqual(replenishCalls, 1)
+        XCTAssertEqual(Set(player.upNext.map(\.track.id)), Set(["rep-1", "rep-2"]))
+    }
 }

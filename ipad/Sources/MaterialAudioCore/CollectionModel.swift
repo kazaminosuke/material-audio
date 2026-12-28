@@ -14,6 +14,8 @@ public final class CollectionModel {
     public private(set) var card: Card?
     public private(set) var title: String
     public private(set) var description: String
+    /// Individual navigable artists for an album page when reported by the catalog.
+    public private(set) var artists: [Card] = []
     public private(set) var facts: String = ""
     public private(set) var artworkURL: String?
     public private(set) var songs: [Track] = []
@@ -150,6 +152,11 @@ public final class CollectionModel {
             self.title = c.kind == .artist ? tr("%1: All Videos", c.title) : c.title
             self.description = c.detail
             self.artworkURL = c.artworkURL
+        case let .podcast(c):
+            self.title = c.title
+            self.description = c.description
+            self.artworkURL = c.artworkURL
+            self.saved = library?.signedIn == true ? library?.isPodcastSaved(c.id) : nil
         default:
             self.title = ""
             self.description = ""
@@ -378,6 +385,22 @@ public final class CollectionModel {
                     self.errors.show(tr("Could not update your library."))
                 }
             }
+        case let .podcast(c):
+            busy = true
+            saved = next
+            actionTask = Task { [weak self] in
+                guard let self else { return }
+                defer { if !Task.isCancelled { self.busy = false } }
+                do {
+                    _ = try await self.catalog.performAction(.savePodcast(id: c.id, next))
+                    guard !Task.isCancelled else { return }
+                    self.library?.applyPodcastSaved(self.card ?? c, saved: next)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.saved = current
+                    self.errors.show(tr("Could not update your library."))
+                }
+            }
         default:
             break
         }
@@ -509,6 +532,7 @@ public final class CollectionModel {
         saved = nil
         subscribed = nil
         editable = false
+        artists = []
         if page == .likedSongs || page == .savedSongs || page == .history || card?.owned == true {
             songs = []
         }
@@ -583,6 +607,7 @@ public final class CollectionModel {
         case let .album(c): return .album(c.id)
         case let .playlist(c): return .playlist(c.id)
         case let .artist(c): return .artist(c.id)
+        case let .podcast(c): return .podcast(c.id)
         case let .artistSongs(c):
             if c.kind == .playlist { return .playlist(c.id) }
             if let cached = library?.cachedArtistSongsPlaylistID(for: c.id) { return .playlist(cached) }
@@ -648,6 +673,22 @@ public final class CollectionModel {
                         card = updatedCard
                     }
                 }
+                var resolvedArtists = Card.navigableArtists(from: reply.albumArtistItems)
+                if resolvedArtists.isEmpty && !reply.albumArtists.isEmpty {
+                    let expected = reply.albumArtists
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .lowercased()
+                    if let match = reply.tracks.first(where: { track in
+                        let linked = track.navigableArtists
+                        guard !linked.isEmpty else { return false }
+                        let joined = linked.map(\.title).filter { !$0.isEmpty }.joined(separator: ", ").lowercased()
+                        return joined == expected
+                            || track.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == expected
+                    }) {
+                        resolvedArtists = match.navigableArtists
+                    }
+                }
+                artists = resolvedArtists
             } else if case .artist = page {
                 topSongs = reply.topSongs.isEmpty ? reply.tracks : reply.topSongs
                 videos = reply.videos
@@ -658,6 +699,17 @@ public final class CollectionModel {
                 albumsParams = reply.albumsParams
                 singlesParams = reply.singlesParams
                 if library?.signedIn == true { subscribed = reply.subscribed }
+            } else if case let .podcast(c) = page {
+                if library?.signedIn == true {
+                    saved = reply.saved ?? library?.isPodcastSaved(c.id)
+                }
+                if var updatedCard = card {
+                    if !reply.title.isEmpty { updatedCard.title = reply.title }
+                    if !reply.albumArtists.isEmpty { updatedCard.detail = reply.albumArtists }
+                    if !reply.detail.isEmpty { updatedCard.description = reply.detail }
+                    if let art = reply.artworkURL, !art.isEmpty { updatedCard.artworkURL = art }
+                    card = updatedCard
+                }
             }
             songs = reply.tracks
         } else {

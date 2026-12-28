@@ -36,8 +36,19 @@ public struct HomePage: Sendable {
     }
 }
 
+public struct PodcastHubPage: Sendable, Equatable {
+    public var shows: [Card]
+    public var episodes: [Track]
+    public var continuation: String?
+    public init(shows: [Card] = [], episodes: [Track] = [], continuation: String? = nil) {
+        self.shows = shows
+        self.episodes = episodes
+        self.continuation = continuation
+    }
+}
+
 public enum CatalogSearchFilter: String, CaseIterable, Codable, Hashable, Sendable {
-    case all, songs, albums, artists, playlists
+    case all, songs, albums, artists, playlists, podcasts, episodes
 }
 
 public struct SearchResults: Sendable, Equatable {
@@ -45,15 +56,19 @@ public struct SearchResults: Sendable, Equatable {
     public var albums: [Card]
     public var artists: [Card]
     public var playlists: [Card]
+    public var podcasts: [Card]
     /// Continuation cursor for paginated filtered search.
     public var continuation: String?
-    public var isEmpty: Bool { tracks.isEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty }
+    public var isEmpty: Bool {
+        tracks.isEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty && podcasts.isEmpty
+    }
     public init(tracks: [Track] = [], albums: [Card] = [], artists: [Card] = [], playlists: [Card] = [],
-                continuation: String? = nil) {
+                podcasts: [Card] = [], continuation: String? = nil) {
         self.tracks = tracks
         self.albums = albums
         self.artists = artists
         self.playlists = playlists
+        self.podcasts = podcasts
         self.continuation = continuation
     }
 }
@@ -62,6 +77,7 @@ public enum CatalogRoute: Hashable, Sendable {
     case album(String)
     case playlist(String)
     case artist(String)
+    case podcast(String)
     /// The signed-in account's liked songs.
     case liked
     /// The signed-in account's library songs.
@@ -100,6 +116,8 @@ public struct CollectionPage: Sendable, Equatable {
     public var albumCategory: String = ""
     public var albumYear: String = ""
     public var albumArtists: String = ""
+    /// Individual artist links on an album page when reported by the catalog.
+    public var albumArtistItems: [Card] = []
     /// Playlist metadata.
     public var songCount: Int?
     public var privacy: PlaylistDraft.Visibility?
@@ -159,6 +177,7 @@ public enum CatalogAction: Sendable, Equatable {
     case saveSong(videoID: String, albumID: String, Bool)
     case saveAlbum(id: String, Bool)
     case savePlaylist(id: String, Bool)
+    case savePodcast(id: String, Bool)
     case subscribe(artistID: String, Bool)
     case createPlaylist(title: String)
     case createYouTubePlaylist(title: String, description: String, visibility: PlaylistDraft.Visibility)
@@ -212,6 +231,8 @@ public protocol CatalogService: Sendable {
     func betterLyrics(for track: Track, than known: CatalogLyrics?) async -> CatalogLyrics?
     func account() async throws -> AccountInfo
     func library(_ kind: LibraryKind, continuation: String?) async throws -> (cards: [Card], continuation: String?)
+    func podcasts(continuation: String?) async throws -> PodcastHubPage
+    func libraryPodcasts(continuation: String?) async throws -> (cards: [Card], continuation: String?)
     /// The new playlist's ID for `createPlaylist`, else nil.
     @discardableResult
     func perform(_ action: CatalogAction) async throws -> String?
@@ -231,8 +252,13 @@ public extension CatalogService {
         case .albums: return SearchResults(albums: all.albums)
         case .artists: return SearchResults(artists: all.artists)
         case .playlists: return SearchResults(playlists: all.playlists)
+        case .podcasts: return SearchResults(podcasts: all.podcasts)
+        case .episodes: return SearchResults(tracks: all.tracks)
         }
     }
+
+    func podcasts(continuation: String?) async throws -> PodcastHubPage { PodcastHubPage() }
+    func libraryPodcasts(continuation: String?) async throws -> (cards: [Card], continuation: String?) { ([], nil) }
 
     func searchSuggestions(_ query: String) async throws -> [String] { [] }
     func track(_ id: String) async throws -> Track? { nil }
