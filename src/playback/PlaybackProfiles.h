@@ -50,6 +50,8 @@ class PlaybackProfiles : public QObject {
     Q_PROPERTY(bool skipSilenceFromProfile READ skipSilenceFromProfile NOTIFY activeChanged FINAL)
     Q_PROPERTY(bool crossfadeFromProfile READ crossfadeFromProfile NOTIFY activeChanged FINAL)
     Q_PROPERTY(bool crossfades READ crossfades NOTIFY activeChanged FINAL)
+    /// increments whenever stored profiles change so QML bindings can observe hasProfile()
+    Q_PROPERTY(int revision READ revision NOTIFY profilesChanged FINAL)
 
 public:
     PlaybackProfiles(Settings *settings, AudioShaping *sound, PlaybackController *player, PlaybackCore *core,
@@ -65,12 +67,18 @@ public:
     bool skipSilenceFromProfile() const;
     bool crossfadeFromProfile() const;
     bool crossfades() const;
+    int revision() const { return m_revision; }
 
     /// a collection's profile for the editor: "tempo" (a number, or absent),
-    /// "gains" (a list, or absent), "crossfade" (-1 follows the settings, 0
-    /// off, else seconds) and "skipSilence" (-1 follows, 0 off, 1 on)
+    /// "gains" (a list, or absent), "curveName" (preset name, or absent),
+    /// "crossfade" (-1 follows the settings, 0 off, else seconds) and
+    /// "skipSilence" (-1 follows, 0 off, 1 on)
     Q_INVOKABLE QVariantMap profile(const QString &collection) const;
     Q_INVOKABLE bool hasProfile(const QString &collection) const;
+    /// name of a built-in or saved equalizer preset matching `gains`, else empty
+    Q_INVOKABLE QString matchedPresetName(const QVariantList &gains) const;
+    /// concise summary of a collection's overrides for tooltips, empty when none
+    Q_INVOKABLE QString summary(const QString &collection) const;
     /// keeps a profile; one that follows the settings in everything is let go
     Q_INVOKABLE void setProfile(const QString &collection, const QString &name, const QVariantMap &values);
     Q_INVOKABLE void clearProfile(const QString &collection);
@@ -94,6 +102,7 @@ private:
     QJsonObject m_profiles;
     /// the collection whose profile is laid over the settings
     QString m_active;
+    int m_revision = 0;
 };
 
 } // namespace swiftify

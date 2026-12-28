@@ -699,6 +699,8 @@ private slots:
     {
         RadioRig rig;
         QVERIFY(!rig.settings.youtubeAutoplay());
+        QCOMPARE(rig.settings.youtubeAutoplayMode(), QStringLiteral("radio"));
+        rig.settings.setYoutubeAutoplayMode(QStringLiteral("library"));
         Song unavailable = youtubeSong(9);
         unavailable.isPlayable = false;
         const Song current = youtubeSong(0);
@@ -747,6 +749,7 @@ private slots:
     void youtubeAutoplayReplenishesAtLowWaterAndBoundsItsOwnHistory()
     {
         RadioRig rig;
+        rig.settings.setYoutubeAutoplayMode(QStringLiteral("library"));
         QList<Song> pool;
         for (int i = 4; i < 104; ++i) {
             Song song = youtubeSong(i);
@@ -791,6 +794,7 @@ private slots:
         QFETCH(bool, signedIn);
         QFETCH(bool, failed);
         RadioRig rig;
+        rig.settings.setYoutubeAutoplayMode(QStringLiteral("library"));
         // Restore off Home without issuing a Home request, then play from Search.
         rig.library.showLocalFiles();
         if (signedIn) rig.library.setYoutubeSignedIn(true);
@@ -829,6 +833,7 @@ private slots:
     {
         QFETCH(QString, action);
         RadioRig rig;
+        rig.settings.setYoutubeAutoplayMode(QStringLiteral("library"));
         rig.providePlaylists();
         rig.settings.setYoutubeAutoplay(true);
         rig.player.playSong(youtubeSong(0));
@@ -857,6 +862,7 @@ private slots:
     void youtubeAutoplayDoesNotLoopOnFailuresOrRefillRadio()
     {
         RadioRig rig;
+        rig.settings.setYoutubeAutoplayMode(QStringLiteral("library"));
         rig.providePlaylists();
         rig.settings.setYoutubeAutoplay(true);
         const QList<Song> initial {youtubeSong(0), youtubeSong(1), youtubeSong(2)};
@@ -889,6 +895,7 @@ private slots:
     void youtubeAutoplayResumesOnlyAnUninterruptedTail()
     {
         RadioRig rig;
+        rig.settings.setYoutubeAutoplayMode(QStringLiteral("library"));
         rig.providePlaylists();
         rig.settings.setYoutubeAutoplay(true);
         rig.player.playSong(youtubeSong(0));
@@ -908,6 +915,225 @@ private slots:
         continued->succeed();
         Rig::settle();
         QVERIFY(rig.player.isPlaying());
+    }
+
+    void youtubeAutoplayRadioPreservesSeedAndContinuationAcrossRefills()
+    {
+        RadioRig rig;
+        QCOMPARE(rig.settings.youtubeAutoplayMode(), QStringLiteral("radio"));
+        rig.library.showLocalFiles();
+        rig.library.setYoutubeSignedIn(true);
+        const Song seed = youtubeSong(0);
+        const Song disliked = youtubeSong(1);
+        const Song recent = youtubeSong(2);
+        Song unavailable = youtubeSong(3);
+        unavailable.isPlayable = false;
+
+        rig.library.toggleDisliked(disliked);
+        const auto dislikeCall = rig.takePage(QStringLiteral("dislike"));
+        QVERIFY(dislikeCall);
+        dislikeCall->succeed(QStringLiteral(R"({"disliked":true,"liked":false})"));
+        Rig::settle();
+        QVERIFY(rig.library.isDisliked(disliked.uri));
+
+        rig.library.playHistory()->setSongs({recent});
+        rig.player.playSong(seed);
+        rig.finishTrack();
+        rig.settings.setYoutubeAutoplay(true);
+        Rig::settle();
+
+        const auto first = rig.takeRadio();
+        QVERIFY(first);
+        const auto firstReq = QJsonDocument::fromJson(first->argument.toUtf8()).object();
+        QCOMPARE(firstReq.value(QStringLiteral("id")).toString(), seed.uri);
+        QVERIFY(firstReq.value(QStringLiteral("continuation")).toString().isEmpty());
+
+        first->succeed(radioPage({seed, unavailable, disliked, recent, youtubeSong(10), youtubeSong(11),
+                                  youtubeSong(12), youtubeSong(13)},
+                                 QStringLiteral("cur1")));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 5);
+        QCOMPARE(rig.player.upNextSongs().at(0).uri, youtubeSong(10).uri);
+        QCOMPARE(rig.player.upNextSongs().at(3).uri, youtubeSong(13).uri);
+        for (const Song &item : rig.player.activeQueue()) {
+            QVERIFY(item.isPlayable);
+            QVERIFY(item.uri != disliked.uri);
+            QVERIFY(item.uri != recent.uri);
+        }
+        QVERIFY(!rig.takeRadio(QStringLiteral("cur1")));
+
+        // Advance to youtubeSong(11) so 2 playable tracks remain (lowWater == 2).
+        rig.player.skipForward();
+        rig.finishTrack();
+        QVERIFY(!rig.takeRadio(QStringLiteral("cur1")));
+        rig.player.skipForward();
+        rig.finishTrack();
+
+        const auto second = rig.takeRadio(QStringLiteral("cur1"));
+        QVERIFY(second);
+        const auto secondReq = QJsonDocument::fromJson(second->argument.toUtf8()).object();
+        // Seed must NOT drift to youtubeSong(11); continuation advances from the original seed.
+        QCOMPARE(secondReq.value(QStringLiteral("id")).toString(), seed.uri);
+        QCOMPARE(secondReq.value(QStringLiteral("continuation")).toString(), QStringLiteral("cur1"));
+
+        second->succeed(radioPage({youtubeSong(10), youtubeSong(14), youtubeSong(15)}, QStringLiteral("cur2")));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 7);
+        QCOMPARE(rig.player.activeQueue().at(5).uri, youtubeSong(14).uri);
+        QCOMPARE(rig.player.activeQueue().at(6).uri, youtubeSong(15).uri);
+    }
+
+    void youtubeAutoplayRadioFollowsEmptyPagesAndReseedsOnExhaustion()
+    {
+        RadioRig rig;
+        const Song seed = youtubeSong(0);
+        rig.player.playSong(seed);
+        rig.finishTrack();
+        rig.settings.setYoutubeAutoplay(true);
+        Rig::settle();
+
+        const auto first = rig.takeRadio();
+        QVERIFY(first);
+        first->succeed(radioPage({youtubeSong(1), youtubeSong(2), youtubeSong(3)}, QStringLiteral("c1")));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 4);
+
+        // Skip to youtubeSong(1): 2 remaining -> requests c1, which yields 0 usable tracks and continues up to 3 pages.
+        rig.player.skipForward();
+        rig.finishTrack();
+        const auto page1 = rig.takeRadio(QStringLiteral("c1"));
+        QVERIFY(page1);
+        page1->succeed(radioPage({seed, youtubeSong(1)}, QStringLiteral("c2")));
+        Rig::settle();
+        const auto page2 = rig.takeRadio(QStringLiteral("c2"));
+        QVERIFY(page2);
+        page2->succeed(radioPage({youtubeSong(2)}, QStringLiteral("c3")));
+        Rig::settle();
+        const auto page3 = rig.takeRadio(QStringLiteral("c3"));
+        QVERIFY(page3);
+        page3->succeed(radioPage({youtubeSong(4), youtubeSong(5)}));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 6);
+        QCOMPARE(rig.player.activeQueue().at(4).uri, youtubeSong(4).uri);
+        QCOMPARE(rig.player.activeQueue().at(5).uri, youtubeSong(5).uri);
+
+        // Advance to youtubeSong(4) (1 remaining). Previous continuation was exhausted, so radio re-seeds from youtubeSong(4).
+        rig.player.playFromQueue(rig.player.activeQueue().at(4));
+        rig.finishTrack();
+        const auto reseeded = rig.takeRadio();
+        QVERIFY(reseeded);
+        const auto req = QJsonDocument::fromJson(reseeded->argument.toUtf8()).object();
+        QCOMPARE(req.value(QStringLiteral("id")).toString(), youtubeSong(4).uri);
+        QVERIFY(req.value(QStringLiteral("continuation")).toString().isEmpty());
+        reseeded->succeed(radioPage({youtubeSong(6), youtubeSong(7)}, QStringLiteral("fresh1")));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 8);
+        QCOMPARE(rig.player.activeQueue().last().uri, youtubeSong(7).uri);
+    }
+
+    void youtubeAutoplayRadioResetsOnQueueRevisionAndModeSwitch()
+    {
+        RadioRig rig;
+        QList<Song> pool;
+        for (int i = 20; i < 24; ++i) {
+            Song song = youtubeSong(i);
+            song.artists = song.name;
+            pool.append(song);
+        }
+        rig.library.recommendedSongs()->setSongs(pool);
+
+        const Song seed = youtubeSong(0);
+        const Song manual = youtubeSong(1);
+        rig.player.play(seed, {seed, manual});
+        rig.finishTrack();
+        rig.settings.setYoutubeAutoplay(true);
+        Rig::settle();
+
+        const auto radioFirst = rig.takeRadio();
+        QVERIFY(radioFirst);
+        radioFirst->succeed(radioPage({youtubeSong(10), youtubeSong(11), youtubeSong(12)}, QStringLiteral("c1")));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 5);
+        QCOMPARE(rig.player.upNextSongs().first(), manual);
+
+        // Switching to "library" discards unplayed radio suggestions, keeps manual track, and refills from library.
+        rig.settings.setYoutubeAutoplayMode(QStringLiteral("library"));
+        Rig::settle();
+        QVERIFY(!rig.takeRadio());
+        QCOMPARE(rig.player.activeQueue().size(), 6);
+        QCOMPARE(rig.player.upNextSongs().first(), manual);
+        for (int i = 2; i < rig.player.activeQueue().size(); ++i) {
+            QVERIFY(rig.player.activeQueue().at(i).uri != youtubeSong(10).uri);
+            QVERIFY(rig.player.activeQueue().at(i).uri != youtubeSong(11).uri);
+        }
+
+        // Switching back to "radio" discards unplayed library suggestions and starts fresh (no stale continuation).
+        rig.settings.setYoutubeAutoplayMode(QStringLiteral("radio"));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 2);
+        const auto freshRadio = rig.takeRadio();
+        QVERIFY(freshRadio);
+        QCOMPARE(QJsonDocument::fromJson(freshRadio->argument.toUtf8()).object().value(QStringLiteral("id")).toString(),
+                 seed.uri);
+
+        // Playing a different track bumps queueRevision: late radio response is discarded and new seed is requested.
+        const Song other = youtubeSong(50);
+        rig.player.playSong(other);
+        rig.finishTrack();
+        freshRadio->succeed(radioPage({youtubeSong(99)}, QStringLiteral("stale")));
+        Rig::settle();
+        const auto otherRadio = rig.takeRadio();
+        QVERIFY(otherRadio);
+        QCOMPARE(QJsonDocument::fromJson(otherRadio->argument.toUtf8()).object().value(QStringLiteral("id")).toString(),
+                 other.uri);
+        QCOMPARE(rig.player.activeQueue().size(), 1);
+        QCOMPARE(rig.player.activeQueue().first().uri, other.uri);
+    }
+
+    void youtubeAutoplayRadioFallsBackToLibraryOnFailureAndCapsRetries()
+    {
+        // Part 1: radio failure falls back to the library pool when candidates exist.
+        {
+            RadioRig rig;
+            QList<Song> pool;
+            for (int i = 10; i < 14; ++i) {
+                Song song = youtubeSong(i);
+                song.artists = song.name;
+                pool.append(song);
+            }
+            rig.library.recommendedSongs()->setSongs(pool);
+            rig.player.playSong(youtubeSong(0));
+            rig.finishTrack();
+            rig.settings.setYoutubeAutoplay(true);
+            Rig::settle();
+
+            const auto radio = rig.takeRadio();
+            QVERIFY(radio);
+            radio->fail();
+            Rig::settle();
+            QCOMPARE(rig.player.activeQueue().size(), 5);
+        }
+
+        // Part 2: without library candidates, radio failures are capped at 3 consecutive attempts.
+        {
+            RadioRig rig;
+            rig.settings.setYoutubeAutoplay(true);
+            const QList<Song> initial {youtubeSong(0), youtubeSong(1), youtubeSong(2)};
+            rig.player.play(initial.first(), initial);
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                if (attempt) rig.player.skipForward();
+                rig.finishTrack();
+                const auto radio = rig.takeRadio();
+                QVERIFY(radio);
+                radio->fail();
+                Rig::settle();
+                QVERIFY(!rig.takeRadio());
+            }
+            rig.player.playLast(youtubeSong(4));
+            rig.player.skipForward();
+            rig.finishTrack();
+            QVERIFY(!rig.takeRadio());
+        }
     }
 
     void youtubeAutoplaySnapshotUsesOccurrenceNotUri()
@@ -1694,6 +1920,7 @@ private slots:
     void manualQueueStillWinsOverALateAutoplayPage()
     {
         RadioRig rig;
+        rig.settings.setYoutubeAutoplayMode(QStringLiteral("library"));
         rig.providePlaylists();
         rig.settings.setYoutubeAutoplay(true);
         rig.settings.setAutomaticLyricsTiming(Settings::IncludeLineTiming);
@@ -3605,6 +3832,52 @@ private slots:
         // a profile left to the settings in everything is let go
         profiles.setProfile(QStringLiteral("album:x"), QStringLiteral("X"), {{QStringLiteral("crossfade"), -1}});
         QVERIFY(!profiles.hasProfile(QStringLiteral("album:x")));
+
+        // curveName persists with gains, is dropped without gains, matchedPresetName
+        // resolves preset curves, revision increments, and crossfade toggles notify activeChanged
+        const int revBefore = profiles.revision();
+        const QList<qreal> rockGains = sound.presetGains(QStringLiteral("Rock"));
+        QVERIFY(!rockGains.isEmpty());
+        QVariantList rockList;
+        for (qreal g : rockGains) rockList.append(g);
+        QCOMPARE(profiles.matchedPresetName(rockList), QStringLiteral("Rock"));
+        QCOMPARE(profiles.matchedPresetName({1.0, -1.0, 2.0, -2.0, 3.0, -3.0}), QString());
+
+        profiles.setProfile(QStringLiteral("playlist:rock"), QStringLiteral("Rock List"),
+                            {{QStringLiteral("tempo"), 1.25},
+                             {QStringLiteral("gains"), rockList},
+                             {QStringLiteral("curveName"), QStringLiteral("Rock")},
+                             {QStringLiteral("crossfade"), 4},
+                             {QStringLiteral("skipSilence"), 1}});
+        QCOMPARE(profiles.revision(), revBefore + 1);
+        QCOMPARE(profiles.profile(QStringLiteral("playlist:rock")).value(QStringLiteral("curveName")).toString(),
+                 QStringLiteral("Rock"));
+        const QString summary = profiles.summary(QStringLiteral("playlist:rock"));
+        QVERIFY(summary.contains(QStringLiteral("1.25×")));
+        QVERIFY(summary.contains(QStringLiteral("Rock")));
+        QVERIFY(summary.contains(QStringLiteral("4")));
+
+        // stray curveName without gains is discarded
+        profiles.setProfile(QStringLiteral("playlist:nogains"), QStringLiteral("No Gains"),
+                            {{QStringLiteral("tempo"), 1.1}, {QStringLiteral("curveName"), QStringLiteral("Rock")}});
+        QVERIFY(!profiles.profile(QStringLiteral("playlist:nogains")).contains(QStringLiteral("curveName")));
+
+        // global crossfade changes emit activeChanged so SoundPanel stays reactive
+        QSignalSpy activeSpy(&profiles, &PlaybackProfiles::activeChanged);
+        rig.settings.setCrossfadeEnabled(!rig.settings.crossfadeEnabled());
+        QVERIFY(activeSpy.count() >= 1);
+
+        // live preset and manual edits keep curveName in sync
+        SongListModel rockPlaylist;
+        rockPlaylist.setSongs(makeQueue(1));
+        rockPlaylist.setCollection(QStringLiteral("playlist:rock"), QStringLiteral("Rock List"));
+        rig.player.playFromModel(&rockPlaylist, 0);
+        rig.finishLoading();
+        sound.applyPreset(QStringLiteral("Jazz"));
+        QCOMPARE(profiles.profile(QStringLiteral("playlist:rock")).value(QStringLiteral("curveName")).toString(),
+                 QStringLiteral("Jazz"));
+        sound.setGain(0, -11.5);
+        QVERIFY(!profiles.profile(QStringLiteral("playlist:rock")).contains(QStringLiteral("curveName")));
     }
 
     void autoEqProfilesAreReadKeptAndBypassed()

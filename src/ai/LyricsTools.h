@@ -90,6 +90,8 @@ class LyricsTools : public QObject {
 
     Q_PROPERTY(bool translation READ showsTranslation WRITE setShowsTranslation NOTIFY displayChanged FINAL)
     Q_PROPERTY(QString translationLanguage READ translationLanguage WRITE setTranslationLanguage NOTIFY displayChanged FINAL)
+    /// true when translation falls back to the opt-in online translator
+    Q_PROPERTY(bool onlineTranslation READ usesOnlineTranslation NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(Reading reading READ reading WRITE setReading NOTIFY displayChanged FINAL)
     /// {code, name} of the languages lyrics can be translated into
     Q_PROPERTY(QVariantList languages READ languages CONSTANT FINAL)
@@ -129,6 +131,7 @@ public:
     void setShowsTranslation(bool shows);
     QString translationLanguage() const;
     void setTranslationLanguage(const QString &language);
+    bool usesOnlineTranslation() const;
     /// the app's own language, which lyrics go into unless another is chosen
     void setAppLanguage(const QString &language);
     Reading reading() const;

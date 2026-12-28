@@ -397,6 +397,11 @@ void LyricsTools::setTranslationLanguage(const QString &language)
     emit lyricsChanged();
 }
 
+bool LyricsTools::usesOnlineTranslation() const
+{
+    return !isAvailable() || !m_models->translator();
+}
+
 void LyricsTools::setAppLanguage(const QString &language)
 {
     // "pt-BR" or "pt_BR" as "pt"
@@ -490,7 +495,7 @@ QString LyricsTools::translationKey(const QStringList &lines) const
 {
     const auto *model = m_models->translator();
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    hash.addData((model ? model->modelId() : QString()).toUtf8());
+    hash.addData((model && isAvailable() ? model->modelId() : u"online"_s).toUtf8());
     hash.addData("\n");
     hash.addData(translationLanguage().toUtf8());
     hash.addData("\n");
@@ -526,8 +531,7 @@ void LyricsTools::cache(const QString &key, const QStringList &translations) con
 
 void LyricsTools::showTranslations()
 {
-    const auto *model = m_models->translator();
-    if (!showsTranslation() || isAlreadyTranslated() || m_lines.isEmpty() || !model || !isAvailable()) {
+    if (!showsTranslation() || isAlreadyTranslated() || m_lines.isEmpty()) {
         m_translating.cancel();
         m_translationFor.clear();
         m_player->lyrics()->setTranslations({});
@@ -554,26 +558,88 @@ QCoro::Task<> LyricsTools::runTranslate(QString key, QStringList lines, CancelTo
     if (m_job == None) begin(Translating);
     QStringList translations(lines.size());
     QString error;
+    const auto *model = m_models->translator();
+    const bool useLocal = model && isAvailable();
+    const QString targetLanguage = translationLanguage();
+    const QString sourceLanguage = m_language;
     try {
-        const QJsonObject job{{u"job"_s, u"translate"_s},
-                              {u"model"_s, m_models->translator()->path()},
-                              {u"device"_s, m_models->device()},
-                              {u"lines"_s, QJsonArray::fromStringList(lines)},
-                              {u"to"_s, translationLanguage()}};
-        co_await m_helper->run(job, {}, token, [this, &translations, token](const QJsonObject &said) {
-            if (isCancelled(token)) return;
-            if (m_job == Translating) advance(said.value("progress"_L1).toDouble());
-            const int line = said.value("line"_L1).toInt(-1);
-            if (line < 0 || line >= translations.size()) return;
-            translations[line] = said.value("text"_L1).toString();
-            m_player->lyrics()->setTranslation(line, translations.at(line));
-        });
-        cache(key, translations);
-        m_player->lyrics()->setTranslations(translations);
+        if (useLocal) {
+            const QJsonObject job{{u"job"_s, u"translate"_s},
+                                  {u"model"_s, model->path()},
+                                  {u"device"_s, m_models->device()},
+                                  {u"lines"_s, QJsonArray::fromStringList(lines)},
+                                  {u"to"_s, targetLanguage}};
+            co_await m_helper->run(job, {}, token, [this, &translations, token](const QJsonObject &said) {
+                if (isCancelled(token)) return;
+                if (m_job == Translating) advance(said.value("progress"_L1).toDouble());
+                const int line = said.value("line"_L1).toInt(-1);
+                if (line < 0 || line >= translations.size()) return;
+                translations[line] = said.value("text"_L1).toString();
+                m_player->lyrics()->setTranslation(line, translations.at(line));
+            });
+        } else {
+            // Opt-in online translation fallback in bounded chunks so each
+            // core request stays well under the 32 KiB FFI limit and updates
+            // progress incrementally.
+            constexpr int kMaxBatchLines = 24;
+            constexpr qsizetype kMaxBatchBytes = 8'000;
+            QList<int> sungRows;
+            sungRows.reserve(lines.size());
+            for (int row = 0; row < lines.size(); ++row) {
+                if (!isRest(lines.at(row))) sungRows.append(row);
+            }
+            int done = 0;
+            const int total = int(sungRows.size());
+            for (int pos = 0; pos < total;) {
+                QList<int> batchRows;
+                QJsonArray batchLines;
+                qsizetype bytes = 0;
+                while (pos < total && batchRows.size() < kMaxBatchLines) {
+                    const int row = sungRows.at(pos);
+                    const QString &text = lines.at(row);
+                    const qsizetype size = text.toUtf8().size();
+                    if (!batchRows.isEmpty() && bytes + size > kMaxBatchBytes) break;
+                    batchRows.append(row);
+                    batchLines.append(text);
+                    bytes += size;
+                    ++pos;
+                }
+                QJsonObject payload{{u"operation"_s, u"translate_lyrics"_s},
+                                    {u"lines"_s, batchLines},
+                                    {u"to"_s, targetLanguage}};
+                if (!sourceLanguage.isEmpty()) payload.insert(u"from"_s, sourceLanguage);
+                const QString reply = co_await m_core->youtubeRequest(
+                    QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)), token);
+                throwIfCancelled(token);
+                const QJsonArray translated = QJsonDocument::fromJson(reply.toUtf8())
+                                                  .object()
+                                                  .value("translations"_L1)
+                                                  .toArray();
+                if (translated.size() != batchRows.size()) {
+                    error = u"translate-online"_s;
+                    break;
+                }
+                for (qsizetype i = 0; i < batchRows.size(); ++i) {
+                    const int row = batchRows.at(i);
+                    translations[row] = translated.at(i).toString();
+                    m_player->lyrics()->setTranslation(row, translations.at(row));
+                }
+                done += int(batchRows.size());
+                if (m_job == Translating && total > 0) advance(double(done) / double(total));
+            }
+        }
+        if (error.isEmpty()) {
+            cache(key, translations);
+            if (key == translationKey(m_lines) && showsTranslation() && !isAlreadyTranslated()) {
+                m_player->lyrics()->setTranslations(translations);
+            }
+        }
     } catch (const Cancelled &) {
         co_return;
     } catch (const AiError &failure) {
         error = failure.reason();
+    } catch (const SpotifyError &) {
+        error = u"translate-online"_s;
     }
     // tried once for these lyrics
     if (!error.isEmpty()) m_translationRefused = key;
@@ -618,6 +684,8 @@ void LyricsTools::end(const QString &error, const QString &outcome)
         m_error = tr("The GPU could not start the model. Check the driver and available graphics memory.");
     } else if (error == "no-gpu"_L1) {
         m_error = tr("No graphics card that can run the model was found.");
+    } else if (error == "translate-online"_L1) {
+        m_error = tr("Lyrics could not be translated right now.");
     } else if (error.startsWith("model"_L1)) {
         m_error = tr("The model could not be run. Deleting and downloading it again may help.");
     } else {

@@ -182,6 +182,9 @@ Item {
             Connections {
                 target: Player
                 function onCurrentSongChanged() {
+                    if (artistMenu.visible) {
+                        artistMenu.close()
+                    }
                     if (artwork.visible && !Appearance.performanceMode) {
                         popIn.restart()
                     }
@@ -343,12 +346,46 @@ Item {
                         }
                     }
                 }
-                StyledText {
+                Item {
                     width: parent.width
-                    text: Player.hasSong ? Player.currentSong.artists : qsTr("Choose something to play")
-                    elide: Text.ElideRight
-                    font.pixelSize: Appearance.fontSize.smaller
-                    color: root.scheme.onSurfaceVariant
+                    height: artistLabel.implicitHeight
+
+                    StyledText {
+                        id: artistLabel
+                        objectName: "playerBarArtist"
+                        width: Math.min(implicitWidth + 1, parent.width)
+                        text: Player.hasSong ? Player.currentSong.artists : qsTr("Choose something to play")
+                        elide: Text.ElideRight
+                        font.pixelSize: Appearance.fontSize.smaller
+                        font.underline: artistArea.containsMouse && artistArea.enabled
+                        color: artistArea.containsMouse && artistArea.enabled
+                            ? root.scheme.onSurface : root.scheme.onSurfaceVariant
+
+                        Behavior on color {
+                            ElementMoveFastColor {}
+                        }
+                    }
+
+                    MouseArea {
+                        id: artistArea
+                        objectName: "playerBarArtistClick"
+                        anchors.fill: artistLabel
+                        hoverEnabled: true
+                        enabled: Player.hasSong && !Player.currentSong.isLocalFile
+                                 && (Player.currentSong.artists.length > 0 || Player.currentSong.artistItems.length > 0)
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: {
+                            const artists = Player.currentSong.artistItems
+                            if (artists.length > 1) {
+                                const menuHeight = Math.max(artistMenu.implicitHeight, artists.length * 42 + 16)
+                                artistMenu.popup(artistLabel, 0, -menuHeight - 6)
+                            } else if (artists.length === 1) {
+                                UiState.selectArtist(artists[0])
+                            } else {
+                                UiState.goToArtist(Player.currentSong)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -518,6 +555,27 @@ Item {
         VolumeControl {
             anchors.verticalCenter: parent.verticalCenter
             scheme: root.scheme
+        }
+    }
+
+    StyledMenu {
+        id: artistMenu
+        objectName: "playerBarArtistMenu"
+        scheme: root.scheme
+
+        Instantiator {
+            model: Player.hasSong ? Player.currentSong.artistItems : []
+
+            StyledMenuItem {
+                id: barArtistItem
+                required property var modelData
+                text: modelData.name
+                symbol: "person"
+                onTriggered: UiState.selectArtist(barArtistItem.modelData)
+            }
+
+            onObjectAdded: (index, object) => artistMenu.insertItem(index, object as StyledMenuItem)
+            onObjectRemoved: (index, object) => artistMenu.removeItem(object as StyledMenuItem)
         }
     }
 

@@ -42,6 +42,11 @@ IconButton {
     /// what springs up behind it on hover, turned to hoverAngle
     property string hoverShape
     property real hoverAngle: 0
+    property color shapeColor: scheme.surfaceContainerHighest
+    property color shapeActiveColor: scheme.surfaceContainerHighestActive
+    property color shapeToggledColor: scheme.secondaryContainer
+    property color shapeToggledHoverColor: scheme.secondaryContainerHover
+    property color shapeToggledActiveColor: scheme.secondaryContainerActive
     readonly property bool hasShape: toggledShape.length > 0 || hoverShape.length > 0
     readonly property bool showsShape: (toggled && toggledShape.length > 0) || (hovered && enabled && hasShape)
 
@@ -88,9 +93,9 @@ IconButton {
         shape: root.hoverShape.length > 0 && !(root.toggled && root.toggledShape.length > 0) ? root.hoverShape
              : (root.toggledShape.length > 0 ? root.toggledShape : "circle")
         spinAngle: root.hoverShape.length > 0 && !(root.toggled && root.toggledShape.length > 0) ? root.hoverAngle : 0
-        color: root.toggled ? (root.down ? root.scheme.secondaryContainerActive
-                                         : root.hovered ? root.scheme.secondaryContainerHover : root.scheme.secondaryContainer)
-                            : (root.down ? root.scheme.surfaceContainerHighestActive : root.scheme.surfaceContainerHighest)
+        color: root.toggled ? (root.down ? root.shapeToggledActiveColor
+                                         : root.hovered ? root.shapeToggledHoverColor : root.shapeToggledColor)
+                            : (root.down ? root.shapeActiveColor : root.shapeColor)
 
         Behavior on opacity {
             NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }

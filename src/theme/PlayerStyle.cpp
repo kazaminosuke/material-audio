@@ -99,7 +99,7 @@ PlayerStyle *PlayerStyle::create(QQmlEngine *, QJSEngine *)
 PlayerStyle::Target PlayerStyle::targetFor(const QList<QColor> &palette, const QList<qreal> &weights, bool dark)
 {
     const QColor seed = palette.value(0, QColor::fromRgba(Theme::kAccent));
-    return {palette, weights, Theme::rolesFromSeed(seed, dark, true), Theme::rolesFromSeed(seed, true, true)};
+    return {palette, weights, Theme::artworkRolesFromSeed(seed, dark), Theme::artworkRolesFromSeed(seed, true)};
 }
 
 PlayerStyle::Target PlayerStyle::targetFor(const WeightedPalette &palette, bool dark)

@@ -50,7 +50,9 @@ StyledDialog {
         root.tempo = root.ownTempo ? profile.tempo : Sound.tempo
         root.ownCurve = profile.gains !== undefined
         root.gains = root.ownCurve ? profile.gains : Sound.gains
-        root.curveName = root.ownCurve ? "" : Sound.activePresetName
+        root.curveName = root.ownCurve
+            ? (profile.curveName && profile.curveName.length > 0 ? profile.curveName : Profiles.matchedPresetName(root.gains))
+            : Sound.activePresetName
         root.crossfade = profile.crossfade
         root.skipSilence = profile.skipSilence
         root.kept = Profiles.hasProfile(root.collection)
@@ -59,7 +61,10 @@ StyledDialog {
     function save() {
         const values = {}
         if (root.ownTempo) values.tempo = root.tempo
-        if (root.ownCurve) values.gains = root.gains
+        if (root.ownCurve) {
+            values.gains = root.gains
+            if (root.curveName.length > 0) values.curveName = root.curveName
+        }
         values.crossfade = root.crossfade
         values.skipSilence = root.skipSilence
         Profiles.setProfile(root.collection, root.name, values)

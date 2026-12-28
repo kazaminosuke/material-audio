@@ -390,8 +390,11 @@ QString longSongKey(const Song &song)
 void PlaybackController::rememberLongSongPosition(const Song &song, quint32 positionMs, quint32 durationMs)
 {
     const qint64 duration = std::max<qint64>(durationMs, song.durationMs);
-    if (!m_settings->resumeLongSongs() || duration < kLongSongMs || song.uri.isEmpty()
-        || song.uri == QLatin1StringView(kLoadingTestUri)) {
+    const bool isPodcast = m_playingCollection.startsWith(QLatin1StringView("podcast:"))
+        || song.albumUri.startsWith(QLatin1StringView("youtube:podcast:"));
+    if (!m_settings->resumeLongSongs() || (!isPodcast && duration < kLongSongMs)
+        || duration < kLongSongResumeMinMs + kLongSongEndMarginMs
+        || song.uri.isEmpty() || song.uri == QLatin1StringView(kLoadingTestUri)) {
         return;
     }
     if (positionMs < kLongSongResumeMinMs || qint64(positionMs) >= duration - kLongSongEndMarginMs) {
@@ -418,16 +421,25 @@ void PlaybackController::rememberLongSongPosition(const Song &song, quint32 posi
 
 quint32 PlaybackController::longSongResumePosition(const Song &song) const
 {
-    if (!m_settings->resumeLongSongs() || song.durationMs < kLongSongMs) {
+    const bool isPodcast = m_playingCollection.startsWith(QLatin1StringView("podcast:"))
+        || song.albumUri.startsWith(QLatin1StringView("youtube:podcast:"));
+    if (!m_settings->resumeLongSongs() || (!isPodcast && song.durationMs < kLongSongMs)) {
         return 0;
     }
     const QJsonObject positions =
         QJsonDocument::fromJson(m_settings->value(kLongSongPositionsKey).toByteArray()).object();
     const qint64 position = positions.value(longSongKey(song)).toArray().at(0).toInteger();
-    if (position < kLongSongResumeMinMs || position >= qint64(song.durationMs) - kLongSongEndMarginMs) {
+    const qint64 knownDuration = song.durationMs;
+    if (position < kLongSongResumeMinMs
+        || (knownDuration > 0 && position >= knownDuration - kLongSongEndMarginMs)) {
         return 0;
     }
     return quint32(position);
+}
+
+int PlaybackController::resumePositionMs(const Song &song) const
+{
+    return int(longSongResumePosition(song));
 }
 
 void PlaybackController::forgetLongSongPosition(const Song &song)

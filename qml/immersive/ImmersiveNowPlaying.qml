@@ -50,6 +50,7 @@ Item {
     /// the song the title and artist show, which over a crossfade changes
     /// once the old one has faded out
     property song shownSong
+    onShownSongChanged: if (artistPicker.visible) artistPicker.close()
 
     Component.onCompleted: shownSong = Player.currentSong
 
@@ -96,11 +97,18 @@ Item {
         size: root.compactHorizontal ? 36 : 40
         iconSize: 24
         fillWhenToggled: false
-        iconColor: toggled ? root.scheme.primary : "white"
-        // a button with a shape has it for its state layer
-        colBackgroundHover: hasShape ? "transparent" : Qt.rgba(1, 1, 1, 0.1)
+        iconColor: toggled || hovered ? "white" : (toggledShape.length > 0 ? Qt.rgba(1, 1, 1, 0.72) : "white")
+        // a button with a shape has it for its state layer; on the dark liquid
+        // backdrop, use white-based translucent glass so active toggles stay
+        // crisp on green, red, gray, or monochrome artwork
+        colBackgroundHover: hasShape ? "transparent" : Qt.rgba(1, 1, 1, 0.12)
         colBackgroundToggled: "transparent"
-        colBackgroundToggledHover: hasShape ? "transparent" : Qt.rgba(1, 1, 1, 0.1)
+        colBackgroundToggledHover: hasShape ? "transparent" : Qt.rgba(1, 1, 1, 0.12)
+        shapeColor: Qt.rgba(1, 1, 1, 0.14)
+        shapeActiveColor: Qt.rgba(1, 1, 1, 0.24)
+        shapeToggledColor: Qt.rgba(1, 1, 1, 0.24)
+        shapeToggledHoverColor: Qt.rgba(1, 1, 1, 0.32)
+        shapeToggledActiveColor: Qt.rgba(1, 1, 1, 0.38)
     }
 
     implicitWidth: compactHorizontal ? artworkSize + 24 + Math.max(220, details.implicitWidth)
@@ -274,9 +282,40 @@ Item {
                         objectName: "immersiveArtistClick"
                         anchors.fill: artistText
                         hoverEnabled: true
-                        enabled: Player.hasSong && root.shownSong.artists.length > 0 && !root.shownSong.isLocalFile
+                        enabled: Player.hasSong && !root.shownSong.isLocalFile
+                                 && (root.shownSong.artists.length > 0 || root.shownSong.artistItems.length > 0)
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: UiState.goToArtist(root.shownSong)
+                        onClicked: {
+                            const artists = root.shownSong.artistItems
+                            if (artists.length > 1) {
+                                artistPicker.popup(artistText, 0, artistText.height + 6)
+                            } else if (artists.length === 1) {
+                                UiState.selectArtist(artists[0])
+                            } else {
+                                UiState.goToArtist(root.shownSong)
+                            }
+                        }
+                    }
+
+                    StyledMenu {
+                        id: artistPicker
+                        objectName: "immersiveArtistMenu"
+                        scheme: root.scheme
+
+                        Instantiator {
+                            model: root.shownSong.artistItems
+
+                            StyledMenuItem {
+                                id: immersiveArtistItem
+                                required property var modelData
+                                text: modelData.name
+                                symbol: "person"
+                                onTriggered: UiState.selectArtist(immersiveArtistItem.modelData)
+                            }
+
+                            onObjectAdded: (index, object) => artistPicker.insertItem(index, object as StyledMenuItem)
+                            onObjectRemoved: (index, object) => artistPicker.removeItem(object as StyledMenuItem)
+                        }
                     }
 
                     IconButton {
@@ -312,8 +351,12 @@ Item {
                         alwaysFilled: liked
                         size: 28
                         iconSize: 18
-                        iconColor: liked ? root.scheme.primary : Qt.rgba(1, 1, 1, 0.62)
-                        colBackgroundHover: Qt.rgba(1, 1, 1, 0.1)
+                        iconColor: liked ? "white" : Qt.rgba(1, 1, 1, 0.62)
+                        colBackground: liked ? Qt.rgba(1, 1, 1, 0.24) : "transparent"
+                        colBackgroundHover: liked ? Qt.rgba(1, 1, 1, 0.32) : Qt.rgba(1, 1, 1, 0.12)
+                        colRipple: Qt.rgba(1, 1, 1, 0.24)
+                        backgroundItem.border.width: visualFocus ? 2 : (liked ? 1 : 0)
+                        backgroundItem.border.color: visualFocus ? "white" : Qt.rgba(1, 1, 1, 0.22)
                         tooltip: liked ? qsTr("Remove Like") : qsTr("Like Song")
                         Accessible.name: tooltip
                         onClicked: Library.toggleLiked(root.shownSong)
@@ -368,7 +411,7 @@ Item {
                         peaks: Analysis.peaks
                         bucketMs: Analysis.bucketMs
                         durationMs: seek.durationMs
-                        color: Qt.rgba(1, 1, 1, 0.22)
+                        color: Qt.rgba(1, 1, 1, 0.24)
                     }
                     Item {
                         y: waveformRest.y
@@ -382,7 +425,7 @@ Item {
                             peaks: Analysis.peaks
                             bucketMs: Analysis.bucketMs
                             durationMs: seek.durationMs
-                            color: PlayerStyle.primary
+                            color: Qt.rgba(1, 1, 1, 0.92)
                         }
                     }
                     MouseArea {
@@ -417,8 +460,8 @@ Item {
                     height: 18
                     scheme: root.scheme
                     followsCrossfade: true
-                    activeColor: PlayerStyle.primary
-                    trackColor: Qt.rgba(1, 1, 1, 0.2)
+                    activeColor: Qt.rgba(1, 1, 1, 0.92)
+                    trackColor: Qt.rgba(1, 1, 1, 0.22)
                 }
                 Time {
                     id: remainingTime

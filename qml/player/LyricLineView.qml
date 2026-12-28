@@ -52,7 +52,7 @@ Item {
     readonly property LyricsList list: ListView.view as LyricsList
     readonly property bool active: !Player.lyricsSynchronized
         || (index >= Player.firstSungLyric && index <= Player.lastSungLyric)
-    readonly property bool inViewport: active && (hasWordTimings || hasBackgroundTimings)
+    readonly property bool inViewport: active && (hasWordTimings || hasBackgroundTimings || rest)
         && list !== null && !suspended
         && y + height >= list.contentY && y <= list.contentY + list.height
     readonly property real textSize: Math.round((grand ? 30 : 22) * textScale * Settings.lyricsTextScale)
@@ -147,7 +147,12 @@ Item {
         visible: line.rest
         x: line.inset + (line.grand ? 6 : 0)
         y: line.padding
-        font.pixelSize: line.textSize
+        startTimeMs: line.startTimeMs
+        endTimeMs: line.endTimeMs
+        active: line.active
+        suspended: line.suspended
+        inViewport: line.inViewport
+        textSize: line.textSize
         color: line.ink
         opacity: line.presence
 

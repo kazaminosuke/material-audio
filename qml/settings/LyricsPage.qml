@@ -35,11 +35,17 @@ SettingsPage {
         binilyrics: { label: "BiniLyrics", wordSync: true },
         lrcred: { label: "lrc.red", wordSync: true },
         betterlyrics: { label: "BetterLyrics", wordSync: true },
+        portato: { label: "Portato", wordSync: true },
         unison: { label: "Unison", wordSync: true },
         youtube_captions: { label: "YouTube Captions", wordSync: false },
         followlyrics: { label: "FollowLyrics", wordSync: false },
         amll: { label: "AMLL TTML Database", wordSync: true },
-        vocadb: { label: "VocaDB", wordSync: false, plain: true }
+        vocadb: { label: "VocaDB", wordSync: false, plain: "vocadb" },
+        mytyping: { label: "myTyping", wordSync: false, plain: "mytyping" },
+        genius: { label: "Genius", wordSync: false, plain: "genius" },
+        utaten: { label: "UtaTen", wordSync: false, plain: "utaten" },
+        utanet: { label: "Uta-Net", wordSync: false, plain: "utanet" },
+        jlyric: { label: "J-Lyric", wordSync: false, plain: "jlyric" }
     })
 
     ContentSection {
@@ -80,6 +86,19 @@ SettingsPage {
                 Segment { text: qsTr("Romaji") }
             ]
             onActivated: (index) => LyricsTools.reading = index
+        }
+        ConfigSwitch {
+            objectName: "lyricsTranslationSettingSwitch"
+            text: qsTr("Show a translation")
+            note: LyricsTools.onlineTranslation
+                ? qsTr("Translates lyrics online when shown. Download a local model in AI Settings for offline translation.")
+                : qsTr("Each song is translated when its lyrics are shown.")
+            checked: LyricsTools.translation
+            onToggledTo: (checked) => LyricsTools.translation = checked
+        }
+        TranslationLanguageRow {
+            objectName: "lyricsTranslationLanguageRow"
+            available: LyricsTools.translation
         }
         ConfigSlider {
             objectName: "lyricsGlobalOffset"
@@ -181,7 +200,17 @@ SettingsPage {
                 objectName: "lyricsProviderRow_" + modelData
                 available: Settings.externalLyricsEnabled
                 text: (index + 1) + ".  " + qsTranslate("LyricsProvider", meta.label)
-                note: meta.plain ? qsTr("Words only: vocal synthesizer songs") : meta.wordSync ? qsTr("Word & line sync") : qsTr("Line sync")
+                note: meta.plain === "vocadb"
+                    ? qsTr("Words only: vocal synthesizer songs")
+                    : meta.plain === "mytyping"
+                        ? qsTr("Words only: Japanese, Vocaloid & anime songs")
+                        : meta.plain === "genius"
+                            ? qsTr("Words only: optional web source (international & Japanese songs)")
+                            : meta.plain === "utaten"
+                                ? qsTr("Words only: optional web source (Japanese songs)")
+                                : meta.plain === "utanet" || meta.plain === "jlyric"
+                                    ? qsTr("Words only: optional web source (Japanese catalog)")
+                                    : meta.wordSync ? qsTr("Word & line sync") : qsTr("Line sync")
 
                 control: [
                     IconButton {
@@ -221,5 +250,10 @@ SettingsPage {
             interactive: true
             onClicked: Settings.resetExternalLyricsProviders()
         }
+    }
+
+    NoteText {
+        visible: Library.youtubeMusic && Settings.externalLyricsEnabled
+        text: qsTr("Optional web sources (Genius, UtaTen, Uta-Net, J-Lyric) are off by default because they depend on external website layouts and fail silently if a site changes.")
     }
 }

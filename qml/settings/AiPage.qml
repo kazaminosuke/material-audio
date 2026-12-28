@@ -56,10 +56,11 @@ SettingsPage {
             onPicked: AiModels.choose(model)
         }
         ConfigSwitch {
-            enabled: AiModels.translator !== null
             text: qsTr("Show a translation")
-            note: qsTr("Each song is translated when its lyrics are shown.")
-            checked: LyricsTools.translation && AiModels.translator !== null
+            note: LyricsTools.onlineTranslation
+                ? qsTr("Translates lyrics online when shown. Download a local model in AI Settings for offline translation.")
+                : qsTr("Each song is translated when its lyrics are shown.")
+            checked: LyricsTools.translation
             onToggledTo: (checked) => LyricsTools.translation = checked
         }
         TranslationLanguageRow {}

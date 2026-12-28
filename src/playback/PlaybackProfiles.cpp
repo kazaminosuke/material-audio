@@ -24,6 +24,7 @@
 #include "playback/PlaybackController.h"
 #include "spotify/SpotifyError.h"
 
+#include <QCoreApplication>
 #include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -65,6 +66,8 @@ QJsonObject sanitized(const QJsonObject &raw)
             bounded.append(std::isfinite(value) ? std::clamp(value, -AudioShaping::kMaximumGain, AudioShaping::kMaximumGain) : 0.0);
         }
         clean.insert(key("gains"), bounded);
+        const QString curveName = raw.value(key("curveName")).toString().left(200);
+        if (!curveName.isEmpty()) clean.insert(key("curveName"), curveName);
     }
     const int crossfade = raw.value(key("crossfade")).toInt(-1);
     if (crossfade >= 0) clean.insert(key("crossfade"), std::min(crossfade, 12));
@@ -98,6 +101,8 @@ PlaybackProfiles::PlaybackProfiles(Settings *settings, AudioShaping *sound, Play
         follow();
         emit activeChanged();
     });
+    connect(m_settings, &Settings::crossfadeEnabledChanged, this, &PlaybackProfiles::activeChanged);
+    connect(m_settings, &Settings::crossfadeDurationSecondsChanged, this, &PlaybackProfiles::activeChanged);
     follow();
 }
 
@@ -128,6 +133,7 @@ void PlaybackProfiles::store()
     } else {
         m_settings->setValue(kProfilesKey, QJsonDocument(m_profiles).toJson(QJsonDocument::Compact));
     }
+    ++m_revision;
     emit profilesChanged();
 }
 
@@ -169,6 +175,71 @@ QVariantMap PlaybackProfiles::profile(const QString &collection) const
 bool PlaybackProfiles::hasProfile(const QString &collection) const
 {
     return m_profiles.contains(collection);
+}
+
+QString PlaybackProfiles::matchedPresetName(const QVariantList &gains) const
+{
+    if (gains.isEmpty() || !m_sound) return {};
+    QList<double> curve;
+    curve.reserve(gains.size());
+    for (const QVariant &value : gains) {
+        bool ok = false;
+        const double gain = value.toDouble(&ok);
+        if (!ok || !std::isfinite(gain)) return {};
+        curve.append(gain);
+    }
+    const QStringList presets = m_sound->presetNames();
+    for (const QString &name : presets) {
+        const QList<qreal> preset = m_sound->presetGains(name);
+        if (preset.size() != curve.size()) continue;
+        bool same = true;
+        for (qsizetype i = 0; i < preset.size(); ++i) {
+            if (std::abs(preset.at(i) - curve.at(i)) >= 0.25) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return name;
+    }
+    return {};
+}
+
+QString PlaybackProfiles::summary(const QString &collection) const
+{
+    const QJsonObject entry = m_profiles.value(collection).toObject();
+    if (entry.isEmpty()) return {};
+    QStringList parts;
+    if (entry.contains(key("tempo"))) {
+        parts.append(QString::number(entry.value(key("tempo")).toDouble(), 'f', 2) + QStringLiteral("×"));
+    }
+    if (entry.contains(key("gains"))) {
+        QString preset = entry.value(key("curveName")).toString();
+        if (preset.isEmpty()) {
+            preset = matchedPresetName(entry.value(key("gains")).toArray().toVariantList());
+        }
+        if (!preset.isEmpty() && m_sound) {
+            parts.append(m_sound->isSavedPreset(preset)
+                             ? preset
+                             : QCoreApplication::translate("Presets", preset.toUtf8().constData()));
+        } else {
+            parts.append(tr("Equalizer"));
+        }
+    }
+    if (entry.contains(key("crossfade"))) {
+        const int cf = entry.value(key("crossfade")).toInt(-1);
+        if (cf == 0) {
+            parts.append(tr("Crossfade") + QStringLiteral(": ") + tr("Off"));
+        } else if (cf > 0) {
+            parts.append(tr("Crossfade") + QStringLiteral(" ") + QString::number(cf) + tr(" s"));
+        }
+    }
+    if (entry.contains(key("skipSilence"))) {
+        const int skip = entry.value(key("skipSilence")).toInt(-1);
+        if (skip == 0 || skip == 1) {
+            parts.append(tr("Skip silence") + QStringLiteral(": ") + (skip == 1 ? tr("On") : tr("Off")));
+        }
+    }
+    return parts.join(QStringLiteral(" · "));
 }
 
 void PlaybackProfiles::setProfile(const QString &collection, const QString &name, const QVariantMap &values)
@@ -232,6 +303,12 @@ void PlaybackProfiles::keepEdit()
         QJsonArray curve;
         for (double gain : *gains) curve.append(gain);
         profile.insert(key("gains"), curve);
+        const QString preset = m_sound->activePresetName().left(200);
+        if (preset.isEmpty()) {
+            profile.remove(key("curveName"));
+        } else {
+            profile.insert(key("curveName"), preset);
+        }
     }
     m_profiles.insert(m_active, profile);
     store();

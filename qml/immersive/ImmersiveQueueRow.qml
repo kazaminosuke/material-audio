@@ -114,6 +114,8 @@ T.AbstractButton {
             iconSize: 20
             symbol: "more_horiz"
             scheme: root.scheme
+            iconColor: Qt.rgba(1, 1, 1, 0.72)
+            colBackgroundHover: Qt.rgba(1, 1, 1, 0.12)
             Accessible.name: qsTr("Queue options")
             Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Space
             onClicked: SongMenus.openQueue(root.entry.song, options)

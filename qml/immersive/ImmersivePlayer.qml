@@ -260,8 +260,7 @@ FocusScope {
         if (pendingRemembers) {
             Settings.immersivePlayerPanel = pendingPanel.length > 0 ? pendingPanel : "artwork"
         }
-        // Capture the old layout before committing the panel. At short
-        // heights the spectrum can reclaim space underneath the strip.
+        // Capture the old layout before committing the panel.
         if (!roomForSplit && !externalArtworkFlight && !controlsHidden
                 && (panel.length === 0) !== (pendingPanel.length === 0)) {
             coverFlight.start(flightArtwork)
@@ -368,8 +367,7 @@ FocusScope {
         id: immersiveLayout
         windowWidth: root.width
         windowHeight: root.height - (topBar.height - immersiveLayout.topBarHeight)
-        // a short window has no room for it as well as a panel's controls
-        showsSpectrum: root.showsSpectrum && !(root.panelOnly && root.height < 600)
+        showsSpectrum: root.showsSpectrum
         showsPanel: root.sideBySide
         circular: Settings.visualizersEnabled && Settings.immersiveVisualizer && Settings.circularVisualizer
     }
@@ -378,6 +376,54 @@ FocusScope {
         id: backdrop
         anchors.fill: parent
         shown: root.visible
+    }
+
+    // --- spectrum (bottom background layer, behind main content) -------------------
+
+    Item {
+        id: spectrumOverlay
+        objectName: "immersiveSpectrumOverlay"
+        readonly property real glowPad: 24
+        readonly property real stripHeight: Math.min(root.height, Math.min(180, Math.max(88, root.height * 0.20)))
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: stripHeight + glowPad
+        visible: opacity > 0
+        enabled: false
+        // subtle ambient presence behind artwork, controls, and lyrics so
+        // enabling it never shifts or cramps foreground layout
+        opacity: !immersiveLayout.showsSpectrum ? 0 : (root.usesPanelLayout ? 0.28 : 0.40)
+
+        Behavior on opacity {
+            NumberAnimation { duration: Appearance.duration(240); easing.type: Easing.OutQuad }
+        }
+
+        layer.enabled: visible && width > 0 && height > 0
+        layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1))),
+                                   Math.max(1, Math.ceil(height * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1))))
+        layer.smooth: true
+        layer.effect: ShaderEffect {
+            property variant source
+            property point edges: Qt.point(0.45, 0.0001)
+            fragmentShader: "qrc:/shaders/edge_fade.frag.qsb"
+        }
+
+        SpectrumView {
+            id: spectrum
+            objectName: "immersiveSpectrum"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: Settings.visualizerShape === "wave" ? 0 : 28
+            anchors.rightMargin: Settings.visualizerShape === "wave" ? 0 : 28
+            height: spectrumOverlay.stripHeight
+            kind: SpectrumView.Immersive
+            wave: Settings.visualizerShape === "wave"
+            continuous: Settings.continuousVisualizer
+            sensitivity: Settings.visualizerSensitivity
+            active: Player.playing && immersiveLayout.showsSpectrum
+        }
     }
 
     HoverHandler {
@@ -659,27 +705,6 @@ FocusScope {
                 width: soundScroll.width
                 scheme: root.scheme
             }
-        }
-    }
-
-    // --- spectrum ------------------------------------------------------------------
-
-    SpectrumView {
-        // fades in and out with the setting, and dims beside a panel
-        visible: opacity > 0
-        x: 42
-        y: content.y + content.height + immersiveLayout.spectrumSpacing
-        width: parent.width - 84
-        height: immersiveLayout.spectrumHeight
-        kind: SpectrumView.Immersive
-        wave: Settings.visualizerShape === "wave"
-        continuous: Settings.continuousVisualizer
-        sensitivity: Settings.visualizerSensitivity
-        active: Player.playing && immersiveLayout.showsSpectrum
-        opacity: !immersiveLayout.showsSpectrum ? 0 : (root.usesPanelLayout ? 0.74 : 1)
-
-        Behavior on opacity {
-            NumberAnimation { duration: Appearance.duration(240); easing.type: Easing.OutQuad }
         }
     }
 }

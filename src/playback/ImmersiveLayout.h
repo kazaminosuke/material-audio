@@ -26,8 +26,8 @@
 namespace swiftify {
 
 /// sizes the immersive player from its window (ImmersivePlayerLayout.swift).
-/// the spectrum's room is set aside before the artwork is sized, so a short
-/// window never pushes the bars off the bottom.
+/// the bottom spectrum lives in a background layer behind the content, so
+/// enabling it never steals height from the artwork, controls or panels.
 class ImmersiveLayout : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -58,11 +58,16 @@ public:
 
     qreal topBarHeight() const { return kTopBarHeight; }
     qreal bottomPadding() const { return kBottomPadding; }
-    qreal spectrumHeight() const { return m_showsSpectrum ? std::min(150.0, std::max(72.0, m_windowHeight * 0.17)) : 0; }
-    qreal spectrumSpacing() const { return m_showsSpectrum ? 16 : 0; }
+    qreal spectrumHeight() const
+    {
+        return m_showsSpectrum && m_windowHeight > 0
+            ? std::min(m_windowHeight, std::min(180.0, std::max(88.0, m_windowHeight * 0.20)))
+            : 0;
+    }
+    qreal spectrumSpacing() const { return 0; }
     qreal contentHeight() const
     {
-        return std::max(0.0, m_windowHeight - kTopBarHeight - kBottomPadding - spectrumHeight() - spectrumSpacing());
+        return std::max(0.0, m_windowHeight - kTopBarHeight - kBottomPadding);
     }
     bool usesCompactSpacing() const { return contentHeight() < 460; }
     qreal contentSpacing() const { return usesCompactSpacing() ? 12 : 20; }

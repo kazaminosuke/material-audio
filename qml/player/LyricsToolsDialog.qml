@@ -54,32 +54,27 @@ StyledDialog {
             spacing: 18
 
             ContentSection {
-                available: LyricsTools.available && LyricsTools.hasLyrics
+                available: LyricsTools.hasLyrics
                 title: qsTr("Display")
                 symbol: "translate"
 
                 ConfigSwitch {
                     objectName: "lyricsTranslationSwitch"
-                    available: AiModels.translator !== null
                     text: qsTr("Show a translation")
-                    note: LyricsTools.alreadyTranslated ? qsTr("These lyrics are in that language already.")
-                                                        : qsTr("Each song is translated when its lyrics are shown.")
+                    note: LyricsTools.alreadyTranslated
+                        ? qsTr("These lyrics are in that language already.")
+                        : LyricsTools.onlineTranslation
+                            ? qsTr("Translates lyrics online when shown. Download a local model in AI Settings for offline translation.")
+                            : qsTr("Each song is translated when its lyrics are shown.")
                     checked: LyricsTools.translation
                     onToggledTo: (checked) => LyricsTools.translation = checked
                 }
-                SettingRow {
-                    available: AiModels.translator === null
-                    text: qsTr("Show a translation")
-                    note: root.needs(AiModels.translation[0])
-
-                    control: ModelAction { model: AiModels.translation[0] }
-                }
                 TranslationLanguageRow {
-                    available: AiModels.translator !== null && LyricsTools.translation
+                    available: LyricsTools.translation
                 }
                 ConfigSelection {
                     objectName: "lyricsReading"
-                    available: LyricsTools.japanese
+                    available: LyricsTools.available && LyricsTools.japanese
                     text: qsTr("Readings")
                     currentIndex: LyricsTools.reading
                     segments: [

@@ -386,6 +386,8 @@ public:
     bool isReconnecting() const { return m_networkRetryTimer.isActive(); }
     /// A load, output restart or scheduled retry can still make sound even when paused in the UI.
     bool hasPlaybackIntent() const { return m_playing || m_playbackRequest.isRunning() || isReconnecting(); }
+    /// saved resume position in milliseconds for a long track or podcast episode (0 if none)
+    Q_INVOKABLE int resumePositionMs(const swiftify::Song &song) const;
 
 signals:
     void streamFormatChanged();

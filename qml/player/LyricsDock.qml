@@ -75,6 +75,23 @@ Item {
         variant: root.glass ? IconButton.Standard : IconButton.Tonal
         symbol: "mic"
         toggled: Sound.karaoke
+        iconColor: root.glass
+            ? (Sound.karaoke ? "white" : Qt.rgba(1, 1, 1, 0.84))
+            : (toggled ? scheme.onSecondaryContainer : scheme.onSurfaceVariant)
+        colBackground: root.glass
+            ? Qt.rgba(1, 1, 1, 0.12)
+            : (toggled ? scheme.secondaryContainer : scheme.surfaceContainerHighest)
+        colBackgroundHover: root.glass
+            ? Qt.rgba(1, 1, 1, 0.2)
+            : (toggled ? scheme.secondaryContainerHover : scheme.surfaceContainerHighestHover)
+        colBackgroundToggled: root.glass ? Qt.rgba(1, 1, 1, 0.26) : colBackground
+        colBackgroundToggledHover: root.glass ? Qt.rgba(1, 1, 1, 0.34) : colBackgroundHover
+        colRipple: root.glass ? Qt.rgba(1, 1, 1, 0.24) : scheme.layer1Active
+        colRippleToggled: root.glass ? Qt.rgba(1, 1, 1, 0.3) : colRipple
+        backgroundItem.border.width: visualFocus ? 2 : (root.glass ? 1 : 0)
+        backgroundItem.border.color: visualFocus
+            ? (root.glass ? "white" : scheme.secondary)
+            : (root.glass ? (Sound.karaoke ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.14)) : scheme.secondary)
         tooltip: Sound.karaoke ? qsTr("Turn Off Karaoke") : qsTr("Karaoke")
         onClicked: Sound.karaoke = !Sound.karaoke
     }
@@ -91,6 +108,14 @@ Item {
         iconSize: 21
         variant: root.glass ? IconButton.Standard : IconButton.Tonal
         symbol: "lyrics"
+        iconColor: root.glass ? Qt.rgba(1, 1, 1, 0.86) : scheme.onSurfaceVariant
+        colBackground: root.glass ? Qt.rgba(1, 1, 1, 0.12) : scheme.surfaceContainerHighest
+        colBackgroundHover: root.glass ? Qt.rgba(1, 1, 1, 0.2) : scheme.surfaceContainerHighestHover
+        colRipple: root.glass ? Qt.rgba(1, 1, 1, 0.24) : scheme.layer1Active
+        backgroundItem.border.width: visualFocus ? 2 : (root.glass ? 1 : 0)
+        backgroundItem.border.color: visualFocus
+            ? (root.glass ? "white" : scheme.secondary)
+            : (root.glass ? Qt.rgba(1, 1, 1, 0.14) : scheme.secondary)
         tooltip: qsTr("Lyrics Tools")
         onClicked: UiState.lyricsToolsRequested()
     }

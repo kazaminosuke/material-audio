@@ -195,6 +195,8 @@ QtObject {
     signal lyricsEditorRequested(int line)
     /// the playback profile of an album ("album:<id>") or a playlist
     signal playbackProfileRequested(string collection, string name)
+    /// identify music playing nearby via the microphone
+    signal songRecognitionRequested()
 
     function showCatchphrase(message: string) {
         toastRequested(message.length > 0 ? message : catchphrase)
@@ -221,6 +223,14 @@ QtObject {
     function goToArtist(song: song) {
         immersiveOpen = false
         Library.goToArtist(song)
+    }
+
+    function selectArtist(artist: artist) {
+        if (!artist.valid) {
+            return
+        }
+        immersiveOpen = false
+        Library.selectArtist(artist)
     }
 
     /// connecting for the first time (SetupView) is under way: it shows

@@ -51,8 +51,8 @@ Item {
         height: 18
         scheme: root.scheme
         followsCrossfade: true
-        activeColor: PlayerStyle.primary
-        trackColor: Qt.rgba(1, 1, 1, 0.2)
+        activeColor: Qt.rgba(1, 1, 1, 0.92)
+        trackColor: Qt.rgba(1, 1, 1, 0.22)
     }
 
     ArtworkImage {

@@ -80,6 +80,24 @@ SettingsPage {
             onToggledTo: (checked) => Settings.youtubeAutoplay = checked
         }
         ConfigSelection {
+            id: youtubeAutoplayMode
+            objectName: "youtubeAutoplayModeSelection"
+
+            readonly property list<string> modes: ["radio", "library"]
+
+            available: Library.youtubeMusic && Settings.youtubeAutoplay
+            text: qsTr("Autoplay mode")
+            note: Settings.youtubeAutoplayMode === "library"
+                ? qsTr("Shuffles suggestions from your library, play history, and YouTube Music picks.")
+                : qsTr("Follows related tracks from YouTube Music radio based on what you are playing.")
+            currentIndex: Math.max(0, modes.indexOf(Settings.youtubeAutoplayMode))
+            segments: [
+                Segment { text: qsTr("Related Radio") },
+                Segment { text: qsTr("Library & Picks") }
+            ]
+            onActivated: (index) => Settings.youtubeAutoplayMode = youtubeAutoplayMode.modes[index]
+        }
+        ConfigSelection {
             id: shuffleMode
             objectName: "shuffleModeSelection"
 

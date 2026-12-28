@@ -113,20 +113,36 @@ private slots:
     {
         for (qreal height : {560.0, 600.0, 680.0, 720.0, 900.0, 1440.0}) {
             for (qreal width : {1000.0, 1280.0, 1920.0}) {
-                for (bool spectrumShown : {false, true}) {
-                    ImmersiveLayout normal;
-                    normal.set(width, height, spectrumShown, false, false);
-                    ImmersiveLayout panel;
-                    panel.set(width, height, spectrumShown, true, false);
-                    QCOMPARE(normal.contentHeight(), panel.contentHeight());
-                    QCOMPARE(normal.spectrumHeight(), panel.spectrumHeight());
-                    for (const ImmersiveLayout *layout : {&normal, &panel}) {
-                        const qreal used = layout->topBarHeight() + layout->contentHeight() + layout->spectrumSpacing()
-                            + layout->spectrumHeight() + layout->bottomPadding();
-                        QVERIFY(std::abs(used - height) < 0.01);
-                        QVERIFY(layout->artworkSize() + layout->chromeHeight() <= layout->contentHeight());
-                        QVERIFY2(layout->artworkSize() >= 80, "artwork stays usable at the minimum window size");
-                    }
+                ImmersiveLayout normalOff;
+                normalOff.set(width, height, false, false, false);
+                ImmersiveLayout normalOn;
+                normalOn.set(width, height, true, false, false);
+                ImmersiveLayout panelOff;
+                panelOff.set(width, height, false, true, false);
+                ImmersiveLayout panelOn;
+                panelOn.set(width, height, true, true, false);
+
+                // Bottom spectrum is an ambient background overlay: enabling it
+                // must never shift or shrink content height, artwork, or chrome.
+                QCOMPARE(normalOff.contentHeight(), normalOn.contentHeight());
+                QCOMPARE(normalOff.artworkSize(), normalOn.artworkSize());
+                QCOMPARE(normalOff.usesCompactSpacing(), normalOn.usesCompactSpacing());
+                QCOMPARE(normalOff.contentSpacing(), normalOn.contentSpacing());
+                QCOMPARE(normalOff.titleHeight(), normalOn.titleHeight());
+                QCOMPARE(normalOff.titleFontSize(), normalOn.titleFontSize());
+                QCOMPARE(panelOff.contentHeight(), panelOn.contentHeight());
+                QCOMPARE(panelOff.artworkSize(), panelOn.artworkSize());
+                QCOMPARE(normalOn.contentHeight(), panelOn.contentHeight());
+                QCOMPARE(normalOn.spectrumHeight(), panelOn.spectrumHeight());
+                QCOMPARE(normalOff.spectrumHeight(), 0.0);
+                QVERIFY(normalOn.spectrumHeight() > 0.0 && normalOn.spectrumHeight() <= height);
+
+                for (const ImmersiveLayout *layout : {&normalOff, &normalOn, &panelOff, &panelOn}) {
+                    QCOMPARE(layout->spectrumSpacing(), 0.0);
+                    const qreal used = layout->topBarHeight() + layout->contentHeight() + layout->bottomPadding();
+                    QVERIFY(std::abs(used - height) < 0.01);
+                    QVERIFY(layout->artworkSize() + layout->chromeHeight() <= layout->contentHeight());
+                    QVERIFY2(layout->artworkSize() >= 80, "artwork stays usable at the minimum window size");
                 }
             }
         }

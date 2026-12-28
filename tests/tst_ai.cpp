@@ -2771,6 +2771,58 @@ private slots:
         QCOMPARE(rig.tools.error(), QString());
     }
 
+    void onlineTranslationFallbackCachesAndSkipsSameLanguage()
+    {
+        Rig rig;
+        for (auto *model : rig.models.translation()) model->remove();
+        QCOMPARE(rig.models.translator(), nullptr);
+        QVERIFY(rig.tools.usesOnlineTranslation());
+
+        rig.tools.setTranslationLanguage(u"ja"_s);
+        rig.tools.setShowsTranslation(true);
+        const Song song = rig.song(u"Online"_s, "[00:01.00]You and I\n[00:02.00]the night is young\n");
+        rig.play(song);
+
+        std::shared_ptr<PendingCall> request;
+        QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"youtubeRequest"_s)) != nullptr; }));
+        const QJsonObject sent = QJsonDocument::fromJson(request->argument.toUtf8()).object();
+        QCOMPARE(sent.value("operation"_L1).toString(), u"translate_lyrics"_s);
+        QCOMPARE(sent.value("to"_L1).toString(), u"ja"_s);
+        QCOMPARE(sent.value("from"_L1).toString(), u"en"_s);
+        QCOMPARE(sent.value("lines"_L1).toArray(), (QJsonArray{u"You and I"_s, u"the night is young"_s}));
+        request->succeed(uR"({"translations":["君と僕","夜はまだ若い"],"provider":"google"})"_s);
+
+        QTRY_COMPARE(rig.translations(), (QStringList{u"君と僕"_s, u"夜はまだ若い"_s}));
+        QTRY_COMPARE(rig.tools.job(), LyricsTools::None);
+        QCOMPARE(rig.tools.error(), QString());
+
+        // Cached on disk: toggling back on while unseen serves cached lines without another network call.
+        rig.tools.setShowsTranslation(false);
+        QCOMPARE(rig.translations(), (QStringList{QString(), QString()}));
+        rig.tools.setViewed(&rig.view, false);
+        rig.tools.setShowsTranslation(true);
+        QCOMPARE(rig.translations(), (QStringList{u"君と僕"_s, u"夜はまだ若い"_s}));
+        QVERIFY(!rig.core.take(u"youtubeRequest"_s));
+
+        // Same language skips translation cleanly.
+        rig.tools.setTranslationLanguage(u"en"_s);
+        QVERIFY(rig.tools.isAlreadyTranslated());
+        QCOMPARE(rig.translations(), (QStringList{QString(), QString()}));
+        QVERIFY(!rig.core.take(u"youtubeRequest"_s));
+
+        // Online failure reports once without retry loops.
+        rig.tools.setViewed(&rig.view, true);
+        rig.tools.setTranslationLanguage(u"de"_s);
+        QVERIFY(QTest::qWaitFor([&] { return (request = rig.core.take(u"youtubeRequest"_s)) != nullptr; }));
+        request->fail(u"network"_s);
+        QTRY_VERIFY(!rig.tools.error().isEmpty());
+        rig.tools.dismiss();
+        rig.tools.setViewed(&rig.view, false);
+        rig.tools.setViewed(&rig.view, true);
+        QTest::qWait(50);
+        QVERIFY(!rig.core.take(u"youtubeRequest"_s));
+    }
+
     void aSameSongEditRevokesTimingDuringAudioRetrieval()
     {
         Rig rig;
