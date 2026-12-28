@@ -21,9 +21,13 @@
 #include "core/Async.h"
 #include "spotify/SpotifyTypes.h"
 
+#include <QCache>
+#include <QColor>
 #include <QCoroTask>
+#include <QImage>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
@@ -68,6 +72,26 @@ struct ArtistFacts {
 
 namespace artistinfo {
 
+/// How a hero artist wordmark should be rendered on a given surface colour.
+enum class LogoPresentation {
+    Fallback = 0,
+    Native = 1,
+    MonochromeTint = 2,
+};
+
+/// Cached image metrics for an artist logo (downscaled <= 256px, alpha >= 0.25).
+struct LogoMetrics {
+    double aspect = 0.0;
+    double luminance = 0.0;
+    double meanSaturation = 0.0;
+    bool valid = false;
+};
+
+struct AudioDbResult {
+    CommonsFile logo;
+    QString musicBrainzId;
+};
+
 /// "+1983-05-04T00:00:00Z" at Wikidata's precision: a year, else the date
 QString formatTime(const QJsonObject &value, const QLocale &locale);
 /// the one search hit named as the artist is (a label or an alias, in any
@@ -80,6 +104,18 @@ QString chooseArtist(const QString &name, const QJsonObject &entities);
 ArtistFacts readEntity(const QJsonObject &entity, const QJsonObject &labels, const QString &language);
 /// the Commons files' urls and credits from an imageinfo query
 void readCommons(const QJsonObject &reply, ArtistFacts &facts);
+/// validates and normalizes an artist logo URL (HTTPS, lowercased allowed host, no query/fragment)
+QUrl logoImageUrl(const QString &text);
+/// parses a TheAudioDB artist-mb.php or search.php response; when requireStrictName
+/// is non-empty, requires a folded exact match on strArtist or strArtistAlternate
+AudioDbResult readAudioDb(const QJsonObject &reply, const QString &requireStrictName = {});
+/// parses a Fanart.tv v3/music/{mbid} response, picking highest-likes hdmusiclogo (fallback musiclogo)
+CommonsFile readFanartTv(const QJsonObject &reply, const QString &musicBrainzId);
+/// analyzes decoded logo pixels (downscaled <= 256px) over alpha >= 0.25
+LogoMetrics analyzeLogo(const QImage &image);
+/// classifies logo rendering mode against the hero surface color
+LogoPresentation classifyLogo(const LogoMetrics &metrics, const QColor &surface);
+LogoPresentation classifyLogo(const QImage &image, const QColor &surface);
 
 } // namespace artistinfo
 
@@ -95,6 +131,7 @@ class ArtistInfo : public QObject {
 
     Q_PROPERTY(bool loading READ isLoading NOTIFY changed FINAL)
     Q_PROPERTY(bool found READ isFound NOTIFY changed FINAL)
+    Q_PROPERTY(bool hasLogo READ hasLogo NOTIFY changed FINAL)
     Q_PROPERTY(QString artistId READ artistId NOTIFY changed FINAL)
     Q_PROPERTY(QString description READ description NOTIFY changed FINAL)
     Q_PROPERTY(QString summary READ summary NOTIFY changed FINAL)
@@ -113,8 +150,18 @@ class ArtistInfo : public QObject {
     Q_PROPERTY(QUrl website READ website NOTIFY changed FINAL)
     Q_PROPERTY(QUrl musicBrainzUrl READ musicBrainzUrl NOTIFY changed FINAL)
     Q_PROPERTY(QUrl wikidataUrl READ wikidataUrl NOTIFY changed FINAL)
+    Q_PROPERTY(bool artistLogosEnabled READ artistLogosEnabled WRITE setArtistLogosEnabled NOTIFY preferencesChanged FINAL)
+    Q_PROPERTY(QString fanartTvApiKey READ fanartTvApiKey WRITE setFanartTvApiKey NOTIFY preferencesChanged FINAL)
+    Q_PROPERTY(int logoMetricsRevision READ logoMetricsRevision NOTIFY logoMetricsChanged FINAL)
 
 public:
+    enum LogoMode {
+        LogoFallback = int(artistinfo::LogoPresentation::Fallback),
+        LogoNative = int(artistinfo::LogoPresentation::Native),
+        LogoMonochromeTint = int(artistinfo::LogoPresentation::MonochromeTint),
+    };
+    Q_ENUM(LogoMode)
+
     ArtistInfo(Settings *settings, QNetworkAccessManager *network, const QString &cacheDirectory,
                QObject *parent = nullptr);
     ~ArtistInfo() override;
@@ -123,6 +170,7 @@ public:
 
     bool isLoading() const { return m_loading; }
     bool isFound() const { return !m_facts.item.isEmpty(); }
+    bool hasLogo() const { return artistLogosEnabled() && !m_facts.logo.url.isEmpty(); }
     QString artistId() const { return m_artist.id; }
     QString description() const { return m_facts.description; }
     QString summary() const { return m_facts.summary; }
@@ -131,15 +179,23 @@ public:
     QUrl signatureUrl() const { return m_facts.signature.url; }
     QString signatureCredit() const { return m_facts.signature.credit; }
     QUrl signaturePage() const { return m_facts.signature.page; }
-    QUrl logoUrl() const { return m_facts.logo.url; }
-    QString logoCredit() const { return m_facts.logo.credit; }
-    QUrl logoPage() const { return m_facts.logo.page; }
+    QUrl logoUrl() const { return artistLogosEnabled() ? m_facts.logo.url : QUrl(); }
+    QString logoCredit() const { return artistLogosEnabled() ? m_facts.logo.credit : QString(); }
+    QUrl logoPage() const { return artistLogosEnabled() ? m_facts.logo.page : QUrl(); }
     QUrl imageUrl() const { return m_facts.image.url; }
     QString imageCredit() const { return m_facts.image.credit; }
     QUrl imagePage() const { return m_facts.image.page; }
     QUrl website() const { return m_facts.website; }
     QUrl musicBrainzUrl() const;
     QUrl wikidataUrl() const;
+    bool artistLogosEnabled() const;
+    void setArtistLogosEnabled(bool enabled);
+    QString fanartTvApiKey() const;
+    void setFanartTvApiKey(const QString &apiKey);
+    int logoMetricsRevision() const { return m_logoMetricsRevision; }
+
+    /// returns LogoMode for `url` on `surface`; triggers async ArtworkCache decode on cache miss
+    Q_INVOKABLE int logoPresentation(const QUrl &url, const QColor &surface);
 
     /// the About section follows the artist page: a new artist withdraws
     /// the last lookup
@@ -161,9 +217,12 @@ public:
 
 signals:
     void changed();
+    void preferencesChanged();
+    void logoMetricsChanged();
 
 private:
     QCoro::Task<> run(Artist artist, QString language, CancelToken token);
+    QCoro::Task<> resolveLogoSources(const Artist &artist, ArtistFacts &facts, CancelToken token);
     QCoro::Task<QJsonObject> getJson(QUrl url, CancelToken token);
     QCoro::Task<QString> resolve(const Artist &artist, const QString &language, CancelToken token);
     QString cachePath(const QString &artistId, const QString &language) const;
@@ -177,6 +236,9 @@ private:
     Artist m_artist;
     ArtistFacts m_facts;
     bool m_loading = false;
+    QCache<QUrl, artistinfo::LogoMetrics> m_logoMetrics {128};
+    QSet<QUrl> m_pendingLogoMetrics;
+    int m_logoMetricsRevision = 0;
 };
 
 } // namespace swiftify

@@ -43,6 +43,7 @@
 #include <QUrlQuery>
 
 #include <algorithm>
+#include <cmath>
 
 namespace swiftify {
 
@@ -59,6 +60,28 @@ constexpr qint64 kFoundDays = 30;
 constexpr qint64 kMissedDays = 7;
 constexpr int kSummaryCharacters = 2'400;
 constexpr int kCreditCharacters = 240;
+constexpr int kMaxLogoAnalyzePixels = 256;
+constexpr double kMinLogoAspect = 0.8;
+constexpr double kMaxLogoAspect = 12.0;
+constexpr double kLogoContrastThreshold = 3.0;
+constexpr double kLogoMonochromeSaturation = 0.15;
+
+double linearizeSrgb(double channel)
+{
+    const double c = std::clamp(channel, 0.0, 1.0);
+    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+double relativeLuminance(double r, double g, double b)
+{
+    return 0.2126 * linearizeSrgb(r) + 0.7152 * linearizeSrgb(g) + 0.0722 * linearizeSrgb(b);
+}
+
+bool isValidMbid(const QString &id)
+{
+    static const QRegularExpression mbid(QStringLiteral("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"));
+    return mbid.match(id).hasMatch();
+}
 
 QString key(const char *name)
 {
@@ -121,7 +144,9 @@ bool isItemId(const QString &id)
 QUrl commonsUrl(const QString &text)
 {
     QUrl url(text);
-    if (url.scheme() != QLatin1StringView("https") || !ArtworkCache::isWikimediaHost(url.host())) return {};
+    const QString lowerHost = url.host().toLower();
+    if (url.scheme() != QLatin1StringView("https") || !ArtworkCache::isWikimediaHost(lowerHost)) return {};
+    url.setHost(lowerHost);
     url.setQuery(QString());
     url.setFragment(QString());
     return url;
@@ -130,9 +155,19 @@ QUrl commonsUrl(const QString &text)
 QUrl pageUrl(const QString &text, const QString &host)
 {
     const QUrl url(text);
-    return url.scheme() == QLatin1StringView("https") && (url.host() == host || url.host().endsWith(QLatin1Char('.') + host))
+    const QString lowerHost = url.host().toLower();
+    return url.scheme() == QLatin1StringView("https") && (lowerHost == host || lowerHost.endsWith(QLatin1Char('.') + host))
         ? url
         : QUrl();
+}
+
+QUrl logoPageUrl(const QString &text)
+{
+    for (const QString &host : {QStringLiteral("wikimedia.org"), QStringLiteral("theaudiodb.com"), QStringLiteral("fanart.tv")}) {
+        const QUrl url = pageUrl(text, host);
+        if (!url.isEmpty()) return url;
+    }
+    return {};
 }
 
 QJsonObject fileJson(const CommonsFile &file)
@@ -145,6 +180,13 @@ CommonsFile fileFromJson(const QJsonObject &json)
 {
     return {json.value(key("name")).toString(), commonsUrl(json.value(key("url")).toString()),
             pageUrl(json.value(key("page")).toString(), QStringLiteral("wikimedia.org")),
+            json.value(key("credit")).toString().left(kCreditCharacters)};
+}
+
+CommonsFile logoFileFromJson(const QJsonObject &json)
+{
+    return {json.value(key("name")).toString(), artistinfo::logoImageUrl(json.value(key("url")).toString()),
+            logoPageUrl(json.value(key("page")).toString()),
             json.value(key("credit")).toString().left(kCreditCharacters)};
 }
 
@@ -176,11 +218,10 @@ ArtistFacts ArtistFacts::fromJson(const QJsonObject &json)
     }
     const QUrl website(json.value(key("website")).toString());
     if (website.scheme() == QLatin1StringView("https") || website.scheme() == QLatin1StringView("http")) facts.website = website;
-    static const QRegularExpression mbid(QStringLiteral("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"));
     const QString musicBrainz = json.value(key("musicBrainz")).toString();
-    if (mbid.match(musicBrainz).hasMatch()) facts.musicBrainzId = musicBrainz;
+    if (isValidMbid(musicBrainz)) facts.musicBrainzId = musicBrainz;
     facts.signature = fileFromJson(json.value(key("signature")).toObject());
-    facts.logo = fileFromJson(json.value(key("logo")).toObject());
+    facts.logo = logoFileFromJson(json.value(key("logo")).toObject());
     facts.image = fileFromJson(json.value(key("image")).toObject());
     return facts;
 }
@@ -301,6 +342,167 @@ void readCommons(const QJsonObject &reply, ArtistFacts &facts)
     }
 }
 
+QUrl logoImageUrl(const QString &text)
+{
+    QUrl url(text.trimmed());
+    if (!url.isValid() || url.scheme() != QLatin1StringView("https") || !url.userInfo().isEmpty()
+        || url.port(443) != 443) {
+        return {};
+    }
+    const QString lowerHost = url.host().toLower();
+    if (!ArtworkCache::isArtistLogoHost(lowerHost)) return {};
+    url.setHost(lowerHost);
+    url.setQuery(QString());
+    url.setFragment(QString());
+    if (url.toEncoded().size() > 4096) return {};
+    return url;
+}
+
+AudioDbResult readAudioDb(const QJsonObject &reply, const QString &requireStrictName)
+{
+    const QJsonValue artistsVal = reply.value(key("artists"));
+    if (!artistsVal.isArray()) return {};
+    const QString wanted = folded(requireStrictName);
+    const bool strict = !requireStrictName.trimmed().isEmpty();
+    if (strict && wanted.isEmpty()) return {};
+
+    static const QRegularExpression altSplit(QStringLiteral("[,;/|]"));
+    static const QRegularExpression numericId(QStringLiteral("^[0-9]{1,12}$"));
+    AudioDbResult result;
+
+    for (const QJsonValue &item : artistsVal.toArray()) {
+        const QJsonObject entry = item.toObject();
+        if (strict) {
+            bool matched = folded(entry.value(key("strArtist")).toString()) == wanted;
+            if (!matched) {
+                const QString alt = entry.value(key("strArtistAlternate")).toString();
+                if (folded(alt) == wanted) {
+                    matched = true;
+                } else if (!alt.isEmpty()) {
+                    for (const QString &part : alt.split(altSplit, Qt::SkipEmptyParts)) {
+                        if (folded(part) == wanted) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!matched) continue;
+        }
+        const QString mbid = entry.value(key("strMusicBrainzID")).toString().trimmed().toLower();
+        if (result.musicBrainzId.isEmpty() && isValidMbid(mbid)) {
+            result.musicBrainzId = mbid;
+        }
+        const QUrl logo = logoImageUrl(entry.value(key("strArtistLogo")).toString());
+        if (!logo.isEmpty()
+            && (logo.host() == QLatin1StringView("r2.theaudiodb.com")
+                || logo.host() == QLatin1StringView("www.theaudiodb.com"))) {
+            result.logo.url = logo;
+            result.logo.credit = QStringLiteral("TheAudioDB");
+            const QString id = entry.value(key("idArtist")).toString().trimmed();
+            if (numericId.match(id).hasMatch()) {
+                result.logo.page = QUrl(QStringLiteral("https://www.theaudiodb.com/artist/") + id);
+            }
+            return result;
+        }
+    }
+    return result;
+}
+
+CommonsFile readFanartTv(const QJsonObject &reply, const QString &musicBrainzId)
+{
+    for (const char *field : {"hdmusiclogo", "musiclogo"}) {
+        const QJsonArray list = reply.value(key(field)).toArray();
+        QUrl bestUrl;
+        int bestLikes = -1;
+        for (const QJsonValue &item : list) {
+            const QJsonObject obj = item.toObject();
+            const QUrl url = logoImageUrl(obj.value(key("url")).toString());
+            if (url.isEmpty() || url.host() != QLatin1StringView("assets.fanart.tv")) continue;
+            const QJsonValue likesVal = obj.value(key("likes"));
+            const int likes = likesVal.isString() ? likesVal.toString().toInt() : likesVal.toInt(0);
+            if (bestUrl.isEmpty() || likes > bestLikes) {
+                bestUrl = url;
+                bestLikes = likes;
+            }
+        }
+        if (!bestUrl.isEmpty()) {
+            CommonsFile file;
+            file.url = bestUrl;
+            file.credit = QStringLiteral("Fanart.tv");
+            if (isValidMbid(musicBrainzId)) {
+                file.page = QUrl(QStringLiteral("https://fanart.tv/artist/") + musicBrainzId);
+            }
+            return file;
+        }
+    }
+    return {};
+}
+
+LogoMetrics analyzeLogo(const QImage &image)
+{
+    LogoMetrics metrics;
+    if (image.isNull() || image.width() <= 0 || image.height() <= 0) return metrics;
+    metrics.aspect = double(image.width()) / double(image.height());
+    if (!std::isfinite(metrics.aspect) || metrics.aspect < kMinLogoAspect || metrics.aspect > kMaxLogoAspect) {
+        return metrics;
+    }
+
+    QImage sample = image;
+    if (std::max(sample.width(), sample.height()) > kMaxLogoAnalyzePixels) {
+        sample = sample.scaled(kMaxLogoAnalyzePixels, kMaxLogoAnalyzePixels,
+                               Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    if (sample.format() != QImage::Format_RGBA8888) {
+        sample = std::move(sample).convertToFormat(QImage::Format_RGBA8888);
+    }
+    if (sample.isNull()) return metrics;
+
+    double alphaWeight = 0.0;
+    double lumSum = 0.0;
+    double satSum = 0.0;
+    for (int y = 0; y < sample.height(); ++y) {
+        const uchar *row = sample.constScanLine(y);
+        for (int x = 0; x < sample.width(); ++x) {
+            const double a = row[x * 4 + 3] / 255.0;
+            if (a < 0.25) continue;
+            const double r = row[x * 4 + 0] / 255.0;
+            const double g = row[x * 4 + 1] / 255.0;
+            const double b = row[x * 4 + 2] / 255.0;
+            const double lum = relativeLuminance(r, g, b);
+            const double cmax = std::max({r, g, b});
+            const double cmin = std::min({r, g, b});
+            alphaWeight += a;
+            lumSum += a * lum;
+            satSum += a * (cmax - cmin);
+        }
+    }
+    if (alphaWeight <= 0.0) return metrics;
+    metrics.luminance = lumSum / alphaWeight;
+    metrics.meanSaturation = satSum / alphaWeight;
+    metrics.valid = true;
+    return metrics;
+}
+
+LogoPresentation classifyLogo(const LogoMetrics &metrics, const QColor &surface)
+{
+    if (!metrics.valid || !surface.isValid() || metrics.aspect < kMinLogoAspect || metrics.aspect > kMaxLogoAspect) {
+        return LogoPresentation::Fallback;
+    }
+    const double surfLum = relativeLuminance(surface.redF(), surface.greenF(), surface.blueF());
+    const double lighter = std::max(metrics.luminance, surfLum);
+    const double darker = std::min(metrics.luminance, surfLum);
+    const double contrast = (lighter + 0.05) / (darker + 0.05);
+    if (contrast >= kLogoContrastThreshold) return LogoPresentation::Native;
+    if (metrics.meanSaturation < kLogoMonochromeSaturation) return LogoPresentation::MonochromeTint;
+    return LogoPresentation::Fallback;
+}
+
+LogoPresentation classifyLogo(const QImage &image, const QColor &surface)
+{
+    return classifyLogo(analyzeLogo(image), surface);
+}
+
 } // namespace artistinfo
 
 ArtistInfo::ArtistInfo(Settings *settings, QNetworkAccessManager *network, const QString &cacheDirectory,
@@ -315,6 +517,23 @@ ArtistInfo::ArtistInfo(Settings *settings, QNetworkAccessManager *network, const
     connect(m_settings, &Settings::artistInfoChanged, this, [this] {
         ArtworkCache::allowWikimedia(m_settings->artistInfo());
         refresh();
+    });
+    connect(m_settings, &Settings::artistLogosChanged, this, [this] {
+        emit preferencesChanged();
+        emit changed();
+        if (m_settings->artistLogos() && m_settings->artistInfo()
+            && !m_artist.id.isEmpty() && m_facts.logo.url.isEmpty()) {
+            QFile::remove(cachePath(m_artist.id, m_language));
+            refresh();
+        }
+    });
+    connect(m_settings, &Settings::fanartTvApiKeyChanged, this, [this] {
+        emit preferencesChanged();
+        if (!m_settings->fanartTvApiKey().isEmpty() && m_settings->artistInfo()
+            && m_settings->artistLogos() && !m_artist.id.isEmpty() && m_facts.logo.url.isEmpty()) {
+            QFile::remove(cachePath(m_artist.id, m_language));
+            refresh();
+        }
     });
 }
 
@@ -334,6 +553,59 @@ void ArtistInfo::setLanguage(const QString &language)
 {
     static const QRegularExpression code(QStringLiteral("^[a-z]{2,3}$"));
     m_language = code.match(language).hasMatch() ? language : QStringLiteral("en");
+}
+
+bool ArtistInfo::artistLogosEnabled() const
+{
+    return m_settings->artistLogos();
+}
+
+void ArtistInfo::setArtistLogosEnabled(bool enabled)
+{
+    m_settings->setArtistLogos(enabled);
+}
+
+QString ArtistInfo::fanartTvApiKey() const
+{
+    return m_settings->fanartTvApiKey();
+}
+
+void ArtistInfo::setFanartTvApiKey(const QString &apiKey)
+{
+    m_settings->setFanartTvApiKey(apiKey);
+}
+
+int ArtistInfo::logoPresentation(const QUrl &url, const QColor &surface)
+{
+    if (!artistLogosEnabled() || url.isEmpty() || !surface.isValid()) {
+        return LogoFallback;
+    }
+    if (!url.isLocalFile() && !ArtworkCache::allowsRemote(url, ArtworkCache::Remote::YouTube)) {
+        return LogoFallback;
+    }
+    if (const auto *cached = m_logoMetrics.object(url)) {
+        return int(artistinfo::classifyLogo(*cached, surface));
+    }
+    if (m_pendingLogoMetrics.contains(url)) {
+        return LogoFallback;
+    }
+    auto *cache = ArtworkCache::instance();
+    if (!cache) return LogoFallback;
+    m_pendingLogoMetrics.insert(url);
+    const QPointer<ArtistInfo> self(this);
+    bool synchronous = true;
+    cache->image(url, kMaxLogoAnalyzePixels, [self, url, &synchronous](const QImage &image) {
+        if (!self) return;
+        self->m_pendingLogoMetrics.remove(url);
+        self->m_logoMetrics.insert(url, new artistinfo::LogoMetrics(artistinfo::analyzeLogo(image)));
+        ++self->m_logoMetricsRevision;
+        if (!synchronous) emit self->logoMetricsChanged();
+    });
+    synchronous = false;
+    if (const auto *ready = m_logoMetrics.object(url)) {
+        return int(artistinfo::classifyLogo(*ready, surface));
+    }
+    return LogoFallback;
 }
 
 QString ArtistInfo::facts() const
@@ -358,7 +630,7 @@ QUrl ArtistInfo::wikidataUrl() const
 
 void ArtistInfo::lookUp(const Artist &artist)
 {
-    if (artist.id == m_artist.id && (m_loading || isFound())) return;
+    if (artist.id == m_artist.id && (m_loading || isFound() || hasLogo())) return;
     m_lookup.cancel();
     // the artist asked about is kept while the setting is off, so turning
     // it on shows the page's artist at once
@@ -390,7 +662,7 @@ void ArtistInfo::refresh()
 void ArtistInfo::clear()
 {
     m_lookup.cancel();
-    const bool had = !m_artist.id.isEmpty() || m_loading || isFound();
+    const bool had = !m_artist.id.isEmpty() || m_loading || isFound() || !m_facts.logo.url.isEmpty();
     m_artist = {};
     m_facts = {};
     m_loading = false;
@@ -400,6 +672,9 @@ void ArtistInfo::clear()
 void ArtistInfo::clearCache()
 {
     QDir(m_cacheDirectory).removeRecursively();
+    m_logoMetrics.clear();
+    ++m_logoMetricsRevision;
+    emit logoMetricsChanged();
 }
 
 void ArtistInfo::show(const ArtistFacts &facts)
@@ -482,6 +757,10 @@ QCoro::Task<> ArtistInfo::run(Artist artist, QString language, CancelToken token
                 artistinfo::readCommons({}, facts);
             }
         }
+        if (artistLogosEnabled()) {
+            co_await resolveLogoSources(artist, facts, token);
+            if (!self) co_return;
+        }
         keep(artist.id, language, facts);
         m_lookup.finish(token);
         if (m_artist.id == artist.id) show(facts);
@@ -493,6 +772,70 @@ QCoro::Task<> ArtistInfo::run(Artist artist, QString language, CancelToken token
             show({});
         }
     }
+}
+
+QCoro::Task<> ArtistInfo::resolveLogoSources(const Artist &artist, ArtistFacts &facts, CancelToken token)
+{
+    const QPointer<ArtistInfo> self(this);
+    const CommonsFile commonsLogo = facts.logo;
+
+    // 1. TheAudioDB (public keyless key 123): MBID first, fallback strict name match
+    if (!facts.musicBrainzId.isEmpty()) {
+        try {
+            QUrl url(QStringLiteral("https://www.theaudiodb.com/api/v1/json/123/artist-mb.php"));
+            url.setQuery(QUrlQuery {{key("i"), facts.musicBrainzId}});
+            const artistinfo::AudioDbResult adb = artistinfo::readAudioDb(co_await getJson(url, token));
+            if (!self) co_return;
+            if (!adb.logo.url.isEmpty()) {
+                facts.logo = adb.logo;
+                co_return;
+            }
+        } catch (const Cancelled &) {
+            throw;
+        } catch (const std::exception &) {
+        }
+    }
+
+    const QString trimmedName = artist.name.trimmed().left(120);
+    if (!trimmedName.isEmpty()) {
+        try {
+            QUrl url(QStringLiteral("https://www.theaudiodb.com/api/v1/json/123/search.php"));
+            url.setQuery(QUrlQuery {{key("s"), trimmedName}});
+            const artistinfo::AudioDbResult adb = artistinfo::readAudioDb(co_await getJson(url, token), trimmedName);
+            if (!self) co_return;
+            if (facts.musicBrainzId.isEmpty() && !adb.musicBrainzId.isEmpty()) {
+                facts.musicBrainzId = adb.musicBrainzId;
+            }
+            if (!adb.logo.url.isEmpty()) {
+                facts.logo = adb.logo;
+                co_return;
+            }
+        } catch (const Cancelled &) {
+            throw;
+        } catch (const std::exception &) {
+        }
+    }
+
+    // 2. Fanart.tv (only when optional API key + MBID are present; never log the key)
+    const QString fanartKey = fanartTvApiKey();
+    if (!fanartKey.isEmpty() && isValidMbid(facts.musicBrainzId)) {
+        try {
+            QUrl url(QStringLiteral("https://webservice.fanart.tv/v3/music/") + facts.musicBrainzId);
+            url.setQuery(QUrlQuery {{key("api_key"), fanartKey}});
+            const CommonsFile fanart = artistinfo::readFanartTv(co_await getJson(url, token), facts.musicBrainzId);
+            if (!self) co_return;
+            if (!fanart.url.isEmpty()) {
+                facts.logo = fanart;
+                co_return;
+            }
+        } catch (const Cancelled &) {
+            throw;
+        } catch (const std::exception &) {
+        }
+    }
+
+    // 3. Fallback to Wikidata P154 / Wikimedia Commons logo
+    facts.logo = commonsLogo;
 }
 
 QCoro::Task<QString> ArtistInfo::resolve(const Artist &artist, const QString &language, CancelToken token)
@@ -547,10 +890,10 @@ QCoro::Task<QJsonObject> ArtistInfo::getJson(QUrl url, CancelToken token)
     throwIfCancelled(token);
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (replyLimit(*reply, kMaxReplyBytes) != ReplyLimit::None || status == 0) {
-        throw std::runtime_error("Wikimedia could not be reached");
+        throw std::runtime_error("Service could not be reached");
     }
     if (status == 404) co_return QJsonObject();
-    if (status != 200) throw std::runtime_error("Wikimedia answered " + std::to_string(status));
+    if (status != 200) throw std::runtime_error("Service answered " + std::to_string(status));
     co_return QJsonDocument::fromJson(readBounded(*reply, kMaxReplyBytes).value_or(QByteArray())).object();
 }
 
@@ -568,7 +911,8 @@ std::optional<ArtistFacts> ArtistInfo::cached(const QString &artistId, const QSt
     const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
     const ArtistFacts facts = ArtistFacts::fromJson(json.value(key("facts")).toObject());
     const qint64 age = QDateTime::currentSecsSinceEpoch() - json.value(key("fetched")).toInteger();
-    const qint64 lifetime = (facts.item.isEmpty() ? kMissedDays : kFoundDays) * 24 * 60 * 60;
+    const bool anyFound = !facts.item.isEmpty() || !facts.logo.url.isEmpty();
+    const qint64 lifetime = (anyFound ? kFoundDays : kMissedDays) * 24 * 60 * 60;
     if (age < 0 || age > lifetime) return std::nullopt;
     return facts;
 }

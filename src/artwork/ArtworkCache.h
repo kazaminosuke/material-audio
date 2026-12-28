@@ -51,11 +51,13 @@ public:
     explicit ArtworkCache(QNetworkAccessManager *network, QObject *parent = nullptr,
                           Remote remote = Remote::Playback);
     static bool allowsRemote(const QUrl &url, Remote remote);
-    /// Commons pictures for the artist page's About section, while the user
-    /// has asked for it
+    /// Commons and artist logo pictures for the artist page, while the user
+    /// has asked for artist information
     static void allowWikimedia(bool allowed);
     /// where Commons serves its files and thumbnails from
     static bool isWikimediaHost(const QString &host);
+    /// hosts allowed for artist logos (Wikimedia Commons, TheAudioDB, Fanart.tv)
+    static bool isArtistLogoHost(const QString &host);
     void cancelRemote();
     ~ArtworkCache() override;
 

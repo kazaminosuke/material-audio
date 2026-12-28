@@ -143,15 +143,25 @@ void ArtworkCache::allowWikimedia(bool allowed)
 
 bool ArtworkCache::isWikimediaHost(const QString &host)
 {
-    return host == QLatin1StringView("upload.wikimedia.org") || host == QLatin1StringView("thumb.wikimedia.org");
+    const QString lower = host.toLower();
+    return lower == QLatin1StringView("upload.wikimedia.org") || lower == QLatin1StringView("thumb.wikimedia.org");
+}
+
+bool ArtworkCache::isArtistLogoHost(const QString &host)
+{
+    const QString lower = host.toLower();
+    return isWikimediaHost(lower)
+        || lower == QLatin1StringView("r2.theaudiodb.com")
+        || lower == QLatin1StringView("www.theaudiodb.com")
+        || lower == QLatin1StringView("assets.fanart.tv");
 }
 
 bool ArtworkCache::allowsRemote(const QUrl &url, Remote remote)
 {
     if (!url.isValid() || url.scheme() != QLatin1StringView("https") || !url.userInfo().isEmpty()
         || url.port(443) != 443 || url.hasFragment() || url.toEncoded().size() > 4096) return false;
-    const QString host = url.host();
-    if (s_wikimedia && isWikimediaHost(host)) return true;
+    const QString host = url.host().toLower();
+    if (s_wikimedia && isArtistLogoHost(host)) return true;
     switch (remote) {
     case Remote::YouTube:
         return host == QLatin1StringView("ytimg.com") || host.endsWith(QLatin1StringView(".ytimg.com"))
@@ -159,8 +169,7 @@ bool ArtworkCache::allowsRemote(const QUrl &url, Remote remote)
             || host == QLatin1StringView("googleusercontent.com")
             || host.endsWith(QLatin1StringView(".googleusercontent.com"));
     case Remote::Playback:
-        return host.endsWith(QLatin1StringView(".scdn.co")) || host.endsWith(QLatin1StringView(".spotifycdn.com"))
-            || host.endsWith(QLatin1StringView(".stats.fm"));
+        return host.endsWith(QLatin1StringView(".scdn.co")) || host.endsWith(QLatin1StringView(".spotifycdn.com"));
     case Remote::Disabled:
         return false;
     }

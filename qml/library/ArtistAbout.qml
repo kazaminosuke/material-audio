@@ -30,6 +30,7 @@ Column {
     property artist artist
     property real margin: Appearance.sizes.pageMargin
     property bool expanded: false
+    property bool hideLogo: false
 
     readonly property bool asking: !Settings.artistInfo && !Settings.artistInfoAsked
     readonly property bool showing: Settings.artistInfo && ArtistInfo.found && ArtistInfo.artistId === root.artist.id
@@ -162,7 +163,7 @@ Column {
     Plate {
         objectName: "artistLogo"
         x: root.margin
-        source: root.showing ? ArtistInfo.logoUrl : ""
+        source: root.showing && !root.hideLogo && Settings.artistLogos ? ArtistInfo.logoUrl : ""
         credit: ArtistInfo.logoCredit
         page: ArtistInfo.logoPage
         pictureHeight: 80

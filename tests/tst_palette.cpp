@@ -76,6 +76,38 @@ private slots:
         QVERIFY(std::max({lead.redF(), lead.greenF(), lead.blueF()}) >= 0.3);
     }
 
+    void neonAndExtremeCoversAreClampedForDisplay()
+    {
+        const auto luma709 = [](const QColor &color) {
+            return 0.2126 * color.redF() + 0.7152 * color.greenF() + 0.0722 * color.blueF();
+        };
+
+        for (const QColor &source : {QColor(0, 255, 50), QColor(255, 20, 140), QColor(255, 240, 0),
+                                     QColor(0, 20, 140), QColor(255, 255, 255), QColor(0, 0, 0),
+                                     QColor(128, 128, 128), QColor(255, 200, 215)}) {
+            QImage image(64, 64, QImage::Format_RGB32);
+            image.fill(source);
+            const auto result = palette::extract(image);
+            QVERIFY(result);
+            const QColor lead = result->colors.first();
+            const qreal lum = luma709(lead);
+            QVERIFY2(lum >= 0.25 && lum <= 0.77,
+                     qPrintable(QStringLiteral("%1 -> %2 luma=%3").arg(source.name(), lead.name()).arg(lum)));
+            QVERIFY2(lead.hslSaturationF() <= 0.72f,
+                     qPrintable(QStringLiteral("%1 -> %2 sat=%3").arg(source.name(), lead.name()).arg(lead.hslSaturationF())));
+        }
+
+        // Monochrome / neutral covers stay neutral instead of picking up fake tint.
+        for (const QColor &gray : {QColor(0, 0, 0), QColor(128, 128, 128), QColor(255, 255, 255)}) {
+            QImage image(64, 64, QImage::Format_RGB32);
+            image.fill(gray);
+            const auto result = palette::extract(image);
+            QVERIFY(result);
+            const QColor lead = result->colors.first();
+            QVERIFY2(lead.hslSaturationF() < 0.02f, qPrintable(lead.name()));
+        }
+    }
+
     void transparentCoversHaveNoPalette()
     {
         QImage image(64, 64, QImage::Format_ARGB32);

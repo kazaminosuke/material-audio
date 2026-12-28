@@ -18,6 +18,7 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Effects
 import Swiftify
 
 // the head of a playlist, album, artist or favourites page: glowing artwork
@@ -30,12 +31,27 @@ Item {
     property bool circular: false
     property string kind
     property string title
+    property url logoUrl
     property string fallbackKey: title
     property string description
+    property bool descriptionInteractive: false
     property string facts
     property real titleSize: 34
     property alias actions: actionSlot.data
     property alias artwork: artworkSlot.data
+    signal descriptionClicked(Item anchor)
+    readonly property int logoPresentation: {
+        const revision = ArtistInfo.logoMetricsRevision
+        return revision >= 0 && root.logoUrl.toString().length > 0
+            ? ArtistInfo.logoPresentation(root.logoUrl, Appearance.colors.layer0)
+            : ArtistInfo.LogoFallback
+    }
+    readonly property bool showingLogo: root.logoUrl.toString().length > 0
+        && root.logoPresentation !== ArtistInfo.LogoFallback
+        && heroLogoImage.status === Image.Ready
+        && heroLogoImage.implicitHeight > 0
+        && (heroLogoImage.implicitWidth / heroLogoImage.implicitHeight) >= 0.8
+        && (heroLogoImage.implicitWidth / heroLogoImage.implicitHeight) <= 12.0
     readonly property real sideArtworkSpace: width - 2 * Appearance.sizes.pageMargin - 24 - 220
     readonly property bool stacked: sideArtworkSpace < 160
     readonly property real artworkSize: Math.max(64, stacked ? Math.min(176, (width - 2 * Appearance.sizes.pageMargin) * 0.5)
@@ -133,6 +149,7 @@ Item {
                 MaterialSymbol {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.kind === "ALBUM" ? "album" : root.kind === "ARTIST" ? "person"
+                        : root.kind === "PODCAST" ? "podcasts"
                         : root.kind === "HISTORY" ? "history"
                         : root.kind === "SMART PLAYLIST" ? "auto_awesome"
                         : root.kind === "LOCAL FILES" ? "folder" : "queue_music"
@@ -151,24 +168,104 @@ Item {
             }
         }
 
-        TitleText {
+        Item {
+            id: titleSlot
             width: parent.width
-            text: root.title
-            maximumLineCount: 2
-            wrapMode: Text.Wrap
-            elide: Text.ElideRight
-            font.pixelSize: root.titleSize
-            font.weight: Font.Bold
+            height: root.showingLogo ? heroLogoBox.height : titleText.implicitHeight
+            Accessible.role: Accessible.Heading
+            Accessible.name: root.title
+
+            TitleText {
+                id: titleText
+                width: parent.width
+                visible: !root.showingLogo
+                text: root.title
+                maximumLineCount: 2
+                wrapMode: Text.Wrap
+                elide: Text.ElideRight
+                font.pixelSize: root.titleSize
+                font.weight: Font.Bold
+            }
+
+            Item {
+                id: heroLogoBox
+                objectName: "heroArtistLogo"
+                visible: root.showingLogo
+                readonly property real maxLogoHeight: 72
+                readonly property real aspect: heroLogoImage.implicitHeight > 0
+                    ? Math.max(0.8, Math.min(12.0, heroLogoImage.implicitWidth / heroLogoImage.implicitHeight))
+                    : 1.0
+                readonly property real naturalWidth: maxLogoHeight * aspect
+                width: Math.min(parent.width, naturalWidth)
+                height: Math.min(maxLogoHeight, width / aspect)
+                Accessible.role: Accessible.Heading
+                Accessible.name: root.title
+
+                Image {
+                    id: heroLogoImage
+                    anchors.fill: parent
+                    visible: root.showingLogo && root.logoPresentation === ArtistInfo.LogoNative
+                    layer.enabled: root.showingLogo && root.logoPresentation === ArtistInfo.LogoMonochromeTint
+                    layer.smooth: true
+                    fillMode: Image.PreserveAspectFit
+                    horizontalAlignment: Image.AlignLeft
+                    verticalAlignment: Image.AlignVCenter
+                    asynchronous: true
+                    mipmap: true
+                    sourceSize.width: 640
+                    source: root.logoUrl.toString().length > 0
+                        ? "image://art/" + encodeURIComponent(root.logoUrl.toString()) : ""
+                }
+
+                Rectangle {
+                    id: heroLogoTintFill
+                    anchors.fill: parent
+                    color: Appearance.colors.onSurface
+                    visible: false
+                    layer.enabled: root.showingLogo && root.logoPresentation === ArtistInfo.LogoMonochromeTint
+                }
+
+                MultiEffect {
+                    anchors.fill: parent
+                    visible: root.showingLogo && root.logoPresentation === ArtistInfo.LogoMonochromeTint
+                    source: heroLogoTintFill
+                    maskEnabled: true
+                    maskSource: heroLogoImage
+                }
+            }
         }
 
-        StyledText {
+        Item {
             width: parent.width
+            height: descriptionText.implicitHeight
             visible: root.description.length > 0
-            text: root.description
-            maximumLineCount: 3
-            wrapMode: Text.Wrap
-            elide: Text.ElideRight
-            color: Appearance.colors.onSurfaceVariant
+
+            StyledText {
+                id: descriptionText
+                objectName: "heroDescription"
+                width: root.descriptionInteractive ? Math.min(implicitWidth + 1, parent.width) : parent.width
+                text: root.description
+                maximumLineCount: 3
+                wrapMode: Text.Wrap
+                elide: Text.ElideRight
+                font.underline: descriptionArea.containsMouse && descriptionArea.enabled
+                color: descriptionArea.containsMouse && descriptionArea.enabled
+                    ? Appearance.colors.onSurface : Appearance.colors.onSurfaceVariant
+
+                Behavior on color {
+                    ElementMoveFastColor {}
+                }
+            }
+
+            MouseArea {
+                id: descriptionArea
+                objectName: "heroDescriptionClick"
+                anchors.fill: descriptionText
+                hoverEnabled: root.descriptionInteractive
+                enabled: root.descriptionInteractive
+                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: root.descriptionClicked(descriptionText)
+            }
         }
 
         // the facts, a chip each

@@ -66,6 +66,8 @@ Flickable {
     readonly property real margin: Appearance.sizes.pageMargin
     readonly property bool hasVideos: Library.artistVideos.count > 0
     readonly property bool showAlbums: Library.artistAlbums.count > 0 || !hasVideos || Library.currentArtistHasMoreReleases
+    readonly property url heroLogoUrl: Settings.artistInfo && Settings.artistLogos
+        && ArtistInfo.artistId === root.artist.id ? ArtistInfo.logoUrl : ""
 
     /// whether something `top` down the page and `height` tall is in sight,
     /// or within `slack` of it (HomeView.reaches)
@@ -85,11 +87,13 @@ Flickable {
         width: root.width
 
         CollectionHero {
+            id: hero
             width: root.width
             artworkUrl: root.artist.artworkUrl
             circular: true
             kind: "ARTIST"
             title: root.artist.name
+            logoUrl: root.heroLogoUrl
             titleSize: 38
 
             actions: [
@@ -244,6 +248,7 @@ Flickable {
             width: root.width
             artist: root.artist
             margin: root.margin
+            hideLogo: hero.showingLogo
         }
     }
 }

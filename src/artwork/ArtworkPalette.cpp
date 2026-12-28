@@ -63,15 +63,107 @@ struct Pixel {
 
     Pixel adjustedForDisplay() const
     {
-        const double average = (red + green + blue) / 3;
-        Pixel adjusted = Pixel {average + (red - average) * 1.25, average + (green - average) * 1.25,
-                                average + (blue - average) * 1.25}
-                             .clamped();
-        const double brightness = std::max({adjusted.red, adjusted.green, adjusted.blue});
-        if (brightness < 0.48) {
-            adjusted = adjusted.mixed({1, 1, 1}, (0.48 - brightness) * 0.8);
-        } else if (brightness > 0.94) {
-            adjusted = adjusted.mixed({0.72, 0.72, 0.72}, 0.2);
+        const double cMax = std::max({red, green, blue});
+        const double cMin = std::min({red, green, blue});
+        const double delta = cMax - cMin;
+        double lightness = (cMax + cMin) * 0.5;
+        double saturation = 0.0;
+        double hue = 0.0;
+
+        if (delta > 1e-6) {
+            const double denom = 1.0 - std::abs(2.0 * lightness - 1.0);
+            saturation = denom > 1e-6 ? std::clamp(delta / denom, 0.0, 1.0) : 0.0;
+            if (cMax == red) {
+                hue = std::fmod((green - blue) / delta, 6.0);
+                if (hue < 0.0) {
+                    hue += 6.0;
+                }
+            } else if (cMax == green) {
+                hue = (blue - red) / delta + 2.0;
+            } else {
+                hue = (red - green) / delta + 4.0;
+            }
+            hue *= 60.0;
+        }
+
+        // Preserve genuinely monochrome/neutral covers without turning noise
+        // into tint; symmetrically damp extreme dark and pale pastel hues so
+        // lifting or dimming lightness never inflates faint chroma into neon.
+        if (delta < 0.03 || saturation < 0.05) {
+            saturation = 0.0;
+        } else {
+            const double extremeDamp = std::clamp((1.0 - std::abs(2.0 * lightness - 1.0)) / 0.36, 0.35, 1.0);
+            saturation = std::clamp(saturation * 1.08 * extremeDamp, 0.0, 0.70);
+        }
+
+        // Keep display lightness in a composed range so dark covers stay
+        // visible and white/bright covers never wash out foreground UI.
+        lightness = std::clamp(lightness, 0.36, 0.72);
+
+        const auto fromHsl = [](double h, double s, double l) -> Pixel {
+            const double c = (1.0 - std::abs(2.0 * l - 1.0)) * s;
+            const double hPrime = std::fmod(h, 360.0) / 60.0;
+            const double x = c * (1.0 - std::abs(std::fmod(hPrime, 2.0) - 1.0));
+            const double m = l - c * 0.5;
+            double r = 0.0;
+            double g = 0.0;
+            double b = 0.0;
+            if (hPrime < 1.0) {
+                r = c;
+                g = x;
+            } else if (hPrime < 2.0) {
+                r = x;
+                g = c;
+            } else if (hPrime < 3.0) {
+                g = c;
+                b = x;
+            } else if (hPrime < 4.0) {
+                g = x;
+                b = c;
+            } else if (hPrime < 5.0) {
+                r = x;
+                b = c;
+            } else {
+                r = c;
+                b = x;
+            }
+            return Pixel {r + m, g + m, b + m}.clamped();
+        };
+
+        const auto luma709 = [](const Pixel &p) {
+            return p.red * 0.2126 + p.green * 0.7152 + p.blue * 0.0722;
+        };
+
+        // Perceptual Rec. 709 luminance guard: deep blues at L=0.36 can still
+        // read muddy/dark, while pure yellows at L=0.55 can glare.
+        constexpr double kMinLuminance = 0.26;
+        constexpr double kMaxLuminance = 0.76;
+        Pixel adjusted = fromHsl(hue, saturation, lightness);
+        const double luma = luma709(adjusted);
+        if (luma < kMinLuminance) {
+            double lo = lightness;
+            double hi = 0.72;
+            for (int step = 0; step < 8; ++step) {
+                const double mid = (lo + hi) * 0.5;
+                if (luma709(fromHsl(hue, saturation, mid)) < kMinLuminance) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            adjusted = fromHsl(hue, saturation, hi);
+        } else if (luma > kMaxLuminance) {
+            double lo = 0.36;
+            double hi = lightness;
+            for (int step = 0; step < 8; ++step) {
+                const double mid = (lo + hi) * 0.5;
+                if (luma709(fromHsl(hue, saturation, mid)) > kMaxLuminance) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            adjusted = fromHsl(hue, saturation, lo);
         }
         return adjusted.clamped();
     }

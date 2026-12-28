@@ -21,7 +21,9 @@
 #include "library/ArtistInfo.h"
 #include "ArtistInfoFixtures.h"
 
+#include <QColor>
 #include <QElapsedTimer>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -29,6 +31,11 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
+
+#include <algorithm>
+#include <cstring>
+#include <functional>
 
 using namespace swiftify;
 
@@ -64,6 +71,79 @@ protected:
 
 
 
+/// in-memory HTTP reply for deterministic multi-source ArtistInfo tests
+class FakeReply : public QNetworkReply {
+public:
+    FakeReply(const QNetworkRequest &req, int status, QByteArray body, QObject *parent = nullptr)
+        : QNetworkReply(parent)
+        , m_body(std::move(body))
+    {
+        setRequest(req);
+        setUrl(req.url());
+        setOperation(QNetworkAccessManager::GetOperation);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+        open(QIODevice::ReadOnly);
+        QTimer::singleShot(0, this, [this] {
+            if (!m_aborted && !m_finished) {
+                m_finished = true;
+                emit readyRead();
+                emit finished();
+            }
+        });
+    }
+
+    void abort() override
+    {
+        if (m_aborted || m_finished) return;
+        m_aborted = true;
+        m_finished = true;
+        setError(QNetworkReply::OperationCanceledError, QStringLiteral("Cancelled"));
+        emit finished();
+    }
+    qint64 bytesAvailable() const override { return m_body.size() - m_pos + QNetworkReply::bytesAvailable(); }
+    bool isSequential() const override { return true; }
+
+protected:
+    qint64 readData(char *data, qint64 maxSize) override
+    {
+        if (m_pos >= m_body.size()) return 0;
+        const qint64 count = std::min(maxSize, qint64(m_body.size() - m_pos));
+        std::memcpy(data, m_body.constData() + m_pos, size_t(count));
+        m_pos += count;
+        return count;
+    }
+
+private:
+    QByteArray m_body;
+    qint64 m_pos = 0;
+    bool m_aborted = false;
+    bool m_finished = false;
+};
+
+class StubNetwork : public QNetworkAccessManager {
+public:
+    std::function<std::pair<int, QByteArray>(const QUrl &)> responder;
+    QList<QUrl> urls;
+
+protected:
+    QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *data) override
+    {
+        Q_UNUSED(operation)
+        Q_UNUSED(data)
+        urls.append(request.url());
+        const auto [status, body] = responder ? responder(request.url())
+                                              : std::pair<int, QByteArray>(404, QByteArray("{}"));
+        return new FakeReply(request, status, body, this);
+    }
+};
+
+QImage makeSolidLogo(int width, int height, const QColor &color)
+{
+    QImage image(width, height, QImage::Format_RGBA8888);
+    image.fill(color);
+    return image;
+}
+
 } // namespace
 
 class ArtistInfoTest : public QObject {
@@ -76,6 +156,9 @@ private slots:
     void commonsFilesComeWithTheirCredit();
     void keptFactsAreCheckedWhenRead();
     void wikimediaIsAskedOnlyWhenTurnedOn();
+    void audioDbAndFanartParsersValidateAndNormalize();
+    void logoContrastAndMonochromeClassification();
+    void multiSourceLogoPriorityAndSettings();
     void theLiveServicesAnswerAsExpected();
 };
 
@@ -217,6 +300,214 @@ void ArtistInfoTest::wikimediaIsAskedOnlyWhenTurnedOn()
                                         ArtworkCache::Remote::YouTube));
     info.clearCache();
     QVERIFY(!info.cached(artist.id, QStringLiteral("en")));
+}
+
+void ArtistInfoTest::audioDbAndFanartParsersValidateAndNormalize()
+{
+    // TheAudioDB host lowercasing + MBID harvest + strict name matching
+    const QJsonObject adbReply = json(R"({
+        "artists": [
+            {
+                "idArtist": "111222",
+                "strArtist": "Perfume Genius",
+                "strArtistAlternate": "",
+                "strMusicBrainzID": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                "strArtistLogo": "https://r2.TheAudioDB.com/images/media/artist/logo/wrong.png"
+            },
+            {
+                "idArtist": "123456",
+                "strArtist": "Perfume",
+                "strArtistAlternate": "パフューム, Perfume JP",
+                "strMusicBrainzID": "DAB5A2E1-9C4B-4D46-B2B1-8C3B6C1FBE86",
+                "strArtistLogo": "https://r2.TheAudioDB.com/images/media/artist/logo/perfume.png?utm=1"
+            }
+        ]
+    })");
+
+    const auto byName = artistinfo::readAudioDb(adbReply, QStringLiteral("ｐｅｒｆｕｍｅ"));
+    QCOMPARE(byName.logo.url, QUrl(QStringLiteral("https://r2.theaudiodb.com/images/media/artist/logo/perfume.png")));
+    QCOMPARE(byName.logo.credit, QStringLiteral("TheAudioDB"));
+    QCOMPARE(byName.logo.page, QUrl(QStringLiteral("https://www.theaudiodb.com/artist/123456")));
+    QCOMPARE(byName.musicBrainzId, QStringLiteral("dab5a2e1-9c4b-4d46-b2b1-8c3b6c1fbe86"));
+
+    const auto byAlt = artistinfo::readAudioDb(adbReply, QStringLiteral("パフューム"));
+    QCOMPARE(byAlt.logo.url, QUrl(QStringLiteral("https://r2.theaudiodb.com/images/media/artist/logo/perfume.png")));
+
+    const auto unmatched = artistinfo::readAudioDb(adbReply, QStringLiteral("Perf"));
+    QVERIFY(unmatched.logo.url.isEmpty());
+    QVERIFY(unmatched.musicBrainzId.isEmpty());
+
+    const auto nullArtists = artistinfo::readAudioDb(json(R"({"artists": null})"), QStringLiteral("Perfume"));
+    QVERIFY(nullArtists.logo.url.isEmpty());
+
+    // Fanart.tv picks highest-likes hdmusiclogo, falls back to musiclogo, rejects bad hosts
+    const QJsonObject fanartReply = json(R"({
+        "hdmusiclogo": [
+            {"url": "https://evil.example/fake.png", "likes": "999"},
+            {"url": "https://ASSETS.FANART.TV/fanart/music/x/hdmusiclogo/low.png", "likes": "3"},
+            {"url": "https://assets.fanart.tv/fanart/music/x/hdmusiclogo/high.png", "likes": "14"}
+        ],
+        "musiclogo": [
+            {"url": "https://assets.fanart.tv/fanart/music/x/musiclogo/sd.png", "likes": "50"}
+        ]
+    })");
+    const CommonsFile hd = artistinfo::readFanartTv(fanartReply, QStringLiteral("dab5a2e1-9c4b-4d46-b2b1-8c3b6c1fbe86"));
+    QCOMPARE(hd.url, QUrl(QStringLiteral("https://assets.fanart.tv/fanart/music/x/hdmusiclogo/high.png")));
+    QCOMPARE(hd.credit, QStringLiteral("Fanart.tv"));
+    QCOMPARE(hd.page, QUrl(QStringLiteral("https://fanart.tv/artist/dab5a2e1-9c4b-4d46-b2b1-8c3b6c1fbe86")));
+
+    const CommonsFile sd = artistinfo::readFanartTv(json(R"({
+        "musiclogo": [{"url": "https://assets.fanart.tv/fanart/music/x/musiclogo/sd.png", "likes": 4}]
+    })"), QStringLiteral("dab5a2e1-9c4b-4d46-b2b1-8c3b6c1fbe86"));
+    QCOMPARE(sd.url, QUrl(QStringLiteral("https://assets.fanart.tv/fanart/music/x/musiclogo/sd.png")));
+
+    // Cached ArtistFacts round-trips allowed logo hosts and rejects untrusted ones
+    ArtistFacts cachedAdb;
+    cachedAdb.logo = byName.logo;
+    const ArtistFacts reloaded = ArtistFacts::fromJson(cachedAdb.toJson());
+    QCOMPARE(reloaded.logo.url, byName.logo.url);
+    QCOMPARE(reloaded.logo.page, byName.logo.page);
+
+    // ArtworkCache host allowlist is gated by allowWikimedia (artistInfo opt-in)
+    ArtworkCache::allowWikimedia(false);
+    QVERIFY(!ArtworkCache::allowsRemote(QUrl(QStringLiteral("https://r2.theaudiodb.com/logo.png")),
+                                        ArtworkCache::Remote::YouTube));
+    QVERIFY(!ArtworkCache::allowsRemote(QUrl(QStringLiteral("https://assets.fanart.tv/logo.png")),
+                                        ArtworkCache::Remote::YouTube));
+    ArtworkCache::allowWikimedia(true);
+    QVERIFY(ArtworkCache::isArtistLogoHost(QStringLiteral("r2.TheAudioDB.com")));
+    QVERIFY(ArtworkCache::isArtistLogoHost(QStringLiteral("ASSETS.FANART.TV")));
+    QVERIFY(ArtworkCache::allowsRemote(QUrl(QStringLiteral("https://r2.theaudiodb.com/logo.png")),
+                                       ArtworkCache::Remote::YouTube));
+    QVERIFY(ArtworkCache::allowsRemote(QUrl(QStringLiteral("https://assets.fanart.tv/logo.png")),
+                                       ArtworkCache::Remote::YouTube));
+    QVERIFY(!ArtworkCache::allowsRemote(QUrl(QStringLiteral("https://evil.example/logo.png")),
+                                        ArtworkCache::Remote::YouTube));
+    ArtworkCache::allowWikimedia(false);
+}
+
+void ArtistInfoTest::logoContrastAndMonochromeClassification()
+{
+    const QColor darkSurface(QStringLiteral("#121212"));
+    const QColor lightSurface(QStringLiteral("#fafafa"));
+
+    const QImage whiteLogo = makeSolidLogo(300, 100, QColor(255, 255, 255, 255));
+    const QImage blackLogo = makeSolidLogo(300, 100, QColor(0, 0, 0, 255));
+    const QImage goldLogo = makeSolidLogo(800, 310, QColor(255, 210, 0, 255));
+    const QImage darkRedLogo = makeSolidLogo(300, 100, QColor(90, 8, 8, 255));
+    const QImage portraitLogo = makeSolidLogo(100, 200, QColor(255, 255, 255, 255));
+    const QImage hairlineLogo = makeSolidLogo(1300, 100, QColor(255, 255, 255, 255));
+    const QImage transparentLogo = makeSolidLogo(300, 100, QColor(255, 255, 255, 30));
+
+    QCOMPARE(artistinfo::classifyLogo(whiteLogo, darkSurface), artistinfo::LogoPresentation::Native);
+    QCOMPARE(artistinfo::classifyLogo(blackLogo, darkSurface), artistinfo::LogoPresentation::MonochromeTint);
+    QCOMPARE(artistinfo::classifyLogo(whiteLogo, lightSurface), artistinfo::LogoPresentation::MonochromeTint);
+    QCOMPARE(artistinfo::classifyLogo(blackLogo, lightSurface), artistinfo::LogoPresentation::Native);
+    QCOMPARE(artistinfo::classifyLogo(goldLogo, darkSurface), artistinfo::LogoPresentation::Native);
+    QCOMPARE(artistinfo::classifyLogo(darkRedLogo, darkSurface), artistinfo::LogoPresentation::Fallback);
+    QCOMPARE(artistinfo::classifyLogo(portraitLogo, darkSurface), artistinfo::LogoPresentation::Fallback);
+    QCOMPARE(artistinfo::classifyLogo(hairlineLogo, darkSurface), artistinfo::LogoPresentation::Fallback);
+    QCOMPARE(artistinfo::classifyLogo(transparentLogo, darkSurface), artistinfo::LogoPresentation::Fallback);
+}
+
+void ArtistInfoTest::multiSourceLogoPriorityAndSettings()
+{
+    QTemporaryDir directory;
+    Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+    settings.setArtistInfo(true);
+    QVERIFY(settings.artistLogos());
+    QVERIFY(settings.fanartTvApiKey().isEmpty());
+
+    QByteArray adbResponse;
+    QByteArray fanartResponse;
+    bool wikidataFound = true;
+
+    StubNetwork network;
+    network.responder = [&](const QUrl &url) -> std::pair<int, QByteArray> {
+        const QString s = url.toString();
+        if (s.contains(QStringLiteral("wikidata.org")) && s.contains(QStringLiteral("list=search"))) {
+            return {200, wikidataFound ? QByteArray(R"({"query":{"search":[{"title":"Q26897"}]}})")
+                                       : QByteArray(R"({"query":{"search":[]}})")};
+        }
+        if (s.contains(QStringLiteral("wikidata.org")) && s.contains(QStringLiteral("props=claims"))) {
+            return {200, QByteArray(R"({"entities":{"Q26897":)") + QByteArray(kEntity) + QByteArray("}}")};
+        }
+        if (s.contains(QStringLiteral("wikidata.org")) && s.contains(QStringLiteral("props=labels"))) {
+            return {200, QByteArray(R"({"entities":)") + QByteArray(kLabels) + QByteArray("}")};
+        }
+        if (s.contains(QStringLiteral("wikipedia.org"))) {
+            return {200, QByteArray(R"({"type":"standard","extract":"Bio","content_urls":{"desktop":{"page":"https://en.wikipedia.org/wiki/Perfume"}}})")};
+        }
+        if (s.contains(QStringLiteral("commons.wikimedia.org"))) {
+            return {200, QByteArray(kCommons)};
+        }
+        if (s.contains(QStringLiteral("theaudiodb.com"))) {
+            return {200, adbResponse};
+        }
+        if (s.contains(QStringLiteral("fanart.tv"))) {
+            return {200, fanartResponse};
+        }
+        return {404, QByteArray("{}")};
+    };
+
+    ArtistInfo info(&settings, &network, directory.filePath(QStringLiteral("artist-info")));
+    Artist artist;
+    artist.id = QStringLiteral("UCaaaaaaaaaaaaaaaaaaaaaa");
+    artist.name = QStringLiteral("Perfume");
+
+    // 1. TheAudioDB wins over Wikimedia Commons; blank fanartTvApiKey makes zero Fanart.tv requests
+    adbResponse = QByteArray(R"({"artists":[{"idArtist":"123","strArtist":"Perfume","strArtistLogo":"https://r2.TheAudioDB.com/images/media/artist/logo/adb.png"}]})");
+    info.lookUp(artist);
+    QTRY_VERIFY(!info.isLoading());
+    QCOMPARE(info.logoUrl(), QUrl(QStringLiteral("https://r2.theaudiodb.com/images/media/artist/logo/adb.png")));
+    QVERIFY(std::ranges::none_of(network.urls, [](const QUrl &u) { return u.host().contains(QStringLiteral("fanart.tv")); }));
+
+    // 2. When TheAudioDB has no logo and fanartTvApiKey is set, Fanart.tv wins over Commons
+    info.clearCache();
+    info.clear();
+    network.urls.clear();
+    adbResponse = QByteArray(R"({"artists":null})");
+    fanartResponse = QByteArray(R"({"hdmusiclogo":[{"url":"https://assets.fanart.tv/fanart/music/x/hdmusiclogo/hi.png","likes":"9"}]})");
+    settings.setFanartTvApiKey(QStringLiteral("secret-test-key"));
+    info.lookUp(artist);
+    QTRY_VERIFY(!info.isLoading());
+    QCOMPARE(info.logoUrl(), QUrl(QStringLiteral("https://assets.fanart.tv/fanart/music/x/hdmusiclogo/hi.png")));
+
+    // 3. When TheAudioDB has no logo and fanartTvApiKey is blank, Wikimedia Commons P154 is fallback
+    info.clearCache();
+    info.clear();
+    network.urls.clear();
+    settings.setFanartTvApiKey(QString());
+    info.lookUp(artist);
+    QTRY_VERIFY(!info.isLoading());
+    QCOMPARE(info.logoUrl(), QUrl(QStringLiteral("https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Perfume_logo.svg/960px-Perfume_logo.svg.png")));
+    QVERIFY(std::ranges::none_of(network.urls, [](const QUrl &u) { return u.host().contains(QStringLiteral("fanart.tv")); }));
+
+    // 4. Wikidata miss still resolves logo + MBID from TheAudioDB strict name match
+    info.clearCache();
+    info.clear();
+    network.urls.clear();
+    wikidataFound = false;
+    adbResponse = QByteArray(R"({"artists":[{"idArtist":"99","strArtist":"Perfume","strMusicBrainzID":"dab5a2e1-9c4b-4d46-b2b1-8c3b6c1fbe86","strArtistLogo":"https://r2.theaudiodb.com/images/media/artist/logo/only-adb.png"}]})");
+    info.lookUp(artist);
+    QTRY_VERIFY(!info.isLoading());
+    QVERIFY(!info.isFound());
+    QVERIFY(info.hasLogo());
+    QCOMPARE(info.logoUrl(), QUrl(QStringLiteral("https://r2.theaudiodb.com/images/media/artist/logo/only-adb.png")));
+    QCOMPARE(info.musicBrainzUrl(), QUrl(QStringLiteral("https://musicbrainz.org/artist/dab5a2e1-9c4b-4d46-b2b1-8c3b6c1fbe86")));
+
+    // 5. Disabling artistLogos suppresses hero logo display and skips TheAudioDB/Fanart.tv
+    settings.setArtistLogos(false);
+    QVERIFY(!info.hasLogo());
+    QVERIFY(info.logoUrl().isEmpty());
+    info.clearCache();
+    info.clear();
+    network.urls.clear();
+    info.lookUp(artist);
+    QTRY_VERIFY(!info.isLoading());
+    QVERIFY(std::ranges::none_of(network.urls, [](const QUrl &u) {
+        return u.host().contains(QStringLiteral("theaudiodb.com")) || u.host().contains(QStringLiteral("fanart.tv"));
+    }));
 }
 
 // against Wikimedia itself, when asked for: SWIFTIFY_LIVE_WIKIMEDIA=1. an
