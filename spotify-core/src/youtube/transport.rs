@@ -264,6 +264,34 @@ impl Session {
         &self.transport
     }
 
+    /// The player's answer for a video, asked as the current web player does:
+    /// without its signature timestamp videos are called unplayable, and
+    /// neither streams nor captions are listed.
+    pub(super) async fn player(&self, video_id: &str) -> Result<(Value, Arc<Bundle>), YoutubeError> {
+        let config = self.bootstrap(Some(video_id)).await?;
+        let bundle = self.transport.bundle(&config).await?;
+        let result = self
+            .post_with(
+                &config,
+                "player",
+                &[],
+                json!({
+                    "videoId": video_id,
+                    "playbackContext": {"contentPlaybackContext": {
+                        "html5Preference": "HTML5_PREF_WANTS",
+                        "lactMilliseconds": "-1",
+                        "signatureTimestamp": bundle.timestamp,
+                        "splay": false,
+                        "vis": 0
+                    }}
+                }),
+                Some(video_id),
+                false,
+            )
+            .await?;
+        Ok((result, bundle))
+    }
+
     pub(super) async fn fallback_lyrics(&self, request: &Value) -> Result<Value, YoutubeError> {
         super::lrclib::lookup(self, request).await
     }

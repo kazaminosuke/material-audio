@@ -12,8 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::Url;
-use serde_json::{Value, json};
+use serde_json::Value;
 use swiftify_native_audio::media::MediaCancellation;
 use tokio::{runtime::Handle, sync::watch};
 
@@ -366,27 +367,7 @@ impl YoutubeMusic {
         if !is_video_id(video_id) {
             return Err(YoutubeError::InvalidRequest);
         }
-        let config = session.bootstrap(Some(video_id)).await?;
-        let bundle = self.transport.bundle(&config).await?;
-        let result = session
-            .post_with(
-                &config,
-                "player",
-                &[],
-                json!({
-                    "videoId": video_id,
-                    "playbackContext": {"contentPlaybackContext": {
-                        "html5Preference": "HTML5_PREF_WANTS",
-                        "lactMilliseconds": "-1",
-                        "signatureTimestamp": bundle.timestamp,
-                        "splay": false,
-                        "vis": 0
-                    }}
-                }),
-                Some(video_id),
-                false,
-            )
-            .await?;
+        let (result, bundle) = session.player(video_id).await?;
         match result
             .pointer("/playabilityStatus/status")
             .and_then(Value::as_str)
@@ -406,13 +387,7 @@ impl YoutubeMusic {
             .pointer("/streamingData/adaptiveFormats")
             .and_then(Value::as_array)
             .ok_or(YoutubeError::Unavailable)?;
-        // Preserve the service's quality ladder. Match the decoder and the MIME
-        // offer together, so an unknown container is never treated as AAC.
-        let offer = quality
-            .ladder()
-            .into_iter()
-            .find_map(|itag| offers.iter().find_map(|row| Offer::from_row(row, itag)))
-            .ok_or(YoutubeError::Unavailable)?;
+        let offer = Offer::choose(offers, quality).ok_or(YoutubeError::Unavailable)?;
         let url = self.resolve_url(offer.row, &bundle).await?;
         let media = HttpAudio::new(
             self.transport.client.clone(),
@@ -551,7 +526,95 @@ fn decimal(value: Option<&Value>) -> Option<u64> {
     value.as_u64().or_else(|| value.as_str()?.parse().ok())
 }
 
+/// Which sound of a video an offered stream carries, the wanted one first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum AudioKind {
+    /// what was recorded, as the response says
+    Original,
+    /// the only sound, or the one a player starts with
+    Default,
+    /// another language of which nothing is said
+    Other,
+    /// spoken over, by people or a machine, or described for the blind
+    Dubbed,
+}
+
+/// The `acont` of a stream's `xtags`: base64 of a list of key and value.
+fn audio_content(xtags: &str) -> Option<String> {
+    let bytes = URL_SAFE_NO_PAD.decode(xtags.trim_end_matches('=')).ok()?;
+    let field = |from: &[u8], tag: u8| -> Option<(usize, usize)> {
+        let length = usize::from(*from.get(1)?);
+        (from[0] == tag && length < 0x80 && 2 + length <= from.len()).then_some((2, 2 + length))
+    };
+    let mut rest = bytes.as_slice();
+    while !rest.is_empty() {
+        let (start, end) = field(rest, 0x0a)?;
+        let pair = &rest[start..end];
+        let (key, after) = field(pair, 0x0a)?;
+        let (value, stop) = field(&pair[after..], 0x12)?;
+        if &pair[key..after] == b"acont" {
+            return String::from_utf8(pair[after..][value..stop].to_vec()).ok();
+        }
+        rest = &rest[end..];
+    }
+    None
+}
+
+fn audio_kind(row: &Value) -> AudioKind {
+    let track = &row["audioTrack"];
+    match row["xtags"].as_str().and_then(audio_content).as_deref() {
+        Some("original") => return AudioKind::Original,
+        Some(_) => return AudioKind::Dubbed,
+        None => {}
+    }
+    if track["isAutoDubbed"] == true {
+        return AudioKind::Dubbed;
+    }
+    // "ja.4" is the original, "en-US.3" and "en-US.10" are spoken over it
+    match track["id"].as_str().and_then(|id| id.rsplit_once('.')) {
+        Some((_, "4")) => return AudioKind::Original,
+        Some((_, "3" | "10")) => return AudioKind::Dubbed,
+        _ => {}
+    }
+    let name = track["displayName"]
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase();
+    if name.contains("original") || name.contains("オリジナル") {
+        AudioKind::Original
+    } else if track.is_null() || track["audioIsDefault"] == true {
+        AudioKind::Default
+    } else {
+        AudioKind::Other
+    }
+}
+
+/// The language an offered stream is spoken in, such as "ja".
+fn track_language(row: &Value) -> Option<String> {
+    let id = row.pointer("/audioTrack/id")?.as_str()?;
+    let language = id.split_once('.').map_or(id, |(language, _)| language);
+    (!language.is_empty()).then(|| language.to_owned())
+}
+
 impl<'a> Offer<'a> {
+    /// The best stream of the original sound: a video may offer each quality
+    /// once for every language it was dubbed into. Within one sound the
+    /// service's quality ladder stands, and the decoder is matched with the
+    /// MIME offer, so an unknown container is never treated as AAC.
+    fn choose(offers: &'a [Value], quality: Quality) -> Option<Self> {
+        let mut kinds: Vec<_> = offers.iter().map(audio_kind).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds.into_iter().find_map(|kind| {
+            quality.ladder().into_iter().find_map(|itag| {
+                offers
+                    .iter()
+                    .filter(|row| audio_kind(row) == kind)
+                    .find_map(|row| Self::from_row(row, itag))
+            })
+        })
+    }
+
     fn from_row(row: &'a Value, itag: u64) -> Option<Self> {
         if row["itag"].as_u64()? != itag {
             return None;
@@ -604,6 +667,83 @@ use transport::Session;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn stream(itag: u64, audio_track: Value, xtags: Option<&str>) -> Value {
+        let mime = if itag == 140 {
+            "audio/mp4; codecs=\"mp4a.40.2\""
+        } else {
+            "audio/webm; codecs=\"opus\""
+        };
+        let mut row = json!({"itag": itag, "mimeType": mime, "contentLength": "1000"});
+        if !audio_track.is_null() {
+            row["audioTrack"] = audio_track;
+        }
+        if let Some(xtags) = xtags {
+            row["xtags"] = json!(xtags);
+        }
+        row
+    }
+
+    fn chosen(offers: &[Value], quality: Quality) -> (u64, String) {
+        let offer = Offer::choose(offers, quality).unwrap();
+        (
+            offer.itag,
+            track_language(offer.row).unwrap_or_default(),
+        )
+    }
+
+    // as YouTube sends them
+    const DUBBED_EN: &str = "ChQKBWFjb250EgtkdWJiZWQtYXV0bwoNCgRsYW5nEgVlbi1VUw";
+    const ORIGINAL_JA: &str = "ChEKBWFjb250EghvcmlnaW5hbAoKCgRsYW5nEgJqYQ";
+
+    #[test]
+    fn plays_the_original_sound_and_not_a_dubbed_one() {
+        assert_eq!(audio_content(DUBBED_EN).as_deref(), Some("dubbed-auto"));
+        assert_eq!(audio_content(ORIGINAL_JA).as_deref(), Some("original"));
+        for junk in ["", "?", "Ch", "ChQKBWFj", "AAAA"] {
+            assert_eq!(audio_content(junk), None, "{junk}");
+        }
+
+        // a player that starts with the listener's language marks that one
+        let english = json!({"displayName": "英語 (US)", "id": "en-US.10", "audioIsDefault": true});
+        let japanese = json!({"displayName": "日本語", "id": "ja.4", "audioIsDefault": false});
+        let tagged = [
+            stream(251, english.clone(), Some(DUBBED_EN)),
+            stream(140, english.clone(), Some(DUBBED_EN)),
+            stream(140, japanese.clone(), Some(ORIGINAL_JA)),
+            stream(251, japanese.clone(), Some(ORIGINAL_JA)),
+        ];
+        assert_eq!(chosen(&tagged, Quality::Auto), (251, "ja".into()));
+        assert_eq!(chosen(&tagged, Quality::Aac), (140, "ja".into()));
+        // the sound comes before its quality
+        assert_eq!(chosen(&tagged[..3], Quality::Auto), (140, "ja".into()));
+
+        // told by the track alone
+        let untagged = [stream(251, english, None), stream(251, japanese, None)];
+        assert_eq!(chosen(&untagged, Quality::Auto), (251, "ja".into()));
+        let named = [
+            stream(251, json!({"id": "en.1", "displayName": "English"}), None),
+            stream(251, json!({"id": "ja.2", "displayName": "Japanese original"}), None),
+        ];
+        assert_eq!(chosen(&named, Quality::Auto), (251, "ja".into()));
+        let started = [
+            stream(251, json!({"id": "en.1", "displayName": "English"}), None),
+            stream(251, json!({"id": "ja.2", "displayName": "Japanese", "audioIsDefault": true}), None),
+        ];
+        assert_eq!(chosen(&started, Quality::Auto), (251, "ja".into()));
+    }
+
+    #[test]
+    fn a_song_with_one_sound_keeps_the_quality_ladder() {
+        let song = [stream(140, Value::Null, None), stream(251, Value::Null, None)];
+        assert_eq!(chosen(&song, Quality::Auto).0, 251);
+        assert_eq!(chosen(&song, Quality::Aac).0, 140);
+        // nothing but a dubbed one is still better than silence
+        let dubbed = [stream(251, json!({"id": "en-US.10"}), Some(DUBBED_EN))];
+        assert_eq!(chosen(&dubbed, Quality::Low).0, 251);
+        assert!(Offer::choose(&[], Quality::Auto).is_none());
+    }
 
     #[tokio::test]
     async fn only_the_last_session_change_counts_and_it_does_not_wait() {
