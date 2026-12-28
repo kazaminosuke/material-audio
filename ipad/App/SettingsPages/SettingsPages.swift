@@ -350,6 +350,12 @@ struct SettingsPages: View {
             ),
             SearchEntry(
                 page: "lyrics", section: tr("Display"),
+                title: tr("Instrumental passages"),
+                note: tr("What stands for an intro, interlude or outro in timed lyrics."),
+                rowKey: "lyricsRestMark"
+            ),
+            SearchEntry(
+                page: "lyrics", section: tr("Display"),
                 title: tr("Text size"),
                 rowKey: "lyricsTextSize"
             ),

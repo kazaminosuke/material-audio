@@ -24,6 +24,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -686,6 +687,19 @@ double syllables(QStringView text)
     return std::max(count, 1.0);
 }
 
+/// A provider's word for a passage without any: "(Instrumental)", "間奏". What
+/// a singer may well sing, such as "music", is one in brackets only.
+bool isInstrumentalCue(const QString &text)
+{
+    static const QRegularExpression named(QStringLiteral(
+        R"(^[\s\p{P}\p{S}]*(?:instrumental(?:\s+(?:break|bridge|interlude|intro|outro|solo))?|interlude|(?:guitar|piano|bass|drum|sax|violin|synth|keyboard)\s+solo|間奏中?|间奏|前奏|後奏|后奏|尾奏)[\s\p{P}\p{S}]*$)"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+    static const QRegularExpression bracketed(QStringLiteral(
+        R"(^\s*[(（\[【〔*♪♫]\s*(?:intro|outro|music|solo|break|音楽|音乐)\s*[)）\]】〕*♪♫]\s*$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    return named.match(text).hasMatch() || bracketed.match(text).hasMatch();
+}
+
 } // namespace
 
 namespace {
@@ -786,7 +800,8 @@ void Lyrics::markRests(quint32 durationMs)
         // Our own rests are display hints, not provider-supplied end times.
         if (line.rest) continue;
         const bool silent = line.background.isEmpty()
-            && std::none_of(line.words.cbegin(), line.words.cend(), [](QChar ch) { return ch.isLetterOrNumber(); });
+            && (std::none_of(line.words.cbegin(), line.words.cend(), [](QChar ch) { return ch.isLetterOrNumber(); })
+                || isInstrumentalCue(line.words));
         if (!silent) {
             sung.append(std::move(line));
         } else if (!sung.isEmpty() && !sung.last().hasKnownEnd && line.startTimeMs > sung.last().startTimeMs) {
@@ -798,11 +813,16 @@ void Lyrics::markRests(quint32 durationMs)
     if (lines.isEmpty()) return;
 
     // how long a syllable of this song takes, for lines that don't say when
-    // they end: as in most of those followed by another
+    // they end: as in most of those followed by another. a line sung again,
+    // as in a chorus, took as long before
     QList<double> paces;
+    QHash<QString, qint64> takes;
     for (qsizetype index = 0; index + 1 < lines.size(); ++index) {
         const qint64 taken = qint64(lines.at(index + 1).startTimeMs) - lines.at(index).startTimeMs;
-        if (taken > 400 && taken < 12'000) paces.append(double(taken) / syllables(lines.at(index).words));
+        if (taken <= 400 || taken >= 12'000) continue;
+        paces.append(double(taken) / syllables(lines.at(index).words));
+        auto &known = takes[lines.at(index).words.simplified().toCaseFolded()];
+        known = known > 0 ? std::min(known, taken) : taken;
     }
     double pace = 350;
     if (paces.size() >= 4) {
@@ -840,7 +860,9 @@ void Lyrics::markRests(quint32 durationMs)
         const LyricWord *word = hasSungWord(line.timings) ? &line.timings.last() : nullptr;
         const qint64 from = word ? word->startTimeMs : line.startTimeMs;
         const QStringView words = word ? QStringView(line.words).mid(word->offset) : QStringView(line.words);
-        const qint64 guess = from + std::clamp(qint64(syllables(words) * pace * 1.25) + 600, qint64(1500), qint64(12'000));
+        const qint64 again = word ? 0 : takes.value(line.words.simplified().toCaseFolded());
+        const qint64 guess = again > 0 ? line.startTimeMs + std::max(again, qint64(1500))
+            : from + std::clamp(qint64(syllables(words) * pace * 1.25) + 600, qint64(1500), qint64(12'000));
         const bool told = line.hasKnownEnd && line.endTimeMs > line.startTimeMs
             && !(until > 0 && line.endTimeMs + adjoining >= until && guess < until);
         qint64 end = told ? qint64(line.endTimeMs) : until > 0 ? std::min(guess, std::max<qint64>(until, line.startTimeMs)) : guess;
@@ -855,6 +877,8 @@ void Lyrics::markRests(quint32 durationMs)
                 line.endTimeMs = durationMs;
         }
         for (const auto &part : line.backgroundTimings) end = std::max<qint64>(end, part.endTimeMs);
+        // a line's end that comes before its last word's is the one that errs
+        if (told && word && word->endTimeMs < until) end = std::max<qint64>(end, word->endTimeMs);
         sungUntil = std::max(sungUntil, end);
         marked.append(line);
         if (next == index + 1) rest(sungUntil, until);

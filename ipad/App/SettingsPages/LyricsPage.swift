@@ -91,6 +91,19 @@ struct LyricsPage: View {
                 }
 
                 ConfigSelection(
+                    text: tr("Instrumental passages"),
+                    note: tr("What stands for an intro, interlude or outro in timed lyrics."),
+                    rowKey: "lyricsRestMark",
+                    currentIndex: settings.lyricsRestDots ? 1 : 0,
+                    segments: [
+                        Segment(text: "♪"),
+                        Segment(text: "•••"),
+                    ]
+                ) { index in
+                    settings.lyricsRestDots = index == 1
+                }
+
+                ConfigSelection(
                     text: tr("Text size"),
                     rowKey: "lyricsTextSize",
                     currentIndex: textSizeIndex,

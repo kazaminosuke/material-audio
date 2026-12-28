@@ -848,6 +848,8 @@
   "Move down": "下へ移動",
   "Reset provider order": "ソースの順序をリセット",
   "Highlighting": "強調表示",
+  "Instrumental passages": "楽器だけの部分",
+  "What stands for an intro, interlude or outro in timed lyrics.": "タイミング付きの歌詞で、前奏・間奏・後奏をどう表すかを選びます。",
   "Karaoke": "カラオケ",
   "Whole line": "行全体",
   "YouTube Captions": "YouTube 字幕",

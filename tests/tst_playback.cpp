@@ -2765,6 +2765,38 @@ private slots:
         QCOMPARE(rests(*slow), Rests{});
     }
 
+    void aProvidersNameForAnInterludeIsNotSung()
+    {
+        // as words of the song they would be highlighted, and end no line
+        auto lyrics = Lyrics::fromLrc(QStringLiteral(
+            "[00:00.00](Intro)\n[00:08.00]one two\n[00:10.00]three four\n[00:12.00]【間奏】\n[00:30.00]five six\n"
+            "[00:32.00]music is here\n[00:34.00]- Guitar Solo -\n[00:50.00]intro to you\n[00:52.00][Instrumental]\n"));
+        QVERIFY(lyrics);
+        lyrics->markRests(70'000);
+        QList<std::pair<quint32, quint32>> found;
+        QStringList sung;
+        for (const auto &line : lyrics->lines) {
+            if (line.rest) found.append({line.startTimeMs, line.endTimeMs});
+            else sung.append(line.words);
+        }
+        QCOMPARE(sung, (QStringList {u"one two"_s, u"three four"_s, u"five six"_s, u"music is here"_s, u"intro to you"_s}));
+        QCOMPARE(found, (QList<std::pair<quint32, quint32>> {{0, 8000}, {12'000, 30'000}, {34'000, 50'000}, {52'000, 70'000}}));
+    }
+
+    void aLineSungAgainTakesAsLongAsBefore()
+    {
+        // held far longer than its syllables would tell
+        auto lyrics = Lyrics::fromLrc(QStringLiteral(
+            "[00:10.00]one two three four\n[00:12.00]five six seven eight\n[00:14.00]ah\n[00:23.00]one two three four\n"
+            "[00:25.00]five six seven eight\n[00:27.00]nine ten eleven\n[00:29.00]Ah\n[01:00.00]one two three four\n"));
+        QVERIFY(lyrics);
+        lyrics->markRests(63'000);
+        const auto rest = std::ranges::find_if(lyrics->lines, [](const auto &line) { return line.rest && line.startTimeMs > 20'000; });
+        QVERIFY(rest != lyrics->lines.end());
+        QCOMPARE(rest->startTimeMs, 38'000u);
+        QCOMPARE(rest->endTimeMs, 60'000u);
+    }
+
     void instrumentalCuesAreIndependentOfTheLyricsSource()
     {
         for (auto lyrics : {

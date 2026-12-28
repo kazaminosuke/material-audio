@@ -20,9 +20,10 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Swiftify
 
-// Apple Music-style 3-dot indicator for >=5s intro and interlude gaps.
-// Smoothly fills across each third with a subtle breathing pulse when active,
-// and falls back to 3 static dots when inactive, reduced-motion, or performance.
+// The mark of an intro, interlude or outro, for a provider's silent cue and a
+// gap inferred from timings alike: a ♪, or by choice in the settings three
+// dots. The dots fill one after the other with a subtle breathing pulse while
+// active, and stand still when inactive or with reduced motion.
 Item {
     id: root
 
@@ -34,10 +35,11 @@ Item {
     property real textSize: 22
     property color color: Appearance.colors.onSurface
 
+    readonly property bool dots: Settings.lyricsRestDots
     readonly property int dotCount: 3
     readonly property real dotSize: Math.max(6, Math.round(textSize * 0.34))
     readonly property real dotSpacing: Math.max(4, Math.round(dotSize * 0.75))
-    readonly property bool animated: active && Player.lyricsSynchronized && !suspended
+    readonly property bool animated: dots && active && Player.lyricsSynchronized && !suspended
                                      && !Appearance.reduceMotion && !Appearance.performanceMode
     readonly property real staticPlayhead: animated && !clock.running
                                            ? Player.livePositionMs - Player.lyricsOffsetMs : 0
@@ -53,8 +55,8 @@ Item {
         return t * t * (3 - 2 * t)
     }
 
-    implicitWidth: dotsRow.implicitWidth
-    implicitHeight: Math.max(dotSize, Math.round(textSize * 1.15))
+    implicitWidth: dots ? dotsRow.implicitWidth : note.implicitWidth
+    implicitHeight: dots ? Math.max(dotSize, Math.round(textSize * 1.15)) : note.implicitHeight
 
     Accessible.role: Accessible.StaticText
     Accessible.name: qsTr("Instrumental")
@@ -118,13 +120,29 @@ Item {
         scale: root.dotScale(dotIndex)
     }
 
-    Row {
+    // the line owns its brightness, size and the highlight
+    Text {
+        id: note
+        objectName: "lyricRestNote"
+        visible: !root.dots
+        text: "♪"
+        color: root.color
+        font.family: Appearance.fontFamily
+        font.pixelSize: root.textSize
+        font.weight: Font.Bold
+        Accessible.ignored: true
+    }
+
+    Loader {
         id: dotsRow
         anchors.verticalCenter: parent.verticalCenter
-        spacing: root.dotSpacing
+        active: root.dots
+        sourceComponent: Row {
+            spacing: root.dotSpacing
 
-        Dot { dotIndex: 0 }
-        Dot { dotIndex: 1 }
-        Dot { dotIndex: 2 }
+            Dot { dotIndex: 0 }
+            Dot { dotIndex: 1 }
+            Dot { dotIndex: 2 }
+        }
     }
 }

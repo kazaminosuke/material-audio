@@ -140,6 +140,42 @@ final class LyricsCoreTests: XCTestCase {
         XCTAssertEqual(Lyrics.languageOf(["Привет мир"]), "ru")
     }
 
+    func testAProvidersNameForAnInterludeIsNotSung() throws {
+        var lyrics = try XCTUnwrap(Lyrics.fromLrc("""
+        [00:00.00](Intro)
+        [00:08.00]one two
+        [00:10.00]three four
+        [00:12.00]【間奏】
+        [00:30.00]five six
+        [00:32.00]music is here
+        [00:34.00]- Guitar Solo -
+        [00:50.00]intro to you
+        [00:52.00][Instrumental]
+        """))
+        lyrics.markRests(durationMs: 70_000)
+        XCTAssertEqual(lyrics.lines.filter { !$0.rest }.map(\.text), ["one two", "three four", "five six", "music is here", "intro to you"])
+        XCTAssertEqual(lyrics.lines.filter(\.rest).map(\.startMs), [0, 12_000, 34_000, 52_000])
+        XCTAssertEqual(lyrics.lines.filter(\.rest).map(\.endMs), [8000, 30_000, 50_000, 70_000])
+    }
+
+    func testALineSungAgainTakesAsLongAsBefore() throws {
+        // held far longer than its syllables would tell
+        var lyrics = try XCTUnwrap(Lyrics.fromLrc("""
+        [00:10.00]one two three four
+        [00:12.00]five six seven eight
+        [00:14.00]ah
+        [00:23.00]one two three four
+        [00:25.00]five six seven eight
+        [00:27.00]nine ten eleven
+        [00:29.00]Ah
+        [01:00.00]one two three four
+        """))
+        lyrics.markRests(durationMs: 63_000)
+        let rest = try XCTUnwrap(lyrics.lines.first { $0.rest && $0.startMs > 20_000 })
+        XCTAssertEqual(rest.startMs, 38_000)
+        XCTAssertEqual(rest.endMs, 60_000)
+    }
+
     func testCoincidentLinesSungRangeWordIndexAndNextChange() {
         let lyrics = Lyrics(lines: [
             LyricLine(startMs: 1000, endMs: 5000, text: "First", words: [

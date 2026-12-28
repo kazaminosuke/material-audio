@@ -62,6 +62,17 @@ SettingsPage {
             onActivated: (index) => Settings.smoothLyrics = index === 0
         }
         ConfigSelection {
+            objectName: "lyricsRestMark"
+            text: qsTr("Instrumental passages")
+            note: qsTr("What stands for an intro, interlude or outro in timed lyrics.")
+            currentIndex: Settings.lyricsRestDots ? 1 : 0
+            segments: [
+                Segment { text: "♪" },
+                Segment { text: "•••" }
+            ]
+            onActivated: (index) => Settings.lyricsRestDots = index === 1
+        }
+        ConfigSelection {
             objectName: "lyricsTextSize"
             readonly property list<real> sizes: [0.85, 1, 1.2, 1.4]
             text: qsTr("Text size")

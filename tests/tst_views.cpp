@@ -5785,7 +5785,15 @@ private slots:
             QVERIFY(end);
             auto *note = end->findChild<QQuickItem *>(QStringLiteral("lyricRest"));
             QVERIFY(note && note->isVisible());
-            QCOMPARE(note->property("dotCount").toInt(), 3);
+            // a note, or by choice three dots
+            auto *glyph = note->findChild<QQuickItem *>(QStringLiteral("lyricRestNote"));
+            QVERIFY(glyph && glyph->isVisible());
+            QCOMPARE(glyph->property("text").toString(), QStringLiteral("♪"));
+            QVERIFY(!note->findChild<QQuickItem *>(QStringLiteral("lyricRestDot")));
+            QVERIFY(note->implicitWidth() > 0 && note->implicitHeight() > 0);
+            rig.settings.setLyricsRestDots(true);
+            const auto restore = qScopeGuard([&rig] { rig.settings.setLyricsRestDots(false); });
+            QVERIFY(!glyph->isVisible());
             QCOMPARE(note->findChildren<QQuickItem *>(QStringLiteral("lyricRestDot")).size(), 3);
             QVERIFY(note->implicitWidth() > 0 && note->implicitHeight() > 0);
             QVERIFY(!end->findChild<QQuickItem *>(QStringLiteral("lyricText"))->isVisible());

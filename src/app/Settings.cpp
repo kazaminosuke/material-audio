@@ -219,6 +219,7 @@ void Settings::load()
     m_artistLogos = stored<bool>(m_store, "artistLogos", m_artistLogos);
     m_fanartTvApiKey = stored<QString>(m_store, "fanartTvApiKey", QString()).trimmed().left(256);
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
+    m_lyricsRestDots = stored<bool>(m_store, "lyricsRestDots", m_lyricsRestDots);
     m_smoothLyrics = stored<bool>(m_store, "smoothLyrics", m_smoothLyrics);
     m_lyricsLookahead = std::clamp(stored<int>(m_store, "lyricsLookahead", m_lyricsLookahead), 0, 3);
     const int timing = stored<int>(m_store, "automaticLyricsTiming", NoTiming);
@@ -635,6 +636,14 @@ void Settings::setLyricsTextScale(qreal raw)
     m_lyricsTextScale = value;
     m_store.setValue(QStringLiteral("lyricsTextScale"), value);
     emit lyricsTextScaleChanged();
+}
+
+void Settings::setLyricsRestDots(bool value)
+{
+    if (m_lyricsRestDots == value) return;
+    m_lyricsRestDots = value;
+    m_store.setValue(QStringLiteral("lyricsRestDots"), value);
+    emit lyricsRestDotsChanged();
 }
 
 void Settings::setSmoothLyrics(bool value)

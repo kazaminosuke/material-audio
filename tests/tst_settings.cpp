@@ -254,10 +254,13 @@ private slots:
         {
             Settings settings(path);
             QVERIFY(settings.smoothLyrics());
+            QVERIFY(!settings.lyricsRestDots());
+            settings.setLyricsRestDots(true);
             settings.setSmoothLyrics(false);
         }
         Settings reopened(path);
         QVERIFY(!reopened.smoothLyrics());
+        QVERIFY(reopened.lyricsRestDots());
     }
 
     void lyricsPanelWidthPersistsWithinBounds()

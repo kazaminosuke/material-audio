@@ -587,6 +587,22 @@ public struct Lyrics: Codable, Hashable, Sendable {
         return max(count, 1.0)
     }
 
+    private static let namedCueRegex = try! NSRegularExpression(
+        pattern: #"^[\s\p{P}\p{S}]*(?:instrumental(?:\s+(?:break|bridge|interlude|intro|outro|solo))?|interlude|(?:guitar|piano|bass|drum|sax|violin|synth|keyboard)\s+solo|間奏中?|间奏|前奏|後奏|后奏|尾奏)[\s\p{P}\p{S}]*$"#,
+        options: [.caseInsensitive])
+    private static let bracketedCueRegex = try! NSRegularExpression(
+        pattern: #"^\s*[(（\[【〔*♪♫]\s*(?:intro|outro|music|solo|break|音楽|音乐)\s*[)）\]】〕*♪♫]\s*$"#,
+        options: [.caseInsensitive])
+
+    /// A provider's word for a passage without any: "(Instrumental)", "間奏".
+    /// What a singer may well sing, such as "music", is one in brackets only.
+    static func isInstrumentalCue(_ text: String) -> Bool {
+        matchesRegex(namedCueRegex, in: text) || matchesRegex(bracketedCueRegex, in: text)
+    }
+
+    /// What makes a line the same one sung again.
+    private static func sameLine(_ text: String) -> String { simplified(text).lowercased() }
+
     /// Exact port of PC `Lyrics::markRests`.
     public mutating func markRests(durationMs: Int) {
         guard synchronized else { return }
@@ -598,7 +614,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
         sung.reserveCapacity(lines.count + 4)
         for line in lines {
             if line.rest { continue }
-            let silent = line.background.isEmpty && !line.text.utf16.contains { Letters.isLetterOrNumber($0) }
+            let silent = line.background.isEmpty
+                && (!line.text.utf16.contains { Letters.isLetterOrNumber($0) } || Self.isInstrumentalCue(line.text))
             if !silent {
                 sung.append(line)
             } else if !sung.isEmpty && !sung[sung.count - 1].hasKnownEnd && line.startMs > sung[sung.count - 1].startMs {
@@ -609,12 +626,16 @@ public struct Lyrics: Codable, Hashable, Sendable {
         lines = sung
         guard !lines.isEmpty else { return }
 
+        // How long a syllable of this song takes, for lines that don't say when
+        // they end. A line sung again, as in a chorus, took as long before.
         var paces: [Double] = []
+        var takes: [String: Int] = [:]
         for i in 0 ..< (lines.count - 1) {
             let taken = lines[i + 1].startMs - lines[i].startMs
-            if taken > 400 && taken < 12_000 {
-                paces.append(Double(taken) / Self.syllables(lines[i].text.utf16[...]))
-            }
+            guard taken > 400, taken < 12_000 else { continue }
+            paces.append(Double(taken) / Self.syllables(lines[i].text.utf16[...]))
+            let same = Self.sameLine(lines[i].text)
+            takes[same] = min(takes[same] ?? taken, taken)
         }
         var pace = 350.0
         if paces.count >= 4 {
@@ -649,7 +670,11 @@ public struct Lyrics: Codable, Hashable, Sendable {
             } else {
                 tailSlice = utf16[...]
             }
-            let guess = from + min(max(Int(Self.syllables(tailSlice) * pace * 1.25) + 600, 1500), 12_000)
+            let guess = if word == nil, let again = takes[Self.sameLine(line.text)] {
+                line.startMs + max(again, 1500)
+            } else {
+                from + min(max(Int(Self.syllables(tailSlice) * pace * 1.25) + 600, 1500), 12_000)
+            }
             let told = line.hasKnownEnd && line.endMs > line.startMs
                 && !(until > 0 && line.endMs + adjoining >= until && guess < until)
             var end = told ? line.endMs : (until > 0 ? min(guess, max(until, line.startMs)) : guess)
@@ -663,6 +688,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
                 }
             }
             for part in line.backgroundWords { end = max(end, part.endMs) }
+            // a line's end that comes before its last word's is the one that errs
+            if told, let word, word.endMs < until { end = max(end, word.endMs) }
             sungUntil = max(sungUntil, end)
             marked.append(line)
             if next == index + 1 { appendRest(from: sungUntil, until: until) }

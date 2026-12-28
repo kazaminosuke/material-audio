@@ -112,6 +112,8 @@ public final class Settings {
 
     // MARK: Lyrics
     public var wordLyrics: Bool = true { didSet { keep("wordLyrics", wordLyrics) } }
+    /// An instrumental passage of the lyrics as three dots that fill, not a ♪.
+    public var lyricsRestDots: Bool = false { didSet { keep("lyricsRestDots", lyricsRestDots) } }
     public var smoothLyrics: Bool = true { didSet { keep("smoothLyrics", smoothLyrics) } }
     public var lyricsTextScale: Double = 1 {
         didSet { keep("lyricsTextScale", lyricsTextScale, in: 0.7 ... 2) { lyricsTextScale = $0 } }
@@ -289,6 +291,7 @@ public final class Settings {
         choice("sleepTimerFade", \.sleepTimerFade),
         choice("debuggingEnabled", \.debuggingEnabled),
         choice("wordLyrics", \.wordLyrics),
+        choice("lyricsRestDots", \.lyricsRestDots),
         choice("smoothLyrics", \.smoothLyrics),
         choice("lyricsTextScale", \.lyricsTextScale),
         choice("lyricsGlobalOffsetMs", \.lyricsGlobalOffsetMs),

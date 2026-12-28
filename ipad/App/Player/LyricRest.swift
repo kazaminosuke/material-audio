@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-/// Apple Music-style 3-dot indicator for >=5s intro and interlude gaps
-/// (qml/player/LyricRest.qml). Smoothly fills across each third with a subtle
-/// breathing pulse when active, and renders 3 static dots when inactive or
+/// The mark of an intro, interlude or outro (qml/player/LyricRest.qml): a ♪, or
+/// by choice in the settings three dots. The dots fill one after the other with
+/// a subtle breathing pulse while active, and stand still when inactive or
 /// under reduced-motion / performance mode.
 struct LyricRest: View {
     @Environment(AppModel.self) private var app
@@ -16,7 +16,7 @@ struct LyricRest: View {
     var color: Color = .primary
 
     private var animated: Bool {
-        active && app.lyrics.synchronized && !still.reduceMotion && !still.performance
+        app.settings.lyricsRestDots && active && app.lyrics.synchronized && !still.reduceMotion && !still.performance
     }
 
     private var clockRunning: Bool {
@@ -73,6 +73,19 @@ struct LyricRest: View {
     }
 
     var body: some View {
+        Group {
+            if app.settings.lyricsRestDots {
+                dots
+            } else {
+                // the line owns its brightness and the highlight
+                StyledText("♪", size: fontSize, weight: .bold, color: color, lines: 1)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tr("Instrumental"))
+    }
+
+    private var dots: some View {
         // Subscribe to observable position/offset only while paused (matching
         // LyricText.swift), so seeking while paused updates without invalidating
         // views during playback.
@@ -81,7 +94,7 @@ struct LyricRest: View {
             : 0
         let playing = app.player.playing
 
-        TimelineView(.animation(paused: !clockRunning)) { _ in
+        return TimelineView(.animation(paused: !clockRunning)) { _ in
             let playhead = animated ? (clockRunning ? app.lyrics.playheadMs() : staticPlayhead) : 0
             HStack(spacing: dotSpacing) {
                 ForEach(0 ..< 3, id: \.self) { index in
@@ -95,7 +108,5 @@ struct LyricRest: View {
             }
             .frame(height: rowHeight)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tr("Instrumental"))
     }
 }

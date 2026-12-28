@@ -67,6 +67,8 @@ class Settings : public QObject {
     Q_PROPERTY(int lyricsTimingMode READ lyricsTimingMode WRITE setLyricsTimingMode NOTIFY lyricsPreparationChanged FINAL)
     /// how large lyrics are, beside their usual size
     Q_PROPERTY(qreal lyricsTextScale READ lyricsTextScale WRITE setLyricsTextScale NOTIFY lyricsTextScaleChanged FINAL)
+    /// an instrumental passage of the lyrics as three dots that fill, not a ♪
+    Q_PROPERTY(bool lyricsRestDots READ lyricsRestDots WRITE setLyricsRestDots NOTIFY lyricsRestDotsChanged FINAL)
     Q_PROPERTY(bool smoothLyrics READ smoothLyrics WRITE setSmoothLyrics NOTIFY smoothLyricsChanged FINAL)
     /// compatibility toggle for legacy callers/tests
     /// other sources are asked for lyrics timed by the word when YouTube
@@ -238,6 +240,8 @@ public:
     void setLyricsTimingMode(int mode);
     qreal lyricsTextScale() const { return m_lyricsTextScale; }
     void setLyricsTextScale(qreal value);
+    bool lyricsRestDots() const { return m_lyricsRestDots; }
+    void setLyricsRestDots(bool value);
     bool smoothLyrics() const { return m_smoothLyrics; }
     void setSmoothLyrics(bool value);
     bool wordLyrics() const { return m_wordLyrics; }
@@ -409,6 +413,7 @@ signals:
     void externalLyricsEnabledChanged();
     void lyricsPreparationChanged();
     void lyricsTextScaleChanged();
+    void lyricsRestDotsChanged();
     void smoothLyricsChanged();
     void wordLyricsChanged();
     void externalLyricsForFilesChanged();
@@ -490,6 +495,7 @@ private:
     int m_automaticLyricsTiming = NoTiming;
     bool m_timingVisibleOnly = false;
     qreal m_lyricsTextScale = 1;
+    bool m_lyricsRestDots = false;
     bool m_smoothLyrics = true;
     bool m_wordLyrics = true;
     bool m_externalLyricsForFiles = false;

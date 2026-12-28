@@ -37,7 +37,9 @@ sidecars keep both. LyricsPlus word timing derived from Apple Music keeps its
 backing vocals and duet singers the same way. Both views show ♪ for instrumental intros, breaks
 and outros in timed lyrics, regardless of source. Where no end is given, Swiftify
 estimates it from the words and the pace of the song. It does not add cues to
-untimed lyrics or save inferred cues as part of an edit.
+untimed lyrics or save inferred cues as part of an edit. A line sung again takes
+as long as it did before, and a provider's "(Instrumental)" or "間奏" is such a
+cue and no words. Settings > Lyrics shows the cues as three dots instead.
 
 External lookups can read song and artist credits from music video titles and
 creditless anime opening or ending titles. TV edits, live recordings and
