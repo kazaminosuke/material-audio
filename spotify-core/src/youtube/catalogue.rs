@@ -107,7 +107,7 @@ fn duration_millis(text: &str) -> u32 {
         .unwrap_or_default()
 }
 
-fn image_url(value: &str) -> Option<String> {
+pub(super) fn image_url(value: &str) -> Option<String> {
     let url = reqwest::Url::parse(value).ok()?;
     let host = url.host_str()?;
     (url.scheme() == "https"

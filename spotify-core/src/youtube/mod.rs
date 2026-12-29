@@ -23,6 +23,7 @@ use crate::{
     automix::Automix,
     file_playback::PlaybackMedia,
     http_audio::{HttpAudio, valid_cdn_url},
+    offline::Offline,
 };
 use resolver::{Resolver, challenge_token, signature_token};
 use transport::{Auth, Bundle, Transport};
@@ -132,11 +133,11 @@ impl Quality {
         }
     }
 
-    fn ladder(self) -> [u64; 6] {
+    fn ladder(self) -> &'static [u64] {
         match self {
-            Self::Auto => [774, 141, 251, 140, 250, 249],
-            Self::Aac => [141, 774, 140, 251, 250, 249],
-            Self::Low => [249, 250, 140, 251, 141, 774],
+            Self::Auto => &[774, 141, 251, 140, 250, 249],
+            Self::Aac => &[141, 774, 140, 251, 250, 249],
+            Self::Low => &[249, 250, 140, 251, 141, 774],
         }
     }
 }
@@ -157,6 +158,9 @@ pub(super) struct StreamFormat {
     /// the service's loudness measurement, in dB above its reference
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) loudness_db: Option<f32>,
+    /// played from what is kept on the device
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) offline: bool,
 }
 
 struct WarmMedia {
@@ -193,6 +197,8 @@ pub(super) struct YoutubeMusic {
     session_turn: watch::Sender<u64>,
     prefetch_generation: watch::Sender<u64>,
     warm: Mutex<Option<WarmMedia>>,
+    /// what is kept on the device plays from there
+    offline: Arc<Offline>,
 }
 
 impl YoutubeMusic {
@@ -207,7 +213,12 @@ impl YoutubeMusic {
             session_turn: watch::Sender::new(0),
             prefetch_generation: watch::Sender::new(0),
             warm: Mutex::new(None),
+            offline: Arc::default(),
         })
+    }
+
+    pub(super) fn offline(&self) -> &Arc<Offline> {
+        &self.offline
     }
 
     pub(super) fn set_locale(&self, language: &str) {
@@ -280,12 +291,26 @@ impl YoutubeMusic {
         let mut generation = self.prefetch_generation.subscribe();
         let input = MediaCancellation::default();
         let _cancel_input = CancelInput(Some(input.clone()));
+        if let Some((path, ..)) = self.offline.saved_audio(&id) {
+            // nothing to fetch; only how it opens is heard ahead of its turn
+            if automix.is_wanted() {
+                let listening = tokio::task::spawn_blocking(move || {
+                    automix.listen(&id, &PlaybackMedia::File(path), &input);
+                });
+                tokio::select! {
+                    biased;
+                    _ = generation.wait_for(|active| *active != ticket) => {}
+                    _ = listening => {}
+                }
+            }
+            return;
+        }
         let result = tokio::select! {
             biased;
             _ = generation.wait_for(|active| *active != ticket) => return,
             _ = sessions.changed() => return,
             result = async {
-                let resolved = self.resolve_media(&session, &id, quality).await?;
+                let resolved = self.resolve_media(&session, &id, quality.ladder()).await?;
                 let id = id.clone();
                 tokio::task::spawn_blocking(move || {
                     resolved.provider.prebuffer(&input).map_err(|error| match error.kind() {
@@ -319,6 +344,11 @@ impl YoutubeMusic {
         video_id: &str,
         quality: Quality,
     ) -> Result<(PlaybackMedia, u64, StreamFormat), YoutubeError> {
+        if let Some((path, duration, format)) = self.offline.play(video_id) {
+            // it plays as it is, whatever the network and the session do
+            self.begin_prefetch();
+            return Ok((PlaybackMedia::File(path), duration, format));
+        }
         let mut sessions = self.sessions.subscribe();
         let active = sessions.borrow_and_update().clone();
         let ready = {
@@ -334,7 +364,7 @@ impl YoutubeMusic {
             tokio::select! {
                 biased;
                 _ = sessions.changed() => return Err(YoutubeError::Credentials),
-                result = self.resolve_media(&active, video_id, quality) => result?,
+                result = self.resolve_media(&active, video_id, quality.ladder()) => result?,
             }
         };
         if sessions.has_changed().unwrap_or(true) {
@@ -349,21 +379,59 @@ impl YoutubeMusic {
 
     /// the smallest stream of a song, to be worked on rather than played
     pub(super) async fn small_media(&self, video_id: &str) -> Result<PlaybackMedia, YoutubeError> {
+        if let Some((path, ..)) = self.offline.saved_audio(video_id) {
+            return Ok(PlaybackMedia::File(path));
+        }
         let mut sessions = self.sessions.subscribe();
         let active = sessions.borrow_and_update().clone();
         let resolved = tokio::select! {
             biased;
             _ = sessions.changed() => return Err(YoutubeError::Credentials),
-            result = self.resolve_media(&active, video_id, Quality::Low) => result?,
+            result = self.resolve_media(&active, video_id, Quality::Low.ladder()) => result?,
         };
         Ok(PlaybackMedia::Provider(Arc::new(resolved.provider)))
+    }
+
+    /// The stream a song is kept from: the first of `ladder` there is of its
+    /// original sound, to be stored as the service sends it.
+    pub(super) async fn download(
+        &self,
+        video_id: &str,
+        ladder: &[u64],
+    ) -> Result<(HttpAudio, u64, StreamFormat), YoutubeError> {
+        let mut sessions = self.sessions.subscribe();
+        let active = sessions.borrow_and_update().clone();
+        let resolved = tokio::select! {
+            biased;
+            _ = sessions.changed() => return Err(YoutubeError::Network),
+            result = self.resolve_media(&active, video_id, ladder) => result?,
+        };
+        Ok((resolved.provider, resolved.duration, resolved.format))
+    }
+
+    /// A cover or a thumbnail, from the hosts the service keeps those on.
+    pub(super) async fn image(&self, url: &str) -> Result<Vec<u8>, YoutubeError> {
+        const MAX_IMAGE: usize = 8 * 1024 * 1024;
+        let url = catalogue::image_url(url).ok_or(YoutubeError::Unavailable)?;
+        let response = self
+            .transport
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| YoutubeError::Network)?;
+        match response.status().as_u16() {
+            200 => transport::read_bounded(response, MAX_IMAGE).await,
+            408 | 429 | 500..=599 => Err(YoutubeError::Network),
+            _ => Err(YoutubeError::Unavailable),
+        }
     }
 
     async fn resolve_media(
         &self,
         session: &Session,
         video_id: &str,
-        quality: Quality,
+        ladder: &[u64],
     ) -> Result<ResolvedMedia, YoutubeError> {
         if !is_video_id(video_id) {
             return Err(YoutubeError::InvalidRequest);
@@ -388,7 +456,7 @@ impl YoutubeMusic {
             .pointer("/streamingData/adaptiveFormats")
             .and_then(Value::as_array)
             .ok_or(YoutubeError::Unavailable)?;
-        let offer = Offer::choose(offers, quality).ok_or(YoutubeError::Unavailable)?;
+        let offer = Offer::choose(offers, ladder).ok_or(YoutubeError::Unavailable)?;
         let url = self.resolve_url(offer.row, &bundle).await?;
         let media = HttpAudio::new(
             self.transport.client.clone(),
@@ -518,6 +586,7 @@ impl Offer<'_> {
                 .unwrap_or(0),
             artwork_url: None,
             loudness_db: None,
+            offline: false,
         }
     }
 }
@@ -602,12 +671,12 @@ impl<'a> Offer<'a> {
     /// once for every language it was dubbed into. Within one sound the
     /// service's quality ladder stands, and the decoder is matched with the
     /// MIME offer, so an unknown container is never treated as AAC.
-    fn choose(offers: &'a [Value], quality: Quality) -> Option<Self> {
+    fn choose(offers: &'a [Value], ladder: &[u64]) -> Option<Self> {
         let mut kinds: Vec<_> = offers.iter().map(audio_kind).collect();
         kinds.sort_unstable();
         kinds.dedup();
         kinds.into_iter().find_map(|kind| {
-            quality.ladder().into_iter().find_map(|itag| {
+            ladder.iter().find_map(|&itag| {
                 offers
                     .iter()
                     .filter(|row| audio_kind(row) == kind)
@@ -687,7 +756,7 @@ mod tests {
     }
 
     fn chosen(offers: &[Value], quality: Quality) -> (u64, String) {
-        let offer = Offer::choose(offers, quality).unwrap();
+        let offer = Offer::choose(offers, quality.ladder()).unwrap();
         (
             offer.itag,
             track_language(offer.row).unwrap_or_default(),
@@ -743,7 +812,7 @@ mod tests {
         // nothing but a dubbed one is still better than silence
         let dubbed = [stream(251, json!({"id": "en-US.10"}), Some(DUBBED_EN))];
         assert_eq!(chosen(&dubbed, Quality::Low).0, 251);
-        assert!(Offer::choose(&[], Quality::Auto).is_none());
+        assert!(Offer::choose(&[], Quality::Auto.ladder()).is_none());
     }
 
     #[tokio::test]

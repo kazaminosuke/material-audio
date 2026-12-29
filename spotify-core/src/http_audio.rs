@@ -25,6 +25,8 @@ const CACHED_BLOCKS: usize = 14;
 const MAX_REDIRECTS: usize = 3;
 const MAX_LOCATOR_BYTES: usize = 16 * 1024;
 const DEADLINE: Duration = Duration::from_secs(3);
+/// for the longer ranges a song is kept in; nothing waits for these to play
+const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(17);
 const CANCEL_POLL: Duration = Duration::from_millis(10);
 const REDIRECT_TTL: Duration = Duration::from_secs(300);
 const MID_STREAM_RETRY_BACKOFFS: [Duration; 2] =
@@ -76,6 +78,23 @@ impl HttpAudio {
                 denied: AtomicBool::new(false),
             }),
         })
+    }
+
+    pub(crate) fn len(&self) -> u64 {
+        self.object.len
+    }
+
+    pub(crate) fn extension(&self) -> &'static str {
+        self.object.extension
+    }
+
+    /// The bytes from `start` through `end`, past the blocks kept for playing.
+    pub(crate) async fn read_range(&self, start: u64, end: u64) -> io::Result<Arc<[u8]>> {
+        if start > end || end >= self.object.len {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.object.check(&MediaCancellation::default())?;
+        self.object.fetch_range(start, end, DOWNLOAD_DEADLINE).await
     }
 
     pub(crate) fn prebuffer(&self, cancellation: &MediaCancellation) -> io::Result<()> {
@@ -250,8 +269,12 @@ impl RemoteObject {
     async fn fetch(&self, index: u64) -> io::Result<Arc<[u8]>> {
         let start = index * BLOCK_BYTES;
         let end = start.saturating_add(BLOCK_BYTES - 1).min(self.len - 1);
+        self.fetch_range(start, end, DEADLINE).await
+    }
+
+    async fn fetch_range(&self, start: u64, end: u64, deadline: Duration) -> io::Result<Arc<[u8]>> {
         if let Some(cached) = self.cached_redirect() {
-            match time::timeout(DEADLINE, self.fetch_once(&cached, false, start, end)).await {
+            match time::timeout(deadline, self.fetch_once(&cached, false, start, end)).await {
                 Ok(Ok((block, final_url))) => {
                     self.store_redirect(final_url);
                     return Ok(block);
@@ -265,7 +288,7 @@ impl RemoteObject {
             }
         }
         let (block, final_url) =
-            time::timeout(DEADLINE, self.fetch_once(&self.url, true, start, end))
+            time::timeout(deadline, self.fetch_once(&self.url, true, start, end))
                 .await
                 .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))?;
         self.store_redirect(final_url);

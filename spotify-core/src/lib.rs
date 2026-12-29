@@ -61,6 +61,8 @@ mod http_audio;
 #[cfg(feature = "youtube-music")]
 mod lastfm;
 #[cfg(feature = "youtube-music")]
+mod offline;
+#[cfg(feature = "youtube-music")]
 mod recognition;
 #[cfg(feature = "youtube-music")]
 mod youtube;
@@ -737,34 +739,45 @@ impl SpotifyCore {
         self: &Arc<Self>, music: &youtube::YoutubeMusic, id: &str, ticket: u64, quality: youtube::Quality,
         fade: Duration,
     ) -> Result<youtube::StreamFormat, String> {
-        let (media, duration, format) = tokio::select! {
-            biased;
-            _ = self.until_replaced(ticket) => return Err(SUPERSEDED.to_owned()),
-            offer = music.media(id, quality) => offer.map_err(|error| match error {
-                youtube::YoutubeError::Unavailable => UNAVAILABLE.to_owned(),
-                error => error.to_string(),
-            })?,
-        };
-        let core = Arc::clone(self);
-        let name = id.to_owned();
-        // A cancelled coroutine also has to stop the decoder's blocking open.
-        let input = MediaCancellation::default();
-        let mut guard = youtube::CancelInput(Some(input.clone()));
-        // Like ReplayGain for a file, the gain applies while normalisation is on.
-        let gain = youtube::loudness_gain(format.loudness_db);
-        let open = tokio::task::spawn_blocking(move || {
-            let opened = media.open(input)?;
-            core.install_media(&name, media, opened, duration, gain, ticket, fade)
-        });
-        let result = tokio::select! {
-            biased;
-            _ = self.until_replaced(ticket) => return Err(SUPERSEDED.to_owned()),
-            result = open => result.map_err(|_| "YouTube Music audio worker failed".to_owned())?,
-        };
-        if result.is_ok() {
-            guard.0 = None;
+        loop {
+            let (media, duration, format) = tokio::select! {
+                biased;
+                _ = self.until_replaced(ticket) => return Err(SUPERSEDED.to_owned()),
+                offer = music.media(id, quality) => offer.map_err(|error| match error {
+                    youtube::YoutubeError::Unavailable => UNAVAILABLE.to_owned(),
+                    error => error.to_string(),
+                })?,
+            };
+            let core = Arc::clone(self);
+            let name = id.to_owned();
+            // A cancelled coroutine also has to stop the decoder's blocking open.
+            let input = MediaCancellation::default();
+            let mut guard = youtube::CancelInput(Some(input.clone()));
+            // Like ReplayGain for a file, the gain applies while normalisation is on.
+            let gain = youtube::loudness_gain(format.loudness_db);
+            // the errors say whether it was the media that did not open
+            let open = tokio::task::spawn_blocking(move || {
+                let opened = media.open(input).map_err(|error| (true, error))?;
+                core.install_media(&name, media, opened, duration, gain, ticket, fade).map_err(|error| (false, error))
+            });
+            let result = tokio::select! {
+                biased;
+                _ = self.until_replaced(ticket) => return Err(SUPERSEDED.to_owned()),
+                result = open => result.map_err(|_| "YouTube Music audio worker failed".to_owned())?,
+            };
+            match result {
+                Ok(()) => {
+                    guard.0 = None;
+                    return Ok(format);
+                }
+                // what was kept has gone bad: it is streamed as if it never was
+                Err((true, _)) if format.offline => {
+                    let (offline, id) = (Arc::clone(music.offline()), id.to_owned());
+                    let _ = tokio::task::spawn_blocking(move || offline.distrust(&id)).await;
+                }
+                Err((_, error)) => return Err(error),
+            }
         }
-        result.map(|()| format)
     }
 
     #[cfg(feature = "youtube-music")]

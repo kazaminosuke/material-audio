@@ -91,6 +91,14 @@ void swiftify_core_youtube_cancel_request(const SwiftifyCore *core, uint64_t req
  * session, disconnect, nowPlaying, scrobble, flush or stats. The completion is
  * its JSON, or one word for what went wrong. */
 void swiftify_core_lastfm_request(const SwiftifyCore *core, uint64_t request_id, const char *json);
+/* Songs kept on the device (spotify-core/src/offline/mod.rs). `open` names the
+ * directory they are in, once for each core, and returns null or one word for
+ * why it cannot be used, to be freed. `request` then runs one operation:
+ * configure, heard, save, pause, resume, cancel, remove, clearSmart, clearAll,
+ * status, watch, list, lyrics or keepLyrics. Its completion is JSON, or one
+ * word for what went wrong. What is kept plays through the usual calls. */
+char *swiftify_core_offline_open(const SwiftifyCore *core, const char *directory);
+void swiftify_core_offline_request(const SwiftifyCore *core, uint64_t request_id, const char *json);
 /* The play completion payload is the audio format's numeric itag. */
 void swiftify_core_youtube_play_track(const SwiftifyCore *core, uint64_t request_id,
                                      const char *uri, bool prefer_aac);

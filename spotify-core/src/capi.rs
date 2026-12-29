@@ -47,7 +47,7 @@ use tokio::{runtime::{Builder, Runtime}, sync::{oneshot, watch}};
 
 use swiftify_native_audio::media::MediaCancellation;
 
-use crate::{SpotifyCore, equalizer_frequencies, file_playback::PlaybackMedia, lastfm::{LastFm, LastFmError}, youtube::{self, YoutubeMusic}};
+use crate::{SpotifyCore, equalizer_frequencies, file_playback::PlaybackMedia, lastfm::{LastFm, LastFmError}, offline, youtube::{self, YoutubeMusic}};
 
 /// two workers are plenty for one session's network traffic, and keep the
 /// process from starting a thread per core for a music player.
@@ -679,6 +679,76 @@ pub unsafe extern "C" fn swiftify_core_lastfm_request(
     let lastfm = Arc::clone(&handle.lastfm);
     handle.spawn(request_id, |_| async move {
         lastfm.run(body).await.map(|result| result.to_string()).map_err(|error| error.code().to_owned())
+    });
+}
+
+/// Keeps songs for offline playing in `directory` from now on, and goes on
+/// with what was left to fetch as soon as `swiftify_core_offline_request` has
+/// configured it. Returns null, or why it cannot be used as one word: "busy"
+/// while another process has it open, "newer" when a later version wrote it,
+/// "storage", or "invalid". Reads the disk, briefly.
+///
+/// # Safety
+/// `core` is null or live; `directory` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_offline_open(core: *const SwiftifyCore, directory: *const c_char) -> *mut c_char {
+    let opened = (|| {
+        let music = unsafe { handle(core) }.and_then(|handle| Some((handle, handle.music.as_ref()?)));
+        let directory = unsafe { read_str(directory) }.ok().map(std::path::PathBuf::from);
+        let (handle, music) = music.ok_or("invalid")?;
+        let directory = directory.filter(|directory| directory.is_absolute()).ok_or("invalid")?;
+        let offline = music.offline();
+        offline.open(&directory)?;
+        let source = Arc::new(offline::fetch::Service(Arc::clone(music)));
+        for _ in 0..offline::WORKERS {
+            let work = Arc::clone(offline).work(Arc::clone(&source), offline::PACE);
+            let mut closing = handle.closing.subscribe();
+            runtime().spawn(async move {
+                tokio::select! {
+                    _ = closing.wait_for(|closing| *closing) => {}
+                    _ = work => {}
+                }
+            });
+        }
+        Ok::<_, &str>(())
+    })();
+    error_string(opened.map_err(str::to_owned))
+}
+
+/// Carries out one operation on what is kept offline (offline/mod.rs) and
+/// returns its JSON; an error is one word. Operations that change something
+/// take effect in the order of these calls. "watch" answers once the state is
+/// no longer the one whose revision it names.
+///
+/// # Safety
+/// `core` is null or live; `json` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_offline_request(
+    core: *const SwiftifyCore, request_id: u64, json: *const c_char,
+) {
+    // a play history of thousands of songs, each with its description
+    const MAX_REQUEST: usize = 32 * 1024 * 1024;
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let input = unsafe { read_str(json) }.ok().filter(|input| input.len() <= MAX_REQUEST);
+    let (Some(input), Some(music)) = (input, &handle.music) else {
+        return handle.completions.push(request_id, Err("invalid".to_owned()));
+    };
+    let offline = Arc::clone(music.offline());
+    // its place in the order is taken here, before any worker runs
+    let turn = offline.turn();
+    handle.spawn(request_id, |_| async move {
+        let turn = turn.come().await;
+        let body = serde_json::from_str::<serde_json::Value>(&input).map_err(|_| "invalid".to_owned())?;
+        if body["operation"] == "watch" {
+            drop(turn);
+            return Ok(offline.watch(body["revision"].as_u64().unwrap_or(0)).await.to_string());
+        }
+        tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            offline.request(&body).map(|reply| reply.to_string()).map_err(str::to_owned)
+        })
+        .await
+        .map_err(|_| "failed".to_owned())?
     });
 }
 
@@ -1800,6 +1870,35 @@ mod tests {
         assert!(!unsafe { swiftify_core_take_end_of_track(core) });
         unsafe { swiftify_core_free(core) };
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn songs_are_kept_offline_through_the_c_interface() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = swiftify_core_new();
+        let path = CString::new(directory.path().to_str().unwrap()).unwrap();
+        unsafe {
+            assert!(swiftify_core_offline_open(core, path.as_ptr()).is_null());
+            swiftify_core_offline_request(
+                core, 5, c"{\"operation\":\"save\",\"songs\":[{\"id\":\"aaaaaaaaaaa\",\"title\":\"A\"}]}".as_ptr(),
+            );
+            assert_eq!(wait_for_completion(core), (5, true, "{}".to_owned()));
+            // no network was allowed yet, so it only waits
+            swiftify_core_offline_request(core, 6, c"{\"operation\":\"watch\",\"revision\":0}".as_ptr());
+            let (id, ok, status) = wait_for_completion(core);
+            let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+            assert!(ok && id == 6 && status["jobs"][0]["state"] == "waiting" && status["waitingFor"] == "network");
+            swiftify_core_offline_request(core, 7, c"nonsense".as_ptr());
+            assert_eq!(wait_for_completion(core), (7, false, "invalid".to_owned()));
+
+            // a second core has to leave them alone
+            let other = swiftify_core_new();
+            let problem = swiftify_core_offline_open(other, path.as_ptr());
+            assert_eq!(CStr::from_ptr(problem).to_str(), Ok("busy"));
+            swiftify_string_free(problem);
+            swiftify_core_free(other);
+            swiftify_core_free(core);
+        }
     }
 
     #[test]
