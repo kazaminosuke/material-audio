@@ -145,6 +145,17 @@ Item {
                 onClicked: Library.showPodcasts()
             }
             NavigationItem {
+                objectName: "offlineNavItem"
+                width: parent.width
+                compact: root.rail
+                visible: Library.youtubeMusic
+                text: qsTr("Offline")
+                iconShape: "cookie9"
+                symbol: "offline_pin"
+                selected: root.isSelected(Library.Page.Offline)
+                onClicked: Library.showOffline()
+            }
+            NavigationItem {
                 width: parent.width
                 compact: root.rail
                 text: qsTr("Local Files")

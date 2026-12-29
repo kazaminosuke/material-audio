@@ -151,6 +151,7 @@ Item {
                     text: root.kind === "ALBUM" ? "album" : root.kind === "ARTIST" ? "person"
                         : root.kind === "PODCAST" ? "podcasts"
                         : root.kind === "HISTORY" ? "history"
+                        : root.kind === "OFFLINE" ? "offline_pin"
                         : root.kind === "SMART PLAYLIST" ? "auto_awesome"
                         : root.kind === "LOCAL FILES" ? "folder" : "queue_music"
                     iconSize: 15

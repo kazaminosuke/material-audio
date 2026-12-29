@@ -37,6 +37,7 @@ StyledMenu {
     property bool canMoveQueueDown: false
     readonly property bool saved: Library.savedRevision >= 0 && Library.isSaved(song.uri)
     property var editablePlaylists: []
+    readonly property int offlineState: Offline.revision >= 0 ? Offline.state(song.uri) : Offline.None
     readonly property bool local: song.isLocalFile
     readonly property var artistItems: song.artistItems
     readonly property bool multipleArtists: !local && artistItems.length > 1
@@ -197,6 +198,24 @@ StyledMenu {
         text: disliked ? qsTr("Remove Dislike") : qsTr("Dislike Song")
         symbol: "thumb_down"
         onTriggered: Library.toggleDisliked(root.song)
+    }
+    StyledMenuItem {
+        objectName: "offlineSaveItem"
+        visible: Offline.available && Offline.canKeep(root.song) && root.offlineState !== Offline.Pinned
+                 && (root.offlineState === Offline.None || root.offlineState === Offline.Smart || root.offlineState === Offline.Failed)
+        height: visible ? implicitHeight : 0
+        text: root.offlineState === Offline.Smart ? qsTr("Always Keep Offline") : qsTr("Save Offline")
+        symbol: root.offlineState === Offline.Smart ? "push_pin" : "download"
+        onTriggered: Offline.save(root.song)
+    }
+    StyledMenuItem {
+        objectName: "offlineRemoveItem"
+        readonly property bool here: root.offlineState === Offline.Pinned || root.offlineState === Offline.Smart
+        visible: Offline.available && root.offlineState !== Offline.None
+        height: visible ? implicitHeight : 0
+        text: here ? qsTr("Remove from Offline") : qsTr("Cancel Download")
+        symbol: here ? "delete" : "close"
+        onTriggered: Offline.remove(root.song)
     }
     StyledMenuItem {
         visible: root.local

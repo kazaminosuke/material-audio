@@ -92,6 +92,10 @@ SongListPage {
                 enabled: !Library.collectionBusy
                 onClicked: Library.toggleCurrentAlbumSaved()
             },
+            OfflineButton {
+                songs: Library.albumSongs
+                collection: root.album.id
+            },
             // its own speed, curve, crossfade and silence skipping
             TextButton {
                 objectName: "albumProfileButton"

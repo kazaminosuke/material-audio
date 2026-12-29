@@ -61,6 +61,10 @@ Item {
             symbol: "folder"
         },
         {
+            name: "offline", title: qsTr("Offline"), shape: "cookie6",
+            symbol: "offline_pin"
+        },
+        {
             name: "privacy", title: qsTr("History and Privacy"), shape: "puffy",
             symbol: "shield_person"
         },
@@ -155,6 +159,7 @@ Item {
         Slot { name: "player"; body: Component { PlayerPage {} } }
         Slot { name: "appearance"; body: Component { AppearancePage {} } }
         Slot { name: "library"; body: Component { LibraryPage {} } }
+        Slot { name: "offline"; body: Component { OfflinePage {} } }
         Slot { name: "privacy"; body: Component { PrivacyPage {} } }
         Slot { name: "about"; body: Component { AboutPage {} } }
     }

@@ -37,6 +37,7 @@
 #include "playback/SongAnalysis.h"
 #include "library/LibraryStore.h"
 #include "library/LyricsSearch.h"
+#include "library/OfflineStore.h"
 #include "library/SmartPlaylists.h"
 #include "library/LocalLibrary.h"
 #include "playback/PlaybackController.h"
@@ -128,6 +129,7 @@ struct ViewRig {
     StatsStore stats {&settings, &session, &listeningHistory, &listeningTracker};
     FakeLastFm lastFmService;
     LastFm lastFm {lastFmService.send(), lastFmService.vault(), &settings, directory.path()};
+    OfflineStore offline {&core, &settings, &errors};
     SmartPlaylists smartPlaylists {&listeningHistory, &localFiles, directory.filePath(QStringLiteral("smart.json"))};
     QQmlEngine engine;
 

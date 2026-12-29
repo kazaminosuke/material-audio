@@ -68,6 +68,7 @@ Item {
         case Library.Page.History: return historyPage
         case Library.Page.Podcasts: return podcastsPage
         case Library.Page.Podcast: return podcastPage
+        case Library.Page.Offline: return offlinePage
         default: return homePage
         }
     }
@@ -267,4 +268,5 @@ Item {
     Component { id: historyPage; HistoryView {} }
     Component { id: podcastsPage; PodcastsView {} }
     Component { id: podcastPage; PodcastView {} }
+    Component { id: offlinePage; OfflineView {} }
 }

@@ -37,6 +37,7 @@ T.AbstractButton {
 
     readonly property bool isCurrent: Player.hasSong && Player.currentSong.instanceId === song.instanceId
     readonly property bool saved: Library.savedRevision >= 0 && Library.isSaved(song.uri)
+    readonly property int offlineState: Offline.revision >= 0 ? Offline.state(song.uri) : Offline.None
     readonly property bool expanded: hovered || isCurrent
 
     implicitHeight: 58
@@ -338,6 +339,16 @@ T.AbstractButton {
                     : (root.saved ? qsTr("Remove from Favourite Songs") : qsTr("Add to Favourite Songs"))
             }
 
+            // only a song kept offline, or on its way, has one built
+            Loader {
+                anchors.verticalCenter: parent.verticalCenter
+                active: root.offlineState !== Offline.None
+                visible: active
+                sourceComponent: OfflineBadge {
+                    song: root.song
+                    offlineState: root.offlineState
+                }
+            }
         }
     }
 

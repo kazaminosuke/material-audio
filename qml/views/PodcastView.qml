@@ -96,6 +96,13 @@ SongListPage {
                 enabled: !Library.loadingMorePodcastEpisodes
                 onClicked: Library.loadMorePodcastEpisodes()
             },
+            OfflineButton {
+                songs: Library.currentPodcastEpisodes
+                collection: Library.currentPodcast.id
+                hasMore: Library.currentPodcastHasMore
+                loadingMore: Library.loadingMorePodcastEpisodes
+                onLoadMore: Library.loadMorePodcastEpisodes()
+            },
             TextButton {
                 objectName: "podcastProfileButton"
                 readonly property string collection: "podcast:" + root.podcast.id

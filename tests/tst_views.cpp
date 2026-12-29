@@ -1871,7 +1871,7 @@ private slots:
     {
         return {QStringLiteral("account"), QStringLiteral("playback"), QStringLiteral("sound"), QStringLiteral("lyrics"),
                 QStringLiteral("player"), QStringLiteral("appearance"), QStringLiteral("library"),
-                QStringLiteral("privacy"), QStringLiteral("about")};
+                QStringLiteral("offline"), QStringLiteral("privacy"), QStringLiteral("about")};
     }
 
     void everySettingsPageDraws_data()
@@ -3926,7 +3926,7 @@ private slots:
     void viewsHoldStillAtRest_data()
     {
         QTest::addColumn<QString>("type");
-        for (const char *type : {"HomeView", "SearchView", "PlaylistsView", "SavedSongsView", "LocalFilesView", "LocalTracksView", "StatsView", "Sidebar",
+        for (const char *type : {"HomeView", "SearchView", "PlaylistsView", "SavedSongsView", "LocalFilesView", "LocalTracksView", "OfflineView", "StatsView", "Sidebar",
                                  "PlayerBar", "SettingsPages", "EmptyState", "Stickers", "ShapeIcon"}) {
             QTest::addRow("%s", type) << QString::fromLatin1(type);
         }
@@ -5293,7 +5293,7 @@ private slots:
         QTest::addColumn<QString>("type");
         for (const char *type : {"SoundPanel", "SleepTimerPanel", "ImmersiveQueue", "ImmersiveLyrics", "SegmentedControl",
                                  "StyledSwitch", "RollingText", "PlayerBar", "LyricsPanel", "QueuePanel", "Sidebar",
-                                 "PageHost", "HomeView", "SearchView", "ArtistView", "AlbumView", "PlaylistView", "PlaylistsView", "SavedSongsView", "LocalFilesView", "LocalTracksView", "StatsView", "StartupView",
+                                 "PageHost", "HomeView", "SearchView", "ArtistView", "AlbumView", "PlaylistView", "PlaylistsView", "SavedSongsView", "LocalFilesView", "LocalTracksView", "OfflineView", "PodcastView", "StatsView", "StartupView",
                                  "SetupView", "CompactMeter", "MaterialShape", "ShapeIcon", "SquiggleRing", "WavyLine",
                                  "LoadingSpinner", "ShapeButton", "WavyPill", "ToolbarButton", "PlayButton", "ScrollingText"}) {
             QTest::newRow(type) << QString::fromLatin1(type);
@@ -5306,6 +5306,130 @@ private slots:
         Rig rig;
         rig.playSomething();
         QVERIFY(rig.show(type));
+    }
+
+    /// the songs kept offline: their page and its sections, the marks on the
+    /// rows, the button of a whole list, and the settings
+    void theOfflineSongsAreShownAndManaged()
+    {
+        Rig rig(false, true);
+        rig.core.offlineProblem.clear();
+        rig.offline.open(QStringLiteral("/kept"));
+        const auto song = [](int number) {
+            Song made;
+            made.uri = QStringLiteral("youtube:track:offline%1").arg(number, 4, 10, QLatin1Char('0'));
+            made.name = QStringLiteral("Song %1").arg(number);
+            made.artists = QStringLiteral("Artist");
+            made.durationMs = 180'000;
+            made.isPlayable = true;
+            return made;
+        };
+        const auto entry = [](const Song &kept, bool pinned) {
+            return QJsonObject {{QStringLiteral("id"), kept.spotifyId()}, {QStringLiteral("song"), kept.toJson()},
+                                {QStringLiteral("pinned"), pinned}, {QStringLiteral("bytes"), 3'000'000},
+                                {QStringLiteral("codec"), QStringLiteral("Opus")}, {QStringLiteral("bitrate"), 130'000}};
+        };
+        const Song mine = song(1), often = song(2), coming = song(3), fresh = song(4);
+        const QJsonObject bytes {{QStringLiteral("bytes"), 3'000'000}};
+        const auto tell = [&](const QString &state) {
+            rig.core.tellOffline(
+                {{QStringLiteral("jobs"), QJsonArray {QJsonObject {{QStringLiteral("id"), coming.spotifyId()}, {QStringLiteral("pinned"), true},
+                     {QStringLiteral("state"), state}, {QStringLiteral("received"), 50}, {QStringLiteral("total"), 100}}}},
+                 {QStringLiteral("pinned"), bytes}, {QStringLiteral("smart"), bytes}},
+                {{QStringLiteral("entries"), QJsonArray {entry(mine, true), entry(often, false)}},
+                 {QStringLiteral("jobs"), QJsonArray {QJsonObject {{QStringLiteral("id"), coming.spotifyId()},
+                     {QStringLiteral("pinned"), true}, {QStringLiteral("song"), coming.toJson()}}}}});
+        };
+        tell(QStringLiteral("running"));
+        QTRY_COMPARE(rig.offline.pinnedSongs()->count(), 1);
+
+        const std::function<QList<QQuickItem *>(QQuickItem *, const QString &)> named = [&](QQuickItem *item, const QString &name) {
+            QList<QQuickItem *> found;
+            if (item->objectName() == name && item->isVisible()) found.append(item);
+            for (QQuickItem *child : item->childItems()) found.append(named(child, name));
+            return found;
+        };
+        {
+            const auto view = rig.show(QStringLiteral("OfflineView"));
+            QVERIFY(view);
+            for (const int section : {0, 1, 2}) {
+                view->setProperty("section", section);
+                QTRY_COMPARE(view->property("count").toInt(), 1);
+                rig.render();
+                QTRY_COMPARE(named(view.get(), QStringLiteral("offlineBadge")).size(), 1);
+            }
+            const auto buttons = named(view.get(), QStringLiteral("offlineButton"));
+            QCOMPARE(buttons.size(), 1);
+            QCOMPARE(buttons.constFirst()->property("waiting").toInt(), 1);
+            QCOMPARE(buttons.constFirst()->property("progressNow").toDouble(), 0.5);
+            tell(QStringLiteral("paused"));
+            QTRY_COMPARE(buttons.constFirst()->property("paused").toInt(), 1);
+            QVERIFY(QMetaObject::invokeMethod(buttons.constFirst(), "clicked"));
+            Rig::settle();
+        }
+
+        // the whole of a list, from its page's head
+        SongListModel songs;
+        songs.setSongs({mine, fresh});
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/library/OfflineButton.qml")));
+        std::unique_ptr<QObject> button(component.createWithInitialProperties(
+            {{QStringLiteral("songs"), QVariant::fromValue(&songs)}, {QStringLiteral("hasMore"), true}}));
+        QVERIFY2(button, qPrintable(component.errorString()));
+        QCOMPARE(button->property("total").toInt(), 2);
+        QCOMPARE(button->property("kept").toInt(), 1);
+        QVERIFY(!button->property("complete").toBool());
+        QSignalSpy more(button.get(), SIGNAL(loadMore()));
+        QVERIFY(QMetaObject::invokeMethod(button.get(), "clicked"));
+        QCOMPARE(rig.core.lastOffline(QStringLiteral("save")).value(QStringLiteral("songs")).toArray().size(), 1);
+        // the rest of the list is loaded and saved as well, until none comes
+        QTRY_COMPARE(more.size(), 1);
+        button->setProperty("loadingMore", true);
+        songs.setSongs({mine, fresh, coming, song(5)});
+        button->setProperty("loadingMore", false);
+        QTRY_COMPARE(more.size(), 2);
+        QCOMPARE(rig.core.lastOffline(QStringLiteral("save")).value(QStringLiteral("songs")).toArray().size(), 3);
+        button->setProperty("loadingMore", true);
+        button->setProperty("loadingMore", false);
+        QTRY_VERIFY(!button->property("following").toBool());
+        QCOMPARE(more.size(), 2);
+        button.reset();
+
+        // the limit: a preset, and a size of one's own
+        const auto pages = rig.show(QStringLiteral("SettingsPages"));
+        QVERIFY(pages);
+        pages->setProperty("page", QStringLiteral("offline"));
+        Rig::settle();
+        rig.render();
+        auto *limit = pages->findChild<QQuickItem *>(QStringLiteral("offlineLimitSelection"));
+        auto *custom = pages->findChild<QQuickItem *>(QStringLiteral("offlineCustomLimitRow"));
+        auto *field = pages->findChild<QQuickItem *>(QStringLiteral("offlineCustomLimitField"));
+        auto *unit = pages->findChild<QQuickItem *>(QStringLiteral("offlineCustomLimitUnit"));
+        QVERIFY(limit && custom && field && unit);
+        QCOMPARE(limit->property("currentIndex").toInt(), 1);
+        QVERIFY(!custom->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(limit, "activated", Q_ARG(int, 2)));
+        QCOMPARE(rig.settings.offlineSmartMegabytes(), 2000);
+        QCOMPARE(limit->property("currentIndex").toInt(), 2);
+        QVERIFY(QMetaObject::invokeMethod(limit, "activated", Q_ARG(int, 4)));
+        QCOMPARE(limit->property("currentIndex").toInt(), 4);
+        QVERIFY(custom->isVisible());
+        QCOMPARE(field->property("text").toString(), QStringLiteral("2"));
+        field->setProperty("text", QStringLiteral("3.5"));
+        QVERIFY(QMetaObject::invokeMethod(field, "accepted"));
+        QCOMPARE(rig.settings.offlineSmartMegabytes(), 3500);
+        field->setProperty("text", QStringLiteral("750"));
+        QVERIFY(QMetaObject::invokeMethod(unit, "activated", Q_ARG(int, 0)));
+        QCOMPARE(rig.settings.offlineSmartMegabytes(), 750);
+        QCOMPARE(limit->property("currentIndex").toInt(), 4);
+        // nonsense leaves it as it was
+        field->setProperty("text", QStringLiteral("lots"));
+        QVERIFY(QMetaObject::invokeMethod(field, "accepted"));
+        QCOMPARE(rig.settings.offlineSmartMegabytes(), 750);
+        QCOMPARE(field->property("text").toString(), QStringLiteral("750"));
+        QVERIFY(QMetaObject::invokeMethod(limit, "activated", Q_ARG(int, 1)));
+        QCOMPARE(rig.settings.offlineSmartMegabytes(), 1000);
+        QVERIFY(!custom->isVisible());
+        rig.render();
     }
 
     // the stats page with plays to show draws every part of itself: the

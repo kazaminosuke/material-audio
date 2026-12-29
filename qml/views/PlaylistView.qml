@@ -166,6 +166,13 @@ Item {
                         m3uExportDialog.open()
                     }
                 },
+                OfflineButton {
+                    songs: Library.playlistSongs
+                    collection: root.playlist.id
+                    // the pages after the first come in by themselves
+                    hasMore: Library.playlistPagesLoading
+                    loadingMore: Library.playlistPagesLoading
+                },
                 // its own speed, curve, crossfade and silence skipping
                 TextButton {
                     objectName: "playlistProfileButton"
