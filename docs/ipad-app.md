@@ -43,6 +43,14 @@ iOS 18 以降は、`ScrollView` の中の `DragGesture(minimumDistance: 0)` が�
 - バックグラウンド再生、ロック画面とコントロールセンター（`MPRemoteCommandCenter` / `MPNowPlayingInfoCenter`）、割り込み復帰、イヤホン抜去時の一時停止、PC スピーカー受信との排他切替は `ipad/App/System/AudioController.swift` が担当する。
 - 通信が切れた曲は 2・4・8・16 秒後に同じ位置から読み直す。再生できない曲は飛ばす。YouTube Music が拒否した場合は読み直さず、未ログインならログインを案内する（アクセス制御の回避はしない）。
 
+## オフライン保存
+
+サイドバーの「オフライン」、曲のメニューと行のバッジ、アルバム・プレイリスト・ポッドキャストの見出しのボタン、「設定 → オフライン」から使う。仕組みと形式は PC 版と同じ（[オフライン保存](youtube-music-integration.md#オフライン保存)）。
+
+- 保存先は `Application Support/MaterialAudio/offline`。再取得できるので iCloud・PC のバックアップには含めない。
+- 「Wi-Fi のみ」は既定でオン。モバイル通信に加え、インターネット共有と省データモードの間も待つ（`ipad/App/System/OfflineNetwork.swift`）。
+- 画面を閉じたあとは、音楽の再生中ならダウンロードも続く。再生していなければ iOS が認める短い時間だけ続け、残りはアプリに戻ったときに再開する。
+
 ## オンデバイス AI（歌詞タイミング・読みがな・漢字表記チェック）
 
 `ipad/timing`（`swiftify-lyric-timing`）は、PC 版補助プログラム `ai/src` のモジュールをコピー・改変せずそのまま `#[path]` で参照する Rust 静的ライブラリで、`spotify-core` の `--features capi,lyric-timing` により `libspotify_core.a` へ直接リンクされる（iPadOS では子プロセスを起動できないため同一プロセス内 FFI として実行）。
