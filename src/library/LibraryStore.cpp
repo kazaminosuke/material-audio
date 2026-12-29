@@ -859,6 +859,7 @@ void LibraryStore::revisit(const Destination &destination)
     case Page::LocalFiles: showLocalFiles(); break;
     case Page::LocalTracks: showLocalTracks(); break;
     case Page::Stats: showStats(); break;
+    case Page::Offline: showOffline(); break;
     case Page::Albums: showLibraryAlbums(); break;
     case Page::Artists: showLibraryArtists(); break;
     case Page::History: showPlayHistory(); break;
@@ -969,6 +970,12 @@ void LibraryStore::showLocalTracks()
 {
     cancelDetailLoads();
     navigate({Page::LocalTracks});
+}
+
+void LibraryStore::showOffline()
+{
+    cancelDetailLoads();
+    navigate({Page::Offline});
 }
 
 void LibraryStore::showStats()
@@ -2112,6 +2119,7 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
             break;
         }
     } else if (page() == Page::LocalTracks || page() == Page::LocalFiles || page() == Page::Stats
+        || page() == Page::Offline
         || page() == Page::SmartPlaylists || (page() == Page::Playlist && isKeptHere(selectedPlaylistId()))) {
         emit destinationChanged();
     } else {
@@ -2218,6 +2226,14 @@ void LibraryStore::showLikedSongs()
     navigate(target);
     clearSavedSongsFilter();
     if (!m_hasLoadedLikedSongs) detach(loadYoutubeCollection(true));
+}
+
+void LibraryStore::ensureLikedSongs()
+{
+    if (!m_youtubeMusic || !m_youtubeSignedIn || m_hasLoadedLikedSongs || m_loadingSavedSongs) return;
+    // once for a sign-in: no one asked, and no one is told again and again
+    if (std::exchange(m_likedSongsAskedFor, m_youtubeGeneration + 1) == m_youtubeGeneration + 1) return;
+    detach(loadYoutubeCollection(true));
 }
 
 void LibraryStore::refreshYoutubeCollection()

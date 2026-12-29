@@ -73,6 +73,8 @@ public:
     QCoro::Task<> setYoutubeSession(QByteArray json);
     /// One operation of lastfm.rs. Fails with its word for what went wrong.
     QCoro::Task<QByteArray> lastfmRequest(QByteArray json);
+    QString openOffline(const QString &directory) override;
+    QCoro::Task<QByteArray> offlineRequest(QByteArray json) override;
     QCoro::Task<QString> lyricsJson(QString spotifyUri) override;
     QCoro::Task<QString> playlistJson(QString playlistUri) override;
     QCoro::Task<QString> artistTopTracksJson(QString artistUri) override;
@@ -147,6 +149,7 @@ private:
     QString m_cachePath;
     qint64 m_cacheBytes = 0;
     QString m_youtubeLocale = QStringLiteral("en");
+    QString m_offlinePath;
 };
 
 } // namespace swiftify

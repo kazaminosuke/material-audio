@@ -98,6 +98,11 @@ public:
         const auto result = co_await youtubeRequest(QString::fromUtf8(json), std::move(token));
         co_return result.toUtf8();
     }
+    /// keeps songs for offline playing in `directory` from now on. empty when
+    /// that went well, or a word for what is in the way (swiftify_core.h)
+    virtual QString openOffline(const QString & /*directory*/) { return QStringLiteral("unsupported"); }
+    /// one operation on those songs, in the order they are made in
+    virtual QCoro::Task<QByteArray> offlineRequest(QByteArray /*json*/) { co_return QByteArrayLiteral("{}"); }
     /// a song as a speech model hears it, to time its lyrics by: 16-bit
     /// samples, one channel at 16 kHz, of at most fifteen minutes. `song` is a
     /// YouTube Music song's URI or a file's path

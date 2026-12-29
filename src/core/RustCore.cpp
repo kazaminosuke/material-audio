@@ -171,6 +171,9 @@ void RustCore::open()
     if (!m_youtubeLocale.isEmpty()) {
         swiftify_core_youtube_set_locale(m_core, m_youtubeLocale.toUtf8().constData());
     }
+    if (!m_offlinePath.isEmpty()) {
+        openOffline(m_offlinePath);
+    }
 }
 
 void RustCore::setYoutubeLocale(const QString &language)
@@ -406,6 +409,20 @@ QCoro::Task<QByteArray> RustCore::lastfmRequest(QByteArray json)
         swiftify_core_lastfm_request(m_core, id, json.constData());
         json.fill('\0');
     }, {});
+}
+
+QString RustCore::openOffline(const QString &directory)
+{
+    m_offlinePath = directory;
+    if (!m_core) return QStringLiteral("closed");
+    const std::unique_ptr<char, decltype(&swiftify_string_free)> problem(
+        swiftify_core_offline_open(m_core, directory.toUtf8().constData()), swiftify_string_free);
+    return problem ? QString::fromUtf8(problem.get()) : QString();
+}
+
+QCoro::Task<QByteArray> RustCore::offlineRequest(QByteArray json)
+{
+    co_return co_await requestBytes([&](quint64 id) { swiftify_core_offline_request(m_core, id, json.constData()); }, {});
 }
 
 QCoro::Task<QString> RustCore::lyricsJson(QString spotifyUri)

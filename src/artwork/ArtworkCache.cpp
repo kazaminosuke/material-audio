@@ -49,6 +49,17 @@ namespace {
 
 ArtworkCache *s_instance = nullptr;
 
+/// a cover's address without the size asked for, which Google's image hosts
+/// put after the last "="
+QString pictureOf(const QUrl &url)
+{
+    const QString whole = url.toString(QUrl::FullyEncoded);
+    const QString host = url.host().toLower();
+    if (!host.endsWith(QLatin1StringView("googleusercontent.com")) && !host.endsWith(QLatin1StringView("ggpht.com"))) return whole;
+    const qsizetype size = whole.lastIndexOf(QLatin1Char('='));
+    return size > whole.lastIndexOf(QLatin1Char('/')) ? whole.left(size) : whole;
+}
+
 constexpr qint64 kDiskCacheBytes = 200LL * 1024 * 1024;
 // the disk cache holds every cover fetched; these only spare it a read, or a
 // decode, for what was shown a moment ago. what is on screen is on the gpu,
@@ -221,6 +232,26 @@ void ArtworkCache::requestBytes(const QUrl &url, DownloadRequest request)
     pumpDownloads();
 }
 
+void ArtworkCache::setSaved(const QHash<QUrl, QString> &files)
+{
+    m_saved = files;
+    m_savedPictures.clear();
+    for (auto file = files.cbegin(); file != files.cend(); ++file) {
+        m_savedPictures.insert(pictureOf(file.key()), file.value());
+    }
+}
+
+void ArtworkCache::readFile(const QUrl &url, const QString &path)
+{
+    QtConcurrent::run(&m_workers, [path] {
+        const QFileInfo info(path);
+        if (!info.isFile() || info.isSymLink() || info.size() > maxImageFileBytes) return QByteArray();
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) return QByteArray();
+        return readBounded(file, maxImageFileBytes).value_or(QByteArray());
+    }).then(this, [this, url](const QByteArray &data) { finishDownload(url, data); });
+}
+
 void ArtworkCache::pumpDownloads()
 {
     while (m_active < kMaxDownloads && !m_waiting.isEmpty()) {
@@ -230,14 +261,9 @@ void ArtworkCache::pumpDownloads()
             continue;
         }
         ++m_active;
-        if (url.isLocalFile()) {
-            QtConcurrent::run(&m_workers, [path = url.toLocalFile()] {
-                const QFileInfo info(path);
-                if (!info.isFile() || info.isSymLink() || info.size() > maxImageFileBytes) return QByteArray();
-                QFile file(path);
-                if (!file.open(QIODevice::ReadOnly)) return QByteArray();
-                return readBounded(file, maxImageFileBytes).value_or(QByteArray());
-            }).then(this, [this, url](const QByteArray &data) { finishDownload(url, data); });
+        const QString saved = m_saved.value(url);
+        if (url.isLocalFile() || (!saved.isEmpty() && QFileInfo::exists(saved))) {
+            readFile(url, url.isLocalFile() ? url.toLocalFile() : saved);
             continue;
         }
 
@@ -256,6 +282,11 @@ void ArtworkCache::pumpDownloads()
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const bool usable = status >= 200 && status < 300 && reply->error() == QNetworkReply::NoError
                 && replyLimit(*reply, kMaxRemoteBytes) == ReplyLimit::None;
+            // with no connection, another size of the same picture does
+            if (const QString kept = usable ? QString() : m_savedPictures.value(pictureOf(url)); !kept.isEmpty()) {
+                readFile(url, kept);
+                return;
+            }
             finishDownload(url, usable ? readBounded(*reply, kMaxRemoteBytes).value_or(QByteArray()) : QByteArray());
         });
     }

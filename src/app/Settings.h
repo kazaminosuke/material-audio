@@ -113,6 +113,18 @@ class Settings : public QObject {
     /// how much of the songs streamed is kept, so playing one again needs no
     /// download: 500, 1000 or 2000 megabytes
     Q_PROPERTY(int songCacheMegabytes READ songCacheMegabytes WRITE setSongCacheMegabytes NOTIFY songCacheMegabytesChanged FINAL)
+    /// the format songs are kept offline in, wanted first: 0 the best Opus,
+    /// 1 Opus as it is usually streamed, 2 AAC, 3 the smallest
+    Q_PROPERTY(int offlineFormat READ offlineFormat WRITE setOfflineFormat NOTIFY offlineChanged FINAL)
+    /// podcast episodes are kept in the smallest whatever the format is
+    Q_PROPERTY(bool offlinePodcastsSmall READ offlinePodcastsSmall WRITE setOfflinePodcastsSmall NOTIFY offlineChanged FINAL)
+    /// songs heard again and again are kept without being asked for
+    Q_PROPERTY(bool offlineSmart READ offlineSmart WRITE setOfflineSmart NOTIFY offlineChanged FINAL)
+    Q_PROPERTY(bool offlineSmartLiked READ offlineSmartLiked WRITE setOfflineSmartLiked NOTIFY offlineChanged FINAL)
+    /// how much those may take
+    Q_PROPERTY(int offlineSmartMegabytes READ offlineSmartMegabytes WRITE setOfflineSmartMegabytes NOTIFY offlineChanged FINAL)
+    /// nothing is fetched over a connection that is paid for by use
+    Q_PROPERTY(bool offlineWifiOnly READ offlineWifiOnly WRITE setOfflineWifiOnly NOTIFY offlineChanged FINAL)
     Q_PROPERTY(bool livingBackdrop READ livingBackdrop WRITE setLivingBackdrop NOTIFY livingBackdropChanged FINAL)
     Q_PROPERTY(double backdropBlur READ backdropBlur WRITE setBackdropBlur NOTIFY backdropBlurChanged FINAL)
     Q_PROPERTY(double backdropReactivity READ backdropReactivity WRITE setBackdropReactivity NOTIFY backdropReactivityChanged FINAL)
@@ -208,6 +220,20 @@ public:
     int streamingQuality() const { return m_streamingQuality; }
     int songCacheMegabytes() const { return m_songCacheMegabytes; }
     void setSongCacheMegabytes(int megabytes);
+    static constexpr int kMinimumOfflineSmartMegabytes = 50;
+    static constexpr int kMaximumOfflineSmartMegabytes = 1'000'000;
+    int offlineFormat() const { return m_offlineFormat; }
+    void setOfflineFormat(int format);
+    bool offlinePodcastsSmall() const { return m_offlinePodcastsSmall; }
+    void setOfflinePodcastsSmall(bool value);
+    bool offlineSmart() const { return m_offlineSmart; }
+    void setOfflineSmart(bool value);
+    bool offlineSmartLiked() const { return m_offlineSmartLiked; }
+    void setOfflineSmartLiked(bool value);
+    int offlineSmartMegabytes() const { return m_offlineSmartMegabytes; }
+    void setOfflineSmartMegabytes(int megabytes);
+    bool offlineWifiOnly() const { return m_offlineWifiOnly; }
+    void setOfflineWifiOnly(bool value);
     void setStreamingQuality(int value);
     bool normalizeVolume() const { return m_normalizeVolume; }
     void setNormalizeVolume(bool value);
@@ -438,6 +464,7 @@ signals:
     void songNotificationsChanged();
     void lyricsGlobalOffsetMsChanged();
     void songCacheMegabytesChanged();
+    void offlineChanged();
     void livingBackdropChanged();
     void backdropBlurChanged();
     void backdropReactivityChanged();
@@ -521,6 +548,12 @@ private:
     bool m_songNotifications = false;
     int m_lyricsGlobalOffsetMs = 0;
     int m_songCacheMegabytes = 1000;
+    int m_offlineFormat = 0;
+    bool m_offlinePodcastsSmall = false;
+    bool m_offlineSmart = true;
+    bool m_offlineSmartLiked = false;
+    int m_offlineSmartMegabytes = 1000;
+    bool m_offlineWifiOnly = false;
     bool m_livingBackdrop = true;
     double m_backdropBlur = 16.0;
     double m_backdropReactivity = 0.3;

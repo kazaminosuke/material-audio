@@ -39,6 +39,7 @@
 #include "audio/TabletSpeaker.h"
 #include "library/LibraryStore.h"
 #include "library/LyricsSearch.h"
+#include "library/OfflineStore.h"
 #include "library/SmartPlaylists.h"
 #include "library/LocalLibrary.h"
 #include "motion/ScrollMomentum.h"
@@ -484,6 +485,23 @@ int main(int argc, char *argv[])
                                   paths::cacheDirectory() + QStringLiteral("/waveforms"),
                                   [&session](const Song &song) { return song.isYoutubeMusic() || session.isEnabled(); });
     library.attachSmartPlaylists(&smartPlaylists);
+    // songs kept to be played offline
+    OfflineStore offline(&core, &settings, &errors);
+    if (youtubeMusic) {
+        QObject::connect(&offline, &OfflineStore::coversChanged, &artwork, [&] { artwork.setSaved(offline.covers()); });
+        offline.open(paths::dataDirectory() + QStringLiteral("/offline"));
+        offline.followNetwork();
+        // nothing is fetched as a guest while the account is on its way
+        QObject::connect(&youtubeSession, &YouTubeMusicSession::restoreFinished, &offline, [&] { offline.setReady(true); });
+        if (!youtubeSession.busy()) offline.setReady(true);
+        offline.setListening(&listeningHistory, [&library] {
+            library.ensureLikedSongs();
+            return library.likedSongs()->songs();
+        });
+        QObject::connect(&library, &LibraryStore::savedChanged, &offline, [&] {
+            if (settings.offlineSmartLiked()) offline.listeningChanged();
+        });
+    }
 
     QObject::connect(&instance, &SingleInstance::commandReceived, &app, &AppController::handleCommand);
 

@@ -206,6 +206,13 @@ void Settings::load()
         const int cache = stored<int>(m_store, "songCacheMegabytes", m_songCacheMegabytes);
         m_songCacheMegabytes = cache == 500 || cache == 2000 ? cache : 1000;
     }
+    m_offlineFormat = std::clamp(stored<int>(m_store, "offlineFormat", m_offlineFormat), 0, 3);
+    m_offlinePodcastsSmall = stored<bool>(m_store, "offlinePodcastsSmall", m_offlinePodcastsSmall);
+    m_offlineSmart = stored<bool>(m_store, "offlineSmart", m_offlineSmart);
+    m_offlineSmartLiked = stored<bool>(m_store, "offlineSmartLiked", m_offlineSmartLiked);
+    m_offlineSmartMegabytes = std::clamp(stored<int>(m_store, "offlineSmartMegabytes", m_offlineSmartMegabytes),
+                                         kMinimumOfflineSmartMegabytes, kMaximumOfflineSmartMegabytes);
+    m_offlineWifiOnly = stored<bool>(m_store, "offlineWifiOnly", m_offlineWifiOnly);
     m_normalizeVolume = stored<bool>(m_store, "normalizeVolume", m_normalizeVolume);
     m_skipSilence = stored<bool>(m_store, "skipSilence", m_skipSilence);
     {
@@ -817,6 +824,56 @@ void Settings::setSongCacheMegabytes(int megabytes)
     m_songCacheMegabytes = value;
     m_store.setValue(QStringLiteral("songCacheMegabytes"), value);
     emit songCacheMegabytesChanged();
+}
+
+void Settings::setOfflineFormat(int format)
+{
+    const int value = std::clamp(format, 0, 3);
+    if (m_offlineFormat == value) return;
+    m_offlineFormat = value;
+    m_store.setValue(QStringLiteral("offlineFormat"), value);
+    emit offlineChanged();
+}
+
+void Settings::setOfflinePodcastsSmall(bool value)
+{
+    if (m_offlinePodcastsSmall == value) return;
+    m_offlinePodcastsSmall = value;
+    m_store.setValue(QStringLiteral("offlinePodcastsSmall"), value);
+    emit offlineChanged();
+}
+
+void Settings::setOfflineSmart(bool value)
+{
+    if (m_offlineSmart == value) return;
+    m_offlineSmart = value;
+    m_store.setValue(QStringLiteral("offlineSmart"), value);
+    emit offlineChanged();
+}
+
+void Settings::setOfflineSmartLiked(bool value)
+{
+    if (m_offlineSmartLiked == value) return;
+    m_offlineSmartLiked = value;
+    m_store.setValue(QStringLiteral("offlineSmartLiked"), value);
+    emit offlineChanged();
+}
+
+void Settings::setOfflineSmartMegabytes(int megabytes)
+{
+    const int value = std::clamp(megabytes, kMinimumOfflineSmartMegabytes, kMaximumOfflineSmartMegabytes);
+    if (m_offlineSmartMegabytes == value) return;
+    m_offlineSmartMegabytes = value;
+    m_store.setValue(QStringLiteral("offlineSmartMegabytes"), value);
+    emit offlineChanged();
+}
+
+void Settings::setOfflineWifiOnly(bool value)
+{
+    if (m_offlineWifiOnly == value) return;
+    m_offlineWifiOnly = value;
+    m_store.setValue(QStringLiteral("offlineWifiOnly"), value);
+    emit offlineChanged();
 }
 
 void Settings::setCrossfadeEnabled(bool value)

@@ -229,7 +229,7 @@ public:
     /// LocalFiles is the grid of playlists made on this computer, opening on
     /// LocalTracks, every music file of the person's own as a list
     enum class Page { Home, Search, Songs, Playlists, PinnedPlaylists, Playlist, Album, Artist, LocalFiles, LocalTracks, Stats,
-                      Albums, Artists, History, SmartPlaylists, Podcasts, Podcast };
+                      Albums, Artists, History, SmartPlaylists, Podcasts, Podcast, Offline };
     Q_ENUM(Page)
     enum class SortOrder { Playlist, Title, Artist, Album, Duration };
     Q_ENUM(SortOrder)
@@ -289,6 +289,8 @@ public:
     void finishYoutubeSessionRestore();
     void setYoutubeSignedIn(bool signedIn, bool explicitChange = false);
     SongListModel *likedSongs() const { return m_likedSongs; }
+    /// loads them ahead of their page, for who else needs them
+    void ensureLikedSongs();
     SongListModel *recommendedSongs() const { return m_recommendedSongs; }
     PlaylistListModel *recommendedPlaylists() const { return m_recommendedPlaylists; }
 
@@ -432,6 +434,8 @@ public:
     Q_INVOKABLE void showLocalFiles();
     /// every music file of the person's own, as a list
     Q_INVOKABLE void showLocalTracks();
+    /// the songs kept on this computer to be played offline (OfflineStore)
+    Q_INVOKABLE void showOffline();
     /// what the person has been listening to (StatsStore)
     Q_INVOKABLE void showStats();
     Q_INVOKABLE void selectPlaylist(const swiftify::Playlist &playlist);
@@ -677,6 +681,8 @@ private:
     bool m_restoringYoutubeSession = false;
     bool m_restartYoutubeSearchOnReturn = false;
     quint64 m_youtubeGeneration = 0;
+    /// the sign-in ensureLikedSongs() last asked for, counted from 1
+    quint64 m_likedSongsAskedFor = 0;
     quint64 m_youtubePlaylistRevision = 0;
     bool m_youtubePlaylistMutating = false;
     bool m_youtubePlaylistOrderComplete = false;

@@ -2499,6 +2499,49 @@ QString PlaybackController::lyricsKey(const Song &song, const QStringList &provi
         + QLatin1Char('|') + QString::number(durationMs);
 }
 
+QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::offlineLyrics(Song song, QStringList providers)
+{
+    YoutubeLyrics found;
+    if (!m_youtubeMusic || !song.isYoutubeMusic()) co_return found;
+    const QPointer<PlaybackController> owner(this);
+    QJsonObject kept;
+    try {
+        kept = QJsonDocument::fromJson(co_await m_core->offlineRequest(
+            QJsonDocument(QJsonObject {{QStringLiteral("operation"), QStringLiteral("lyrics")},
+                                       {QStringLiteral("id"), song.spotifyId()}}).toJson(QJsonDocument::Compact))).object();
+    } catch (const Cancelled &) {
+    } catch (const SpotifyError &) {
+    }
+    if (!owner) co_return found;
+    found.reply = kept.value(QLatin1StringView("reply")).toString().toUtf8();
+    if (found.reply.isEmpty()) co_return found;
+    found.fromExternal = kept.value(QLatin1StringView("external")).toBool();
+    // those of other sources only show while these are wanted
+    if (found.fromExternal && providers.isEmpty()) co_return YoutubeLyrics {};
+    found.durationMs = song.durationMs > 0 ? song.durationMs : kept.value(QLatin1StringView("durationMs")).toInt();
+    found.lyrics = found.fromExternal ? Lyrics::fromLrclib(found.reply, found.durationMs)
+                                      : Lyrics::fromYoutubeMusic(found.reply);
+    co_return found;
+}
+
+QCoro::Task<> PlaybackController::keepLyricsOffline(Song song, YoutubeLyrics found)
+{
+    if (!m_youtubeMusic || !song.isYoutubeMusic() || !found.lyrics || found.lyrics->lines.isEmpty()) co_return;
+    const QJsonObject request {
+        {QStringLiteral("operation"), QStringLiteral("keepLyrics")},
+        {QStringLiteral("id"), song.spotifyId()},
+        {QStringLiteral("lyrics"), QJsonObject {{QStringLiteral("reply"), QString::fromUtf8(found.reply)},
+                                                {QStringLiteral("external"), found.fromExternal},
+                                                {QStringLiteral("durationMs"), found.durationMs}}},
+    };
+    try {
+        // does nothing for a song that is not kept
+        co_await m_core->offlineRequest(QJsonDocument(request).toJson(QJsonDocument::Compact));
+    } catch (const Cancelled &) {
+    } catch (const SpotifyError &) {
+    }
+}
+
 void PlaybackController::rememberYoutubeLyrics(const QString &key, const Song &song, const YoutubeLyrics &found)
 {
     // A partial reply may be useful for display, but isn't a settled source.
@@ -2707,10 +2750,16 @@ QCoro::Task<> PlaybackController::runPrefetchLyrics(QList<Song> window, CancelTo
             if (auto cached = rememberedLyrics(key, song.durationMs)) {
                 found = std::move(*cached);
             } else {
-                try {
+                auto kept = co_await offlineLyrics(song, providers);
+                if (!owner || isCancelled(token)) co_return;
+                if (kept.lyrics && kept.lyrics->synchronized) {
+                    found = std::move(kept);
+                } else try {
                     found = co_await fetchYoutubeLyrics(song, song.durationMs, providers, token, false);
                     if (!owner || isCancelled(token)) co_return;
                     rememberYoutubeLyrics(key, song, found);
+                    detach(keepLyricsOffline(song, found));
+                    if (!found.lyrics && kept.lyrics) found = std::move(kept);
                 } catch (const Cancelled &) {
                     if (!owner || isCancelled(token)) co_return;
                     updateLyricsLookup(song, LyricsLookup::Failed);
@@ -2786,6 +2835,12 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
         if (!found.lyrics && ((m_youtubeMusic && song.isYoutubeMusic()) || !providers.isEmpty())) {
             if (auto kept = rememberedLyrics(lyricsKey(song, providers, duration), duration)) {
                 found = std::move(*kept);
+            } else if (auto offline = co_await offlineLyrics(song, providers);
+                       !owner || isCancelled(token) || !isCurrent(song)) {
+                co_return;
+            } else if (offline.lyrics && offline.lyrics->synchronized) {
+                // the song plays with no network, and so do its lyrics
+                found = std::move(offline);
             } else {
                 try {
                     found = co_await fetchYoutubeLyrics(song, duration, providers, token, true,
@@ -2817,6 +2872,9 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
                 }
                 if (!owner || isCancelled(token) || !isCurrent(song)) co_return;
                 rememberYoutubeLyrics(lyricsKey(song, providers, found.durationMs), song, found);
+                // found at last, they are there the next time without a network
+                detach(keepLyricsOffline(song, found));
+                if (!found.lyrics && offline.lyrics) found = std::move(offline);
             }
             m_lyricsAwaitingDuration = found.durationMs <= 0 && !providers.isEmpty()
                 && (!found.lyrics || !found.lyrics->synchronized);
@@ -3524,8 +3582,10 @@ void PlaybackController::youtubeSessionChanged(bool explicitChange)
     m_lyricsCache.clear();
     m_youtubePreload.clear();
     const bool streaming = m_currentSong && m_currentSong->isYoutubeMusic();
+    // what is kept on this computer plays on, whoever is signed in
+    const bool fromDisk = m_core->youtubeStreamFormat().value(QLatin1StringView("offline")).toBool();
     if (!explicitChange) {
-        if (streaming && !m_restoredPlayback) {
+        if (streaming && !m_restoredPlayback && !fromDisk) {
             m_playbackNeedsLoad = true;
             m_resumePositionMs = m_livePositionMs;
             pause();

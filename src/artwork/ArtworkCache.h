@@ -69,6 +69,9 @@ public:
     /// Decode at up to `pixels` on the longer side, rounded to the cache bucket.
     void image(const QUrl &url, int pixels, ImageCallback callback,
                std::shared_ptr<const std::atomic_bool> cancelled = {});
+    /// covers kept on this computer, by the address they came from: those are
+    /// read from their files rather than fetched
+    void setSaved(const QHash<QUrl, QString> &files);
     /// drops a url whose bytes changed under it, as a playlist cover's does
     void invalidate(const QUrl &url);
 
@@ -91,12 +94,16 @@ private:
     void pumpDownloads();
     void finishDownload(const QUrl &url, const QByteArray &data);
     void deliver(const QUrl &url, const QByteArray &data);
+    void readFile(const QUrl &url, const QString &path);
 
     QNetworkAccessManager *m_network;
     const Remote m_remote;
     QThreadPool m_workers;
     QQueue<QUrl> m_waiting;
     QHash<QUrl, QNetworkReply *> m_replies;
+    QHash<QUrl, QString> m_saved;
+    /// the same by the picture alone, whatever size of it was asked for
+    QHash<QString, QString> m_savedPictures;
     int m_active = 0;
     qint64 m_decodingBytes = 0;
     QCache<QUrl, QByteArray> m_encoded;

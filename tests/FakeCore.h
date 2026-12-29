@@ -84,6 +84,63 @@ public:
     QList<std::shared_ptr<PendingCall>> pending;
     quint64 coreGeneration = 0;
 
+    /// songs kept offline: what opening them answers ("unsupported" as with no
+    /// store), what was asked of them, and what they are
+    QString offlineProblem = QStringLiteral("unsupported");
+    QString offlineDirectory;
+    QList<QJsonObject> offlineRequests;
+    QJsonObject offlineStatus;
+    QJsonObject offlineList;
+    /// the kept lyrics of a song, by its id
+    QHash<QString, QJsonObject> offlineLyrics;
+
+    QString openOffline(const QString &directory) override
+    {
+        offlineDirectory = directory;
+        return offlineProblem;
+    }
+    QCoro::Task<QByteArray> offlineRequest(QByteArray json) override
+    {
+        const QJsonObject request = QJsonDocument::fromJson(json).object();
+        const QString operation = request.value(QStringLiteral("operation")).toString();
+        if (operation == QLatin1StringView("watch")) {
+            // settled by tellOffline() once there is something new
+            if (request.value(QStringLiteral("revision")).toInteger()
+                == offlineStatus.value(QStringLiteral("revision")).toInteger()) {
+                co_await await(QStringLiteral("offlineWatch"), {});
+            }
+            co_return QJsonDocument(offlineStatus).toJson();
+        }
+        offlineRequests.append(request);
+        if (operation == QLatin1StringView("list")) co_return QJsonDocument(offlineList).toJson();
+        if (operation == QLatin1StringView("lyrics")) {
+            co_return QJsonDocument(offlineLyrics.value(request.value(QStringLiteral("id")).toString())).toJson();
+        }
+        co_return QByteArrayLiteral("{}");
+    }
+    /// has the store say something new
+    void tellOffline(QJsonObject status, const QJsonObject &list = {})
+    {
+        const auto before = offlineStatus;
+        status.insert(QStringLiteral("revision"), before.value(QStringLiteral("revision")).toInteger() + 1);
+        qint64 listRevision = before.value(QStringLiteral("listRevision")).toInteger();
+        if (!list.isEmpty()) {
+            offlineList = list;
+            offlineList.insert(QStringLiteral("listRevision"), ++listRevision);
+        }
+        status.insert(QStringLiteral("listRevision"), listRevision);
+        offlineStatus = status;
+        if (const auto watch = take(QStringLiteral("offlineWatch"))) watch->succeed();
+    }
+    /// the last of the requests with this operation, or an empty one
+    QJsonObject lastOffline(const QString &operation) const
+    {
+        for (auto request = offlineRequests.crbegin(); request != offlineRequests.crend(); ++request) {
+            if (request->value(QStringLiteral("operation")).toString() == operation) return *request;
+        }
+        return {};
+    }
+
     /// the oldest unsettled call with this name
     std::shared_ptr<PendingCall> take(const QString &name)
     {

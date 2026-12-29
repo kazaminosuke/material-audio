@@ -464,6 +464,10 @@ private:
     QCoro::Task<YoutubeLyrics> fetchYoutubeLyrics(Song song, int durationMs, QStringList providers,
                                                   CancelToken token, bool useCurrentDuration,
                                                   std::function<void(const YoutubeLyrics &)> early = {});
+    /// the lyrics kept with a song that is kept offline, if it is one
+    QCoro::Task<YoutubeLyrics> offlineLyrics(Song song, QStringList providers);
+    /// adds lyrics found later to a song kept offline
+    QCoro::Task<> keepLyricsOffline(Song song, YoutubeLyrics found);
     void showLyrics(YoutubeLyrics found, int durationMs);
     QCoro::Task<> runPrefetchLyrics(QList<Song> window, CancelToken token, bool retry = false);
     void updateLyricsLookup(const Song &song, LyricsLookup::State state);
