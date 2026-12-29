@@ -229,6 +229,7 @@ public final class SongLyrics {
     @ObservationIgnored private let seekHandler: @MainActor (Int) -> Void
     @ObservationIgnored private let fileURLProvider: @MainActor (Track) -> URL?
     @ObservationIgnored private let embeddedLyricsReader: @Sendable (URL) -> String?
+    @ObservationIgnored private let offline: Offline?
     @ObservationIgnored private let reportError: @MainActor (String) -> Void
 
     private var storedDelayMs = 0
@@ -252,6 +253,7 @@ public final class SongLyrics {
                 seek: @escaping @MainActor (Int) -> Void = { _ in },
                 fileURL: @escaping @MainActor (Track) -> URL? = { _ in nil },
                 embeddedLyrics: @escaping @Sendable (URL) -> String? = { _ in nil },
+                offline: Offline? = nil,
                 reportError: @escaping @MainActor (String) -> Void = { _ in }) {
         self.settings = settings
         self.store = store
@@ -260,6 +262,7 @@ public final class SongLyrics {
         self.seekHandler = seek
         self.fileURLProvider = fileURL
         self.embeddedLyricsReader = embeddedLyrics
+        self.offline = offline
         self.reportError = reportError
     }
 
@@ -615,6 +618,23 @@ public final class SongLyrics {
         return FetchOutcome(lyrics: found, fromExternal: kept.fromExternal, reply: kept.reply, durationMs: total)
     }
 
+    /// What is kept with a song that is kept offline. Those of other sources
+    /// only show while these are wanted.
+    private func keptOffline(_ track: Track, providers: [String], durationMs: Int) async -> FetchOutcome? {
+        guard let offline, let kept = await offline.lyrics(of: track), !(kept.fromExternal && providers.isEmpty) else { return nil }
+        let total = durationMs > 0 ? durationMs : kept.durationMs
+        guard let found = kept.fromExternal ? Lyrics.fromLrclib(Data(kept.reply.utf8), durationMs: total)
+            : Lyrics.fromYoutubeMusic(Data(kept.reply.utf8)) else { return nil }
+        return FetchOutcome(lyrics: found, fromExternal: kept.fromExternal, reply: kept.reply, durationMs: total)
+    }
+
+    /// Found at last, they are there the next time without a network.
+    private func keepOffline(_ outcome: FetchOutcome, track: Track) {
+        guard outcome.lyrics != nil else { return }
+        offline?.keep(Offline.KeptLyrics(reply: outcome.reply, fromExternal: outcome.fromExternal,
+                                         durationMs: outcome.durationMs), of: track)
+    }
+
     /// Not what a source that failed left to be desired: the next lookup seeks
     /// better ones. A song without any is not asked about each time it plays.
     private func remember(_ outcome: FetchOutcome, track: Track, providers: [String]) {
@@ -690,7 +710,12 @@ public final class SongLyrics {
             let key = cacheKey(for: track, providers: providers, durationMs: duration)
             if let kept = cached(key, trackID: track.id, durationMs: duration) {
                 outcome = kept
+            } else if let kept = await keptOffline(track, providers: providers, durationMs: duration),
+                      kept.lyrics?.synchronized == true {
+                // The song plays with no network, and so do its lyrics.
+                outcome = kept
             } else {
+                if isStale() { return }
                 outcome = await fetchRemote(track: track, durationMs: duration, providers: providers, early: { [weak self] earlyLyrics in
                     guard let self, !isStale() else { return }
                     shownEarly = true
@@ -712,6 +737,11 @@ public final class SongLyrics {
                     }
                 }
                 remember(outcome, track: track, providers: providers)
+                keepOffline(outcome, track: track)
+                if outcome.lyrics == nil, let kept = await keptOffline(track, providers: providers, durationMs: duration) {
+                    outcome = kept
+                }
+                if isStale() { return }
             }
             awaitsDuration = outcome.durationMs <= 0 && !providers.isEmpty && outcome.lyrics?.synchronized != true
             if let embedded, outcome.lyrics == nil || !(outcome.lyrics?.synchronized ?? false) {
@@ -909,11 +939,18 @@ public final class SongLyrics {
                 let key = cacheKey(for: track, providers: providers, durationMs: track.durationMs)
                 if let kept = cached(key, trackID: track.id, durationMs: track.durationMs) {
                     outcome = kept
+                } else if let kept = await keptOffline(track, providers: providers, durationMs: track.durationMs),
+                          kept.lyrics?.synchronized == true {
+                    outcome = kept
                 } else {
                     outcome = await fetchRemote(track: track, durationMs: track.durationMs,
                                                 providers: providers, early: nil)
                     if Task.isCancelled { return }
                     remember(outcome, track: track, providers: providers)
+                    keepOffline(outcome, track: track)
+                    if outcome.lyrics == nil, let kept = await keptOffline(track, providers: providers, durationMs: track.durationMs) {
+                        outcome = kept
+                    }
                 }
                 if let inside, outcome.lyrics?.synchronized != true {
                     outcome.lyrics = inside

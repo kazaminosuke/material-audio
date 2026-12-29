@@ -107,6 +107,23 @@ public final class Settings {
     public var songCacheMegabytes: Int = 1000 {
         didSet { keep("songCacheMegabytes", songCacheMegabytes, in: 500 ... 2000) { songCacheMegabytes = $0 } }
     }
+    // MARK: Songs kept offline
+    public var offlineFormat: OfflineFormat = .opusBest { didSet { keep("offlineFormat", offlineFormat) } }
+    /// Podcast episodes are kept in the smallest whatever the format is.
+    public var offlinePodcastsSmall: Bool = false { didSet { keep("offlinePodcastsSmall", offlinePodcastsSmall) } }
+    /// Songs heard again and again are kept without being asked for.
+    public var offlineSmart: Bool = true { didSet { keep("offlineSmart", offlineSmart) } }
+    public var offlineSmartLiked: Bool = false { didSet { keep("offlineSmartLiked", offlineSmartLiked) } }
+    /// How much those may take.
+    public var offlineSmartMegabytes: Int = 1000 {
+        didSet {
+            keep("offlineSmartMegabytes", offlineSmartMegabytes,
+                 in: Offline.minimumSmartMegabytes ... Offline.maximumSmartMegabytes) { offlineSmartMegabytes = $0 }
+        }
+    }
+    /// The PC starts with this off: an iPad may be on a mobile connection.
+    public var offlineWifiOnly: Bool = true { didSet { keep("offlineWifiOnly", offlineWifiOnly) } }
+
     public var sleepTimerFade: SleepTimerFade = .finalSeconds { didSet { keep("sleepTimerFade", sleepTimerFade) } }
     public var debuggingEnabled: Bool = false { didSet { keep("debuggingEnabled", debuggingEnabled) } }
 
@@ -288,6 +305,12 @@ public final class Settings {
         choice("replayGainPreampDb", \.replayGainPreampDb),
         choice("replayGainUntaggedDb", \.replayGainUntaggedDb),
         choice("songCacheMegabytes", \.songCacheMegabytes),
+        choice("offlineFormat", \.offlineFormat),
+        choice("offlinePodcastsSmall", \.offlinePodcastsSmall),
+        choice("offlineSmart", \.offlineSmart),
+        choice("offlineSmartLiked", \.offlineSmartLiked),
+        choice("offlineSmartMegabytes", \.offlineSmartMegabytes),
+        choice("offlineWifiOnly", \.offlineWifiOnly),
         choice("sleepTimerFade", \.sleepTimerFade),
         choice("debuggingEnabled", \.debuggingEnabled),
         choice("wordLyrics", \.wordLyrics),

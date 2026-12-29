@@ -43,6 +43,8 @@ public final class AppModel {
     public let lastFm: LastFm
     public let historyPause: HistoryPause
     public let localFiles: LocalFiles
+    /// songs kept on this iPad to be played without a connection
+    public let offline: Offline
     public let artistInfo: ArtistInfo
     public let account: Account
     public let pc: PCLink
@@ -73,6 +75,7 @@ public final class AppModel {
         audioSource: TimingAudioSource,
         deviceTiming: DeviceTimingEngine = DeviceTiming(),
         lastFmService: LastFmService? = nil,
+        offlineService: OfflineService? = nil,
         lastFmSecrets: SecretStore? = nil,
         timingModel: TimingModel? = nil,
         queue: PlayQueue = PlayQueue(),
@@ -175,6 +178,18 @@ public final class AppModel {
             autoPoll: autoPollAnalysis
         )
 
+        let offline = Offline(
+            service: offlineService,
+            settings: settings,
+            history: playHistory,
+            liked: { [weak library] in
+                guard let library, library.signedIn else { return [] }
+                let liked = library.collection(.likedSongs)
+                if liked.songs.isEmpty && !liked.failed { liked.load() }
+                return liked.songs
+            },
+            reportError: { [weak errors] message in errors?.show(message) }
+        )
         let lyricsStore = LyricsStore(directory: directory.appendingPathComponent("Lyrics", isDirectory: true))
         let lyrics = SongLyrics(
             settings: settings,
@@ -184,6 +199,7 @@ public final class AppModel {
             seek: { [weak player] ms in player?.seek(ms: ms) },
             fileURL: { [weak localFiles] track in localFiles?.url(of: track) },
             embeddedLyrics: embeddedLyrics,
+            offline: offline,
             reportError: { [weak errors] message in errors?.show(message) }
         )
         let timingModel = timingModel ?? TimingModel(
@@ -237,6 +253,7 @@ public final class AppModel {
         self.library = library
         self.search = search
         self.stats = stats
+        self.offline = offline
         self.lastFm = lastFm
         self.artistInfo = artistInfo
         self.account = account
@@ -254,14 +271,14 @@ public final class AppModel {
         self.lyricsSearch = lyricsSearch
         self.lyricsEditor = lyricsEditor
 
-        wireSubsystems()
+        wireSubsystems(in: directory)
     }
 
     deinit {
         alive = false
     }
 
-    private func wireSubsystems() {
+    private func wireSubsystems(in directory: URL) {
         // Sound <-> Player tempo sync
         player.setPlaybackTempo(sound.tempo)
         sound.onTempoChanged = { [weak player] tempo in
@@ -364,7 +381,8 @@ public final class AppModel {
         smartPlaylists.onChange = { [weak library] in
             library?.syncDeviceCollections()
         }
-        playHistory.onRecorded = { [weak smartPlaylists, weak lyricsSearch] in
+        playHistory.onRecorded = { [weak smartPlaylists, weak lyricsSearch, weak offline] in
+            offline?.listeningChanged()
             smartPlaylists?.refresh()
             lyricsSearch?.invalidateIndex()
         }
@@ -386,6 +404,11 @@ public final class AppModel {
         observeSearchSettings()
         observeArtistInfoSettings()
         observePCLink()
+        observeOfflineSettings()
+        observeLikedSongs()
+
+        // Before the player: what it takes up again may be kept here.
+        offline.open(directory.appendingPathComponent("offline", isDirectory: true))
 
         // Last, with everything that follows the player there. Lyrics that are
         // to be asked for wait until the song is played.
@@ -406,6 +429,8 @@ public final class AppModel {
         // a Keychain that takes its time holds nothing else up
         Task { [lastFm] in await lastFm.restore() }
         await account.restore()
+        // Nothing is fetched as a guest while the account is on its way.
+        offline.setReady(true)
         if !account.isSignedIn {
             library.refreshHome()
         }
@@ -513,6 +538,42 @@ public final class AppModel {
                 guard let self, self.alive else { return }
                 self.artistInfo.refresh()
                 self.observeArtistInfoSettings()
+            }
+        }
+    }
+
+    private func observeOfflineSettings() {
+        guard alive else { return }
+        withObservationTracking {
+            _ = settings.offlineFormat
+            _ = settings.offlinePodcastsSmall
+            _ = settings.offlineSmart
+            _ = settings.offlineSmartLiked
+            _ = settings.offlineSmartMegabytes
+            _ = settings.offlineWifiOnly
+            _ = settings.wordLyrics
+            _ = settings.externalLyricsEnabled
+            _ = settings.externalLyricsOrder
+            _ = settings.externalLyricsEnabledProviders
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.alive else { return }
+                self.offline.settingsChanged()
+                self.observeOfflineSettings()
+            }
+        }
+    }
+
+    /// Liked songs are among those kept by themselves, when that is wanted.
+    private func observeLikedSongs() {
+        guard alive else { return }
+        withObservationTracking {
+            _ = library.collection(.likedSongs).songs
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.alive else { return }
+                if self.settings.offlineSmartLiked { self.offline.listeningChanged() }
+                self.observeLikedSongs()
             }
         }
     }

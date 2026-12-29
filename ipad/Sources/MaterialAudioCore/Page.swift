@@ -3,7 +3,7 @@ import Foundation
 
 /// What the main sheet shows: the PC's LibraryStore::Page with what it is of.
 public enum Page: Hashable, Sendable {
-    case home, search, savedSongs, likedSongs, albums, artists, history, podcasts
+    case home, search, savedSongs, likedSongs, albums, artists, history, podcasts, offline
     case localFiles, localTracks, stats, smartPlaylists, pinnedPlaylists, playlists
     case playlist(Card), album(Card), artist(Card), artistSongs(Card), artistVideos(Card), podcast(Card)
 
