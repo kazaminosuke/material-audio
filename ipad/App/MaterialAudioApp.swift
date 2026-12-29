@@ -49,6 +49,7 @@ struct MaterialAudioApp: App {
         var session: any SessionHost = bridge
         var secrets: any SecretStore = KeychainSecrets()
         var pairing: any PairingSource = KeychainPairingSource()
+        var offlineService: (any OfflineService)? = bridge
         var lastFmSecrets: any SecretStore = KeychainSecrets(service: "org.swiftify.materialaudio.lastfm")
         #if DEBUG
         if DemoLibrary.wanted {
@@ -57,6 +58,7 @@ struct MaterialAudioApp: App {
             secrets = DemoSecrets(signedIn: DemoLibrary.signedIn)
             pairing = DemoPairing()
             lastFmSecrets = DemoSecrets()
+            offlineService = nil
         }
         #endif
 
@@ -77,8 +79,13 @@ struct MaterialAudioApp: App {
             pairing: pairing,
             audioSource: CoreAudioExtractor(bridge: bridge),
             lastFmService: bridge,
+            offlineService: offlineService,
             lastFmSecrets: lastFmSecrets
         )
+
+        ArtworkLoader.shared.setSaved(model.offline.covers)
+        model.offline.onCoversChanged = { ArtworkLoader.shared.setSaved($0) }
+        OfflineNetwork.shared.watch(model.offline)
 
         let ui = UiState()
         model.search.onOpenPage = { [weak ui] page in ui?.open(page) }
@@ -265,6 +272,7 @@ private struct AppRootContainer: View {
                 playerStyle.updateArtwork(nextURL, crossfadeMs: app.player.crossfadeMs)
             }
             .onChange(of: scenePhase) { _, phase in
+                OfflineNetwork.shared.setInBackground(phase == .background)
                 if phase == .background {
                     app.player.flushListen()
                 }

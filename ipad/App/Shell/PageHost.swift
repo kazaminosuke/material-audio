@@ -197,6 +197,8 @@ struct PageHost: View {
             HistoryView()
         case .podcasts:
             PodcastsView()
+        case .offline:
+            OfflineView()
         case .localFiles:
             LocalFilesView()
         case .localTracks:

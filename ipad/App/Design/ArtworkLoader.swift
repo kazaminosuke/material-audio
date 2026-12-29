@@ -28,6 +28,9 @@ final class ArtworkLoader {
     private var pendingPalettes: [String: Task<WeightedPalette?, Never>] = [:]
     private var pendingLogoMetrics: [String: Task<ArtistLogoMetrics?, Never>] = [:]
 
+    private var savedCovers: [String: String] = [:]
+    private var savedPictures: [String: String] = [:]
+
     private static let maxRemoteBytes = 8 * 1024 * 1024
 
     private init() {
@@ -207,6 +210,22 @@ final class ArtworkLoader {
         return (primary, secondary, colors)
     }
 
+    /// The covers kept with offline songs, by the address each came from.
+    func setSaved(_ covers: [String: String]) {
+        savedCovers = covers
+        savedPictures = Dictionary(covers.map { (pictureOfCover($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The same picture, whatever size it was asked for in.
+    private func savedCover(_ url: String) async -> Data? {
+        guard let file = savedPictures[pictureOfCover(url)] else { return nil }
+        return await Self.readFile(file)
+    }
+
+    private static func readFile(_ path: String) async -> Data? {
+        await Task.detached(priority: .userInitiated) { try? Data(contentsOf: URL(fileURLWithPath: path)) }.value
+    }
+
     private func fetchBytes(_ raw: String) async -> Data? {
         if let cached = encodedCache.object(forKey: raw as NSString) {
             return cached as Data
@@ -217,7 +236,9 @@ final class ArtworkLoader {
         let task = Task<Data?, Never> { [weak self] in
             guard let self else { return nil }
             let data: Data?
-            if raw.hasPrefix("data:") {
+            if let file = self.savedCovers[raw], let kept = await Self.readFile(file) {
+                data = kept
+            } else if raw.hasPrefix("data:") {
                 data = Self.decodeDataURI(raw)
             } else if raw.hasPrefix("/") {
                 let path = raw
@@ -239,7 +260,8 @@ final class ArtworkLoader {
                     let ok = (response as? HTTPURLResponse).map { (200 ..< 300).contains($0.statusCode) } ?? true
                     data = (ok && bytes.count <= Self.maxRemoteBytes) ? bytes : nil
                 } catch {
-                    data = nil
+                    // with no network, the cover kept with an offline song
+                    data = await self.savedCover(raw)
                 }
             } else {
                 data = nil

@@ -108,6 +108,7 @@ struct CollectionHero<CustomArtwork: View, Actions: View>: View {
         case "ARTIST": "person"
         case "PODCAST": "podcasts"
         case "HISTORY": "history"
+        case "OFFLINE": "offline_pin"
         case "SMART PLAYLIST": "auto_awesome"
         case "LOCAL FILES": "folder"
         default: "queue_music"

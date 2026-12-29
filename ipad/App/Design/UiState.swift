@@ -152,6 +152,9 @@ final class UiState {
 
     // MARK: Dialogs
 
+    /// Songs kept offline that are about to be deleted.
+    enum OfflineSongs: Hashable { case pinned, smart, all }
+
     enum Dialog: Hashable, Identifiable {
         case settings
         case lyricsTools, lyricsFinder, lyricsEditor(line: Int)
@@ -163,6 +166,7 @@ final class UiState {
         case saveEqPreset
         case recognizeSong
         case signIn, pairPC, speaker
+        case removeOffline(OfflineSongs)
         var id: Self { self }
     }
 

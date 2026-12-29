@@ -52,22 +52,7 @@ enum Format {
     }
 
     /// File size in decimal units, one decimal place below 100.
-    static func fileSize(_ bytes: Double) -> String {
-        guard bytes > 0 else { return tr("Zero KB") }
-        if bytes < 1000 {
-            return String(Int(bytes.rounded())) + tr(" bytes")
-        }
-        let units = [tr("KB"), tr("MB"), tr("GB"), tr("TB")]
-        var value = bytes / 1000.0
-        var unit = 0
-        while value >= 1000 && unit < units.count - 1 {
-            value /= 1000.0
-            unit += 1
-        }
-        let formatted = value >= 100 ? String(Int(value.rounded())) : String(format: "%.1f", value)
-        return formatted + " " + units[unit]
-    }
-
+    static func fileSize(_ bytes: Double) -> String { fileSizeText(bytes) }
     static func fileSize(_ bytes: Int64) -> String { fileSize(Double(bytes)) }
     static func fileSize(_ bytes: Int) -> String { fileSize(Double(bytes)) }
 }

@@ -119,6 +119,12 @@ struct PlaylistView: View {
                             .disabled(model.busy)
                         }
 
+                        OfflineButton(
+                            songs: allSongs,
+                            hasMore: model.hasMore,
+                            loadingMore: model.loadingMore
+                        ) { model.loadMore() }
+
                         if card.isLocal {
                             HeroButton(
                                 text: tr("Add Tracks"),

@@ -71,6 +71,12 @@ struct AlbumView: View {
                     .disabled(model.busy)
                 }
 
+                OfflineButton(
+                    songs: songs,
+                    hasMore: model.hasMore,
+                    loadingMore: model.loadingMore
+                ) { model.loadMore() }
+
                 if !album.id.isEmpty {
                     AlbumProfileButton(albumID: album.id, albumName: model.title.isEmpty ? album.title : model.title)
                 }

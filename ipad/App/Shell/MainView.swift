@@ -790,6 +790,8 @@ struct MainView: View {
             PairPCDialog()
         case .speaker:
             SpeakerDialog()
+        case let .removeOffline(which):
+            RemoveOfflineDialog(which: which)
         }
     }
 }

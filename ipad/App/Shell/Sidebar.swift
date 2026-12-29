@@ -180,6 +180,14 @@ struct Sidebar: View {
                     ) { ui.show(.podcasts) }
 
                     NavigationItem(
+                        tr("Offline"),
+                        symbol: "offline_pin",
+                        selected: ui.page == .offline,
+                        iconShape: "cookie9",
+                        compact: rail
+                    ) { ui.show(.offline) }
+
+                    NavigationItem(
                         tr("Local Files"),
                         symbol: "folder_open",
                         selected: localSelected,

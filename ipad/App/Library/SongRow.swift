@@ -219,6 +219,10 @@ struct SongRow: View {
 
             // Star + More buttons as sibling controls (no nested Button inside Button)
             HStack(spacing: 2) {
+                let offlineState = app.offline.state(of: song)
+                if offlineState != .none {
+                    OfflineBadge(song: song, state: offlineState)
+                }
                 if !song.isLocalFile {
                     let starTooltip = song.videoID != nil
                         ? (saved ? tr("Remove from Library") : tr("Save to Library"))

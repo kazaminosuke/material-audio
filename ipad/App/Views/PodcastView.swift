@@ -76,6 +76,12 @@ struct PodcastView: View {
                     .disabled(model.busy)
                 }
 
+                OfflineButton(
+                    songs: allEpisodes,
+                    hasMore: model.hasMore,
+                    loadingMore: model.loadingMore
+                ) { model.loadMore() }
+
                 if model.hasMore {
                     HeroButton(
                         text: tr("Load More"),

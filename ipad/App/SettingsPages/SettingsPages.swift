@@ -47,6 +47,7 @@ struct SettingsPages: View {
             SettingsPageDescriptor(name: "player", title: tr("Player Screen"), shape: "flower", symbol: "graphic_eq"),
             SettingsPageDescriptor(name: "appearance", title: tr("Appearance"), shape: "softBoom", symbol: "palette"),
             SettingsPageDescriptor(name: "library", title: tr("Library"), shape: "gem", symbol: "folder"),
+            SettingsPageDescriptor(name: "offline", title: tr("Offline"), shape: "cookie6", symbol: "offline_pin"),
             SettingsPageDescriptor(name: "privacy", title: tr("History and Privacy"), shape: "puffy", symbol: "shield_person"),
             SettingsPageDescriptor(name: "about", title: tr("About"), shape: "heart", symbol: "info"),
         ]
@@ -131,6 +132,7 @@ struct SettingsPages: View {
             case "player": PlayerPage()
             case "appearance": AppearancePage()
             case "library": LibraryPage()
+            case "offline": OfflinePage()
             case "privacy": PrivacyPage()
             case "about": AboutPage()
             default: PlaybackPage()
@@ -643,6 +645,65 @@ struct SettingsPages: View {
                 page: "library", section: tr("Artist Information"),
                 title: tr("Forget artist information"),
                 rowKey: "forgetArtistInfo"
+            ),
+
+            // Offline
+            SearchEntry(
+                page: "offline", section: tr("Audio Format"),
+                title: tr("Offline audio format"),
+                keywords: "itag codec bitrate download",
+                rowKey: "offlineFormat"
+            ),
+            SearchEntry(
+                page: "offline", section: tr("Audio Format"),
+                title: tr("Save podcasts small"),
+                note: tr("Podcast episodes are saved as low-bitrate Opus whatever the format above."),
+                rowKey: "offlinePodcastsSmall"
+            ),
+            SearchEntry(
+                page: "offline", section: tr("Audio Format"),
+                title: tr("Download only over Wi-Fi"),
+                note: tr("Downloads and smart saving wait while the connection is metered or cellular. A network cable counts as Wi-Fi."),
+                rowKey: "offlineWifiOnly"
+            ),
+            SearchEntry(
+                page: "offline", section: tr("Smart Saving"),
+                title: tr("Save the songs you play often"),
+                note: tr("Songs played more than once are saved in the background, the most played and latest first. When the space is used up, the least played make room."),
+                rowKey: "offlineSmart"
+            ),
+            SearchEntry(
+                page: "offline", section: tr("Smart Saving"),
+                title: tr("Include liked songs"),
+                rowKey: "offlineSmartLiked",
+                available: s.offlineSmart
+            ),
+            SearchEntry(
+                page: "offline", section: tr("Smart Saving"),
+                title: tr("Space for smart saving"),
+                note: tr("Songs you saved yourself do not count and are never removed for space."),
+                rowKey: "offlineLimit",
+                available: s.offlineSmart
+            ),
+            SearchEntry(
+                page: "offline", section: tr("Storage"),
+                title: tr("Saved by you"),
+                rowKey: "offlinePinnedUsage"
+            ),
+            SearchEntry(
+                page: "offline", section: tr("Storage"),
+                title: tr("Saved automatically"),
+                rowKey: "offlineSmartUsage"
+            ),
+            SearchEntry(
+                page: "offline", section: tr("Storage"),
+                title: tr("Clear smart saving"),
+                rowKey: "offlineClearSmart"
+            ),
+            SearchEntry(
+                page: "offline", section: tr("Storage"),
+                title: tr("Delete all offline data"),
+                rowKey: "offlineClearAll"
             ),
 
             // Privacy

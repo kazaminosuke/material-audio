@@ -174,6 +174,8 @@ enum SongOptionsMenu {
             )))
         }
 
+        items.append(contentsOf: OfflineBadge.entries(for: song, offline: app.offline))
+
         // Add to Playlist submenu
         let editablePlaylists = local ? app.localFiles.playlists : app.library.editablePlaylists
         var submenu: [MenuEntry] = editablePlaylists.map { playlist in
