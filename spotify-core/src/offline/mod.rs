@@ -774,7 +774,7 @@ impl Offline {
             .jobs
             .iter()
             .filter(|job| job.kind != Kind::Mend)
-            .map(|job| json!({"id": job.track.id, "song": job.track.song, "podcast": job.track.podcast}))
+            .map(|job| json!({"id": job.track.id, "song": job.track.song, "pinned": job.kind == Kind::Pinned}))
             .collect();
         json!({"listRevision": state.list_revision, "entries": entries, "jobs": jobs})
     }
